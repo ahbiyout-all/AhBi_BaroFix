@@ -1,7 +1,6 @@
 import { create } from 'zustand';
 
 export type ModalType = 
-  | 'AI_ASSISTANT' 
   | 'HELP_DETAIL' 
   | 'STARTUP_CHOICE'
   | 'LICENSE_AGREEMENT'

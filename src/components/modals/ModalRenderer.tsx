@@ -2,7 +2,6 @@ import React, { useState, useEffect, useRef, Suspense } from 'react';
 import { useModalStore, ModalType } from '@/store/useModalStore';
 import { useAppStore } from '@/store/useAppStore';
 import { RunSystemAction, LogEntry } from '@/types';
-import { safeStorage } from '@/utils/safeStorage';
 import { CURRENT_APP_VERSION } from '@/services/gitHubUpdaterService';
 import ModalWrapper from './ModalWrapper';
 import LazyFallback from '@/components/LazyFallback';
@@ -11,7 +10,6 @@ import { QuickModalLauncher } from './QuickModalLauncher';
 import { ModalErrorBoundary } from './ModalErrorBoundary';
 
 // Lazy loaded shell & help modals
-const AiAssistantModal = React.lazy(() => import('./shell/AiAssistantModal'));
 const StartupChoiceModal = React.lazy(() => import('./shell/StartupChoiceModal'));
 const LicenseAgreementModal = React.lazy(() => import('./shell/LicenseAgreementModal'));
 const HelpDetailModal = React.lazy(() => import('./shell/HelpDetailModal'));
@@ -82,14 +80,6 @@ const ModalRenderer: React.FC<ModalRendererProps> = ({
     prevModalRef.current = activeModal;
   }, [activeModal, minimizedModals, addLog]);
 
-  const getWrappedRunSystemAction = (type: ModalType) => {
-    return async (action: string, payload?: any, description?: string, silence?: boolean, isHighRisk?: boolean) => {
-      const modalPrefix = `[MODAL:${type}] `;
-      const desc = description ? `${modalPrefix}${description}` : undefined;
-      return runSystemAction(action, payload, desc, silence, isHighRisk);
-    };
-  };
-
   const getWrappedRunOnSystem = (type: ModalType) => {
     return async (cmds: any[], silence?: boolean, needsReboot?: boolean, description?: string, isHighRisk?: boolean) => {
       const modalPrefix = `[MODAL:${type}] `;
@@ -99,7 +89,7 @@ const ModalRenderer: React.FC<ModalRendererProps> = ({
   };
 
   // List of modal types that support minimization
-  const minimizableModalTypes: ModalType[] = ['AI_ASSISTANT'];
+  const minimizableModalTypes: ModalType[] = [];
 
   // Collect all modals that should be currently mounted
   const modalsToRender: { type: ModalType; isMinimized: boolean }[] = [];
@@ -131,26 +121,10 @@ const ModalRenderer: React.FC<ModalRendererProps> = ({
             const handleClose = () => closeSpecificModal(type);
             const handleMinimize = minimizableModalTypes.includes(type) ? () => minimizeModal(type) : undefined;
             
-            const wrappedRunSystemAction = getWrappedRunSystemAction(type);
             const wrappedRunOnSystem = getWrappedRunOnSystem(type);
-
-            const specificCommonProps = {
-              isOpen: true,
-              onClose: handleClose,
-              lang,
-              targetDrive,
-              runSystemAction: wrappedRunSystemAction,
-              runOnSystem: wrappedRunOnSystem,
-              addLog,
-            };
 
             return (
               <ModalErrorBoundary key={type} modalName={type} onClose={handleClose} lang={lang}>
-            {type === 'AI_ASSISTANT' && (
-              <ModalWrapper isOpen={true} onClose={handleClose} onMinimize={handleMinimize} isMinimized={isMinimized} type="sidebar">
-                <AiAssistantModal {...specificCommonProps} logs={logs} editionId={editionId} />
-              </ModalWrapper>
-            )}
             {type === 'STARTUP_CHOICE' && (
               <ModalWrapper isOpen={true} onClose={handleClose} onMinimize={handleMinimize} isMinimized={isMinimized} type="center" maxWidth="max-w-md">
                 <StartupChoiceModal 

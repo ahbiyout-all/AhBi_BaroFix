@@ -4,7 +4,6 @@ import {
   Search, 
   X, 
   CornerDownLeft, 
-  Sparkles, 
   RotateCcw,
   Sliders,
   FileText
@@ -31,18 +30,6 @@ interface ModalItem {
 }
 
 const MODAL_ITEMS: ModalItem[] = [
-  {
-    id: 'AI_ASSISTANT',
-    titleKo: 'AI 시스템 엔지니어 보조 비서 (AI Assistant)',
-    titleEn: 'AI System Engineer Assistant',
-    descKo: 'Windows 장애 진단, 블루스크린 오류 코드 해석, 실시간 복구 명령어 추천',
-    descEn: 'Diagnose Windows errors, BSOD codes, and recommended recovery commands',
-    category: 'shell',
-    badgeKo: 'AI 비서',
-    badgeEn: 'AI ASSIST',
-    color: 'text-blue-400 bg-blue-500/10 border-blue-500/30',
-    icon: <Sparkles className="w-4 h-4" />
-  },
   {
     id: 'HELP_DETAIL',
     titleKo: '마스터 원클릭 해결 종합 가이드',
@@ -210,7 +197,7 @@ export const QuickModalLauncher: React.FC<QuickModalLauncherProps> = ({ isOpen, 
         <div className="flex items-center gap-1.5 px-4 py-2 border-b border-white/5 bg-slate-950/30 overflow-x-auto custom-scrollbar text-xs font-mono">
           {[
             { id: 'all', labelKo: '전체 (All)', labelEn: 'All' },
-            { id: 'shell', labelKo: '🤖 AI / 셸 도구', labelEn: 'Shell Tools' },
+            { id: 'shell', labelKo: '🛠️ 셸 도구', labelEn: 'Shell Tools' },
             { id: 'docs', labelKo: '📘 가이드 / 약관', labelEn: 'Docs & Legal' },
           ].map(tab => (
             <button

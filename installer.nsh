@@ -1,4 +1,4 @@
-; AhBiYout Helper - Custom NSIS Installation Script (v0.3.0)
+; AhBiYout Helper - Custom NSIS Installation Script (v0.3.1)
 ; Configures installer details, directory architecture (modules, bin, Logs, Backups), and desktop shortcuts
 
 !macro customHeader

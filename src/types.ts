@@ -123,11 +123,6 @@ export interface StatusBannerItem {
 }
 
 declare global {
-  interface AIStudio {
-    hasSelectedApiKey: () => Promise<boolean>;
-    openSelectKey: () => Promise<void>;
-  }
-
   interface Window {
     electron?: {
       runPowerShell: (command: string) => Promise<{ success: boolean; output?: string; error?: string }>;
@@ -148,7 +143,5 @@ declare global {
       runCmd: (cmd: string) => Promise<{ success: boolean; output?: string; error?: string }>;
       platform: string;
     };
-    // Consolidated aistudio into types.ts and made it optional to resolve modifier mismatch errors
-    aistudio?: AIStudio;
   }
 }

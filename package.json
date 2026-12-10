@@ -1,6 +1,6 @@
 {
   "name": "ahbiyout-helper",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "main": "main.js",
   "description": "AhBiYout Sharing Helper - Windows Network & System Management Suite",
   "engines": {
@@ -32,12 +32,10 @@
     "tauri": "tauri"
   },
   "dependencies": {
-    "@google/genai": "^1.42.0",
     "@tauri-apps/api": "^2.11.0",
     "@tauri-apps/plugin-dialog": "^2.7.0",
     "lucide-react": "^1.21.0",
     "motion": "^12.38.0",
-    "qrcode.react": "^4.2.0",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
     "zustand": "^5.0.11"

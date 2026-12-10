@@ -45,7 +45,7 @@ export const GITHUB_REPO_CONFIG = {
 };
 
 // Current App Version (Matches package.json / SSoT)
-export const CURRENT_APP_VERSION = '0.3.0';
+export const CURRENT_APP_VERSION = '0.3.1';
 
 class GitHubUpdaterService {
   private cacheKey = 'ahbiyout_github_update_cache';

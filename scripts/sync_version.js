@@ -5,11 +5,10 @@
  * 1. docs/PATCH_NOTES.md
  * 2. package.json
  * 3. public/config.json
- * 4. src/components/Header.tsx
- * 5. src/components/Footer.tsx
- * 6. src/services/gitHubUpdaterService.ts
- * 7. installer.nsh
- * 8. build.bat, build_release.bat, build_tauri_modules.bat
+ * 4. src/components/Footer.tsx
+ * 5. src/services/gitHubUpdaterService.ts
+ * 6. installer.nsh
+ * 7. build.bat, build_release.bat, github_sync.bat, github_release.bat
  */
 
 const fs = require('fs');
@@ -75,16 +74,7 @@ updateFile('src/services/gitHubUpdaterService.ts', (content) => {
   return content.replace(/export const CURRENT_APP_VERSION = '[^']+';/, `export const CURRENT_APP_VERSION = '${version}';`);
 });
 
-// 4. src/components/Header.tsx
-updateFile('src/components/Header.tsx', (content) => {
-  let res = content.replace(/AhBiYout-Helper\.exe v\d+\.\d+\.\d+/g, `AhBiYout-Helper.exe ${vTag}`);
-  res = res.replace(/<span className="text-emerald-400 font-bold">\d+\.\d+\.\d+\.\d+<\/span>/g, `<span className="text-emerald-400 font-bold">${fourPartVersion}</span>`);
-  res = res.replace(/<span className="text-indigo-400 font-bold">\d+\.\d+\.\d+<\/span>/g, `<span className="text-indigo-400 font-bold">${version}</span>`);
-  res = res.replace(/AHBIYOUT HELPER CORE v\d+\.\d+\.\d+/g, `AHBIYOUT HELPER CORE ${vTag}`);
-  return res;
-});
-
-// 4b. src/components/Footer.tsx
+// 4. src/components/Footer.tsx
 updateFile('src/components/Footer.tsx', (content) => {
   return content.replace(/(?:AhBiYout Helper|AhBi_BaroFix) v\d+\.\d+\.\d+/g, `AhBi_BaroFix ${vTag}`);
 });
@@ -107,7 +97,7 @@ updateFile('public/module-manifest.json', (content) => {
 });
 
 // 6. Batch files default fallback versions
-const batFiles = ['build.bat', 'build_release.bat', 'build_tauri_modules.bat', 'github_sync.bat', 'github_release.bat'];
+const batFiles = ['build.bat', 'build_release.bat', 'github_sync.bat', 'github_release.bat'];
 batFiles.forEach(file => {
   updateFile(file, (content) => {
     return content.replace(/v\d+\.\d+\.\d+/g, vTag);

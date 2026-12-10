@@ -4,7 +4,6 @@ import {
   Maximize2, 
   X, 
   Wrench, 
-  Sparkles, 
   RotateCcw,
   Sliders,
   FileText
@@ -15,7 +14,6 @@ interface ModalMinimizedDockProps {
 }
 
 const MODAL_INFO: Record<string, { titleKo: string; titleEn: string; icon: React.ReactNode; color: string }> = {
-  AI_ASSISTANT: { titleKo: 'AI 시스템 보조 비서', titleEn: 'AI Assistant', icon: <Sparkles className="w-3.5 h-3.5" />, color: 'text-blue-400 border-blue-500/40 bg-blue-500/10' },
   HELP_DETAIL: { titleKo: '기술 가이드 상세', titleEn: 'Technical Guide', icon: <FileText className="w-3.5 h-3.5" />, color: 'text-teal-400 border-teal-500/40 bg-teal-500/10' },
   GITHUB_UPDATE: { titleKo: 'GitHub 업데이트 확인', titleEn: 'GitHub Update', icon: <RotateCcw className="w-3.5 h-3.5" />, color: 'text-indigo-400 border-indigo-500/40 bg-indigo-500/10' },
   STARTUP_CHOICE: { titleKo: '실행 모드 선택', titleEn: 'Startup Mode', icon: <Sliders className="w-3.5 h-3.5" />, color: 'text-amber-400 border-amber-500/40 bg-amber-500/10' },

@@ -49,7 +49,7 @@
 1. `docs/PATCH_NOTES.md` (최상단 버전 정의)
 2. `package.json` (`"version": "X.Y.Z"`)
 3. `public/config.json` (`"version": "X.Y.Z"`)
-4. `src/components/Header.tsx` & `src/components/Footer.tsx` (UI 버전 표기)
-5. `installer.nsh` (인스톨러 설정 버전)
-6. `build.bat`, `build_release.bat`, `build_tauri_modules.bat` (빌드 파이프라인 산출물 태깅)
+4. `src/components/layout/Footer.tsx` & `src/services/gitHubUpdaterService.ts` (UI·업데이터 버전 표기)
+5. `installer.nsh`, `tauri.conf.json`, `module-manifest.json` (인스톨러·Tauri·모듈 매니페스트)
+6. `build.bat`, `build_release.bat`, `docs/INDEX.md`, `docs/USER_GUIDE.md` (빌드 파이프라인 및 문서 태깅)
 

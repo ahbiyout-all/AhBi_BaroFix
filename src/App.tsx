@@ -7,7 +7,6 @@ import { Language } from '@/types';
 import TooltipManager from '@/components/TooltipManager';
 import { useSystem } from '@/hooks/useSystem';
 import { useAppStore } from '@/store/useAppStore';
-import { Maximize2, X, Terminal } from 'lucide-react';
 
 // Decomposed Components
 import Footer from '@/components/Footer';
@@ -47,10 +46,7 @@ const App: React.FC = () => {
 
   const { 
     openModal, 
-    closeModal, 
-    minimizedModals, 
-    restoreModal, 
-    closeSpecificModal 
+    closeModal
   } = useModalStore();
   // Startup guidance/license modal auto-popup disabled per user configuration
   
@@ -532,81 +528,8 @@ ${exePath}
         editionId={editionId} 
         hasPowerShell={hasPowerShell} 
       />
-
-      {/* Minimized Wizards Tray */}
-      {minimizedModals.length > 0 && (
-        <div className="fixed bottom-6 right-6 lg:bottom-10 lg:right-10 z-[150] flex flex-col gap-2.5 max-w-sm sm:max-w-md pointer-events-auto">
-          {minimizedModals.map((mType) => {
-            const title = getModalTitle(mType, lang);
-            return (
-              <div 
-                key={mType}
-                className="flex items-center justify-between gap-4 bg-slate-950/95 border border-white/10 hover:border-blue-500/30 rounded-2xl p-4 shadow-2xl backdrop-blur-xl animate-in slide-in-from-bottom-4 duration-300"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="relative shrink-0 flex items-center justify-center w-8 h-8 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-400">
-                    <Terminal className="w-4 h-4 animate-pulse" />
-                    {/* Flashing Pulse Green LED Indicator for Active Processing */}
-                    <span className="absolute -top-1 -right-1 flex h-2 w-2">
-                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                      <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-                    </span>
-                  </div>
-                  <div className="flex flex-col">
-                    <span className="text-[11px] font-black uppercase tracking-tight text-white leading-tight">
-                      {title}
-                    </span>
-                    <span className="text-[9px] font-mono text-slate-500 uppercase tracking-widest leading-none mt-1">
-                      {lang === 'KO' ? '백그라운드에서 동작 중' : 'RUNNING IN BACKGROUND'}
-                    </span>
-                  </div>
-                </div>
-                
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    onClick={() => restoreModal(mType)}
-                    className="flex items-center gap-1 px-2.5 py-1.5 bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/30 hover:border-blue-500/50 rounded-xl text-blue-400 hover:text-white text-[9px] font-black uppercase tracking-wider transition-all duration-200 active:scale-95 cursor-pointer"
-                  >
-                    <Maximize2 className="w-3 h-3" />
-                    {lang === 'KO' ? '복원' : 'Restore'}
-                  </button>
-                  <button
-                    onClick={() => closeSpecificModal(mType)}
-                    className="p-1.5 hover:bg-rose-500/20 hover:text-rose-400 border border-transparent hover:border-rose-500/30 text-slate-500 rounded-xl transition-all duration-200 active:scale-95 cursor-pointer"
-                    title={lang === 'KO' ? '강제 종료' : 'Terminate'}
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
     </div>
   );
-};
-
-const getModalTitle = (type: string, lang: Language): string => {
-  if (lang === 'KO') {
-    switch (type) {
-      case 'AI_ASSISTANT': return 'AI 시스템 보조 비서';
-      case 'HELP_DETAIL': return '기술 가이드 상세';
-      case 'GITHUB_UPDATE': return 'GitHub 업데이트 확인';
-      case 'STARTUP_CHOICE': return '실행 모드 선택';
-      case 'LICENSE_AGREEMENT': return '라이선스 안내';
-      default: return type;
-    }
-  } else {
-    switch (type) {
-      case 'AI_ASSISTANT': return 'AI Assistant';
-      case 'HELP_DETAIL': return 'Technical Guide';
-      case 'GITHUB_UPDATE': return 'GitHub Update Check';
-      case 'STARTUP_CHOICE': return 'Startup Mode Choice';
-      case 'LICENSE_AGREEMENT': return 'License Agreement';
-      default: return type;
-    }
-  }
 };
 
 export default App;

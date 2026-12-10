@@ -8,7 +8,6 @@ import { getPowerShellCommandForAction } from '@/services/powerShellCommands';
 
 import { useAppStore } from '@/store/useAppStore';
 import { WinpeDialog } from '@/lib/winpeDialog';
-import { I18N } from '@/constants';
 
 export const useSystem = (lang: 'KO' | 'EN') => {
   const [executionLogs, setExecutionLogs] = useState<LogEntry[]>([]);
@@ -22,8 +21,6 @@ export const useSystem = (lang: 'KO' | 'EN') => {
   const [autoRestore, setAutoRestore] = useState(() => {
     return safeStorage.getItem('ahbiyout_auto_restore') === 'true';
   });
-
-  const t = I18N[lang];
 
   const verifyEnvironmentSafety = useCallback(async (description?: string) => {
     return true;

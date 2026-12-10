@@ -1,6 +1,6 @@
 @echo off
 setlocal enabledelayedexpansion
-title AhBiYout Helper - GitHub One-Click Auto Commit ^& Sync Engine (v0.3.0)
+title AhBiYout Helper - GitHub One-Click Auto Commit ^& Sync Engine (v0.3.1)
 
 echo =======================================================================
 echo     AhBiYout Helper - GitHub One-Click Auto Commit ^& Push Engine
@@ -17,8 +17,8 @@ if %ERRORLEVEL% EQU 0 (
 )
 
 :: Extract current version tag
-for /f "tokens=*" %%V in ('node -e "try { const fs=require('fs'); const txt=fs.readFileSync('package.json','utf8'); const p=JSON.parse(txt); console.log('v' + p.version); } catch(e) { console.log('v0.3.0'); }"') do set "VER_TAG=%%V"
-if not defined VER_TAG set "VER_TAG=v0.3.0"
+for /f "tokens=*" %%V in ('node -e "try { const fs=require('fs'); const txt=fs.readFileSync('package.json','utf8'); const p=JSON.parse(txt); console.log('v' + p.version); } catch(e) { console.log('v0.3.1'); }"') do set "VER_TAG=%%V"
+if not defined VER_TAG set "VER_TAG=v0.3.1"
 
 echo.
 echo [*] Target Version Tag Detected: !VER_TAG!

@@ -1,3 +1,21 @@
+# 🛠 AhBi_BaroFix v0.3.1 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.3.1 (Codebase Cleanup & Documentation Consolidation)
+- **배포일**: 2026년 12월 10일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 미사용 코드·모듈 및 레거시 모달 정리
+- 참조되지 않던 구버전 서비스(`diskService.ts`, `dllIntegrityManager.ts`, `sensorService.ts`), 유틸리티/로더(`DynamicModuleLoader.ts`, `PluginPackageManager.ts`, `serviceNameResolver.ts`, `systemInfoParser.ts`, `accountObserver.ts`, `security.ts` 등), 구형 컴포넌트(`SystemLogView.tsx`, `Logo.tsx`), 구형 데이터(`src/data.ts`)를 제거했습니다.
+- 실제 UI 진입점이 없던 구형 `AiAssistantModal` 및 관련 모달 도크/런처/중복 최소화 트레이(`App.tsx`)와 `src/i18n.ts` 내 미사용 레거시 다국어 키(1,300여 줄)를 정리했습니다.
+
+### 2. 미사용 패키지·임시 이미지 및 중복 문서 정비
+- 코드베이스에서 전혀 사용되지 않던 `@google/genai`, `qrcode.react` 의존성과 임시/미참조 이미지 에셋(`public/assets/aistudio/*`, `src/assets/images/*`, 미사용 루트 아이콘/로고 PNG)을 삭제했습니다.
+- 구버전(v18.x) 기준의 중복·노후 문서 6종을 제거하고 `README.md`, `docs/INDEX.md`, `docs/USER_GUIDE.md`를 현행 `AhBi_BaroFix` 구조에 맞게 재정비했으며, `sync_version.js` 및 `export_github_core.js`의 파일 대상 목록을 최신화했습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.3.0 (MINOR) 노트 (Patch Notes)
 
 ## 📅 패치 개요
