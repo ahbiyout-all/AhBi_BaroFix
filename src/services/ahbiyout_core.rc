@@ -1,0 +1,48 @@
+#include <winver.h>
+
+#define IDI_APPICON 101
+IDI_APPICON ICON "icon.ico"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION     18,19,4,0
+PRODUCTVERSION  18,19,4,0
+FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+FILEFLAGS       0x0L
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        VFT_APP
+FILESUBTYPE     VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "041204B0" // Korean (Korea) Unicode
+        BEGIN
+            VALUE "CompanyName",      "CISNET (http://www.cisnet.co.kr/)\0"
+            VALUE "FileDescription",  "AhBiYout Helper C++ Native High-Privilege Sidecar Engine\0"
+            VALUE "FileVersion",      "18.19.4.0\0"
+            VALUE "InternalName",     "ahbiyout_core\0"
+            VALUE "LegalCopyright",   "Copyright (C) 1998-2026 AhBiYout. All rights reserved.\0"
+            VALUE "LegalTrademarks",  "AhBiYout Helper(TM) . AhBiYout All rights reserved.\0"
+            VALUE "OriginalFilename", "ahbiyout_core.exe\0"
+            VALUE "ProductName",      "AhBiYout Helper\0"
+            VALUE "ProductVersion",   "18.19.4\0"
+            VALUE "Comments",         "Windows Network Sharing, System Repair & Precision Diagnostics Suite (Dev: AhBiYout, Blog: https://ahbiyoutvibe.blogspot.com/)\0"
+        END
+        BLOCK "040904B0" // English (US) Unicode
+        BEGIN
+            VALUE "CompanyName",      "CISNET (http://www.cisnet.co.kr/)\0"
+            VALUE "FileDescription",  "AhBiYout Helper C++ Native High-Privilege Sidecar Engine\0"
+            VALUE "FileVersion",      "18.19.4.0\0"
+            VALUE "InternalName",     "ahbiyout_core\0"
+            VALUE "LegalCopyright",   "Copyright (C) 1998-2026 AhBiYout. All rights reserved.\0"
+            VALUE "LegalTrademarks",  "AhBiYout Helper(TM) . AhBiYout All rights reserved.\0"
+            VALUE "OriginalFilename", "ahbiyout_core.exe\0"
+            VALUE "ProductName",      "AhBiYout Helper\0"
+            VALUE "ProductVersion",   "18.19.4\0"
+            VALUE "Comments",         "Windows Network Sharing, System Repair & Precision Diagnostics Suite (Dev: AhBiYout, Blog: https://ahbiyoutvibe.blogspot.com/)\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0412, 1200, 0x0409, 1200
+    END
+END

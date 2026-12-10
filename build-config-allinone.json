@@ -1,0 +1,43 @@
+{
+  "appId": "com.ahbiyout.allinone",
+  "productName": "AhBiYout_AllInOne",
+  "copyright": "Copyright © 1998-2026 AhBiYout. All rights reserved.",
+  "compression": "maximum",
+  "asar": true,
+  "asarUnpack": [],
+  "files": [
+    "dist/**/*",
+    "main.js",
+    "preload.js",
+    "package.json",
+    "icon.ico",
+    "public/config.json",
+    "!**/node_modules/*/{test,__tests__,tests,powered-test,example,examples,doc,docs,benchmark,benchmarks,demo}",
+    "!**/node_modules/*.d.ts",
+    "!**/node_modules/.bin",
+    "!**/node_modules/**/{CHANGELOG*,Changelog*,README*,Readme*,readme*,LICENSE*,License*,CONTRIBUTING*,TODO*,AUTHORS*,Makefile,*.mk,*.sln,*.vcproj,*.vcxproj}",
+    "!**/node_modules/**/*.{map,md,markdown,ts,tsx,jsx,gyp,gypi,c,h,cpp,hpp,def,obj,o,a,lib,rc,cc,s,sh,cmd,ps1,psm1}",
+    "!**/*.{map,md,markdown,ts,tsx,jsx}"
+  ],
+  "directories": {
+    "output": "release/modules/allinone"
+  },
+  "win": {
+    "target": [
+      {
+        "target": "portable",
+        "arch": ["x64"]
+      },
+      "dir"
+    ],
+    "requestedExecutionLevel": "requireAdministrator",
+    "artifactName": "AhBiYout_AllInOne.${ext}",
+    "icon": "icon.ico",
+    "legalTrademarks": "AhBiYout Helper™ . AhBiYout All rights reserved."
+  },
+  "portable": {
+    "artifactName": "AhBiYout_AllInOne.${ext}",
+    "unpackDirName": "AhBiYout_AllInOne_RAM",
+    "requestExecutionLevel": "admin"
+  }
+}

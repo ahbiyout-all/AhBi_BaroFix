@@ -1,0 +1,120 @@
+name: Build and Publish GitHub Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build & Publish Release Assets
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install Node Dependencies
+        run: npm ci
+
+      - name: Synchronize Version Consistency
+        id: sync_ver
+        run: |
+          node scripts/sync_version.js
+          node -e "
+            const p = require('./package.json');
+            const tag = 'v' + p.version;
+            console.log('VERSION_TAG=' + tag);
+            const fs = require('fs');
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, 'VERSION_TAG=' + tag + '\n');
+          "
+
+      - name: Build Web Frontend (Vite)
+        run: npm run build
+        env:
+          VITE_PORT: 28080
+
+      - name: Compress Web Dist Assets
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist\* -DestinationPath "dist/AhBiYout-Helper-WebAssets-${{ steps.sync_ver.outputs.VERSION_TAG }}.zip" -Force
+
+      - name: Setup Developer Command Prompt & Compile Native C++ Sidecar
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Compile C++ Sidecar Binary (ahbiyout_core.exe)
+        shell: cmd
+        continue-on-error: true
+        run: |
+          if not exist bin mkdir bin
+          if not exist release mkdir release
+          cl.exe /O2 /EHsc /Fe:bin\ahbiyout_core.exe src/services/ahbiyout-core.cpp src/native/AhBiTimerOpt.cpp src/native/AhBiShareAcl.cpp src/native/AhBiHiveMount.cpp src/native/AhBiDiskRaw.cpp src/native/AhBiVssLite.cpp src/native/AhBiNetFast.cpp src/native/AhBiAccountSam.cpp src/native/AhBiBcdBoot.cpp src/native/AhBiMemPurge.cpp src/native/AhBiFileUnlock.cpp src/native/AhBiCpuTopology.cpp src/native/AhBiScmOpt.cpp src/native/AhBiEvtClean.cpp src/native/AhBiAudioOpt.cpp src/native/AhBiSysRestore.cpp src/native/AhBiGpuOpt.cpp src/native/AhBiAutoRun.cpp Advapi32.lib Netapi32.lib User32.lib Shell32.lib Winmm.lib Avrt.lib Ole32.lib Ws2_32.lib Iphlpapi.lib Shlwapi.lib Psapi.lib Powrprof.lib Dxgi.lib Version.lib
+          if exist bin\ahbiyout_core.exe copy /Y bin\ahbiyout_core.exe release\ahbiyout_core.exe
+          if exist bin\ahbiyout_core.exe if not exist release\bin mkdir release\bin
+          if exist bin\ahbiyout_core.exe copy /Y bin\ahbiyout_core.exe release\bin\ahbiyout_core.exe
+
+      - name: Package Windows Executables with electron-builder
+        run: |
+          if not exist modules mkdir modules
+          if not exist bin mkdir bin
+          npx electron-builder --win
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Patch Notes for Release
+        id: release_notes
+        shell: bash
+        run: |
+          node -e "
+            const fs = require('fs');
+            try {
+              const txt = fs.readFileSync('docs/PATCH_NOTES.md', 'utf8');
+              const sections = txt.split(/^# /m);
+              const latest = sections[1] ? '# ' + sections[1] : txt.slice(0, 2000);
+              fs.writeFileSync('RELEASE_CHANGELOG.md', latest.trim());
+            } catch (e) {
+              fs.writeFileSync('RELEASE_CHANGELOG.md', 'AhBiYout Helper Release ' + process.env.GITHUB_REF_NAME);
+            }
+          "
+
+      - name: Create or Update GitHub Release and Upload All Assets (.exe included)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.sync_ver.outputs.VERSION_TAG }}
+          name: AhBiYout Helper ${{ steps.sync_ver.outputs.VERSION_TAG }}
+          body_path: RELEASE_CHANGELOG.md
+          draft: false
+          prerelease: false
+          files: |
+            dist/*.zip
+            release/*.exe
+            release/**/*.exe
+            bin/*.exe
+            public/config.json
+            README.md
+            docs/PATCH_NOTES.md
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload Build Artifacts Backup
+        uses: actions/upload-artifact@v4
+        with:
+          name: ahbiyout-helper-build-dist
+          path: dist/
+          retention-days: 14

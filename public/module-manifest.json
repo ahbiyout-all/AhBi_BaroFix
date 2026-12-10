@@ -1,0 +1,28 @@
+{
+  "manifestVersion": "1.0",
+  "generatedAt": "2026-10-21T08:18:00Z",
+  "coreVersion": "0.3.0",
+  "modules": [
+    {
+      "id": "allinone",
+      "executable": "AhBiYout_AllInOne.exe",
+      "bundlePath": "/modules/AhBiYout_AllInOne.js",
+      "version": "0.3.0",
+      "name": {
+        "KO": "기타 오류 해결 (원클릭)",
+        "EN": "One-Click Misc Fixes Suite"
+      },
+      "description": {
+        "KO": "170+ Windows 오류 원클릭 해결 도구 및 10대 카테고리별 빠른 수리 전용 스위트",
+        "EN": "Dedicated One-Click Windows Misc Fixes Suite featuring 170+ quick resolution tools across 10 categories"
+      },
+      "icon": "Wrench",
+      "tabId": "extra",
+      "enabled": true,
+      "standalone": true,
+      "requireAdmin": true,
+      "category": "EXTRA",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ]
+}

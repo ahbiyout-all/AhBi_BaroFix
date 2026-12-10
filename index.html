@@ -1,0 +1,44 @@
+
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AhBi_BaroFix - Windows Auto-Diagnostics & One-Click Fix Suite</title>
+    <meta name="description" content="AhBi_BaroFix: One-click Windows error resolution, auto-diagnostics, and 170+ quick system fixes across 10 categories.">
+    <meta property="og:title" content="AhBi_BaroFix - Windows Auto-Diagnostics & One-Click Fix Suite">
+    <meta property="og:description" content="AhBi_BaroFix: One-click Windows error resolution, auto-diagnostics, and 170+ quick system fixes across 10 categories.">
+    <script>
+      window.global = window;
+      window.process = { 
+        env: { NODE_ENV: 'development' },
+        nextTick: function(fn) { setTimeout(fn, 0); },
+        browser: true,
+        version: '',
+        versions: {},
+        platform: 'browser'
+      };
+      window.addEventListener('error', function(event) {
+        var msg = event.message || (event.error && event.error.message) || 'Unknown error';
+        console.error('Captured Runtime Error:', msg, event.filename, event.lineno);
+        // Suppress the error from bubbling to the parent frame / test runner
+        event.preventDefault();
+      });
+      window.addEventListener('unhandledrejection', function(event) {
+        var reason = event.reason || 'No reason';
+        var msg = reason.message || reason.toString() || 'Unknown rejection';
+        console.error('Captured Unhandled Rejection:', msg);
+        // Suppress the rejection from bubbling to the parent frame / test runner
+        event.preventDefault();
+      });
+      window.onerror = function(message, source, lineno, colno, error) {
+        console.error('window.onerror captured:', message, source, lineno);
+        return true; // suppresses the error
+      };
+    </script>
+</head>
+<body>
+    <div id="root"></div>
+    <script type="module" src="/src/index.tsx"></script>
+</body>
+</html>

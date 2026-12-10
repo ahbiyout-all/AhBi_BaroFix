@@ -1,0 +1,125 @@
+{
+  "name": "ahbiyout-helper",
+  "version": "0.3.0",
+  "main": "main.js",
+  "description": "AhBiYout Sharing Helper - Windows Network & System Management Suite",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "author": {
+    "name": "AhBiYout (CISNET)",
+    "url": "https://github.com/AhBiYout-all/AhBiYout-Helper"
+  },
+  "homepage": "https://github.com/AhBiYout-all/AhBiYout-Helper",
+  "scripts": {
+    "dev": "vite --port 3000 --host 0.0.0.0",
+    "dev:dashboard": "vite",
+    "dev:sharing": "vite",
+    "build": "vite build",
+    "prepare:github": "node scripts/sync_version.js",
+    "compile:sidecar": "cl.exe /O2 /EHsc src/services/ahbiyout-core.cpp src/native/AhBiTimerOpt.cpp src/native/AhBiShareAcl.cpp src/native/AhBiHiveMount.cpp src/native/AhBiDiskRaw.cpp src/native/AhBiVssLite.cpp src/native/AhBiNetFast.cpp src/native/AhBiAccountSam.cpp src/native/AhBiBcdBoot.cpp src/native/AhBiMemPurge.cpp src/native/AhBiFileUnlock.cpp src/native/AhBiCpuTopology.cpp src/native/AhBiScmOpt.cpp src/native/AhBiEvtClean.cpp src/native/AhBiAudioOpt.cpp src/native/AhBiSysRestore.cpp src/native/AhBiGpuOpt.cpp src/native/AhBiAutoRun.cpp /link /out:ahbiyout_core.exe Advapi32.lib Netapi32.lib User32.lib Shell32.lib Winmm.lib Avrt.lib Ole32.lib Ws2_32.lib Iphlpapi.lib Shlwapi.lib Psapi.lib Powrprof.lib Dxgi.lib Version.lib || g++ -O2 -static -std=c++17 src/services/ahbiyout-core.cpp src/native/AhBiTimerOpt.cpp src/native/AhBiShareAcl.cpp src/native/AhBiHiveMount.cpp src/native/AhBiDiskRaw.cpp src/native/AhBiVssLite.cpp src/native/AhBiNetFast.cpp src/native/AhBiAccountSam.cpp src/native/AhBiBcdBoot.cpp src/native/AhBiMemPurge.cpp src/native/AhBiFileUnlock.cpp src/native/AhBiCpuTopology.cpp src/native/AhBiScmOpt.cpp src/native/AhBiEvtClean.cpp src/native/AhBiAudioOpt.cpp src/native/AhBiSysRestore.cpp src/native/AhBiGpuOpt.cpp src/native/AhBiAutoRun.cpp -o ahbiyout_core.exe -ladvapi32 -lnetapi32 -luser32 -lshell32 -lwinmm -lavrt -lole32 -lws2_32 -liphlpapi -lshlwapi -lpsapi -lpowrprof -ldxgi -lversion || echo 'Could not find MSVC or GCC in path. Please run from Developer Command Prompt.'",
+    "compile:dlls": "cl.exe /O2 /LD /EHsc src/native/AhBiTimerOpt.cpp /Fe:AhBiTimerOpt.dll Winmm.lib Avrt.lib && cl.exe /O2 /LD /EHsc src/native/AhBiShareAcl.cpp /Fe:AhBiShareAcl.dll Netapi32.lib Advapi32.lib && cl.exe /O2 /LD /EHsc src/native/AhBiHiveMount.cpp /Fe:AhBiHiveMount.dll Advapi32.lib && cl.exe /O2 /LD /EHsc src/native/AhBiDiskRaw.cpp /Fe:AhBiDiskRaw.dll && cl.exe /O2 /LD /EHsc src/native/AhBiVssLite.cpp /Fe:AhBiVssLite.dll Advapi32.lib Shlwapi.lib && cl.exe /O2 /LD /EHsc src/native/AhBiNetFast.cpp /Fe:AhBiNetFast.dll Ws2_32.lib Iphlpapi.lib && cl.exe /O2 /LD /EHsc src/native/AhBiAccountSam.cpp /Fe:AhBiAccountSam.dll && cl.exe /O2 /LD /EHsc src/native/AhBiBcdBoot.cpp /Fe:AhBiBcdBoot.dll && cl.exe /O2 /LD /EHsc src/native/AhBiMemPurge.cpp /Fe:AhBiMemPurge.dll Psapi.lib Advapi32.lib && cl.exe /O2 /LD /EHsc src/native/AhBiFileUnlock.cpp /Fe:AhBiFileUnlock.dll Psapi.lib Advapi32.lib && cl.exe /O2 /LD /EHsc src/native/AhBiCpuTopology.cpp /Fe:AhBiCpuTopology.dll Powrprof.lib && cl.exe /O2 /LD /EHsc src/native/AhBiScmOpt.cpp /Fe:AhBiScmOpt.dll Advapi32.lib && cl.exe /O2 /LD /EHsc src/native/AhBiEvtClean.cpp /Fe:AhBiEvtClean.dll Advapi32.lib && cl.exe /O2 /LD /EHsc src/native/AhBiAudioOpt.cpp /Fe:AhBiAudioOpt.dll Avrt.lib Ole32.lib && cl.exe /O2 /LD /EHsc src/native/AhBiSysRestore.cpp /Fe:AhBiSysRestore.dll Advapi32.lib Shlwapi.lib && cl.exe /O2 /LD /EHsc src/native/AhBiGpuOpt.cpp /Fe:AhBiGpuOpt.dll Advapi32.lib Shlwapi.lib Dxgi.lib && cl.exe /O2 /LD /EHsc src/native/AhBiAutoRun.cpp /Fe:AhBiAutoRun.dll Advapi32.lib Shell32.lib Shlwapi.lib Ole32.lib Version.lib",
+    "preview": "vite preview",
+    "lint": "tsc --noEmit",
+    "start": "electron .",
+    "electron:dev": "electron .",
+    "electron:dashboard": "electron . --app=dashboard",
+    "electron:sharing": "electron . --app=network_accounts",
+    "electron:build": "vite build && electron-builder --win",
+    "build:allinone": "vite build && electron-builder --config build-config-allinone.json",
+    "build:modules": "npm run build:allinone",
+    "build:standalone": "npm run build:allinone",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@google/genai": "^1.42.0",
+    "@tauri-apps/api": "^2.11.0",
+    "@tauri-apps/plugin-dialog": "^2.7.0",
+    "lucide-react": "^1.21.0",
+    "motion": "^12.38.0",
+    "qrcode.react": "^4.2.0",
+    "react": "^19.2.4",
+    "react-dom": "^19.2.4",
+    "zustand": "^5.0.11"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.2.0",
+    "@tauri-apps/cli": "^2.11.0",
+    "@types/react": "^19.2.18",
+    "@types/react-dom": "^19.2.4",
+    "@vitejs/plugin-react": "^4.3.1",
+    "electron": "^41.3.0",
+    "electron-builder": "^26.8.1",
+    "javascript-obfuscator": "^5.4.2",
+    "tailwindcss": "^4.2.0",
+    "typescript": "^5.5.3",
+    "vite": "^7.3.1",
+    "vite-plugin-javascript-obfuscator": "^3.1.0"
+  },
+  "build": {
+    "appId": "com.ahbiyout.helper",
+    "productName": "AhBiYout-Helper",
+    "copyright": "Copyright © 1998-2026 CISNET & AhBiYout. All rights reserved.",
+    "compression": "maximum",
+    "asar": true,
+    "asarUnpack": [],
+    "files": [
+      "dist/**/*",
+      "main.js",
+      "preload.js",
+      "package.json",
+      "icon.ico",
+      "public/config.json",
+      "!**/node_modules/*/{test,__tests__,tests,powered-test,example,examples,doc,docs,benchmark,benchmarks,demo}",
+      "!**/node_modules/*.d.ts",
+      "!**/node_modules/.bin",
+      "!**/node_modules/**/{CHANGELOG*,Changelog*,README*,Readme*,readme*,LICENSE*,License*,CONTRIBUTING*,TODO*,AUTHORS*,Makefile,*.mk,*.sln,*.vcproj,*.vcxproj}",
+      "!**/node_modules/**/*.{map,md,markdown,ts,tsx,jsx,gyp,gypi,c,h,cpp,hpp,def,obj,o,a,lib,rc,cc,s,sh,cmd,ps1,psm1}",
+      "!**/*.{map,md,markdown,ts,tsx,jsx}"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "extraFiles": [
+      {
+        "from": "modules",
+        "to": "modules",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "bin",
+        "to": "bin",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable",
+        "dir"
+      ],
+      "requestedExecutionLevel": "requireAdministrator",
+      "artifactName": "AhBiYout-Helper.${ext}",
+      "icon": "icon.ico",
+      "legalTrademarks": "AhBiYout Helper™ CISNET. All rights reserved."
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "AhBiYout Helper",
+      "artifactName": "AhBiYout-Helper-Setup.${ext}",
+      "include": "installer.nsh"
+    },
+    "portable": {
+      "artifactName": "AhBiYout-Helper-Portable.${ext}",
+      "requestExecutionLevel": "admin"
+    }
+  }
+}

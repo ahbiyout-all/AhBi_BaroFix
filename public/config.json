@@ -1,0 +1,39 @@
+{
+  "appName": "AhBi_BaroFix",
+  "version": "0.3.0",
+  "architecture": "all_in_one_standalone",
+  "defaultApp": "allinone",
+  "modules": [
+    {
+      "id": "allinone",
+      "executable": "AhBiYout_AllInOne.exe",
+      "bundlePath": "/modules/AhBiYout_AllInOne.js",
+      "name": {
+        "KO": "기타 오류 해결 (원클릭)",
+        "EN": "One-Click Misc Fixes Suite"
+      },
+      "description": {
+        "KO": "170+ Windows 오류 원클릭 해결 도구 및 10대 카테고리별 빠른 수리 전용 스위트",
+        "EN": "Dedicated One-Click Windows Misc Fixes Suite featuring 170+ quick resolution tools across 10 categories"
+      },
+      "icon": "Wrench",
+      "tabId": "extra",
+      "enabled": true,
+      "standalone": true,
+      "category": "extra",
+      "requireAdmin": true,
+      "window": {
+        "title": "AhBi_BaroFix - 기타 오류 해결 (원클릭)",
+        "width": 1280,
+        "height": 820
+      }
+    }
+  ],
+  "loaderSettings": {
+    "allowModuleSwitching": false,
+    "showExeBadge": true,
+    "standaloneQueryParam": "app",
+    "enableFaultIsolation": true,
+    "sharedVendorScope": true
+  }
+}

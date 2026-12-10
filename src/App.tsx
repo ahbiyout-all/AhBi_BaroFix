@@ -1,0 +1,612 @@
+
+import React, { useState, useRef, useEffect } from 'react';
+import { safeStorage } from '@/utils/safeStorage';
+import { WinpeDialog } from '@/lib/winpeDialog';
+import { THEMES, I18N, ThemeId, SYSTEM_ICONS } from '@/constants';
+import { Language } from '@/types';
+import TooltipManager from '@/components/TooltipManager';
+import { useSystem } from '@/hooks/useSystem';
+import { useAppStore } from '@/store/useAppStore';
+import { Maximize2, X, Terminal } from 'lucide-react';
+
+// Decomposed Components
+import Footer from '@/components/Footer';
+import RebootToast from '@/components/RebootToast';
+import ModalRenderer from '@/components/modals/ModalRenderer';
+import { useModalStore } from '@/store/useModalStore';
+import { PathManager } from '@/utils/pathManager';
+import { systemApi } from '@/services/systemApi';
+import LazyFallback from '@/components/LazyFallback';
+import { MicroAppErrorBoundary } from '@/components/MicroAppErrorBoundary';
+import { kernelBus } from '@/services/kernelBus';
+import { gitHubUpdaterService } from '@/services/gitHubUpdaterService';
+import { EngineerMenuBar } from '@/components/EngineerMenuBar';
+import EngineerTreeView from '@/components/EngineerTreeView';
+import AccessibleStatusBanner from '@/components/AccessibleStatusBanner';
+
+// Lazy Loaded One-Click Misc Fixes Module & Command Terminal
+const ExtraTab = React.lazy(() => import('@/tabs/ExtraTab'));
+const CommandTerminal = React.lazy(() => import('@/components/CommandTerminal'));
+
+const App: React.FC = () => {
+  const {
+    lang,
+    activeTab,
+    themeId,
+    highContrast,
+    isTooltipEnabled,
+    isHelpMode, setIsHelpMode,
+    setTargetDrive,
+    setDetectedDrives,
+    uiScale, setUiScale,
+    isStandalone,
+    isAdmin, setIsAdmin,
+    setIsRamAccelerated,
+    navigationStyle
+  } = useAppStore();
+
+  const { 
+    openModal, 
+    closeModal, 
+    minimizedModals, 
+    restoreModal, 
+    closeSpecificModal 
+  } = useModalStore();
+  // Startup guidance/license modal auto-popup disabled per user configuration
+  
+  const {
+    executionLogs,
+    lastCommands,
+    editionId,
+    showRebootToast,
+    setShowRebootToast,
+    runOnSystem,
+    runSystemAction,
+    addLog,
+    createRestorePoint,
+    isExecuting,
+    hasPowerShell,
+    loadTodayLogs
+  } = useSystem(lang);
+
+  const theme = THEMES[themeId] || THEMES.black;
+  const t = I18N[lang] || I18N.KO;
+  const [isAdminDismissed, setIsAdminDismissed] = useState(false);
+
+  // Ctrl + Mouse Wheel Zoom implementation
+  useEffect(() => {
+    const handleWheel = (e: WheelEvent) => {
+      if (e.ctrlKey) {
+        e.preventDefault();
+        const delta = e.deltaY > 0 ? -5 : 5;
+        const newScale = Math.min(120, Math.max(80, uiScale + delta));
+        setUiScale(newScale);
+      }
+    };
+
+    window.addEventListener('wheel', handleWheel, { passive: false });
+    return () => window.removeEventListener('wheel', handleWheel);
+  }, [uiScale, setUiScale]);
+
+  useEffect(() => {
+    const mainScroll = document.getElementById('main-scroll-container');
+    if (mainScroll) {
+      mainScroll.scrollTop = 0;
+    }
+
+    // Broadcast tab transition on Kernel Bus
+    kernelBus.dispatch({
+      sourceModuleId: 'HOST_SHELL',
+      eventType: 'TAB_TRANSITION',
+      payload: { activeTab },
+      timestamp: Date.now(),
+    });
+  }, [activeTab]);
+
+  const hasInitPaths = useRef(false);
+  useEffect(() => {
+    const initPaths = async () => {
+      if (hasInitPaths.current) return;
+      hasInitPaths.current = true;
+      try {
+        const { bootstrapSystemEnv } = await import('@/services/systemBootstrapper');
+        const envData = await bootstrapSystemEnv();
+
+        // 1. Initialize PathManager (which now just reads from bootstrap under the hood)
+        await PathManager.initialize();
+
+        // Initialize Modular Loader Configuration (config.json)
+        const { moduleLoader } = await import('@/utils/moduleLoader');
+        const suiteConfig = await moduleLoader.initialize();
+        addLog(lang === 'KO'
+          ? `[모듈화 아키텍처] config.json 로드 완료: ${suiteConfig.appName} v${suiteConfig.version} (기본 모듈: ${suiteConfig.defaultApp})`
+          : `[MODULAR ARCHITECTURE] Loaded config.json: ${suiteConfig.appName} v${suiteConfig.version} (Default: ${suiteConfig.defaultApp})`,
+          'info'
+        );
+
+        // Populate auto-discovered WinPE / Offline drives list
+        if (envData.winDrives) {
+          setDetectedDrives(envData.winDrives);
+          
+          // Print detected drives to logging console for administrator awareness
+          envData.winDrives.forEach((d) => {
+            let displayName = d.name;
+            const match = d.version?.match(/10\.0\.(\d+)/) || d.version?.match(/(\d{5})/);
+            if (match && parseInt(match[1], 10) >= 22000) {
+              if (displayName.includes('Windows 10')) {
+                displayName = displayName.replace(/Windows 10/g, 'Windows 11');
+              } else if (displayName === 'Windows' || displayName === 'Windows 10/11') {
+                displayName = 'Windows 11';
+              }
+            }
+            addLog(lang === 'KO' 
+              ? `[자동감지] OS 드라이브 발견: ${d.drive}: (${displayName} ${d.version})` 
+              : `[AUTO-DETECT] OS Drive Found: ${d.drive}: (${displayName} ${d.version})`, 
+              'info'
+            );
+          });
+        }
+
+        // Set the default target drive if found
+        if (envData.targetDrive) {
+          let driveLetter = envData.targetDrive;
+          if (driveLetter.endsWith(':')) {
+            driveLetter = driveLetter.substring(0, driveLetter.length - 1);
+          }
+          setTargetDrive(driveLetter);
+          addLog(lang === 'KO' 
+            ? `[자동감지] 주 오프라인 커널 대상이 설정되었습니다: ${driveLetter}:\\` 
+            : `[AUTO-DETECT] Main offline kernel target set to: ${driveLetter}:\\`, 
+            'success'
+          );
+        }
+
+        // 1b. Load existing logs of the day
+        await loadTodayLogs();
+
+        // Detect if running from RAM
+        let isRunningFromRam = false;
+        try {
+          const portablePath = await systemApi.getPath('portable-file');
+          const defaultExePath = await systemApi.getPath('exe');
+          const exePath = (portablePath && portablePath.length > 3) ? portablePath : defaultExePath;
+          if (exePath && (exePath.includes('AhBiYout_RAM') || exePath.includes('Temp'))) {
+            isRunningFromRam = true;
+          }
+        } catch (e) {
+          console.error("Failed to check RAM path:", e);
+        }
+        setIsRamAccelerated(isRunningFromRam);
+        if (isRunningFromRam) {
+          addLog(lang === 'KO'
+            ? '[RAM 가속] 메모리 가속 환경(AhBiYout_RAM)에서 앱이 로드되었습니다. 최적화 성능이 극대화됩니다.'
+            : '[RAM ACCELERATED] App loaded from high-speed RAM environment. Performance is fully maximized.',
+            'success'
+          );
+        }
+
+        setIsAdmin(envData.isAdmin);
+
+        // 3. Admin Check Warning (Fallback screen handles actual elevation trigger)
+        if (!envData.isAdmin) {
+          addLog(lang === 'KO' 
+            ? '[관리자 권한 필수] 모든 최적화 및 복구 작업을 수행하기 위해 관리자 권한 실행이 요구됩니다.' 
+            : '[REQUIRED ADMIN] This program strictly requires administrator privileges for all optimization and recovery tasks.', 
+            'error'
+          );
+        }
+
+        addLog(PathManager.getLocalizedPathDesc(lang), 'info');
+
+        // Check for GitHub Releases updates in background (if enabled)
+        if (gitHubUpdaterService.isAutoCheckEnabled()) {
+          setTimeout(async () => {
+            try {
+              const updateRes = await gitHubUpdaterService.checkForUpdates(false);
+              if (updateRes.hasUpdate && !updateRes.isDismissed && updateRes.releaseInfo) {
+                openModal('GITHUB_UPDATE', {
+                  releaseInfo: updateRes.releaseInfo,
+                  currentVersion: updateRes.currentVersion,
+                  latestVersion: updateRes.latestVersion
+                });
+                addLog(lang === 'KO'
+                  ? `[업데이트] 새 릴리즈 발견: AhBi_BaroFix v${updateRes.latestVersion} (GitHub Releases)`
+                  : `[UPDATE] New release found: AhBi_BaroFix v${updateRes.latestVersion} (GitHub Releases)`,
+                  'info'
+                );
+              }
+            } catch (e) {
+              // Background update check silent failure
+            }
+          }, 3500);
+        }
+        // Initialize Windows Fix Wizard Knowledge Base (offline cache + background sync)
+        import('@/store/useKnowledgeStore')
+          .then(({ useKnowledgeStore }) => useKnowledgeStore.getState().initializeKnowledge())
+          .catch(() => {});
+      } catch (err) {
+        console.error("Failed to initialize paths:", err);
+        addLog(lang === 'KO' ? `경로 초기화 실패: ${err instanceof Error ? err.message : String(err)}` : `Path initialization failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+      }
+    };
+    initPaths();
+  }, [lang, addLog]);
+
+  // UI Scale Style
+  const scaleFactor = (uiScale || 100) / 100;
+  const uiStyle: React.CSSProperties = {
+    zoom: scaleFactor,
+    ['--ui-scale' as any]: scaleFactor,
+    // When zoomed in/out, we adjust the container size so 100% height always fits the visible window
+    width: scaleFactor > 0 ? `${100 / scaleFactor}vw` : '100vw',
+    height: scaleFactor > 0 ? `${100 / scaleFactor}vh` : '100vh',
+  };
+
+  // GitHub Releases Live Auto-Updater - Automatic Execution Effect
+  useEffect(() => {
+    if (!gitHubUpdaterService.isAutoCheckEnabled()) return;
+
+    const performAutoUpdateCheck = async () => {
+      try {
+        const updateRes = await gitHubUpdaterService.checkForUpdates(false);
+        if (updateRes.hasUpdate && !updateRes.isDismissed && updateRes.releaseInfo) {
+          openModal('GITHUB_UPDATE', {
+            releaseInfo: updateRes.releaseInfo,
+            currentVersion: updateRes.currentVersion,
+            latestVersion: updateRes.latestVersion
+          });
+          addLog(lang === 'KO'
+            ? `[자동 업데이트] 새로운 릴리즈가 감지되어 알림 창이 자동 실행되었습니다 (v${updateRes.latestVersion})`
+            : `[AUTO-UPDATER] New release detected, popup executed automatically (v${updateRes.latestVersion})`,
+            'info'
+          );
+        }
+      } catch (e) {
+        // Silent background handle
+      }
+    };
+
+    // Initial check 2.5s after launch
+    const initialTimer = setTimeout(performAutoUpdateCheck, 2500);
+
+    // Periodic check every 30 minutes
+    const intervalTimer = setInterval(performAutoUpdateCheck, 30 * 60 * 1000);
+
+    return () => {
+      clearTimeout(initialTimer);
+      clearInterval(intervalTimer);
+    };
+  }, [openModal, lang, addLog]);
+
+  // Remove the old hasCheckedAdmin effect since we do it inside initPaths now
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // Toggle help mode with '?' key (only when not typing in an input)
+      if (e.key === '?' && !['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement).tagName)) {
+        e.preventDefault();
+        setIsHelpMode(prev => !prev);
+      }
+      
+      // Reset zoom with Ctrl + 0
+      if (e.key === '0' && e.ctrlKey) {
+        e.preventDefault();
+        setUiScale(100);
+      }
+      
+      // ESC key to close modals or exit help mode
+      if (e.key === 'Escape') {
+        setIsHelpMode(false);
+        closeModal();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, []);
+
+  const handleShowHelp = (key: string | null, overrideTitle?: string, overrideDesc?: string) => {
+    if (key) {
+      openModal('HELP_DETAIL', { helpKey: key, overrideTitle, overrideDesc });
+    } else {
+      closeModal();
+    }
+  };
+
+  const handleQuitApp = async () => {
+    try {
+      let isRunningFromRam = false;
+      let exePath = '';
+      try {
+        const portablePath = await systemApi.getPath('portable-file');
+        const defaultExePath = await systemApi.getPath('exe');
+        exePath = (portablePath && portablePath.length > 3) ? portablePath : defaultExePath;
+        if (exePath && exePath.includes('AhBiYout_RAM')) {
+          isRunningFromRam = true;
+        }
+      } catch (e) {
+        console.error("Failed to check RAM path during quit:", e);
+      }
+
+      if (isRunningFromRam && exePath) {
+        const cleanupScript = `
+          $exe = @'
+${exePath}
+'@.Trim()
+          $folder = Split-Path $exe
+          $cmd = "ping 127.0.0.1 -n 3 > nul & rmdir /s /q ""$folder"""
+          Start-Process cmd -ArgumentList "/c", $cmd -WindowStyle Hidden
+        `;
+        // Fire and forget to avoid blocking main thread on exit
+        systemApi.runPowerShell(cleanupScript).catch(err => {
+          console.error("Failed to execute RAM cleanup script:", err);
+        });
+      }
+    } catch (err) {
+      console.error("Error during quit cleanup check:", err);
+    }
+
+    const mode = safeStorage.getItem('ahbiyout_installed_mode');
+    if (mode === 'portable') {
+      const baseDir = PathManager.getConfig().base;
+      safeStorage.removeItem('ahbiyout_installed_mode');
+      await systemApi.cleanupAndQuit(baseDir);
+    } else {
+      await systemApi.quitApp();
+    }
+  };
+
+  return (
+    <div 
+      data-theme={themeId}
+      data-high-contrast={highContrast ? 'true' : 'false'}
+      className={`flex flex-col ${theme.bgTo} ${theme.text} overflow-hidden text-[13px] font-sans selection:bg-blue-500/30 transition-colors duration-500 relative`}
+      style={uiStyle}
+    >
+      {isAdmin === false && !isAdminDismissed && (
+        <div className="fixed inset-0 z-[9999] bg-slate-950/95 backdrop-blur-md flex flex-col items-center justify-center p-6 text-center select-none">
+          <div className="max-w-md w-full bg-slate-900/80 border border-rose-500/30 p-8 rounded-[32px] shadow-2xl shadow-rose-950/20 space-y-6 animate-in zoom-in-95 duration-500">
+            <div className="w-16 h-16 mx-auto bg-rose-500/10 border border-rose-500/20 text-rose-400 rounded-full flex items-center justify-center animate-bounce-subtle">
+              <SYSTEM_ICONS.Shield className="w-8 h-8" />
+            </div>
+            
+            <div className="space-y-2">
+              <h2 className="text-[20px] font-black tracking-tight text-white uppercase">
+                {lang === 'KO' ? '관리자 권한 실행 요구됨' : 'ADMINISTRATOR PRIVILEGES REQUIRED'}
+              </h2>
+              <p className="text-[13px] text-slate-400 font-medium leading-relaxed">
+                {lang === 'KO' 
+                  ? '시스템 레지스트리 수정, 디스크 관리, 백업 및 정밀 복구 등 핵심 커널 접근을 위해 관리자 권한이 반드시 필요합니다.'
+                  : 'Administrator privileges are strictly required to access system registries, manage disks, backup, and perform precision system recovery.'}
+              </p>
+            </div>
+
+            <div className="space-y-3">
+              <button
+                onClick={async () => {
+                  const success = await systemApi.restartAsAdmin();
+                  if (!success) {
+                    await WinpeDialog.alert(
+                      lang === 'KO' 
+                        ? '관리자 권한 요청에 실패했습니다. 마우스 우클릭 -> [관리자 권한으로 실행]을 선택해 주세요.' 
+                        : 'Failed to request elevation. Please right-click the app and choose [Run as Administrator].'
+                    );
+                  }
+                }}
+                className="w-full py-3.5 bg-rose-600 hover:bg-rose-500 active:scale-95 border border-rose-500/30 text-white rounded-2xl font-black text-[12px] uppercase tracking-widest shadow-lg shadow-rose-950/40 transition-all cursor-pointer flex items-center justify-center gap-2"
+              >
+                <SYSTEM_ICONS.Refresh className="w-4 h-4 animate-spin-slow" />
+                {lang === 'KO' ? '관리자 권한으로 다시 실행' : 'RESTART WITH ADMIN PRIVILEGES'}
+              </button>
+              
+              <button
+                onClick={() => setIsAdminDismissed(true)}
+                className="w-full py-2.5 text-slate-500 hover:text-slate-400 text-[10.5px] uppercase tracking-wider transition-colors cursor-pointer"
+              >
+                {lang === 'KO' ? '체험(제한) 모드로 무시하고 계속하기' : 'IGNORE AND CONTINUE IN TRIAL MODE'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showRebootToast && (
+        <RebootToast t={t} runSystemAction={runSystemAction} setShowRebootToast={setShowRebootToast} />
+      )}
+
+      <EngineerMenuBar 
+        lang={lang} 
+        runSystemAction={runSystemAction} 
+        addLog={addLog} 
+        createRestorePoint={createRestorePoint} 
+        onQuit={handleQuitApp} 
+      />
+
+      {isHelpMode && (
+        <div className="bg-emerald-500/10 border-b border-emerald-500/20 px-6 py-2 flex items-center justify-between animate-in slide-in-from-top duration-300">
+          <div className="flex items-center gap-3">
+            <SYSTEM_ICONS.Question className="w-4 h-4 text-emerald-400 animate-pulse" />
+            <span className="text-[10px] font-black text-emerald-400 uppercase tracking-widest">
+              {lang === 'KO' ? '기술 가이드 모드 활성화됨' : 'TECHNICAL GUIDE MODE ACTIVE'}
+            </span>
+          </div>
+          <button 
+            onClick={() => setIsHelpMode(false)}
+            className="text-[9px] font-black text-emerald-400/60 hover:text-emerald-400 uppercase tracking-tighter"
+          >
+            {lang === 'KO' ? '[닫기]' : '[CLOSE]'}
+          </button>
+        </div>
+      )}
+
+      <main className={`flex-1 flex flex-col lg:flex-row overflow-hidden relative ${isStandalone ? 'standalone-main' : ''}`}>
+        {navigationStyle === 'engineer' && !isStandalone && (
+          <div className="shrink-0 h-full hidden lg:block border-r border-slate-800/80 transition-all duration-300">
+            <EngineerTreeView lang={lang} createRestorePoint={createRestorePoint} addLog={addLog} />
+          </div>
+        )}
+        <div id="main-scroll-container" className={`flex-1 overflow-y-auto ${isStandalone ? 'p-2 lg:p-4' : 'p-4 lg:p-8'} custom-scrollbar bg-gradient-to-b ${theme.bgFrom} to-transparent relative overflow-x-hidden`}>
+          {/* Subtle Grid Background for Content */}
+          <div className="absolute inset-0 opacity-[0.02] pointer-events-none bg-[linear-gradient(to_right,#80808012_1px,transparent_1px),linear-gradient(to_bottom,#80808012_1px,transparent_1px)] bg-[size:40px_40px]" />
+
+          <div className={`${isStandalone ? 'max-w-full' : 'max-w-6xl'} mx-auto space-y-12 pb-12 relative z-10`}>
+            <div className="min-h-[400px] relative">
+              {isExecuting && (
+                <div className="fixed top-12 right-8 z-[200] flex items-center gap-4 px-6 py-3 bg-blue-600/90 backdrop-blur-xl text-white rounded-[24px] shadow-[0_20px_50px_rgba(37,99,235,0.4)] border border-white/20 animate-in fade-in slide-in-from-right-8 duration-500">
+                  <div className="relative">
+                    <div className="w-6 h-6 border-2 border-white/20 rounded-full"></div>
+                    <div className="absolute inset-0 w-6 h-6 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
+                    <div className="absolute inset-0 flex items-center justify-center">
+                      <div className="w-1 h-1 bg-white rounded-full animate-pulse" />
+                    </div>
+                  </div>
+                  <div className="flex flex-col">
+                    <span className="text-[11px] font-black uppercase tracking-[0.2em] leading-none mb-1">{lang === 'KO' ? '시스템 명령 실행 중' : 'EXECUTING SYSTEM KERNEL'}</span>
+                    <span className="text-[9px] font-bold text-white/60 uppercase tracking-widest animate-pulse">{lang === 'KO' ? '데이터 동기화 대기...' : 'WAITING FOR SYNC...'}</span>
+                  </div>
+                </div>
+              )}
+              <React.Suspense fallback={<LazyFallback message={lang === 'KO' ? '기타 오류 해결 (원클릭) 모듈 로딩 중...' : 'Loading One-Click Misc Fixes Module...'} />}>
+                <MicroAppErrorBoundary moduleId="extra" moduleName="ExtraFixesModule">
+                  <ExtraTab
+                    lang={lang}
+                    runSystemAction={runSystemAction}
+                    createRestorePoint={createRestorePoint}
+                    isExecuting={isExecuting}
+                    isHelpMode={isHelpMode}
+                    onShowHelp={handleShowHelp}
+                  />
+                </MicroAppErrorBoundary>
+              </React.Suspense>
+            </div>
+            <div className={`pt-12 border-t border-white/5 opacity-50 hover:opacity-100 transition-opacity`}>
+              <React.Suspense fallback={null}>
+                <CommandTerminal commands={lastCommands} />
+              </React.Suspense>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <AccessibleStatusBanner />
+      {!isStandalone && <Footer theme={theme} />}
+
+      <style>{`
+        .drag { -webkit-app-region: drag; }
+        .no-drag { -webkit-app-region: no-drag; }
+        input:focus { outline: none; }
+        .custom-scrollbar::-webkit-scrollbar { width: 8px !important; height: 16px !important; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: rgba(0,0,0,0.1) !important; border-radius: 10px !important; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { 
+          background: var(--scrollbar-thumb, rgba(255,255,255,0.4)) !important; 
+          border-radius: 10px !important; 
+          border: 3px solid transparent !important; 
+          background-clip: content-box !important; 
+          transition: all 0.3s !important; 
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover { 
+          background: var(--scrollbar-thumb-hover, rgba(255,255,255,0.7)) !important; 
+          background-clip: content-box !important; 
+        }
+        
+        [data-theme='beige'] .custom-scrollbar {
+          --scrollbar-thumb: rgba(0,0,0,0.3);
+          --scrollbar-thumb-hover: rgba(0,0,0,0.5);
+        }
+        
+        /* Modern Scrollbar for Main Content */
+        .custom-scrollbar { scrollbar-width: auto; }
+        
+        .tab-transition-enter { opacity: 0; transform: translateY(10px); }
+        .tab-transition-enter-active { opacity: 1; transform: translateY(0); transition: all 300ms ease-out; }
+      `}</style>
+      
+      <TooltipManager isEnabled={isTooltipEnabled} />
+      
+      <ModalRenderer 
+        runSystemAction={runSystemAction} 
+        runOnSystem={runOnSystem}
+        addLog={addLog}
+        logs={executionLogs} 
+        editionId={editionId} 
+        hasPowerShell={hasPowerShell} 
+      />
+
+      {/* Minimized Wizards Tray */}
+      {minimizedModals.length > 0 && (
+        <div className="fixed bottom-6 right-6 lg:bottom-10 lg:right-10 z-[150] flex flex-col gap-2.5 max-w-sm sm:max-w-md pointer-events-auto">
+          {minimizedModals.map((mType) => {
+            const title = getModalTitle(mType, lang);
+            return (
+              <div 
+                key={mType}
+                className="flex items-center justify-between gap-4 bg-slate-950/95 border border-white/10 hover:border-blue-500/30 rounded-2xl p-4 shadow-2xl backdrop-blur-xl animate-in slide-in-from-bottom-4 duration-300"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="relative shrink-0 flex items-center justify-center w-8 h-8 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-400">
+                    <Terminal className="w-4 h-4 animate-pulse" />
+                    {/* Flashing Pulse Green LED Indicator for Active Processing */}
+                    <span className="absolute -top-1 -right-1 flex h-2 w-2">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                      <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+                    </span>
+                  </div>
+                  <div className="flex flex-col">
+                    <span className="text-[11px] font-black uppercase tracking-tight text-white leading-tight">
+                      {title}
+                    </span>
+                    <span className="text-[9px] font-mono text-slate-500 uppercase tracking-widest leading-none mt-1">
+                      {lang === 'KO' ? '백그라운드에서 동작 중' : 'RUNNING IN BACKGROUND'}
+                    </span>
+                  </div>
+                </div>
+                
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    onClick={() => restoreModal(mType)}
+                    className="flex items-center gap-1 px-2.5 py-1.5 bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/30 hover:border-blue-500/50 rounded-xl text-blue-400 hover:text-white text-[9px] font-black uppercase tracking-wider transition-all duration-200 active:scale-95 cursor-pointer"
+                  >
+                    <Maximize2 className="w-3 h-3" />
+                    {lang === 'KO' ? '복원' : 'Restore'}
+                  </button>
+                  <button
+                    onClick={() => closeSpecificModal(mType)}
+                    className="p-1.5 hover:bg-rose-500/20 hover:text-rose-400 border border-transparent hover:border-rose-500/30 text-slate-500 rounded-xl transition-all duration-200 active:scale-95 cursor-pointer"
+                    title={lang === 'KO' ? '강제 종료' : 'Terminate'}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};
+
+const getModalTitle = (type: string, lang: Language): string => {
+  if (lang === 'KO') {
+    switch (type) {
+      case 'AI_ASSISTANT': return 'AI 시스템 보조 비서';
+      case 'HELP_DETAIL': return '기술 가이드 상세';
+      case 'GITHUB_UPDATE': return 'GitHub 업데이트 확인';
+      case 'STARTUP_CHOICE': return '실행 모드 선택';
+      case 'LICENSE_AGREEMENT': return '라이선스 안내';
+      default: return type;
+    }
+  } else {
+    switch (type) {
+      case 'AI_ASSISTANT': return 'AI Assistant';
+      case 'HELP_DETAIL': return 'Technical Guide';
+      case 'GITHUB_UPDATE': return 'GitHub Update Check';
+      case 'STARTUP_CHOICE': return 'Startup Mode Choice';
+      case 'LICENSE_AGREEMENT': return 'License Agreement';
+      default: return type;
+    }
+  }
+};
+
+export default App;
