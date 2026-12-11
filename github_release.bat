@@ -1,6 +1,6 @@
 @echo off
 setlocal enabledelayedexpansion
-title AhBiYout Helper - GitHub Full Release ^& Build Deployment Pipeline (v0.3.1)
+title AhBiYout Helper - GitHub Full Release ^& Build Deployment Pipeline (v0.6.0)
 
 echo =======================================================================
 echo     AhBiYout Helper - Full Automated Release ^& Build Pipeline

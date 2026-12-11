@@ -203,6 +203,15 @@ export const mapWizardIssueToBuiltinFixKeys = (raw: {
     keys.add('dism');
     keys.add('clearTemp');
   }
+  if (haystack.includes('winre') || haystack.includes('복구 환경') || haystack.includes('recovery environment') || haystack.includes('reagentc')) {
+    keys.add('fixWinRE');
+  }
+  if (haystack.includes('빠른 시작') || haystack.includes('fast startup') || haystack.includes('hiberboot')) {
+    keys.add('disableFastStartup');
+  }
+  if (haystack.includes('네트워크 프로필') || haystack.includes('공용 네트워크') || haystack.includes('network profile')) {
+    keys.add('resetNetworkProfiles');
+  }
 
   // 3. Category Fallbacks if still sparse
   if (keys.size === 0) {
@@ -702,9 +711,13 @@ export const matchWizardIssuesForScanIssue = (
   const hexMatches = rawBlob.match(/0X[0-9A-F]{4,8}/g) || [];
 
   const domainCategories: Record<ScanIssue['domain'], string[]> = {
-    service_net: ['네트워크', '업데이트', '오디오/사운드'],
-    integrity_boot: ['시스템/블루스크린', '파일 시스템/저장소', '업데이트', '정품인증'],
-    perf_power: ['성능/프리징', '디스플레이/그래픽', '시스템/블루스크린'],
+    update_store: ['업데이트', '스토어/앱'],
+    network_dns: ['네트워크'],
+    bsod_driver: ['시스템/블루스크린', '하드웨어/드라이버', '디스플레이/그래픽'],
+    apps_runtime: ['스토어/앱', '성능/프리징'],
+    integrity_disk: ['시스템/블루스크린', '파일 시스템/저장소', '정품인증'],
+    perf_power: ['성능/프리징', '디스플레이/그래픽'],
+    peripherals_audio: ['오디오/사운드', '하드웨어/드라이버'],
     security_shell: ['보안/백신', '스토어/앱', '정품인증']
   };
 

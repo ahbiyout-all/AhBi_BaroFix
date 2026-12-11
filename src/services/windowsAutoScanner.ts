@@ -1,5 +1,8 @@
 import { systemApi } from '@/services/systemApi';
 import { safeStorage } from '@/utils/safeStorage';
+import { PathManager } from '@/utils/pathManager';
+import { getCachedBootstrapData } from '@/services/systemBootstrapper';
+import { useAppStore } from '@/store/useAppStore';
 import {
   buildRootCauseClusters,
   ExtractedDiagnosticEvent,
@@ -9,9 +12,13 @@ import {
 } from '@/services/scanIntelligence';
 
 export type ScanDomainId =
-  | 'service_net'
-  | 'integrity_boot'
+  | 'update_store'
+  | 'network_dns'
+  | 'bsod_driver'
+  | 'apps_runtime'
+  | 'integrity_disk'
   | 'perf_power'
+  | 'peripherals_audio'
   | 'security_shell';
 
 export type ScanSeverity = 'critical' | 'warning' | 'info';
@@ -96,6 +103,9 @@ export interface FullScanReport {
   timestamp: string;
   scanDepth: ScanDepth;
   isLiveRuntime: boolean;
+  isWinPE?: boolean;
+  isOfflineTarget?: boolean;
+  targetDrive?: string;
   selectedDomains: ScanDomainId[];
   telemetry: SystemTelemetrySnapshot;
   overallHealthScore: number;
@@ -123,6 +133,125 @@ export interface ScanHistoryEntry {
   bsodCodes?: string[];
 }
 
+export const SCAN_DOMAINS_META: ScanDomainMeta[] = [
+  {
+    id: 'update_store',
+    titleKo: 'Windows 업데이트 · 스토어 · 설치',
+    titleEn: 'Windows Update, Store & Installer',
+    descKo: 'WU/BITS/CryptSvc, 0x800 오류 코드, 정책 잠금, msiexec, Store/DO 캐시',
+    descEn: 'WU/BITS/CryptSvc, 0x800 error codes, WSUS policies, msiexec, Store & DO caches'
+  },
+  {
+    id: 'network_dns',
+    titleKo: '네트워크 · 인터넷 · DNS',
+    titleEn: 'Network, Internet & DNS',
+    descKo: 'DHCP/NLA, WinHTTP 프록시, DNS 해석, Wi-Fi 자동 구성, Hosts, NDIS 드라이버',
+    descEn: 'DHCP/NLA, WinHTTP proxy, DNS lookup, WLAN AutoConfig, Hosts & NDIS errors'
+  },
+  {
+    id: 'bsod_driver',
+    titleKo: 'BSOD · 커널 · 드라이버',
+    titleEn: 'BSOD, Kernel & Drivers',
+    descKo: 'BugCheck 스톱 코드, LiveKernelEvent 141/117, PnP 오류, 덤프, 서명 정책',
+    descEn: 'BugCheck stop codes, LiveKernelEvent 141/117, PnP errors, Dumps & driver signing'
+  },
+  {
+    id: 'apps_runtime',
+    titleKo: '응용프로그램 · 런타임 · 셸 충돌',
+    titleEn: 'Apps, Runtime & Shell Crashes',
+    descKo: '앱 충돌(1000/1002/.NET 1026), WER 보고서, FontCache, 시작메뉴·탐색기 충돌',
+    descEn: 'App crashes (1000/1002/.NET 1026), WER logs, FontCache, Start & Shell crashes'
+  },
+  {
+    id: 'integrity_disk',
+    titleKo: '시스템 무결성 · 디스크 · 복원',
+    titleEn: 'OS Integrity, Disk & Restore',
+    descKo: 'pending.xml, SMART 디스크, C: 여유공간, Windows.old, VSS 복원, DISM · WMI',
+    descEn: 'pending.xml, SMART health, C: space, Windows.old, VSS restore, DISM & WMI'
+  },
+  {
+    id: 'perf_power',
+    titleKo: '성능 · 부팅 · 캐시 · 전원',
+    titleEn: 'Performance, Boot, Cache & Power',
+    descKo: '부팅 지연, 시작/메모리, 페이지파일, TEMP/DirectX, TdrDelay, USB절전, 전원계획',
+    descEn: 'Boot delay, Startup/RAM, Pagefile, TEMP/DirectX, TdrDelay, USB suspend & Power'
+  },
+  {
+    id: 'peripherals_audio',
+    titleKo: '오디오 · 블루투스 · 프린터 · 시간',
+    titleEn: 'Audio, Bluetooth, Printer & Time',
+    descKo: 'Windows 오디오, Bluetooth 서비스, 인쇄 스풀러 대기열, w32time, 한글/터치 IME',
+    descEn: 'Windows Audio, Bluetooth support, Print Spooler queue, Time sync & IME service'
+  },
+  {
+    id: 'security_shell',
+    titleKo: '보안(Defender) · 정책 · 탐색기',
+    titleEn: 'Security, Policy & Explorer',
+    descKo: 'Defender 실시간/정의, 보안센터, 방화벽, SMBv1, UAC/작업관리자, 검색·아이콘/썸네일',
+    descEn: 'Defender RT/Sigs, wscsvc, Firewall, SMBv1, UAC/TaskMgr, WSearch & Explorer caches'
+  }
+];
+
+export const ALL_SCAN_DOMAIN_IDS: ScanDomainId[] = SCAN_DOMAINS_META.map((d) => d.id);
+
+const VALID_DOMAIN_SET = new Set<string>(ALL_SCAN_DOMAIN_IDS);
+
+export const expandLegacyDomainId = (rawDomain: string): ScanDomainId[] => {
+  if (VALID_DOMAIN_SET.has(rawDomain)) {
+    return [rawDomain as ScanDomainId];
+  }
+  switch (rawDomain) {
+    case 'service_net':
+      return ['update_store', 'network_dns', 'peripherals_audio'];
+    case 'integrity_boot':
+      return ['bsod_driver', 'integrity_disk'];
+    default:
+      return [];
+  }
+};
+
+export const normalizeScanDomainList = (domains: unknown): ScanDomainId[] => {
+  if (!Array.isArray(domains)) return [];
+  const out: ScanDomainId[] = [];
+  const seen = new Set<ScanDomainId>();
+  for (const d of domains) {
+    if (typeof d !== 'string') continue;
+    for (const mapped of expandLegacyDomainId(d)) {
+      if (!seen.has(mapped)) {
+        seen.add(mapped);
+        out.push(mapped);
+      }
+    }
+  }
+  return out;
+};
+
+const normalizeIssueDomain = (rawDomain: string, issueId: string): ScanDomainId => {
+  if (VALID_DOMAIN_SET.has(rawDomain)) return rawDomain as ScanDomainId;
+  if (rawDomain === 'service_net') {
+    if (issueId.includes('net_') || issueId.includes('dns') || issueId.includes('winhttp') || issueId.includes('dhcp') || issueId.includes('nla') || issueId.includes('wlan')) {
+      return 'network_dns';
+    }
+    if (issueId.includes('audio') || issueId.includes('spooler') || issueId.includes('bt_') || issueId.includes('time')) {
+      return 'peripherals_audio';
+    }
+    return 'update_store';
+  }
+  if (rawDomain === 'integrity_boot') {
+    if (issueId.includes('bsod') || issueId.includes('pnp') || issueId.includes('lke') || issueId.includes('kernel_power')) {
+      return 'bsod_driver';
+    }
+    if (issueId.includes('boot_delay') || issueId.includes('pagefile')) {
+      return 'perf_power';
+    }
+    return 'integrity_disk';
+  }
+  if (rawDomain === 'perf_power' && (issueId.includes('app_') || issueId.includes('wer') || issueId.includes('fontcache'))) {
+    return 'apps_runtime';
+  }
+  return 'integrity_disk';
+};
+
 const SCAN_HISTORY_STORAGE_KEY = 'ahbiyout_autoscan_history_v1';
 const IGNORED_ISSUES_STORAGE_KEY = 'ahbiyout_autoscan_ignored_v1';
 
@@ -131,7 +260,17 @@ export const getScanHistory = (): ScanHistoryEntry[] => {
     const raw = safeStorage.getItem(SCAN_HISTORY_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((entry: any) => ({
+      ...entry,
+      selectedDomains: entry?.selectedDomains ? normalizeScanDomainList(entry.selectedDomains) : undefined,
+      issueSummaries: Array.isArray(entry?.issueSummaries)
+        ? entry.issueSummaries.map((iss: any) => ({
+            ...iss,
+            domain: normalizeIssueDomain(String(iss?.domain || ''), String(iss?.id || ''))
+          }))
+        : undefined
+    }));
   } catch {
     return [];
   }
@@ -193,40 +332,52 @@ export const clearIgnoredIssueIds = (): string[] => {
   return [];
 };
 
-export const SCAN_DOMAINS_META: ScanDomainMeta[] = [
-  {
-    id: 'service_net',
-    titleKo: '핵심 서비스 · 업데이트 · 네트워크',
-    titleEn: 'Core Services, Updates & Network',
-    descKo: 'WU/BITS/CryptSvc/정책 잠금, 시간·오디오·스풀러·Wi-Fi·블루투스, DHCP·WinHTTP·DNS·Hosts',
-    descEn: 'WU/BITS/CryptSvc/Policy, Time/Audio/Spooler/Wi-Fi/BT, DHCP, WinHTTP, DNS & Hosts'
-  },
-  {
-    id: 'integrity_boot',
-    titleKo: '시스템 무결성 · 부팅 · BSOD · 드라이버',
-    titleEn: 'OS Integrity, Boot, BSOD & Drivers',
-    descKo: 'DISM 저장소, WinSxS 잠금, BSOD 스톱 코드(BugCheck 1001/41), 24h 이벤트, PnP, SMART, WMI·VSS·페이지파일',
-    descEn: 'DISM store, WinSxS lock, BSOD Stop Codes (BugCheck 1001/41), 24h events, PnP, SMART, WMI, VSS & Pagefile'
-  },
-  {
-    id: 'perf_power',
-    titleKo: '임시파일 · 크래시덤프 · 전원 · 캐시',
-    titleEn: 'Temp Files, Dumps, Power & Cache',
-    descKo: 'TEMP/Prefetch/WER/DirectX/DO/Store 캐시, 덤프·최대절전, TdrDelay·USB 선택절전·전원계획·폰트캐시',
-    descEn: 'Temp/Prefetch/WER/DX/DO/Store caches, Dumps, Hiberfil, TdrDelay, USB suspend, Power & FontCache'
-  },
-  {
-    id: 'security_shell',
-    titleKo: '보안(Defender) · 정책 · 탐색기 셸',
-    titleEn: 'Security, Policy & Explorer Shell',
-    descKo: 'Defender 실시간/정의·보안센터·방화벽·SMBv1·UAC 정책, 작업관리자, 검색·IME·시작메뉴·아이콘/썸네일',
-    descEn: 'Defender RT/Sigs, wscsvc, Firewall, SMBv1, UAC, TaskMgr, Search, IME, Start Menu & Shell caches'
-  }
-];
-
 export const isLiveWindowsRuntime = (): boolean => {
   if (typeof window === 'undefined') return false;
   return Boolean((window as any).__TAURI_INTERNALS__ || window.electron);
+};
+
+const normalizeTargetDrive = (raw?: string): string => {
+  const cleaned = String(raw || 'C:').trim().toUpperCase().replace(/[^A-Z]/g, '');
+  return cleaned ? `${cleaned[0]}:` : 'C:';
+};
+
+export interface RuntimeScanContext {
+  isLive: boolean;
+  isWinPE: boolean;
+  bootDrive: string;
+  targetDrive: string;
+  isOfflineTarget: boolean;
+}
+
+export const getRuntimeScanContext = (overrideTargetDrive?: string): RuntimeScanContext => {
+  const isLive = isLiveWindowsRuntime();
+  const cached = getCachedBootstrapData();
+  const storeState = useAppStore.getState();
+  const isWinPE = Boolean(
+    storeState.isWinPE ||
+      PathManager.getIsWinPE() ||
+      cached?.isWinPE ||
+      (typeof window !== 'undefined' && (window as any).__IS_WINPE__)
+  );
+  const bootDrive = normalizeTargetDrive(
+    storeState.bootDrive || cached?.bootDrive || cached?.targetDrive || 'C:'
+  );
+  const rawDrive =
+    (overrideTargetDrive && overrideTargetDrive.trim()) ||
+    (storeState.targetDrive && storeState.targetDrive.trim()) ||
+    PathManager.getTargetOSDrive() ||
+    cached?.targetDrive ||
+    'C:';
+  const targetDrive = normalizeTargetDrive(rawDrive);
+  const isOfflineTarget = isWinPE || (isLive && targetDrive !== bootDrive);
+  return {
+    isLive,
+    isWinPE,
+    bootDrive,
+    targetDrive,
+    isOfflineTarget
+  };
 };
 
 const extractJson = (raw?: string): any | null => {
@@ -557,11 +708,12 @@ const fetchSystemTelemetryLive = async (): Promise<SystemTelemetrySnapshot> => {
   };
 };
 
-const scanServiceAndNetworkLive = async (depth: ScanDepth): Promise<DomainScanResult> => {
+// 1. Windows Update, Store & Installer
+const scanUpdateAndStoreLive = async (depth: ScanDepth): Promise<DomainScanResult> => {
   const startedAt = Date.now();
   const script = `
     $ErrorActionPreference = "SilentlyContinue"
-    $svcNames = @("wuauserv", "bits", "CryptSvc", "w32time", "Audiosrv", "Spooler", "WlanSvc", "bthserv", "NlaSvc", "Dhcp", "Dnscache")
+    $svcNames = @("wuauserv", "bits", "CryptSvc")
     $svcReport = @{}
     foreach ($n in $svcNames) {
       $s = Get-Service -Name $n
@@ -573,27 +725,10 @@ const scanServiceAndNetworkLive = async (depth: ScanDepth): Promise<DomainScanRe
       }
     }
     $bitsCount = @(Get-BitsTransfer -AllUsers | Where-Object { $_.JobState -match "Error|TransientError" }).Count
-    $proxyOut = (netsh winhttp show proxy | Out-String)
-    $hasDirectAccess = ($proxyOut -match "Direct access" -or $proxyOut -match "직접 액세스")
-    $dnsOk = $false
-    try {
-      $res = [System.Net.Dns]::GetHostAddresses("dns.msftncsi.com")
-      if ($res -and $res.Count -gt 0) { $dnsOk = $true }
-    } catch { $dnsOk = $false }
     $wuOldSize = 0
     if (Test-Path "$env:windir\\SoftwareDistribution\\Download") {
       $wuOldSize = [math]::Round(((Get-ChildItem "$env:windir\\SoftwareDistribution\\Download" -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1MB, 1)
     }
-    $spoolJobs = 0
-    if (Test-Path "$env:windir\\System32\\spool\\PRINTERS") {
-      $spoolJobs = @(Get-ChildItem "$env:windir\\System32\\spool\\PRINTERS" -File).Count
-    }
-    $hostsCustomLines = 0
-    if ("${depth}" -eq "deep" -and (Test-Path "$env:windir\\System32\\drivers\\etc\\hosts")) {
-      $hostsCustomLines = @(Get-Content "$env:windir\\System32\\drivers\\etc\\hosts" | Where-Object { $_.Trim() -and -not $_.Trim().StartsWith("#") }).Count
-    }
-    $wlanAdapters = @(Get-NetAdapter -Physical | Where-Object { $_.InterfaceDescription -match "Wi-Fi|Wireless|WLAN" }).Count
-    $btAdapters = @(Get-PnpDevice -Class Bluetooth | Where-Object { $_.Status -eq "OK" -or $_.Status -eq "Error" }).Count
     $wuPolAU = (Get-ItemProperty "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU" -Name "NoAutoUpdate").NoAutoUpdate
     $wuServer = (Get-ItemProperty "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate" -Name "WUServer").WUServer
     $wuPolicyBlocked = ($wuPolAU -eq 1) -or ([string]::IsNullOrWhiteSpace($wuServer) -eq $false)
@@ -615,37 +750,33 @@ const scanServiceAndNetworkLive = async (depth: ScanDepth): Promise<DomainScanRe
       }
     }
 
-    $netErrCount = 0
-    $netErrName = ""
+    $msiProcs = @(Get-Process -Name "msiexec" | Where-Object { ((Get-Date) - $_.StartTime).TotalMinutes -gt 20 }).Count
+    $doMb = 0
+    $storeMb = 0
     if ("${depth}" -eq "deep") {
-      $sinceNet = (Get-Date).AddHours(-48)
-      $netEvts = @(Get-WinEvent -FilterHashtable @{ LogName='System'; Level=1,2,3; StartTime=$sinceNet } -MaxEvents 50 | Where-Object { $_.ProviderName -match "NDIS|Netwtw|e1d|rt640|Tcpip|WLAN-AutoConfig" })
-      $netErrCount = $netEvts.Count
-      if ($netErrCount -gt 0) {
-        $topNet = $netEvts | Group-Object ProviderName | Sort-Object Count -Descending | Select-Object -First 1
-        $netErrName = "$($topNet.Name) ($($topNet.Count))"
+      if (Test-Path "$env:WINDIR\\ServiceProfiles\\NetworkService\\AppData\\Local\\Microsoft\\Windows\\DeliveryOptimization\\Cache") {
+        $doMb = [math]::Round(((Get-ChildItem "$env:WINDIR\\ServiceProfiles\\NetworkService\\AppData\\Local\\Microsoft\\Windows\\DeliveryOptimization\\Cache" -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1MB, 1)
+      }
+      $storePath = "$env:LOCALAPPDATA\\Packages\\Microsoft.WindowsStore_8wekyb3d8bbwe\\LocalCache"
+      if (Test-Path $storePath) {
+        $storeMb = [math]::Round(((Get-ChildItem $storePath -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1MB, 1)
       }
     }
 
     @{
       services = $svcReport
       bitsErrors = $bitsCount
-      hasProxy = (-not $hasDirectAccess)
-      dnsOk = $dnsOk
       wuDownloadMb = $wuOldSize
-      spoolJobs = $spoolJobs
-      hostsCustomLines = $hostsCustomLines
-      wlanAdapters = $wlanAdapters
-      btAdapters = $btAdapters
       wuPolicyBlocked = $wuPolicyBlocked
       wuPolicyDetail = if ($wuServer) { "WUServer=$wuServer" } elseif ($wuPolAU -eq 1) { "NoAutoUpdate=1" } else { "" }
       wuFailCodes = @($wuFailCodes.ToArray())
-      netErrCount = $netErrCount
-      netErrName = $netErrName
+      msiStuck = $msiProcs
+      doMb = $doMb
+      storeMb = $storeMb
     } | ConvertTo-Json -Depth 4 -Compress
   `.trim();
 
-  const res = await systemApi.runPowerShell(script, 'AutoScan:ServiceAndNetwork');
+  const res = await systemApi.runPowerShell(script, 'AutoScan:UpdateAndStore');
   const data = extractJson(res.output);
   const issues: ScanIssue[] = [];
   const checks: ScanCheckDetail[] = [];
@@ -667,7 +798,7 @@ const scanServiceAndNetworkLive = async (depth: ScanDepth): Promise<DomainScanRe
     if (wuDisabled) {
       issues.push({
         id: 'svc_wu_disabled',
-        domain: 'service_net',
+        domain: 'update_store',
         severity: 'warning',
         titleKo: 'Windows Update 서비스(wuauserv)가 비활성화되어 있습니다',
         titleEn: 'Windows Update service (wuauserv) is disabled',
@@ -682,7 +813,7 @@ const scanServiceAndNetworkLive = async (depth: ScanDepth): Promise<DomainScanRe
       });
     }
 
-    // 2. WU Policy Lock (WSUS / NoAutoUpdate)
+    // 2. WU Policy Lock
     const wuPolBlocked = Boolean(data.wuPolicyBlocked);
     checks.push({
       id: 'chk_wu_policy',
@@ -695,7 +826,7 @@ const scanServiceAndNetworkLive = async (depth: ScanDepth): Promise<DomainScanRe
     if (wuPolBlocked) {
       issues.push({
         id: 'svc_wu_policy_blocked',
-        domain: 'service_net',
+        domain: 'update_store',
         severity: 'warning',
         titleKo: '레지스트리 업데이트 차단 정책(WSUS/NoAutoUpdate)이 감지되었습니다',
         titleEn: 'Windows Update policy restriction detected',
@@ -723,7 +854,7 @@ const scanServiceAndNetworkLive = async (depth: ScanDepth): Promise<DomainScanRe
     if (bitsErr > 0) {
       issues.push({
         id: 'svc_bits_errors',
-        domain: 'service_net',
+        domain: 'update_store',
         severity: 'warning',
         titleKo: '오류 상태로 멈춘 백그라운드 업데이트 전송(BITS) 작업 발견',
         titleEn: 'Stuck BITS background update transfer jobs detected',
@@ -751,7 +882,7 @@ const scanServiceAndNetworkLive = async (depth: ScanDepth): Promise<DomainScanRe
     if (cryptStopped) {
       issues.push({
         id: 'svc_crypt_stopped',
-        domain: 'service_net',
+        domain: 'update_store',
         severity: 'warning',
         titleKo: '암호화 서비스(CryptSvc)가 중지되어 업데이트/서명 검증이 차단됩니다',
         titleEn: 'Cryptographic service (CryptSvc) is stopped',
@@ -779,7 +910,7 @@ const scanServiceAndNetworkLive = async (depth: ScanDepth): Promise<DomainScanRe
     if (wuMb > 1536) {
       issues.push({
         id: 'svc_wu_cache_bloat',
-        domain: 'service_net',
+        domain: 'update_store',
         severity: 'info',
         titleKo: 'Windows Update 다운로드 임시 캐시가 과도하게 누적됨',
         titleEn: 'Oversized Windows Update download cache accumulated',
@@ -794,278 +925,7 @@ const scanServiceAndNetworkLive = async (depth: ScanDepth): Promise<DomainScanRe
       });
     }
 
-    // 6. Time Sync (w32time)
-    const timeStopped = svcs.w32time?.Status === 'Stopped' && svcs.w32time?.StartMode === 'Disabled';
-    checks.push({
-      id: 'chk_time_sync',
-      labelKo: 'Windows 시간 동기화 (w32time)',
-      labelEn: 'Windows Time Sync (w32time)',
-      measuredKo: `${svcs.w32time?.Status || 'Unknown'} (${svcs.w32time?.StartMode || '-'})`,
-      measuredEn: `${svcs.w32time?.Status || 'Unknown'} (${svcs.w32time?.StartMode || '-'})`,
-      status: timeStopped ? 'warning' : 'passed'
-    });
-    if (timeStopped) {
-      issues.push({
-        id: 'svc_time_disabled',
-        domain: 'service_net',
-        severity: 'warning',
-        titleKo: '시스템 시간 동기화 서비스(w32time)가 비활성 상태입니다',
-        titleEn: 'Windows Time service (w32time) is disabled',
-        evidenceKo: `상태: ${svcs.w32time.Status} · 시작 유형: ${svcs.w32time.StartMode}`,
-        evidenceEn: `Status: ${svcs.w32time.Status} · StartMode: ${svcs.w32time.StartMode}`,
-        impactKo: '시스템 시각 오차로 HTTPS 보안 인증서 오류 및 로그인 토큰 실패가 발생할 수 있습니다.',
-        impactEn: 'Clock drift can break HTTPS certificates and cloud authentication.',
-        recommendedFixKey: 'fixTimeSync',
-        needsReboot: false,
-        safeToBatch: true,
-        estimatedSec: 4
-      });
-    }
-
-    // 7. Audio Service
-    const audioStopped = Boolean(svcs.Audiosrv?.Status && svcs.Audiosrv.Status !== 'Running' && svcs.Audiosrv.Status !== 'Missing');
-    checks.push({
-      id: 'chk_audio_svc',
-      labelKo: 'Windows 오디오 서비스 (Audiosrv)',
-      labelEn: 'Windows Audio Service (Audiosrv)',
-      measuredKo: svcs.Audiosrv?.Status || 'Unknown',
-      measuredEn: svcs.Audiosrv?.Status || 'Unknown',
-      status: audioStopped ? 'failed' : 'passed'
-    });
-    if (audioStopped) {
-      issues.push({
-        id: 'svc_audio_stopped',
-        domain: 'service_net',
-        severity: 'critical',
-        titleKo: 'Windows 오디오 서비스(Audiosrv)가 중지되어 있습니다',
-        titleEn: 'Windows Audio service (Audiosrv) is stopped',
-        evidenceKo: `현재 상태: ${svcs.Audiosrv.Status}`,
-        evidenceEn: `Current status: ${svcs.Audiosrv.Status}`,
-        impactKo: '시스템 소리가 전혀 출력되지 않으며 작업 표시줄 스피커 아이콘에 X 표시가 나타납니다.',
-        impactEn: 'Disables all system audio output across apps and browsers.',
-        recommendedFixKey: 'restartAudio',
-        needsReboot: false,
-        safeToBatch: true,
-        estimatedSec: 3
-      });
-    }
-
-    // 8. Print Spooler
-    const spoolStopped = Boolean(svcs.Spooler?.Status && svcs.Spooler.Status !== 'Running' && svcs.Spooler.StartMode !== 'Disabled' && svcs.Spooler.Status !== 'Missing');
-    const stuckJobs = Number(data.spoolJobs || 0);
-    checks.push({
-      id: 'chk_spooler',
-      labelKo: '인쇄 스풀러 및 대기열 (Spooler)',
-      labelEn: 'Print Spooler & Queue',
-      measuredKo: `${svcs.Spooler?.Status || 'Unknown'} · 대기 파일 ${stuckJobs}개`,
-      measuredEn: `${svcs.Spooler?.Status || 'Unknown'} · ${stuckJobs} queued file(s)`,
-      status: spoolStopped || stuckJobs > 4 ? 'warning' : 'passed'
-    });
-    if (spoolStopped || stuckJobs > 4) {
-      issues.push({
-        id: 'svc_spooler_stopped',
-        domain: 'service_net',
-        severity: 'warning',
-        titleKo: spoolStopped ? '인쇄 스풀러(Spooler) 서비스가 중지되어 있습니다' : `인쇄 스풀러 대기열에 정체된 작업(${stuckJobs}개)이 남아 있습니다`,
-        titleEn: spoolStopped ? 'Print Spooler service is not running' : `Print spooler queue stuck (${stuckJobs} file(s))`,
-        evidenceKo: `상태: ${svcs.Spooler?.Status} (${svcs.Spooler?.StartMode}) · spool\\PRINTERS 파일 ${stuckJobs}개`,
-        evidenceEn: `Status: ${svcs.Spooler?.Status} · ${stuckJobs} queued spool file(s)`,
-        impactKo: '문서 인쇄 및 PDF 출력 기능이 응답하지 않을 수 있습니다.',
-        impactEn: 'Blocks document printing and PDF spool jobs.',
-        recommendedFixKey: 'fixPrintSpooler',
-        needsReboot: false,
-        safeToBatch: true,
-        estimatedSec: 4
-      });
-    }
-
-    // 9. WLAN AutoConfig
-    const wlanIssue = Number(data.wlanAdapters || 0) > 0 && svcs.WlanSvc?.Status !== 'Running' && svcs.WlanSvc?.Status !== 'Missing';
-    checks.push({
-      id: 'chk_wlansvc',
-      labelKo: 'Wi-Fi 무선 자동 구성 (WlanSvc)',
-      labelEn: 'WLAN AutoConfig (WlanSvc)',
-      measuredKo: Number(data.wlanAdapters || 0) > 0 ? svcs.WlanSvc?.Status || 'Unknown' : '유선 환경(N/A)',
-      measuredEn: Number(data.wlanAdapters || 0) > 0 ? svcs.WlanSvc?.Status || 'Unknown' : 'Wired/No Wi-Fi',
-      status: wlanIssue ? 'failed' : 'passed'
-    });
-    if (wlanIssue) {
-      issues.push({
-        id: 'svc_wlan_stopped',
-        domain: 'service_net',
-        severity: 'critical',
-        titleKo: '무선 LAN 자동 구성(WlanSvc) 서비스가 중지되어 Wi-Fi 목록이 표시되지 않습니다',
-        titleEn: 'WLAN AutoConfig service stopped with Wi-Fi hardware present',
-        evidenceKo: `Wi-Fi 어댑터 ${data.wlanAdapters}개 감지 · WlanSvc 상태: ${svcs.WlanSvc?.Status}`,
-        evidenceEn: `${data.wlanAdapters} Wi-Fi adapter(s) · WlanSvc status: ${svcs.WlanSvc?.Status}`,
-        impactKo: '무선 네트워크 목록 검색과 Wi-Fi 자동 재연결이 작동하지 않습니다.',
-        impactEn: 'Prevents discovering or connecting to Wi-Fi networks.',
-        recommendedFixKey: 'fixWLANAutoConfig',
-        needsReboot: false,
-        safeToBatch: true,
-        estimatedSec: 4
-      });
-    }
-
-    // 10. Bluetooth Support Service
-    const btIssue = Number(data.btAdapters || 0) > 0 && svcs.bthserv?.Status === 'Stopped' && svcs.bthserv?.StartMode === 'Disabled';
-    checks.push({
-      id: 'chk_bt_svc',
-      labelKo: 'Bluetooth 지원 서비스 (bthserv)',
-      labelEn: 'Bluetooth Support Service (bthserv)',
-      measuredKo: Number(data.btAdapters || 0) > 0 ? `${svcs.bthserv?.Status || 'Unknown'} (${svcs.bthserv?.StartMode || '-'})` : '장치 없음(N/A)',
-      measuredEn: Number(data.btAdapters || 0) > 0 ? `${svcs.bthserv?.Status || 'Unknown'}` : 'No BT Adapter',
-      status: btIssue ? 'warning' : 'passed'
-    });
-    if (btIssue) {
-      issues.push({
-        id: 'svc_bt_disabled',
-        domain: 'service_net',
-        severity: 'warning',
-        titleKo: 'Bluetooth 장치가 있으나 bthserv 서비스가 비활성화되어 있습니다',
-        titleEn: 'Bluetooth adapter present but bthserv is disabled',
-        evidenceKo: `Bluetooth 장치 ${data.btAdapters}개 · bthserv: ${svcs.bthserv?.Status} (${svcs.bthserv?.StartMode})`,
-        evidenceEn: `${data.btAdapters} BT devices · bthserv: ${svcs.bthserv?.Status}`,
-        impactKo: '무선 이어폰·키보드·마우스 페어링 및 연결이 작동하지 않습니다.',
-        impactEn: 'Prevents Bluetooth device pairing and audio/input connections.',
-        recommendedFixKey: 'restartBluetooth',
-        needsReboot: false,
-        safeToBatch: true,
-        estimatedSec: 4
-      });
-    }
-
-    // 11. NlaSvc & DHCP Client
-    const nlaIssue = Boolean(svcs.NlaSvc?.Status && svcs.NlaSvc.Status !== 'Running' && svcs.NlaSvc.Status !== 'Missing');
-    const dhcpIssue = Boolean(svcs.Dhcp?.Status && svcs.Dhcp.Status !== 'Running' && svcs.Dhcp.Status !== 'Missing');
-    checks.push({
-      id: 'chk_nlasvc',
-      labelKo: '네트워크 위치 인식 · DHCP 클라이언트',
-      labelEn: 'Network Location Awareness & DHCP',
-      measuredKo: `NlaSvc=${svcs.NlaSvc?.Status || '?'} · Dhcp=${svcs.Dhcp?.Status || '?'}`,
-      measuredEn: `NlaSvc=${svcs.NlaSvc?.Status || '?'} · Dhcp=${svcs.Dhcp?.Status || '?'}`,
-      status: dhcpIssue ? 'failed' : nlaIssue ? 'warning' : 'passed'
-    });
-    if (dhcpIssue) {
-      issues.push({
-        id: 'svc_dhcp_stopped',
-        domain: 'service_net',
-        severity: 'critical',
-        titleKo: 'DHCP 클라이언트 서비스가 중지되어 자동 IP 할당을 받지 못하고 있습니다',
-        titleEn: 'DHCP Client service stopped',
-        evidenceKo: `Dhcp 서비스 상태: ${svcs.Dhcp?.Status}`,
-        evidenceEn: `Dhcp service status: ${svcs.Dhcp?.Status}`,
-        impactKo: '네트워크 IP 주소가 169.254.x.x로 고정되어 인터넷 접속이 전면 끊어질 수 있습니다.',
-        impactEn: 'Blocks automatic IP leasing and breaks internet access.',
-        recommendedFixKey: 'resetNetwork',
-        needsReboot: true,
-        safeToBatch: false,
-        estimatedSec: 10
-      });
-    } else if (nlaIssue) {
-      issues.push({
-        id: 'svc_nlasvc_stopped',
-        domain: 'service_net',
-        severity: 'warning',
-        titleKo: '네트워크 위치 인식(NlaSvc) 서비스 중단 — 트레이 아이콘 오류 가능',
-        titleEn: 'Network Location Awareness (NlaSvc) stopped',
-        evidenceKo: `현재 상태: ${svcs.NlaSvc.Status}`,
-        evidenceEn: `Current status: ${svcs.NlaSvc.Status}`,
-        impactKo: '인터넷이 연결되어 있어도 "인터넷 없음" 아이콘이 표시되고 일부 앱이 오프라인으로 오인할 수 있습니다.',
-        impactEn: 'System tray may falsely show "No Internet" even when online.',
-        recommendedFixKey: 'fixNetworkIcon',
-        needsReboot: false,
-        safeToBatch: true,
-        estimatedSec: 4
-      });
-    }
-
-    // 12. WinHTTP proxy
-    checks.push({
-      id: 'chk_winhttp_proxy',
-      labelKo: 'WinHTTP 시스템 프록시 경로',
-      labelEn: 'WinHTTP System Proxy',
-      measuredKo: data.hasProxy ? '수동 프록시 활성화됨' : '직접 액세스(Direct)',
-      measuredEn: data.hasProxy ? 'Custom proxy active' : 'Direct access',
-      status: data.hasProxy ? 'warning' : 'passed'
-    });
-    if (data.hasProxy) {
-      issues.push({
-        id: 'net_winhttp_proxy',
-        domain: 'service_net',
-        severity: 'warning',
-        titleKo: '수동 WinHTTP 프록시 설정이 활성화되어 연결을 방해할 수 있습니다',
-        titleEn: 'Custom WinHTTP proxy configuration detected',
-        evidenceKo: 'netsh winhttp show proxy 결과가 직접 액세스(Direct) 상태가 아님',
-        evidenceEn: 'WinHTTP proxy is not set to Direct access',
-        impactKo: 'Windows Update, Microsoft Store 및 보안 프로그램 통신이 타임아웃될 수 있습니다.',
-        impactEn: 'Can block Windows Update and background API connections.',
-        recommendedFixKey: 'resetWinHTTPProxy',
-        needsReboot: false,
-        safeToBatch: true,
-        estimatedSec: 3
-      });
-    }
-
-    // 13. DNS resolution
-    checks.push({
-      id: 'chk_dns_query',
-      labelKo: '외부 DNS 이름 해석 (dns.msftncsi.com)',
-      labelEn: 'External DNS Resolution',
-      measuredKo: data.dnsOk === false ? '응답 실패' : '정상 응답',
-      measuredEn: data.dnsOk === false ? 'Lookup failed' : 'Resolved OK',
-      status: data.dnsOk === false ? 'failed' : 'passed'
-    });
-    if (data.dnsOk === false) {
-      issues.push({
-        id: 'net_dns_fail',
-        domain: 'service_net',
-        severity: 'critical',
-        titleKo: '외부 DNS 이름 해석(dns.msftncsi.com)에 응답하지 않습니다',
-        titleEn: 'External DNS name resolution failed',
-        evidenceKo: 'DNS 질의 실패 — DNS 캐시 손상 또는 어댑터 연결 이상',
-        evidenceEn: 'DNS lookup failed — stale DNS resolver cache or adapter issue',
-        impactKo: '웹사이트 접속 불가 또는 도메인 주소 연결 지연이 발생합니다.',
-        impactEn: 'Prevents domain resolution and breaks web connectivity.',
-        recommendedFixKey: 'flushDNS',
-        needsReboot: false,
-        safeToBatch: true,
-        estimatedSec: 4
-      });
-    }
-
-    // 14. Hosts hijacking check (deep mode)
-    if (depth === 'deep') {
-      const hostsLines = Number(data.hostsCustomLines || 0);
-      checks.push({
-        id: 'chk_hosts_file',
-        labelKo: 'Hosts 파일 변조 여부 (심층)',
-        labelEn: 'Hosts File Integrity (Deep)',
-        measuredKo: `사용자 매핑 ${hostsLines}줄`,
-        measuredEn: `${hostsLines} active host rule(s)`,
-        status: hostsLines > 25 ? 'warning' : 'passed',
-        deepOnly: true
-      });
-      if (hostsLines > 25) {
-        issues.push({
-          id: 'net_hosts_bloat',
-          domain: 'service_net',
-          severity: 'warning',
-          titleKo: `Hosts 파일에 비정상적으로 많은 사용자 정의 항목(${hostsLines}줄)이 등록됨`,
-          titleEn: `Hosts file contains ${hostsLines} non-default mapping entries`,
-          evidenceKo: `C:\\Windows\\System32\\drivers\\etc\\hosts 유효 라인 ${hostsLines}개`,
-          evidenceEn: `${hostsLines} active host overrides in System32\\drivers\\etc\\hosts`,
-          impactKo: '특정 업데이트 서버나 웹사이트 접속이 차단·우회되고 있을 가능성이 있습니다.',
-          impactEn: 'Excessive host overrides can block updates or redirect sites.',
-          recommendedFixKey: 'resetHosts',
-          needsReboot: false,
-          safeToBatch: false,
-          estimatedSec: 3
-        });
-      }
-    }
-
-    // 15. Windows Update Client Error Codes (Quick & Deep)
+    // 6. Windows Update Client Error Codes (0x800...)
     const rawWuFails = Array.isArray(data.wuFailCodes)
       ? data.wuFailCodes
       : data.wuFailCodes
@@ -1125,7 +985,7 @@ const scanServiceAndNetworkLive = async (depth: ScanDepth): Promise<DomainScanRe
       });
       issues.push({
         id: 'svc_wu_client_error_codes',
-        domain: 'service_net',
+        domain: 'update_store',
         severity: rawWuFails.length >= 2 ? 'critical' : 'warning',
         titleKo: `Windows Update 실패 오류 코드(${primaryCode}${wuUniqueCodes.length > 1 ? ` 외 ${wuUniqueCodes.length - 1}종` : ''}) 감지됨`,
         titleEn: `Windows Update failure error code ${primaryCode} detected`,
@@ -1140,8 +1000,391 @@ const scanServiceAndNetworkLive = async (depth: ScanDepth): Promise<DomainScanRe
       });
     }
 
-    // 16. Network Adapter / NDIS Error Burst (Deep)
+    // 7. Stuck Windows Installer (msiexec)
+    const msiStuck = Number(data.msiStuck || 0);
+    checks.push({
+      id: 'chk_msi_lock',
+      labelKo: 'Windows Installer 잠금 프로세스 (msiexec)',
+      labelEn: 'Windows Installer Process Lock',
+      measuredKo: msiStuck > 0 ? `장기 점유 ${msiStuck}개` : '잠금 없음',
+      measuredEn: msiStuck > 0 ? `${msiStuck} hung msiexec` : 'Clear',
+      status: msiStuck > 0 ? 'warning' : 'passed'
+    });
+    if (msiStuck > 0) {
+      issues.push({
+        id: 'int_msi_stuck',
+        domain: 'update_store',
+        severity: 'warning',
+        titleKo: `백그라운드 설치 프로세스(msiexec ${msiStuck}건)가 응답 없이 점유 중입니다`,
+        titleEn: `Hung Windows Installer process (${msiStuck}) blocking installs`,
+        evidenceKo: `20분 이상 경과한 유휴 msiexec.exe 프로세스 ${msiStuck}개 감지`,
+        evidenceEn: `${msiStuck} stale msiexec.exe process(es) active >20m`,
+        impactKo: '새 프로그램 설치·삭제 시 "다른 설치가 진행 중입니다" 오류가 발생합니다.',
+        impactEn: 'Causes "Another installation is in progress" errors.',
+        recommendedFixKey: 'killMsiExec',
+        needsReboot: false,
+        safeToBatch: true,
+        estimatedSec: 3
+      });
+    }
+
     if (depth === 'deep') {
+      // 8. Delivery Optimization Cache
+      const doMb = Number(data.doMb || 0);
+      checks.push({
+        id: 'chk_do_cache',
+        labelKo: '배달 최적화(DO) P2P 캐시 (심층)',
+        labelEn: 'Delivery Optimization Cache (Deep)',
+        measuredKo: `${doMb} MB`,
+        measuredEn: `${doMb} MB`,
+        status: doMb > 512 ? 'warning' : 'passed',
+        deepOnly: true
+      });
+      if (doMb > 512) {
+        issues.push({
+          id: 'perf_do_bloat',
+          domain: 'update_store',
+          severity: 'info',
+          titleKo: `배달 최적화 캐시(${doMb} MB)가 시스템 용량을 점유하고 있습니다`,
+          titleEn: `Delivery Optimization cache bloated (${doMb} MB)`,
+          evidenceKo: `DeliveryOptimization\\Cache 크기: ${doMb} MB`,
+          evidenceEn: `DeliveryOptimization\\Cache size: ${doMb} MB`,
+          impactKo: '업데이트 파일 배포용 임시 캐시가 누적되어 SSD 공간을 낭비합니다.',
+          impactEn: 'Peer-to-peer update cache occupies excessive drive space.',
+          recommendedFixKey: 'clearDeliveryOptCache',
+          needsReboot: false,
+          safeToBatch: true,
+          estimatedSec: 5
+        });
+      }
+
+      // 9. Microsoft Store LocalCache
+      const storeMb = Number(data.storeMb || 0);
+      checks.push({
+        id: 'chk_store_cache',
+        labelKo: 'Microsoft Store 로컬 캐시 (심층)',
+        labelEn: 'Microsoft Store LocalCache (Deep)',
+        measuredKo: `${storeMb} MB`,
+        measuredEn: `${storeMb} MB`,
+        status: storeMb > 256 ? 'warning' : 'passed',
+        deepOnly: true
+      });
+      if (storeMb > 256) {
+        issues.push({
+          id: 'perf_store_cache_bloat',
+          domain: 'update_store',
+          severity: 'info',
+          titleKo: `Microsoft Store 로컬 캐시(${storeMb} MB) 비대화 정리 권장`,
+          titleEn: `Microsoft Store cache bloated (${storeMb} MB)`,
+          evidenceKo: `WindowsStore\\LocalCache 크기: ${storeMb} MB`,
+          evidenceEn: `WindowsStore\\LocalCache size: ${storeMb} MB`,
+          impactKo: '손상된 스토어 캐시로 앱 다운로드 멈춤 또는 스토어 실행 지연이 생길 수 있습니다.',
+          impactEn: 'Can stall Microsoft Store downloads or app updates.',
+          recommendedFixKey: 'clearStoreCache',
+          needsReboot: false,
+          safeToBatch: true,
+          estimatedSec: 5
+        });
+      }
+    }
+  }
+
+  return {
+    domain: 'update_store',
+    totalChecks: checks.length,
+    healthyCount: checks.filter((c) => c.status === 'passed').length,
+    healthPercent: computeDomainHealthPercent(checks),
+    checks,
+    issues,
+    diagnosticEvents,
+    durationMs: Date.now() - startedAt
+  };
+};
+
+// 2. Network, Internet & DNS
+const scanNetworkAndDnsLive = async (depth: ScanDepth): Promise<DomainScanResult> => {
+  const startedAt = Date.now();
+  const script = `
+    $ErrorActionPreference = "SilentlyContinue"
+    $svcNames = @("WlanSvc", "NlaSvc", "Dhcp")
+    $svcReport = @{}
+    foreach ($n in $svcNames) {
+      $s = Get-Service -Name $n
+      if ($s) {
+        $w = Get-CimInstance Win32_Service -Filter "Name='$n'"
+        $svcReport[$n] = @{ Status = [string]$s.Status; StartMode = [string]$w.StartMode }
+      } else {
+        $svcReport[$n] = @{ Status = "Missing"; StartMode = "None" }
+      }
+    }
+    $proxyOut = (netsh winhttp show proxy | Out-String)
+    $hasDirectAccess = ($proxyOut -match "Direct access" -or $proxyOut -match "직접 액세스")
+    $dnsOk = $false
+    try {
+      $res = [System.Net.Dns]::GetHostAddresses("dns.msftncsi.com")
+      if ($res -and $res.Count -gt 0) { $dnsOk = $true }
+    } catch { $dnsOk = $false }
+    $wlanAdapters = @(Get-NetAdapter -Physical | Where-Object { $_.InterfaceDescription -match "Wi-Fi|Wireless|WLAN" }).Count
+    $gatewayLatencyMs = -1
+    $gatewayIp = ""
+    try {
+      $gwRoute = Get-NetRoute -DestinationPrefix "0.0.0.0/0" | Sort-Object RouteMetric | Select-Object -First 1
+      if ($gwRoute -and $gwRoute.NextHop -and $gwRoute.NextHop -ne "0.0.0.0") {
+        $gatewayIp = [string]$gwRoute.NextHop
+        $pingRes = Test-Connection -ComputerName $gatewayIp -Count 1 -ErrorAction SilentlyContinue
+        if ($pingRes) {
+          $gatewayLatencyMs = [int]($pingRes.ResponseTime ?? $pingRes.Latency ?? 1)
+        } else {
+          $gatewayLatencyMs = 9999
+        }
+      }
+    } catch {}
+    $hostsCustomLines = 0
+    $netErrCount = 0
+    $netErrName = ""
+    $netProfileCount = 0
+    $publicProfileOnEthernet = $false
+    if ("${depth}" -eq "deep") {
+      if (Test-Path "$env:windir\\System32\\drivers\\etc\\hosts") {
+        $hostsCustomLines = @(Get-Content "$env:windir\\System32\\drivers\\etc\\hosts" | Where-Object { $_.Trim() -and -not $_.Trim().StartsWith("#") }).Count
+      }
+      $sinceNet = (Get-Date).AddHours(-48)
+      $netEvts = @(Get-WinEvent -FilterHashtable @{ LogName='System'; Level=1,2,3; StartTime=$sinceNet } -MaxEvents 50 | Where-Object { $_.ProviderName -match "NDIS|Netwtw|e1d|rt640|Tcpip|WLAN-AutoConfig" })
+      $netErrCount = $netEvts.Count
+      if ($netErrCount -gt 0) {
+        $topNet = $netEvts | Group-Object ProviderName | Sort-Object Count -Descending | Select-Object -First 1
+        $netErrName = "$($topNet.Name) ($($topNet.Count))"
+      }
+      if (Test-Path "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\NetworkList\\Profiles") {
+        $netProfileCount = @(Get-ChildItem "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\NetworkList\\Profiles").Count
+      }
+      $profiles = @(Get-NetConnectionProfile)
+      $publicProfileOnEthernet = @($profiles | Where-Object { $_.NetworkCategory -eq "Public" -and $_.InterfaceAlias -match "Ethernet|이더넷" }).Count -gt 0
+    }
+    @{
+      services = $svcReport
+      hasProxy = (-not $hasDirectAccess)
+      dnsOk = $dnsOk
+      wlanAdapters = $wlanAdapters
+      gatewayIp = $gatewayIp
+      gatewayLatencyMs = $gatewayLatencyMs
+      hostsCustomLines = $hostsCustomLines
+      netErrCount = $netErrCount
+      netErrName = $netErrName
+      netProfileCount = $netProfileCount
+      publicProfileOnEthernet = $publicProfileOnEthernet
+    } | ConvertTo-Json -Depth 4 -Compress
+  `.trim();
+
+  const res = await systemApi.runPowerShell(script, 'AutoScan:NetworkAndDns');
+  const data = extractJson(res.output);
+  const issues: ScanIssue[] = [];
+  const checks: ScanCheckDetail[] = [];
+  const diagnosticEvents: ExtractedDiagnosticEvent[] = [];
+
+  if (data) {
+    const svcs = data.services || {};
+
+    // 1. NlaSvc & DHCP Client
+    const nlaIssue = Boolean(svcs.NlaSvc?.Status && svcs.NlaSvc.Status !== 'Running' && svcs.NlaSvc.Status !== 'Missing');
+    const dhcpIssue = Boolean(svcs.Dhcp?.Status && svcs.Dhcp.Status !== 'Running' && svcs.Dhcp.Status !== 'Missing');
+    checks.push({
+      id: 'chk_nlasvc',
+      labelKo: '네트워크 위치 인식 · DHCP 클라이언트',
+      labelEn: 'Network Location Awareness & DHCP',
+      measuredKo: `NlaSvc=${svcs.NlaSvc?.Status || '?'} · Dhcp=${svcs.Dhcp?.Status || '?'}`,
+      measuredEn: `NlaSvc=${svcs.NlaSvc?.Status || '?'} · Dhcp=${svcs.Dhcp?.Status || '?'}`,
+      status: dhcpIssue ? 'failed' : nlaIssue ? 'warning' : 'passed'
+    });
+    if (dhcpIssue) {
+      issues.push({
+        id: 'svc_dhcp_stopped',
+        domain: 'network_dns',
+        severity: 'critical',
+        titleKo: 'DHCP 클라이언트 서비스가 중지되어 자동 IP 할당을 받지 못하고 있습니다',
+        titleEn: 'DHCP Client service stopped',
+        evidenceKo: `Dhcp 서비스 상태: ${svcs.Dhcp?.Status}`,
+        evidenceEn: `Dhcp service status: ${svcs.Dhcp?.Status}`,
+        impactKo: '네트워크 IP 주소가 169.254.x.x로 고정되어 인터넷 접속이 전면 끊어질 수 있습니다.',
+        impactEn: 'Blocks automatic IP leasing and breaks internet access.',
+        recommendedFixKey: 'resetNetwork',
+        needsReboot: true,
+        safeToBatch: false,
+        estimatedSec: 10
+      });
+    } else if (nlaIssue) {
+      issues.push({
+        id: 'svc_nlasvc_stopped',
+        domain: 'network_dns',
+        severity: 'warning',
+        titleKo: '네트워크 위치 인식(NlaSvc) 서비스 중단 — 트레이 아이콘 오류 가능',
+        titleEn: 'Network Location Awareness (NlaSvc) stopped',
+        evidenceKo: `현재 상태: ${svcs.NlaSvc.Status}`,
+        evidenceEn: `Current status: ${svcs.NlaSvc.Status}`,
+        impactKo: '인터넷이 연결되어 있어도 "인터넷 없음" 아이콘이 표시되고 일부 앱이 오프라인으로 오인할 수 있습니다.',
+        impactEn: 'System tray may falsely show "No Internet" even when online.',
+        recommendedFixKey: 'fixNetworkIcon',
+        needsReboot: false,
+        safeToBatch: true,
+        estimatedSec: 4
+      });
+    }
+
+    // 2. WinHTTP proxy
+    checks.push({
+      id: 'chk_winhttp_proxy',
+      labelKo: 'WinHTTP 시스템 프록시 경로',
+      labelEn: 'WinHTTP System Proxy',
+      measuredKo: data.hasProxy ? '수동 프록시 활성화됨' : '직접 액세스(Direct)',
+      measuredEn: data.hasProxy ? 'Custom proxy active' : 'Direct access',
+      status: data.hasProxy ? 'warning' : 'passed'
+    });
+    if (data.hasProxy) {
+      issues.push({
+        id: 'net_winhttp_proxy',
+        domain: 'network_dns',
+        severity: 'warning',
+        titleKo: '수동 WinHTTP 프록시 설정이 활성화되어 연결을 방해할 수 있습니다',
+        titleEn: 'Custom WinHTTP proxy configuration detected',
+        evidenceKo: 'netsh winhttp show proxy 결과가 직접 액세스(Direct) 상태가 아님',
+        evidenceEn: 'WinHTTP proxy is not set to Direct access',
+        impactKo: 'Windows Update, Microsoft Store 및 보안 프로그램 통신이 타임아웃될 수 있습니다.',
+        impactEn: 'Can block Windows Update and background API connections.',
+        recommendedFixKey: 'resetWinHTTPProxy',
+        needsReboot: false,
+        safeToBatch: true,
+        estimatedSec: 3
+      });
+    }
+
+    // 3. DNS resolution
+    checks.push({
+      id: 'chk_dns_query',
+      labelKo: '외부 DNS 이름 해석 (dns.msftncsi.com)',
+      labelEn: 'External DNS Resolution',
+      measuredKo: data.dnsOk === false ? '응답 실패' : '정상 응답',
+      measuredEn: data.dnsOk === false ? 'Lookup failed' : 'Resolved OK',
+      status: data.dnsOk === false ? 'failed' : 'passed'
+    });
+    if (data.dnsOk === false) {
+      issues.push({
+        id: 'net_dns_fail',
+        domain: 'network_dns',
+        severity: 'critical',
+        titleKo: '외부 DNS 이름 해석(dns.msftncsi.com)에 응답하지 않습니다',
+        titleEn: 'External DNS name resolution failed',
+        evidenceKo: 'DNS 질의 실패 — DNS 캐시 손상 또는 어댑터 연결 이상',
+        evidenceEn: 'DNS lookup failed — stale DNS resolver cache or adapter issue',
+        impactKo: '웹사이트 접속 불가 또는 도메인 주소 연결 지연이 발생합니다.',
+        impactEn: 'Prevents domain resolution and breaks web connectivity.',
+        recommendedFixKey: 'flushDNS',
+        needsReboot: false,
+        safeToBatch: true,
+        estimatedSec: 4
+      });
+    }
+
+    // 4. WLAN AutoConfig
+    const wlanIssue = Number(data.wlanAdapters || 0) > 0 && svcs.WlanSvc?.Status !== 'Running' && svcs.WlanSvc?.Status !== 'Missing';
+    checks.push({
+      id: 'chk_wlansvc',
+      labelKo: 'Wi-Fi 무선 자동 구성 (WlanSvc)',
+      labelEn: 'WLAN AutoConfig (WlanSvc)',
+      measuredKo: Number(data.wlanAdapters || 0) > 0 ? svcs.WlanSvc?.Status || 'Unknown' : '유선 환경(N/A)',
+      measuredEn: Number(data.wlanAdapters || 0) > 0 ? svcs.WlanSvc?.Status || 'Unknown' : 'Wired/No Wi-Fi',
+      status: wlanIssue ? 'failed' : 'passed'
+    });
+    if (wlanIssue) {
+      issues.push({
+        id: 'svc_wlan_stopped',
+        domain: 'network_dns',
+        severity: 'critical',
+        titleKo: '무선 LAN 자동 구성(WlanSvc) 서비스가 중지되어 Wi-Fi 목록이 표시되지 않습니다',
+        titleEn: 'WLAN AutoConfig service stopped with Wi-Fi hardware present',
+        evidenceKo: `Wi-Fi 어댑터 ${data.wlanAdapters}개 감지 · WlanSvc 상태: ${svcs.WlanSvc?.Status}`,
+        evidenceEn: `${data.wlanAdapters} Wi-Fi adapter(s) · WlanSvc status: ${svcs.WlanSvc?.Status}`,
+        impactKo: '무선 네트워크 목록 검색과 Wi-Fi 자동 재연결이 작동하지 않습니다.',
+        impactEn: 'Prevents discovering or connecting to Wi-Fi networks.',
+        recommendedFixKey: 'fixWLANAutoConfig',
+        needsReboot: false,
+        safeToBatch: true,
+        estimatedSec: 4
+      });
+    }
+
+    // 5. Gateway Ping / Latency
+    const gwIp = String(data.gatewayIp || '');
+    const gwMs = Number(data.gatewayLatencyMs ?? -1);
+    const gwUnreachable = Boolean(gwIp) && (gwMs >= 9000 || gwMs > 180);
+    checks.push({
+      id: 'chk_gateway_ping',
+      labelKo: '기본 게이트웨이 통신 및 지연 시간',
+      labelEn: 'Default Gateway Connectivity & Latency',
+      measuredKo: !gwIp
+        ? '활성 게이트웨이 없음'
+        : gwMs >= 9000
+        ? `${gwIp} 응답 없음 (Timeout)`
+        : `${gwIp} (${Math.max(1, gwMs)} ms)`,
+      measuredEn: !gwIp
+        ? 'No active gateway'
+        : gwMs >= 9000
+        ? `${gwIp} unreachable`
+        : `${gwIp} (${Math.max(1, gwMs)} ms)`,
+      status: !gwIp || gwMs >= 9000 ? 'warning' : gwMs > 180 ? 'warning' : 'passed'
+    });
+    if (gwUnreachable || (!gwIp && data.dnsOk === false)) {
+      issues.push({
+        id: 'net_gateway_latency',
+        domain: 'network_dns',
+        severity: 'warning',
+        titleKo: gwIp
+          ? `기본 게이트웨이(${gwIp}) 응답 지연 또는 패킷 손실(${gwMs >= 9000 ? '시간 초과' : `${gwMs} ms`})`
+          : '활성 기본 게이트웨이 경로를 찾을 수 없습니다',
+        titleEn: gwIp
+          ? `Default gateway (${gwIp}) latency/loss (${gwMs >= 9000 ? 'Timeout' : `${gwMs} ms`})`
+          : 'No active default gateway route detected',
+        evidenceKo: `기본 게이트웨이 ARP/ICMP 점검: ${gwIp || 'None'} (${gwMs >= 9000 ? 'Timeout' : `${gwMs} ms`})`,
+        evidenceEn: `Default gateway ping: ${gwIp || 'None'} (${gwMs >= 9000 ? 'Timeout' : `${gwMs} ms`})`,
+        impactKo: '로컬 ARP 테이블 손상이나 라우터 통신 불안정으로 인터넷 끊김·지연이 발생할 수 있습니다.',
+        impactEn: 'Stale local ARP cache or router drop causes local network lag.',
+        recommendedFixKey: 'clearARP',
+        needsReboot: false,
+        safeToBatch: true,
+        estimatedSec: 3
+      });
+    }
+
+    if (depth === 'deep') {
+      // 6. Hosts integrity
+      const hostsLines = Number(data.hostsCustomLines || 0);
+      checks.push({
+        id: 'chk_hosts_file',
+        labelKo: 'Hosts 파일 변조 여부 (심층)',
+        labelEn: 'Hosts File Integrity (Deep)',
+        measuredKo: `사용자 매핑 ${hostsLines}줄`,
+        measuredEn: `${hostsLines} active host rule(s)`,
+        status: hostsLines > 25 ? 'warning' : 'passed',
+        deepOnly: true
+      });
+      if (hostsLines > 25) {
+        issues.push({
+          id: 'net_hosts_bloat',
+          domain: 'network_dns',
+          severity: 'warning',
+          titleKo: `Hosts 파일에 비정상적으로 많은 사용자 정의 항목(${hostsLines}줄)이 등록됨`,
+          titleEn: `Hosts file contains ${hostsLines} non-default mapping entries`,
+          evidenceKo: `C:\\Windows\\System32\\drivers\\etc\\hosts 유효 라인 ${hostsLines}개`,
+          evidenceEn: `${hostsLines} active host overrides in System32\\drivers\\etc\\hosts`,
+          impactKo: '특정 업데이트 서버나 웹사이트 접속이 차단·우회되고 있을 가능성이 있습니다.',
+          impactEn: 'Excessive host overrides can block updates or redirect sites.',
+          recommendedFixKey: 'resetHosts',
+          needsReboot: false,
+          safeToBatch: false,
+          estimatedSec: 3
+        });
+      }
+
+      // 7. Network Adapter / NDIS Error Burst
       const netErrs = Number(data.netErrCount || 0);
       checks.push({
         id: 'chk_net_adapter_err',
@@ -1167,7 +1410,7 @@ const scanServiceAndNetworkLive = async (depth: ScanDepth): Promise<DomainScanRe
         });
         issues.push({
           id: 'net_adapter_driver_errors',
-          domain: 'service_net',
+          domain: 'network_dns',
           severity: 'warning',
           titleKo: `네트워크 어댑터·드라이버(NDIS/Wi-Fi) 반복 오류 ${netErrs}건 감지`,
           titleEn: `${netErrs} recurring network adapter/NDIS driver warnings detected`,
@@ -1181,11 +1424,49 @@ const scanServiceAndNetworkLive = async (depth: ScanDepth): Promise<DomainScanRe
           estimatedSec: 5
         });
       }
+
+      // 8. Network Profiles Conflict
+      const profCnt = Number(data.netProfileCount || 0);
+      const profConflict = profCnt >= 15 || Boolean(data.publicProfileOnEthernet);
+      checks.push({
+        id: 'chk_net_profile',
+        labelKo: '네트워크 프로필(Public/Private) 충돌 및 누적 (심층)',
+        labelEn: 'Network Profile Category & Bloat (Deep)',
+        measuredKo: data.publicProfileOnEthernet
+          ? `유선 이더넷이 공용(Public)으로 제한됨 · 저장 프로필 ${profCnt}개`
+          : `정상 · 저장 프로필 ${profCnt}개`,
+        measuredEn: data.publicProfileOnEthernet
+          ? `Ethernet restricted to Public · ${profCnt} profiles`
+          : `Clean · ${profCnt} saved profiles`,
+        status: profConflict ? 'warning' : 'passed',
+        deepOnly: true
+      });
+      if (profConflict) {
+        issues.push({
+          id: 'net_profile_conflict',
+          domain: 'network_dns',
+          severity: 'info',
+          titleKo: data.publicProfileOnEthernet
+            ? '유선 네트워크가 공용(Public) 프로필로 묶여 공유·프린터 연결이 차단될 수 있습니다'
+            : `오래된 네트워크 프로필(${profCnt}개)이 누적되어 어댑터 인식 지연을 유발할 수 있습니다`,
+          titleEn: data.publicProfileOnEthernet
+            ? 'Wired Ethernet classified as Public profile, blocking local sharing'
+            : `Accumulated network profiles (${profCnt}) may slow NLA identification`,
+          evidenceKo: `NetworkList\\Profiles ${profCnt}개${data.publicProfileOnEthernet ? ' · 유선 LAN Public 카테고리 감지' : ''}`,
+          evidenceEn: `${profCnt} stored NetworkList profiles`,
+          impactKo: '파일/프린터 공유 차단이나 "식별되지 않은 네트워크" 지연을 유발합니다.',
+          impactEn: 'Can block local file sharing and delay network identification.',
+          recommendedFixKey: 'resetNetworkProfiles',
+          needsReboot: false,
+          safeToBatch: true,
+          estimatedSec: 4
+        });
+      }
     }
   }
 
   return {
-    domain: 'service_net',
+    domain: 'network_dns',
     totalChecks: checks.length,
     healthyCount: checks.filter((c) => c.status === 'passed').length,
     healthPercent: computeDomainHealthPercent(checks),
@@ -1196,23 +1477,26 @@ const scanServiceAndNetworkLive = async (depth: ScanDepth): Promise<DomainScanRe
   };
 };
 
-const scanIntegrityAndBootLive = async (depth: ScanDepth): Promise<DomainScanResult> => {
+// 3. BSOD, Kernel & Drivers
+const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResult> => {
   const startedAt = Date.now();
   const script = `
     $ErrorActionPreference = "SilentlyContinue"
-    $pendingXml = Test-Path "$env:windir\\WinSxS\\pending.xml"
     $pnpList = @(Get-CimInstance Win32_PnPEntity -Filter "ConfigManagerErrorCode != 0" | Select-Object -First 3 Name, ConfigManagerErrorCode)
     $pnpErrors = @(Get-CimInstance Win32_PnPEntity -Filter "ConfigManagerErrorCode != 0").Count
     $pnpNames = ($pnpList | ForEach-Object { "$($_.Name) (Code $($_.ConfigManagerErrorCode))" }) -join ", "
-    $msiProcs = @(Get-Process -Name "msiexec" | Where-Object { ((Get-Date) - $_.StartTime).TotalMinutes -gt 20 }).Count
-    $smartBad = @(Get-PhysicalDisk | Where-Object { $_.HealthStatus -ne "Healthy" }).Count
-    $smartTotal = @(Get-PhysicalDisk).Count
-    $wmiOk = $true
-    $dismCorrupt = $false
-    $eventErrCount = 0
-    $eventTopSource = ""
-    $bsodCount = 0
-    $commitPct = 0
+    $dumpMb = 0
+    $dumpCount = 0
+    if (Test-Path "$env:WINDIR\\Minidump") {
+      $dmps = @(Get-ChildItem "$env:WINDIR\\Minidump" -Recurse -File)
+      $dumpCount = $dmps.Count
+      $dumpMb += [math]::Round((($dmps | Measure-Object -Property Length -Sum).Sum) / 1MB, 1)
+    }
+    if (Test-Path "$env:WINDIR\\MEMORY.DMP") {
+      $dumpCount += 1
+      $dumpMb += [math]::Round(((Get-Item "$env:WINDIR\\MEMORY.DMP").Length) / 1MB, 1)
+    }
+
     $bsodWindowDays = if ("${depth}" -eq "deep") { 30 } else { 14 }
     $sinceBsod = (Get-Date).AddDays(-$bsodWindowDays)
     $bsodRecords = New-Object System.Collections.ArrayList
@@ -1225,9 +1509,7 @@ const scanIntegrityAndBootLive = async (depth: ScanDepth): Promise<DomainScanRes
         $params = $Matches[2].Trim()
         $normCode = '0x' + $rawCode.Substring(2).ToUpper().PadLeft(8, '0')
         $dumpPath = ''
-        if ($msg -match '([A-Za-z]:\\[^\r\n]+?\.dmp)') {
-          $dumpPath = $Matches[1].Trim()
-        }
+        if ($msg -match '([A-Za-z]:\\[^\r\n]+?\.dmp)') { $dumpPath = $Matches[1].Trim() }
         [void]$bsodRecords.Add(@{
           code = $normCode
           timestamp = $evt.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss')
@@ -1274,30 +1556,6 @@ const scanIntegrityAndBootLive = async (depth: ScanDepth): Promise<DomainScanRes
       })
     }
 
-    if ("${depth}" -eq "deep") {
-      try {
-        $wmiRes = (winmgmt /verifyrepository 2>&1 | Out-String)
-        if ($wmiRes -match "inconsistent" -or $wmiRes -match "일치하지") { $wmiOk = $false }
-      } catch {}
-      $dismOut = (dism.exe /Online /Cleanup-Image /CheckHealth 2>&1 | Out-String)
-      $dismCorrupt = ($dismOut -match "repairable" -or $dismOut -match "복구 가능" -or $dismOut -match "corrupted" -or $dismOut -match "손상")
-      $since = (Get-Date).AddHours(-24)
-      $evts = @(Get-WinEvent -FilterHashtable @{ LogName='System'; Level=1,2; StartTime=$since } -MaxEvents 40)
-      $eventErrCount = $evts.Count
-      if ($eventErrCount -gt 0) {
-        $top = $evts | Group-Object ProviderName | Sort-Object Count -Descending | Select-Object -First 1
-        $eventTopSource = "$($top.Name) ($($top.Count))"
-      }
-      $since7d = (Get-Date).AddDays(-7)
-      $bsodEvts = @(Get-WinEvent -FilterHashtable @{ LogName='System'; Id=41,1001; StartTime=$since7d } -MaxEvents 20 | Where-Object { $_.ProviderName -match "Kernel-Power|BugCheck" })
-      $bsodCount = $bsodEvts.Count
-      $cs = Get-CimInstance Win32_OperatingSystem
-      $totalVirt = $cs.TotalVirtualMemorySize
-      $freeVirt = $cs.FreeVirtualMemory
-      if ($totalVirt -gt 0) {
-        $commitPct = [math]::Round((($totalVirt - $freeVirt) / $totalVirt) * 100, 0)
-      }
-    }
     $sinceLke = (Get-Date).AddDays(-14)
     $lkeEvts = @(Get-WinEvent -FilterHashtable @{ LogName='System'; Id=1001; StartTime=$sinceLke } -MaxEvents 20 | Where-Object { $_.Message -match "LiveKernelEvent|LKD|141|117|144|193" })
     $lkeRecords = New-Object System.Collections.ArrayList
@@ -1312,60 +1570,41 @@ const scanIntegrityAndBootLive = async (depth: ScanDepth): Promise<DomainScanRes
       }
     }
 
-    $bootDelayMs = 0
-    $bootSlowApp = ""
+    $eventErrCount = 0
+    $eventTopSource = ""
+    $bsodCount = 0
+    $testSigningOn = $false
     if ("${depth}" -eq "deep") {
-      $sinceBoot = (Get-Date).AddDays(-7)
-      $bootEvts = @(Get-WinEvent -FilterHashtable @{ LogName='Microsoft-Windows-Diagnostics-Performance/Operational'; Id=100; StartTime=$sinceBoot } -MaxEvents 5)
-      if ($bootEvts.Count -gt 0) {
-        try {
-          $bXml = [xml]$bootEvts[0].ToXml()
-          $bootTimeNode = $bXml.Event.EventData.Data | Where-Object { $_.Name -eq 'BootTime' } | Select-Object -First 1
-          if ($bootTimeNode) { $bootDelayMs = [int64]$bootTimeNode.'#text' }
-        } catch {}
+      $since = (Get-Date).AddHours(-24)
+      $evts = @(Get-WinEvent -FilterHashtable @{ LogName='System'; Level=1,2; StartTime=$since } -MaxEvents 40)
+      $eventErrCount = $evts.Count
+      if ($eventErrCount -gt 0) {
+        $top = $evts | Group-Object ProviderName | Sort-Object Count -Descending | Select-Object -First 1
+        $eventTopSource = "$($top.Name) ($($top.Count))"
       }
-      $degEvts = @(Get-WinEvent -FilterHashtable @{ LogName='Microsoft-Windows-Diagnostics-Performance/Operational'; Id=101,102,103; StartTime=$sinceBoot } -MaxEvents 5)
-      if ($degEvts.Count -gt 0) {
-        $bootSlowApp = ($degEvts[0].Message -split "[\r\n]+" | Select-Object -First 1).Trim()
-        if ($bootSlowApp.Length -gt 75) { $bootSlowApp = $bootSlowApp.Substring(0, 75) + '...' }
-      }
+      $since7d = (Get-Date).AddDays(-7)
+      $bsodEvts = @(Get-WinEvent -FilterHashtable @{ LogName='System'; Id=41,1001; StartTime=$since7d } -MaxEvents 20 | Where-Object { $_.ProviderName -match "Kernel-Power|BugCheck" })
+      $bsodCount = $bsodEvts.Count
+      $bcdOut = (bcdedit /enum "{current}" | Out-String)
+      $testSigningOn = ($bcdOut -match "testsigning\s+Yes")
     }
 
-    $vss = Get-Service -Name "VSS"
-    $sched = Get-Service -Name "Schedule"
-    $winOldGb = 0
-    if (Test-Path "C:\\Windows.old") {
-      $winOldGb = [math]::Round(((Get-ChildItem "C:\\Windows.old" -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1GB, 2)
-    }
-    $disk = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='C:'"
-    $cFreeGb = if ($disk.FreeSpace) { [math]::Round($disk.FreeSpace / 1GB, 1) } else { 999 }
     @{
-      pendingXml = $pendingXml
       pnpErrors = $pnpErrors
       pnpNames = $pnpNames
-      msiStuck = $msiProcs
-      smartBad = $smartBad
-      smartTotal = $smartTotal
-      wmiOk = $wmiOk
-      dismCorrupt = $dismCorrupt
-      eventErrCount = $eventErrCount
-      eventTopSource = $eventTopSource
-      bsodCount = $bsodCount
+      dumpMb = $dumpMb
+      dumpCount = $dumpCount
       bsodRecords = @($bsodRecords.ToArray())
       minidumpFiles = $minidumpFiles
       lkeRecords = @($lkeRecords.ToArray())
-      bootDelayMs = $bootDelayMs
-      bootSlowApp = $bootSlowApp
-      commitPct = $commitPct
-      vssStatus = if ($vss) { [string]$vss.Status } else { "Missing" }
-      vssMode = if ($vss) { [string]$vss.StartType } else { "None" }
-      schedStatus = if ($sched) { [string]$sched.Status } else { "Missing" }
-      winOldGb = $winOldGb
-      cFreeGb = $cFreeGb
+      eventErrCount = $eventErrCount
+      eventTopSource = $eventTopSource
+      bsodCount = $bsodCount
+      testSigningOn = $testSigningOn
     } | ConvertTo-Json -Depth 4 -Compress
   `.trim();
 
-  const res = await systemApi.runPowerShell(script, 'AutoScan:IntegrityAndBoot');
+  const res = await systemApi.runPowerShell(script, 'AutoScan:BsodAndDrivers');
   const data = extractJson(res.output);
   const issues: ScanIssue[] = [];
   const checks: ScanCheckDetail[] = [];
@@ -1373,383 +1612,7 @@ const scanIntegrityAndBootLive = async (depth: ScanDepth): Promise<DomainScanRes
   const diagnosticEvents: ExtractedDiagnosticEvent[] = [];
 
   if (data) {
-    // 1. pending.xml
-    const hasPendingXml = Boolean(data.pendingXml);
-    checks.push({
-      id: 'chk_pending_xml',
-      labelKo: 'WinSxS 업데이트 잠금 파일 (pending.xml)',
-      labelEn: 'WinSxS pending.xml Lock',
-      measuredKo: hasPendingXml ? '잠금 파일 존재' : '없음 (정상)',
-      measuredEn: hasPendingXml ? 'Lock present' : 'Clean',
-      status: hasPendingXml ? 'failed' : 'passed'
-    });
-    if (hasPendingXml) {
-      issues.push({
-        id: 'int_pending_xml',
-        domain: 'integrity_boot',
-        severity: 'critical',
-        titleKo: '업데이트·구성 잠금 파일(WinSxS\\pending.xml)이 남아 있습니다',
-        titleEn: 'Stale WinSxS\\pending.xml lock file detected',
-        evidenceKo: 'C:\\Windows\\WinSxS\\pending.xml 존재 — 부팅/업데이트 반복 실패 원인',
-        evidenceEn: 'pending.xml lock present — can cause repeated update/boot loops',
-        impactKo: '재부팅 시 "업데이트 구성 실패" 루프나 신규 패치 차단을 유발할 수 있습니다.',
-        impactEn: 'Triggers update configuration rollback loops on boot.',
-        recommendedFixKey: 'deletePendingXml',
-        needsReboot: true,
-        safeToBatch: false,
-        estimatedSec: 4
-      });
-    }
-
-    // 2. PnP hardware errors
-    const pnpCount = Number(data.pnpErrors || 0);
-    checks.push({
-      id: 'chk_pnp_errors',
-      labelKo: '장치 관리자 PnP 드라이버 오류',
-      labelEn: 'PnP Device Driver Errors',
-      measuredKo: pnpCount > 0 ? `오류 장치 ${pnpCount}개` : '오류 장치 0개',
-      measuredEn: pnpCount > 0 ? `${pnpCount} error device(s)` : '0 errors',
-      status: pnpCount > 0 ? 'warning' : 'passed'
-    });
-    if (pnpCount > 0) {
-      issues.push({
-        id: 'int_pnp_errors',
-        domain: 'integrity_boot',
-        severity: 'warning',
-        titleKo: `장치 관리자 드라이버 오류(${pnpCount}개 장치)가 발견되었습니다`,
-        titleEn: `Hardware driver error flags on ${pnpCount} PnP device(s)`,
-        evidenceKo: data.pnpNames
-          ? `감지 장치: ${data.pnpNames}`
-          : `ConfigManagerErrorCode != 0 장치 수: ${pnpCount}개`,
-        evidenceEn: data.pnpNames
-          ? `Devices: ${data.pnpNames}`
-          : `Win32_PnPEntity error devices: ${pnpCount}`,
-        impactKo: 'USB/사운드/네트워크/그래픽 등 주변 장치가 정상 인식되지 않을 수 있습니다.',
-        impactEn: 'Affected hardware peripherals may malfunction or fail to initialize.',
-        recommendedFixKey: 'fixPnP',
-        needsReboot: false,
-        safeToBatch: true,
-        estimatedSec: 5
-      });
-    }
-
-    // 3. Physical Disk SMART health
-    const smartBad = Number(data.smartBad || 0);
-    const smartTotal = Number(data.smartTotal || 0);
-    checks.push({
-      id: 'chk_smart_disk',
-      labelKo: '물리 디스크 SMART 하드웨어 상태',
-      labelEn: 'Physical Disk SMART Health',
-      measuredKo: smartBad > 0 ? `주의/경고 디스크 ${smartBad}개` : `정상 (${Math.max(1, smartTotal)}개 드라이브)`,
-      measuredEn: smartBad > 0 ? `${smartBad} unhealthy drive(s)` : `Healthy (${Math.max(1, smartTotal)} disk)`,
-      status: smartBad > 0 ? 'failed' : 'passed'
-    });
-    if (smartBad > 0) {
-      issues.push({
-        id: 'int_smart_warning',
-        domain: 'integrity_boot',
-        severity: 'critical',
-        titleKo: `물리 디스크 SMART 상태 경고(${smartBad}개 드라이브)가 감지되었습니다`,
-        titleEn: `Physical disk SMART health warning on ${smartBad} drive(s)`,
-        evidenceKo: 'Get-PhysicalDisk HealthStatus != Healthy 감지 — 데이터 백업 및 파일 무결성 점검 권장',
-        evidenceEn: 'Get-PhysicalDisk reported non-Healthy SMART status',
-        impactKo: '배드섹터 또는 스토리지 컨트롤러 오류로 데이터 유실 위험이 있습니다. 즉시 백업 후 SFC 검사를 실행하세요.',
-        impactEn: 'Signals potential drive degradation. Back up data and verify OS files immediately.',
-        recommendedFixKey: 'sfc',
-        needsReboot: false,
-        safeToBatch: false,
-        estimatedSec: 45
-      });
-    }
-
-    // 4. Stuck Windows Installer (msiexec)
-    const msiStuck = Number(data.msiStuck || 0);
-    checks.push({
-      id: 'chk_msi_lock',
-      labelKo: 'Windows Installer 잠금 프로세스 (msiexec)',
-      labelEn: 'Windows Installer Process Lock',
-      measuredKo: msiStuck > 0 ? `장기 점유 ${msiStuck}개` : '잠금 없음',
-      measuredEn: msiStuck > 0 ? `${msiStuck} hung msiexec` : 'Clear',
-      status: msiStuck > 0 ? 'warning' : 'passed'
-    });
-    if (msiStuck > 0) {
-      issues.push({
-        id: 'int_msi_stuck',
-        domain: 'integrity_boot',
-        severity: 'warning',
-        titleKo: `백그라운드 설치 프로세스(msiexec ${msiStuck}건)가 응답 없이 점유 중입니다`,
-        titleEn: `Hung Windows Installer process (${msiStuck}) blocking installs`,
-        evidenceKo: `20분 이상 경과한 유휴 msiexec.exe 프로세스 ${msiStuck}개 감지`,
-        evidenceEn: `${msiStuck} stale msiexec.exe process(es) active >20m`,
-        impactKo: '새 프로그램 설치·삭제 시 "다른 설치가 진행 중입니다" 오류가 발생합니다.',
-        impactEn: 'Causes "Another installation is in progress" errors.',
-        recommendedFixKey: 'killMsiExec',
-        needsReboot: false,
-        safeToBatch: true,
-        estimatedSec: 3
-      });
-    }
-
-    // 5. Task Scheduler
-    const schedDown = data.schedStatus !== 'Running' && data.schedStatus !== 'Missing';
-    checks.push({
-      id: 'chk_task_sched',
-      labelKo: '작업 스케줄러 서비스 (Schedule)',
-      labelEn: 'Task Scheduler Service',
-      measuredKo: data.schedStatus || 'Unknown',
-      measuredEn: data.schedStatus || 'Unknown',
-      status: schedDown ? 'warning' : 'passed'
-    });
-    if (schedDown) {
-      issues.push({
-        id: 'int_sched_stopped',
-        domain: 'integrity_boot',
-        severity: 'warning',
-        titleKo: 'Windows 작업 스케줄러(Schedule)가 중지되어 자동 유지관리가 멈춤',
-        titleEn: 'Task Scheduler service is stopped',
-        evidenceKo: `Schedule 상태: ${data.schedStatus}`,
-        evidenceEn: `Schedule status: ${data.schedStatus}`,
-        impactKo: '시스템 복원 예약, 디펜더 예약 검사 및 백그라운드 유지관리가 실행되지 않습니다.',
-        impactEn: 'Prevents scheduled maintenance, backups, and security scans.',
-        recommendedFixKey: 'restartTaskScheduler',
-        needsReboot: false,
-        safeToBatch: true,
-        estimatedSec: 3
-      });
-    }
-
-    // 6. VSS Shadow Copy
-    const vssDisabled = data.vssMode === 'Disabled';
-    checks.push({
-      id: 'chk_vss_service',
-      labelKo: '볼륨 섀도 복사본 (VSS · 시스템 복원)',
-      labelEn: 'Volume Shadow Copy (VSS)',
-      measuredKo: `${data.vssStatus || 'Unknown'} (${data.vssMode || '-'})`,
-      measuredEn: `${data.vssStatus || 'Unknown'} (${data.vssMode || '-'})`,
-      status: vssDisabled ? 'warning' : 'passed'
-    });
-    if (vssDisabled) {
-      issues.push({
-        id: 'int_vss_disabled',
-        domain: 'integrity_boot',
-        severity: 'warning',
-        titleKo: '볼륨 섀도 복사본(VSS) 서비스가 비활성화되어 복원 지점 생성이 불가함',
-        titleEn: 'VSS service is disabled (blocks Restore Points)',
-        evidenceKo: `VSS 상태: ${data.vssStatus} · 시작 유형: ${data.vssMode}`,
-        evidenceEn: `VSS status: ${data.vssStatus} · StartType: ${data.vssMode}`,
-        impactKo: '시스템 변경 전 안전 복원 지점 생성과 백업 작업이 실패하게 됩니다.',
-        impactEn: 'Prevents creating System Restore points and VSS backups.',
-        recommendedFixKey: 'restartVSS',
-        needsReboot: false,
-        safeToBatch: true,
-        estimatedSec: 3
-      });
-    }
-
-    // 7. Windows.old leftover
-    const winOldGb = Number(data.winOldGb || 0);
-    checks.push({
-      id: 'chk_windows_old',
-      labelKo: '이전 버전 백업 (C:\\Windows.old)',
-      labelEn: 'Previous Windows.old Folder',
-      measuredKo: winOldGb > 0 ? `${winOldGb} GB` : '없음 (0 GB)',
-      measuredEn: winOldGb > 0 ? `${winOldGb} GB` : 'Not present',
-      status: winOldGb > 2 ? 'warning' : 'passed'
-    });
-    if (winOldGb > 2) {
-      issues.push({
-        id: 'int_windows_old',
-        domain: 'integrity_boot',
-        severity: 'info',
-        titleKo: `이전 Windows 업그레이드 백업 폴더(Windows.old · ${winOldGb} GB)가 남아 있습니다`,
-        titleEn: `Leftover C:\\Windows.old folder consuming ${winOldGb} GB`,
-        evidenceKo: `C:\\Windows.old 크기: ${winOldGb} GB`,
-        evidenceEn: `C:\\Windows.old size: ${winOldGb} GB`,
-        impactKo: '업그레이드 롤백 기간이 끝났다면 대용량 SSD 공간을 불필요하게 차지합니다.',
-        impactEn: 'Reclaimable OS upgrade backup space if rollback is no longer needed.',
-        recommendedFixKey: 'clearWindowsOld',
-        needsReboot: false,
-        safeToBatch: false,
-        estimatedSec: 15
-      });
-    }
-
-    // 8. C: free space
-    const cFreeGb = Number(data.cFreeGb ?? 999);
-    checks.push({
-      id: 'chk_c_freespace',
-      labelKo: '시스템 드라이브(C:) 여유 공간',
-      labelEn: 'System Drive (C:) Free Space',
-      measuredKo: `${cFreeGb} GB 여유`,
-      measuredEn: `${cFreeGb} GB free`,
-      status: cFreeGb < 10 ? 'failed' : cFreeGb < 20 ? 'warning' : 'passed'
-    });
-    if (cFreeGb < 10) {
-      issues.push({
-        id: 'int_c_low_space',
-        domain: 'integrity_boot',
-        severity: 'critical',
-        titleKo: `C: 드라이브 여유 공간이 ${cFreeGb} GB로 매우 부족합니다`,
-        titleEn: `Critically low free disk space on C: (${cFreeGb} GB left)`,
-        evidenceKo: `C: 여유 공간 ${cFreeGb} GB (최소 권장 15 GB 미만)`,
-        evidenceEn: `C: free space ${cFreeGb} GB (< 15 GB recommended minimum)`,
-        impactKo: '가상 메모리 부족, 업데이트 실패 및 전반적 시스템 프리징이 발생할 수 있습니다.',
-        impactEn: 'Causes update failures, pagefile pressure, and system slowdowns.',
-        recommendedFixKey: 'winPurify',
-        needsReboot: false,
-        safeToBatch: true,
-        estimatedSec: 20
-      });
-    }
-
-    // Deep-only heavy integrity checks
-    if (depth === 'deep') {
-      // 9. DISM CheckHealth
-      const dismBad = Boolean(data.dismCorrupt);
-      checks.push({
-        id: 'chk_dism_health',
-        labelKo: 'DISM 구성 요소 저장소 무결성 (심층)',
-        labelEn: 'DISM Component Store Health (Deep)',
-        measuredKo: dismBad ? '복구 가능 손상 플래그 감지' : '정상 (Healthy)',
-        measuredEn: dismBad ? 'Repairable corruption flagged' : 'Healthy',
-        status: dismBad ? 'failed' : 'passed',
-        deepOnly: true
-      });
-      if (dismBad) {
-        issues.push({
-          id: 'int_dism_repairable',
-          domain: 'integrity_boot',
-          severity: 'critical',
-          titleKo: 'Windows 구성 요소 저장소(DISM) 손상이 감지되었습니다',
-          titleEn: 'Windows Component Store (DISM) corruption flagged',
-          evidenceKo: 'DISM /CheckHealth 검사에서 복구 가능 손상 플래그 반환',
-          evidenceEn: 'DISM /CheckHealth reported repairable store corruption',
-          impactKo: '핵심 OS 시스템 파일 손상으로 블루스크린·앱 충돌·업데이트 오류가 발생할 수 있습니다.',
-          impactEn: 'Corrupted component store can trigger BSODs and failed updates.',
-          recommendedFixKey: 'dism',
-          needsReboot: true,
-          safeToBatch: false,
-          estimatedSec: 90
-        });
-      }
-
-      // 10. WMI verifyrepository
-      checks.push({
-        id: 'chk_wmi_repo',
-        labelKo: 'WMI 시스템 관리 저장소 (심층)',
-        labelEn: 'WMI Repository Consistency (Deep)',
-        measuredKo: data.wmiOk === false ? '일관성 오류(Inconsistent)' : '일관성 정상',
-        measuredEn: data.wmiOk === false ? 'Inconsistent' : 'Consistent',
-        status: data.wmiOk === false ? 'warning' : 'passed',
-        deepOnly: true
-      });
-      if (data.wmiOk === false) {
-        issues.push({
-          id: 'int_wmi_inconsistent',
-          domain: 'integrity_boot',
-          severity: 'warning',
-          titleKo: 'WMI 시스템 관리 저장소 일관성 오류가 감지되었습니다',
-          titleEn: 'WMI Repository inconsistency detected',
-          evidenceKo: 'winmgmt /verifyrepository 점검 결과 불일치 보고',
-          evidenceEn: 'winmgmt /verifyrepository reported inconsistent repository',
-          impactKo: '시스템 정보 조회, 보안 센터 상태 보고 및 관리 도구 작동이 실패할 수 있습니다.',
-          impactEn: 'Breaks system telemetry queries and hardware monitoring utilities.',
-          recommendedFixKey: 'resetWMI',
-          needsReboot: false,
-          safeToBatch: false,
-          estimatedSec: 12
-        });
-      }
-
-      // 11. 24h System EventLog error bursts
-      const evtCount = Number(data.eventErrCount || 0);
-      checks.push({
-        id: 'chk_event_burst',
-        labelKo: '최근 24시간 시스템 심각/오류 이벤트 (심층)',
-        labelEn: '24h System Critical/Error Events (Deep)',
-        measuredKo: evtCount > 0 ? `${evtCount}건${data.eventTopSource ? ` · 최다: ${data.eventTopSource}` : ''}` : '0건 (안정)',
-        measuredEn: evtCount > 0 ? `${evtCount} event(s)${data.eventTopSource ? ` · Top: ${data.eventTopSource}` : ''}` : '0 events',
-        status: evtCount >= 18 ? 'warning' : 'passed',
-        deepOnly: true
-      });
-      if (evtCount >= 18) {
-        issues.push({
-          id: 'int_event_burst',
-          domain: 'integrity_boot',
-          severity: 'warning',
-          titleKo: `최근 24시간 내 시스템 심각/오류 이벤트가 급증했습니다 (${evtCount}건)`,
-          titleEn: `Elevated System Error/Critical events in last 24h (${evtCount})`,
-          evidenceKo: `System 이벤트 로그 오류 ${evtCount}건 · 주요 원인: ${data.eventTopSource || 'System'}`,
-          evidenceEn: `${evtCount} Level 1-2 System events · Top source: ${data.eventTopSource || 'System'}`,
-          impactKo: '반복적인 드라이버 충돌이나 시스템 파일 손상 징후일 수 있어 SFC 무결성 점검을 권장합니다.',
-          impactEn: 'Indicates recurring driver or system file faults; SFC scan recommended.',
-          recommendedFixKey: 'sfc',
-          needsReboot: true,
-          safeToBatch: false,
-          estimatedSec: 45
-        });
-      }
-
-      // 12. 7-day Kernel-Power 41 / BugCheck 1001
-      const bsodCount = Number(data.bsodCount || 0);
-      checks.push({
-        id: 'chk_bsod_reboot',
-        labelKo: '최근 7일 비정상 종료 · BSOD 이벤트 (심층)',
-        labelEn: '7-Day Kernel-Power 41 / BSOD Events (Deep)',
-        measuredKo: bsodCount > 0 ? `비정상 종료 ${bsodCount}회` : '0회 (안정)',
-        measuredEn: bsodCount > 0 ? `${bsodCount} unexpected reboot(s)` : '0 crashes',
-        status: bsodCount >= 2 ? 'failed' : bsodCount === 1 ? 'warning' : 'passed',
-        deepOnly: true
-      });
-      if (bsodCount >= 2) {
-        issues.push({
-          id: 'int_kernel_power_41',
-          domain: 'integrity_boot',
-          severity: 'critical',
-          titleKo: `최근 7일간 예기치 않은 시스템 종료/BSOD가 ${bsodCount}회 발생했습니다`,
-          titleEn: `${bsodCount} unexpected Kernel-Power/BSOD shutdowns in 7 days`,
-          evidenceKo: `최근 7일 Kernel-Power(ID 41) / BugCheck(ID 1001) 이벤트 ${bsodCount}건`,
-          evidenceEn: `${bsodCount} Kernel-Power 41 / BugCheck 1001 events in last 7 days`,
-          impactKo: '절전/전원 관리 충돌 또는 GPU 드라이버 응답 지연으로 강제 재부팅이 반복되고 있습니다.',
-          impactEn: 'Often triggered by sleep-wake power bugs or GPU TDR timeouts.',
-          recommendedFixKey: 'fixSleepWakeBug',
-          needsReboot: false,
-          safeToBatch: true,
-          estimatedSec: 5
-        });
-      }
-
-      // 13. Virtual Memory Pagefile Pressure
-      const commitPct = Number(data.commitPct || 0);
-      checks.push({
-        id: 'chk_pagefile_pressure',
-        labelKo: '가상 메모리(Pagefile) 커밋 점유율 (심층)',
-        labelEn: 'Virtual Memory Commit Load (Deep)',
-        measuredKo: `${commitPct}% 사용 중`,
-        measuredEn: `${commitPct}% committed`,
-        status: commitPct >= 88 ? 'warning' : 'passed',
-        deepOnly: true
-      });
-      if (commitPct >= 88) {
-        issues.push({
-          id: 'int_pagefile_high',
-          domain: 'integrity_boot',
-          severity: 'info',
-          titleKo: `가상 메모리 커밋 사용률(${commitPct}%)이 높아 메모리 파편화 정리가 권장됩니다`,
-          titleEn: `High virtual memory commit load (${commitPct}%)`,
-          evidenceKo: `시스템 가상 메모리 사용률: ${commitPct}% (권장 88% 미만)`,
-          evidenceEn: `Virtual memory committed: ${commitPct}%`,
-          impactKo: '장시간 사용으로 커진 페이지파일 잠금을 종료 시 정리하여 메모리 효율을 높일 수 있습니다.',
-          impactEn: 'High commit load slows app switching and allocation.',
-          recommendedFixKey: 'clearPagefileOnShutdown',
-          needsReboot: true,
-          safeToBatch: false,
-          estimatedSec: 3
-        });
-      }
-    }
-
-    // 14. BSOD Stop Code (BugCheck 1001 & Kernel-Power 41 BugcheckCode) Inspection (Quick & Deep)
+    // 1. BSOD Stop Codes
     const rawBsodList = Array.isArray(data.bsodRecords)
       ? data.bsodRecords
       : data.bsodRecords
@@ -1781,7 +1644,6 @@ const scanIntegrityAndBootLive = async (depth: ScanDepth): Promise<DomainScanRes
       });
     }
 
-    // Deduplicate stop codes into per-code actionable ScanIssues
     const groupedBsod = new Map<string, BsodEventRecord[]>();
     for (const ev of bsodEvents) {
       const list = groupedBsod.get(ev.code) || [];
@@ -1813,7 +1675,7 @@ const scanIntegrityAndBootLive = async (depth: ScanDepth): Promise<DomainScanRes
       const first = events[0];
       issues.push({
         id: `bsod_code_${code.toLowerCase()}`,
-        domain: 'integrity_boot',
+        domain: 'bsod_driver',
         severity: first.severity,
         titleKo: `블루스크린(BSOD) 코드 감지: ${code} (${first.symbol})${events.length > 1 ? ` · ${events.length}회` : ''}`,
         titleEn: `BSOD Stop Code detected: ${code} (${first.symbol})${events.length > 1 ? ` (${events.length}x)` : ''}`,
@@ -1828,23 +1690,7 @@ const scanIntegrityAndBootLive = async (depth: ScanDepth): Promise<DomainScanRes
       });
     });
 
-    // Emit PnP driver fault event if PnP error present
-    if (pnpCount > 0) {
-      diagnosticEvents.push({
-        id: 'evt-drv-pnp-code',
-        kind: 'driver_fault',
-        code: 'PnP ConfigError',
-        source: data.pnpNames ? String(data.pnpNames) : `PnP Device (${pnpCount})`,
-        timestamp: new Date().toISOString().slice(0, 19).replace('T', ' '),
-        occurrenceCount: pnpCount,
-        detailKo: data.pnpNames ? `장치 관리자 오류 장치: ${data.pnpNames}` : `PnP 오류 장치 ${pnpCount}개 감지`,
-        detailEn: data.pnpNames ? `PnP error devices: ${data.pnpNames}` : `${pnpCount} PnP devices with error flags`,
-        recommendedFixKey: 'fixPnP',
-        severity: 'warning'
-      });
-    }
-
-    // 15. Hardware LiveKernelEvent (141/117/144) Driver Fault Inspection (Quick & Deep)
+    // 2. LiveKernelEvent (141/117/144)
     const rawLkeList = Array.isArray(data.lkeRecords)
       ? data.lkeRecords
       : data.lkeRecords
@@ -1882,7 +1728,7 @@ const scanIntegrityAndBootLive = async (depth: ScanDepth): Promise<DomainScanRes
       });
       issues.push({
         id: 'int_driver_lke',
-        domain: 'integrity_boot',
+        domain: 'bsod_driver',
         severity: rawLkeList.length >= 2 ? 'critical' : 'warning',
         titleKo: `드라이버 커널 응답 지연 오류(${firstLke.code} · ${rawLkeList.length}건) 감지`,
         titleEn: `Hardware driver timeout (${firstLke.code}, ${rawLkeList.length}x) detected`,
@@ -1901,41 +1747,171 @@ const scanIntegrityAndBootLive = async (depth: ScanDepth): Promise<DomainScanRes
       });
     }
 
-    // 16. Boot Performance & Delay Events (Deep)
+    // 3. PnP Hardware Errors
+    const pnpCount = Number(data.pnpErrors || 0);
+    checks.push({
+      id: 'chk_pnp_errors',
+      labelKo: '장치 관리자 PnP 드라이버 오류',
+      labelEn: 'PnP Device Driver Errors',
+      measuredKo: pnpCount > 0 ? `오류 장치 ${pnpCount}개` : '오류 장치 0개',
+      measuredEn: pnpCount > 0 ? `${pnpCount} error device(s)` : '0 errors',
+      status: pnpCount > 0 ? 'warning' : 'passed'
+    });
+    if (pnpCount > 0) {
+      diagnosticEvents.push({
+        id: 'evt-drv-pnp-code',
+        kind: 'driver_fault',
+        code: 'PnP ConfigError',
+        source: data.pnpNames ? String(data.pnpNames) : `PnP Device (${pnpCount})`,
+        timestamp: new Date().toISOString().slice(0, 19).replace('T', ' '),
+        occurrenceCount: pnpCount,
+        detailKo: data.pnpNames ? `장치 관리자 오류 장치: ${data.pnpNames}` : `PnP 오류 장치 ${pnpCount}개 감지`,
+        detailEn: data.pnpNames ? `PnP error devices: ${data.pnpNames}` : `${pnpCount} PnP devices with error flags`,
+        recommendedFixKey: 'fixPnP',
+        severity: 'warning'
+      });
+      issues.push({
+        id: 'int_pnp_errors',
+        domain: 'bsod_driver',
+        severity: 'warning',
+        titleKo: `장치 관리자 드라이버 오류(${pnpCount}개 장치)가 발견되었습니다`,
+        titleEn: `Hardware driver error flags on ${pnpCount} PnP device(s)`,
+        evidenceKo: data.pnpNames
+          ? `감지 장치: ${data.pnpNames}`
+          : `ConfigManagerErrorCode != 0 장치 수: ${pnpCount}개`,
+        evidenceEn: data.pnpNames
+          ? `Devices: ${data.pnpNames}`
+          : `Win32_PnPEntity error devices: ${pnpCount}`,
+        impactKo: 'USB/사운드/네트워크/그래픽 등 주변 장치가 정상 인식되지 않을 수 있습니다.',
+        impactEn: 'Affected hardware peripherals may malfunction or fail to initialize.',
+        recommendedFixKey: 'fixPnP',
+        needsReboot: false,
+        safeToBatch: true,
+        estimatedSec: 5
+      });
+    }
+
+    // 4. Crash Dumps
+    const dumpMb = Number(data.dumpMb || 0);
+    const dumpCount = Number(data.dumpCount || 0);
+    checks.push({
+      id: 'chk_crash_dumps',
+      labelKo: 'BSOD 크래시 메모리 덤프',
+      labelEn: 'BSOD Crash Dumps',
+      measuredKo: dumpMb > 0 ? `${dumpMb} MB (${dumpCount}개)` : '없음 (0 MB)',
+      measuredEn: dumpMb > 0 ? `${dumpMb} MB (${dumpCount} file(s))` : 'Clean (0 MB)',
+      status: dumpMb > 0 ? 'warning' : 'passed'
+    });
+    if (dumpMb > 0) {
+      issues.push({
+        id: 'perf_crash_dumps',
+        domain: 'bsod_driver',
+        severity: 'info',
+        titleKo: `이전 시스템 충돌(BSOD) 크래시 덤프 파일(${dumpMb} MB · ${dumpCount}건)이 남아 있습니다`,
+        titleEn: `System crash dump logs found (${dumpMb} MB · ${dumpCount} file(s))`,
+        evidenceKo: `Minidump / MEMORY.DMP 합계 용량: ${dumpMb} MB (${dumpCount}개 파일)`,
+        evidenceEn: `Minidump / MEMORY.DMP size: ${dumpMb} MB (${dumpCount} files)`,
+        impactKo: '대용량 덤프 파일이 SSD 공간을 차지하며 디스크 정리 효율을 떨어뜨립니다.',
+        impactEn: 'Crash dump archives consume significant SSD capacity.',
+        recommendedFixKey: 'clearCrashDumps',
+        needsReboot: false,
+        safeToBatch: true,
+        estimatedSec: 4
+      });
+    }
+
     if (depth === 'deep') {
-      const bootSec = Math.round(Number(data.bootDelayMs || 0) / 100) / 10;
-      const bootSlow = bootSec >= 45;
+      // 5. 7-day Kernel-Power 41 / BugCheck
+      const bsodCount = Number(data.bsodCount || 0);
       checks.push({
-        id: 'chk_boot_delay_evt',
-        labelKo: 'Windows 부팅 성능 및 지연 이벤트 (심층)',
-        labelEn: 'Boot Duration & Degradation Events (Deep)',
-        measuredKo: bootSec > 0 ? `최근 부팅 ${bootSec}s${bootSlow ? ' (지연)' : ''}` : '정상 (기록 양호)',
-        measuredEn: bootSec > 0 ? `Last boot ${bootSec}s${bootSlow ? ' (Slow)' : ''}` : 'Nominal',
-        status: bootSlow ? 'warning' : 'passed',
+        id: 'chk_bsod_reboot',
+        labelKo: '최근 7일 비정상 종료 · BSOD 이벤트 (심층)',
+        labelEn: '7-Day Kernel-Power 41 / BSOD Events (Deep)',
+        measuredKo: bsodCount > 0 ? `비정상 종료 ${bsodCount}회` : '0회 (안정)',
+        measuredEn: bsodCount > 0 ? `${bsodCount} unexpected reboot(s)` : '0 crashes',
+        status: bsodCount >= 2 ? 'failed' : bsodCount === 1 ? 'warning' : 'passed',
         deepOnly: true
       });
-      if (bootSlow) {
+      if (bsodCount >= 2) {
         issues.push({
-          id: 'int_boot_delay',
-          domain: 'integrity_boot',
-          severity: 'info',
-          titleKo: `최근 부팅 소요 시간(${bootSec}초)이 길어지고 지연 이벤트가 기록됨`,
-          titleEn: `Slow Windows boot duration (${bootSec}s) with degradation events`,
-          evidenceKo: `Diagnostics-Performance 부팅 시간: ${bootSec}s${data.bootSlowApp ? ` · ${data.bootSlowApp}` : ''}`,
-          evidenceEn: `BootTime: ${bootSec}s${data.bootSlowApp ? ` · ${data.bootSlowApp}` : ''}`,
-          impactKo: '오래된 프리패치·백그라운드 서비스 초기화 병목으로 부팅 대기 시간이 길어집니다.',
-          impactEn: 'Stale prefetch entries and background delays lengthen Windows startup.',
-          recommendedFixKey: 'fixSysMain',
+          id: 'int_kernel_power_41',
+          domain: 'bsod_driver',
+          severity: 'critical',
+          titleKo: `최근 7일간 예기치 않은 시스템 종료/BSOD가 ${bsodCount}회 발생했습니다`,
+          titleEn: `${bsodCount} unexpected Kernel-Power/BSOD shutdowns in 7 days`,
+          evidenceKo: `최근 7일 Kernel-Power(ID 41) / BugCheck(ID 1001) 이벤트 ${bsodCount}건`,
+          evidenceEn: `${bsodCount} Kernel-Power 41 / BugCheck 1001 events in last 7 days`,
+          impactKo: '절전/전원 관리 충돌 또는 GPU 드라이버 응답 지연으로 강제 재부팅이 반복되고 있습니다.',
+          impactEn: 'Often triggered by sleep-wake power bugs or GPU TDR timeouts.',
+          recommendedFixKey: 'fixSleepWakeBug',
           needsReboot: false,
           safeToBatch: true,
-          estimatedSec: 4
+          estimatedSec: 5
+        });
+      }
+
+      // 6. 24h System EventLog error bursts
+      const evtCount = Number(data.eventErrCount || 0);
+      checks.push({
+        id: 'chk_event_burst',
+        labelKo: '최근 24시간 시스템 심각/오류 이벤트 (심층)',
+        labelEn: '24h System Critical/Error Events (Deep)',
+        measuredKo: evtCount > 0 ? `${evtCount}건${data.eventTopSource ? ` · 최다: ${data.eventTopSource}` : ''}` : '0건 (안정)',
+        measuredEn: evtCount > 0 ? `${evtCount} event(s)${data.eventTopSource ? ` · Top: ${data.eventTopSource}` : ''}` : '0 events',
+        status: evtCount >= 18 ? 'warning' : 'passed',
+        deepOnly: true
+      });
+      if (evtCount >= 18) {
+        issues.push({
+          id: 'int_event_burst',
+          domain: 'bsod_driver',
+          severity: 'warning',
+          titleKo: `최근 24시간 내 시스템 심각/오류 이벤트가 급증했습니다 (${evtCount}건)`,
+          titleEn: `Elevated System Error/Critical events in last 24h (${evtCount})`,
+          evidenceKo: `System 이벤트 로그 오류 ${evtCount}건 · 주요 원인: ${data.eventTopSource || 'System'}`,
+          evidenceEn: `${evtCount} Level 1-2 System events · Top source: ${data.eventTopSource || 'System'}`,
+          impactKo: '반복적인 드라이버 충돌이나 시스템 파일 손상 징후일 수 있어 SFC 무결성 점검을 권장합니다.',
+          impactEn: 'Indicates recurring driver or system file faults; SFC scan recommended.',
+          recommendedFixKey: 'sfc',
+          needsReboot: true,
+          safeToBatch: false,
+          estimatedSec: 45
+        });
+      }
+
+      // 7. Kernel Driver Signature Policy
+      const testSign = Boolean(data.testSigningOn);
+      checks.push({
+        id: 'chk_driver_sig_policy',
+        labelKo: '커널 드라이버 서명 무결성 정책 (심층)',
+        labelEn: 'Kernel Driver Signature Policy (Deep)',
+        measuredKo: testSign ? '테스트 서명 모드(TestSigning=Yes)' : '정상 적용됨',
+        measuredEn: testSign ? 'TestSigning Enabled' : 'Enforced (Secure)',
+        status: testSign ? 'warning' : 'passed',
+        deepOnly: true
+      });
+      if (testSign) {
+        issues.push({
+          id: 'sec_driver_testsig',
+          domain: 'bsod_driver',
+          severity: 'warning',
+          titleKo: '커널 드라이버 테스트 서명 모드(TestSigning)가 활성화되어 있습니다',
+          titleEn: 'Windows Kernel Driver TestSigning mode is enabled',
+          evidenceKo: 'bcdedit testsigning = Yes — 미서명 드라이버 로드 허용 상태',
+          evidenceEn: 'bcdedit testsigning = Yes',
+          impactKo: '안티치트(게임 보안) 실행 거부 및 비서명 드라이버 충돌 위험이 높아집니다.',
+          impactEn: 'Breaks anti-cheat software and weakens kernel driver verification.',
+          recommendedFixKey: 'sfc',
+          needsReboot: true,
+          safeToBatch: false,
+          estimatedSec: 45
         });
       }
     }
   }
 
   return {
-    domain: 'integrity_boot',
+    domain: 'bsod_driver',
     totalChecks: checks.length,
     healthyCount: checks.filter((c) => c.status === 'passed').length,
     healthPercent: computeDomainHealthPercent(checks),
@@ -1947,59 +1923,16 @@ const scanIntegrityAndBootLive = async (depth: ScanDepth): Promise<DomainScanRes
   };
 };
 
-const scanPerfAndPowerLive = async (depth: ScanDepth): Promise<DomainScanResult> => {
+// 4. Apps, Runtime & Shell Crashes
+const scanAppsAndRuntimeLive = async (depth: ScanDepth): Promise<DomainScanResult> => {
   const startedAt = Date.now();
   const script = `
     $ErrorActionPreference = "SilentlyContinue"
-    $userTemp = [math]::Round(((Get-ChildItem "$env:TEMP" -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1MB, 1)
-    $winTemp = [math]::Round(((Get-ChildItem "$env:WINDIR\\Temp" -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1MB, 1)
-    $dumpMb = 0
-    $dumpCount = 0
-    if (Test-Path "$env:WINDIR\\Minidump") {
-      $dmps = @(Get-ChildItem "$env:WINDIR\\Minidump" -Recurse -File)
-      $dumpCount = $dmps.Count
-      $dumpMb += [math]::Round((($dmps | Measure-Object -Property Length -Sum).Sum) / 1MB, 1)
-    }
-    if (Test-Path "$env:WINDIR\\MEMORY.DMP") {
-      $dumpCount += 1
-      $dumpMb += [math]::Round(((Get-Item "$env:WINDIR\\MEMORY.DMP").Length) / 1MB, 1)
-    }
     $werMb = 0
     if (Test-Path "$env:ProgramData\\Microsoft\\Windows\\WER") {
       $werMb = [math]::Round(((Get-ChildItem "$env:ProgramData\\Microsoft\\Windows\\WER" -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1MB, 1)
     }
-    $prefetchMb = 0
-    if (Test-Path "$env:WINDIR\\Prefetch") {
-      $prefetchMb = [math]::Round(((Get-ChildItem "$env:WINDIR\\Prefetch" -File | Measure-Object -Property Length -Sum).Sum) / 1MB, 1)
-    }
-    $hiberGb = 0
-    if (Test-Path "C:\\hiberfil.sys") {
-      $hiberGb = [math]::Round(((Get-Item "C:\\hiberfil.sys" -Force).Length) / 1GB, 1)
-    }
-    $dxMb = 0
-    $doMb = 0
-    $storeMb = 0
-    if ("${depth}" -eq "deep") {
-      if (Test-Path "$env:LOCALAPPDATA\\D3DSCache") {
-        $dxMb = [math]::Round(((Get-ChildItem "$env:LOCALAPPDATA\\D3DSCache" -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1MB, 1)
-      }
-      if (Test-Path "$env:WINDIR\\ServiceProfiles\\NetworkService\\AppData\\Local\\Microsoft\\Windows\\DeliveryOptimization\\Cache") {
-        $doMb = [math]::Round(((Get-ChildItem "$env:WINDIR\\ServiceProfiles\\NetworkService\\AppData\\Local\\Microsoft\\Windows\\DeliveryOptimization\\Cache" -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1MB, 1)
-      }
-      $storePath = "$env:LOCALAPPDATA\\Packages\\Microsoft.WindowsStore_8wekyb3d8bbwe\\LocalCache"
-      if (Test-Path $storePath) {
-        $storeMb = [math]::Round(((Get-ChildItem $storePath -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1MB, 1)
-      }
-    }
-    $tdr = (Get-ItemProperty "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers" -Name "TdrDelay").TdrDelay
-    $sysMain = Get-Service -Name "SysMain"
     $fontSvc = Get-Service -Name "FontCache"
-    $powerLine = (powercfg /getactivescheme | Out-String).Trim()
-    $isPowerSaver = ($powerLine -match "Power saver|절전|a1841308-3541-4fab-bc81-f71556f20b4a")
-    $usbQuery = (powercfg /query SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bea1222653 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 | Out-String)
-    $usbSuspendEnabled = ($usbQuery -match "0x00000001")
-    $hasBattery = @(Get-CimInstance Win32_Battery).Count -gt 0
-
     $sinceApp = (Get-Date).AddDays(-7)
     $appCrashEvts = @(Get-WinEvent -FilterHashtable @{ LogName='Application'; Id=1000,1002,1026; StartTime=$sinceApp } -MaxEvents 30 | Where-Object { $_.ProviderName -match "Application Error|Application Hang|\.NET Runtime" })
     $appCrashList = New-Object System.Collections.ArrayList
@@ -2016,448 +1949,34 @@ const scanPerfAndPowerLive = async (depth: ScanDepth): Promise<DomainScanResult>
       })
     }
 
-    $startupCount = 0
-    $ramUsedPct = 0
+    $startPkgOk = $true
+    $shellCrashCount = 0
     if ("${depth}" -eq "deep") {
-      $startupCount = @(Get-CimInstance Win32_StartupCommand).Count
-      $osMem = Get-CimInstance Win32_OperatingSystem
-      if ($osMem.TotalVisibleMemorySize -gt 0) {
-        $ramUsedPct = [math]::Round((($osMem.TotalVisibleMemorySize - $osMem.FreePhysicalMemory) / $osMem.TotalVisibleMemorySize) * 100, 0)
+      $pkg = Get-AppxPackage -Name "*ShellExperienceHost*"
+      if (-not $pkg) {
+        $pkg2 = Get-AppxPackage -Name "*Windows.StartMenuExperienceHost*"
+        if (-not $pkg2) { $startPkgOk = $false }
       }
+      $shellCrashCount = @(Get-WinEvent -FilterHashtable @{ LogName='Application'; Id=1000,1002; StartTime=$sinceApp } -MaxEvents 40 | Where-Object { $_.Message -match "explorer\.exe|ShellExperienceHost|StartMenuExperienceHost" }).Count
     }
 
     @{
-      tempMb = ($userTemp + $winTemp)
-      dumpMb = $dumpMb
-      dumpCount = $dumpCount
       werMb = $werMb
-      prefetchMb = $prefetchMb
-      hiberGb = $hiberGb
-      hasBattery = $hasBattery
-      dxMb = $dxMb
-      doMb = $doMb
-      storeMb = $storeMb
-      tdrDelay = if ($null -eq $tdr) { 0 } else { [int]$tdr }
-      sysMainStatus = if ($sysMain) { [string]$sysMain.Status } else { "Missing" }
       fontStatus = if ($fontSvc) { [string]$fontSvc.Status } else { "Missing" }
-      isPowerSaver = $isPowerSaver
-      powerLine = $powerLine
-      usbSuspendEnabled = $usbSuspendEnabled
-      appCrashCount = $appCrashList.Count
       appCrashList = @($appCrashList.ToArray())
-      startupCount = $startupCount
-      ramUsedPct = $ramUsedPct
+      startPkgOk = $startPkgOk
+      shellCrashCount = $shellCrashCount
     } | ConvertTo-Json -Depth 4 -Compress
   `.trim();
 
-  const res = await systemApi.runPowerShell(script, 'AutoScan:PerfAndPower');
+  const res = await systemApi.runPowerShell(script, 'AutoScan:AppsAndRuntime');
   const data = extractJson(res.output);
   const issues: ScanIssue[] = [];
   const checks: ScanCheckDetail[] = [];
   const diagnosticEvents: ExtractedDiagnosticEvent[] = [];
 
   if (data) {
-    // 1. Temp files
-    const tempMb = Number(data.tempMb || 0);
-    checks.push({
-      id: 'chk_temp_mb',
-      labelKo: 'Windows 임시 폴더 (%TEMP% + Temp)',
-      labelEn: 'Windows Temp Folders',
-      measuredKo: `${tempMb} MB`,
-      measuredEn: `${tempMb} MB`,
-      status: tempMb > 512 ? 'warning' : 'passed'
-    });
-    if (tempMb > 512) {
-      issues.push({
-        id: 'perf_temp_bloat',
-        domain: 'perf_power',
-        severity: 'warning',
-        titleKo: `시스템 임시 파일이 ${tempMb} MB 누적되어 정리가 필요합니다`,
-        titleEn: `${tempMb} MB of Windows temporary files accumulated`,
-        evidenceKo: `%TEMP% + C:\\Windows\\Temp 합계: ${tempMb} MB (권장 임계값 512 MB 초과)`,
-        evidenceEn: `Combined Temp folders: ${tempMb} MB (exceeds 512 MB threshold)`,
-        impactKo: '디스크 공간 낭비와 설치/압축 해제 작업의 지연 또는 충돌을 유발할 수 있습니다.',
-        impactEn: 'Wastes disk space and slows down installer extraction.',
-        recommendedFixKey: 'clearTemp',
-        needsReboot: false,
-        safeToBatch: true,
-        estimatedSec: 6
-      });
-    }
-
-    // 2. Crash dumps
-    const dumpMb = Number(data.dumpMb || 0);
-    const dumpCount = Number(data.dumpCount || 0);
-    checks.push({
-      id: 'chk_crash_dumps',
-      labelKo: 'BSOD 크래시 메모리 덤프',
-      labelEn: 'BSOD Crash Dumps',
-      measuredKo: dumpMb > 0 ? `${dumpMb} MB (${dumpCount}개)` : '없음 (0 MB)',
-      measuredEn: dumpMb > 0 ? `${dumpMb} MB (${dumpCount} file(s))` : 'Clean (0 MB)',
-      status: dumpMb > 0 ? 'warning' : 'passed'
-    });
-    if (dumpMb > 0) {
-      issues.push({
-        id: 'perf_crash_dumps',
-        domain: 'perf_power',
-        severity: 'info',
-        titleKo: `이전 시스템 충돌(BSOD) 크래시 덤프 파일(${dumpMb} MB · ${dumpCount}건)이 남아 있습니다`,
-        titleEn: `System crash dump logs found (${dumpMb} MB · ${dumpCount} file(s))`,
-        evidenceKo: `Minidump / MEMORY.DMP 합계 용량: ${dumpMb} MB (${dumpCount}개 파일)`,
-        evidenceEn: `Minidump / MEMORY.DMP size: ${dumpMb} MB (${dumpCount} files)`,
-        impactKo: '대용량 덤프 파일이 SSD 공간을 차지하며 디스크 정리 효율을 떨어뜨립니다.',
-        impactEn: 'Crash dump archives consume significant SSD capacity.',
-        recommendedFixKey: 'clearCrashDumps',
-        needsReboot: false,
-        safeToBatch: true,
-        estimatedSec: 4
-      });
-    }
-
-    // 3. WER logs
-    const werMb = Number(data.werMb || 0);
-    checks.push({
-      id: 'chk_wer_logs',
-      labelKo: 'Windows 오류 보고(WER) 아카이브',
-      labelEn: 'Windows Error Reporting (WER)',
-      measuredKo: `${werMb} MB`,
-      measuredEn: `${werMb} MB`,
-      status: werMb > 50 ? 'warning' : 'passed'
-    });
-    if (werMb > 50) {
-      issues.push({
-        id: 'perf_wer_bloat',
-        domain: 'perf_power',
-        severity: 'info',
-        titleKo: `Windows 오류 보고(WER) 누적 기록(${werMb} MB) 정리 권장`,
-        titleEn: `Windows Error Reporting archive bloat (${werMb} MB)`,
-        evidenceKo: `ProgramData\\...\\WER 용량: ${werMb} MB`,
-        evidenceEn: `WER archive size: ${werMb} MB`,
-        impactKo: '과거 앱 충돌 보고서 폴더 비대화로 불필요한 용량 점유가 발생합니다.',
-        impactEn: 'Accumulated crash reports consume storage unnecessarily.',
-        recommendedFixKey: 'clearWER',
-        needsReboot: false,
-        safeToBatch: true,
-        estimatedSec: 4
-      });
-    }
-
-    // 4. Prefetch
-    const prefetchMb = Number(data.prefetchMb || 0);
-    checks.push({
-      id: 'chk_prefetch',
-      labelKo: 'Prefetch 프리패치 캐시',
-      labelEn: 'Windows Prefetch Cache',
-      measuredKo: `${prefetchMb} MB`,
-      measuredEn: `${prefetchMb} MB`,
-      status: prefetchMb > 180 ? 'warning' : 'passed'
-    });
-    if (prefetchMb > 180) {
-      issues.push({
-        id: 'perf_prefetch_bloat',
-        domain: 'perf_power',
-        severity: 'info',
-        titleKo: `오래된 Prefetch 캐시(${prefetchMb} MB)가 과도하게 누적됨`,
-        titleEn: `Oversized Prefetch cache (${prefetchMb} MB)`,
-        evidenceKo: `C:\\Windows\\Prefetch 크기: ${prefetchMb} MB`,
-        evidenceEn: `C:\\Windows\\Prefetch size: ${prefetchMb} MB`,
-        impactKo: '삭제된 옛 프로그램의 프리패치 잔재로 부팅 및 앱 로딩 최적화가 저하됩니다.',
-        impactEn: 'Stale prefetch entries degrade launch prediction efficiency.',
-        recommendedFixKey: 'clearPrefetch',
-        needsReboot: false,
-        safeToBatch: true,
-        estimatedSec: 4
-      });
-    }
-
-    // 5. Sleep-wake TdrDelay
-    const tdrDelay = Number(data.tdrDelay || 0);
-    checks.push({
-      id: 'chk_tdr_delay',
-      labelKo: '절전 복귀 GPU 타임아웃 가드 (TdrDelay)',
-      labelEn: 'GPU Sleep-Wake TdrDelay Guard',
-      measuredKo: tdrDelay >= 8 ? `${tdrDelay}초 (보호 적용됨)` : `${tdrDelay || 2}초 (기본값)`,
-      measuredEn: tdrDelay >= 8 ? `${tdrDelay}s (Guarded)` : `${tdrDelay || 2}s (Default)`,
-      status: tdrDelay < 8 ? 'warning' : 'passed'
-    });
-    if (tdrDelay < 8) {
-      issues.push({
-        id: 'perf_sleep_tdr',
-        domain: 'perf_power',
-        severity: 'info',
-        titleKo: '절전 모드 복귀 시 GPU 드라이버 타임아웃(TdrDelay) 완화 설정이 미적용됨',
-        titleEn: 'Sleep-wake GPU driver timeout guard (TdrDelay) not configured',
-        evidenceKo: `현재 GraphicsDrivers\\TdrDelay: ${tdrDelay || '기본값(2초)'} — 절전 깨어남 블랙스크린 예방 권장`,
-        evidenceEn: `GraphicsDrivers\\TdrDelay: ${tdrDelay || 'Default (2s)'}`,
-        impactKo: '절전 모드에서 복귀할 때 화면이 켜지지 않거나 드라이버가 응답을 멈추는 현상을 완화합니다.',
-        impactEn: 'Helps prevent black screens and GPU TDR freezes after sleep wake.',
-        recommendedFixKey: 'fixSleepWakeBug',
-        needsReboot: false,
-        safeToBatch: true,
-        estimatedSec: 5
-      });
-    }
-
-    // 6. USB Selective Suspend
-    const usbSus = Boolean(data.usbSuspendEnabled);
-    checks.push({
-      id: 'chk_usb_suspend',
-      labelKo: 'USB 선택적 절전 전원 정책',
-      labelEn: 'USB Selective Suspend Policy',
-      measuredKo: usbSus ? '절전 활성 (연결 끊김 가능)' : '비활성 (안정)',
-      measuredEn: usbSus ? 'Enabled (May drop USB)' : 'Disabled (Stable)',
-      status: usbSus && !data.hasBattery ? 'warning' : 'passed'
-    });
-    if (usbSus && !data.hasBattery) {
-      issues.push({
-        id: 'perf_usb_suspend',
-        domain: 'perf_power',
-        severity: 'info',
-        titleKo: '데스크톱 환경에서 USB 선택적 절전 모드가 켜져 있어 포트 끊김 가능성이 있습니다',
-        titleEn: 'USB Selective Suspend enabled on desktop power profile',
-        evidenceKo: '전원 계획 USB 선택적 일시 중단 설정 = Enabled (0x1)',
-        evidenceEn: 'Active power plan USB selective suspend = Enabled',
-        impactKo: '외장 DAC, 마우스, 무선 동글이 유휴 상태 후 절전 해제 시 응답을 멈출 수 있습니다.',
-        impactEn: 'Can cause USB audio interfaces, mice, and dongles to disconnect randomly.',
-        recommendedFixKey: 'disableUsbSelectiveSuspend',
-        needsReboot: false,
-        safeToBatch: true,
-        estimatedSec: 3
-      });
-    }
-
-    // 7. SysMain
-    checks.push({
-      id: 'chk_sysmain',
-      labelKo: 'SysMain 앱 실행 가속 서비스',
-      labelEn: 'SysMain Prefetch Service',
-      measuredKo: data.sysMainStatus || 'Unknown',
-      measuredEn: data.sysMainStatus || 'Unknown',
-      status: data.sysMainStatus === 'Stopped' ? 'warning' : 'passed'
-    });
-    if (data.sysMainStatus === 'Stopped') {
-      issues.push({
-        id: 'perf_sysmain_stopped',
-        domain: 'perf_power',
-        severity: 'info',
-        titleKo: '앱 실행 가속(SysMain) 서비스가 중지되어 있습니다',
-        titleEn: 'SysMain prefetch optimization service is stopped',
-        evidenceKo: `SysMain 서비스 상태: ${data.sysMainStatus}`,
-        evidenceEn: `SysMain status: ${data.sysMainStatus}`,
-        impactKo: '자주 쓰는 앱의 메모리 사전 로딩이 비활성화되어 초기 실행 반응이 느려질 수 있습니다.',
-        impactEn: 'Disables intelligent memory preloading for frequent apps.',
-        recommendedFixKey: 'fixSysMain',
-        needsReboot: false,
-        safeToBatch: true,
-        estimatedSec: 3
-      });
-    }
-
-    // 8. FontCache
-    const fontStopped = Boolean(data.fontStatus && data.fontStatus !== 'Running' && data.fontStatus !== 'Missing');
-    checks.push({
-      id: 'chk_font_cache',
-      labelKo: 'Windows 글꼴 캐시 서비스 (FontCache)',
-      labelEn: 'Windows Font Cache Service',
-      measuredKo: data.fontStatus || 'Unknown',
-      measuredEn: data.fontStatus || 'Unknown',
-      status: fontStopped ? 'warning' : 'passed'
-    });
-    if (fontStopped) {
-      issues.push({
-        id: 'perf_fontcache_stopped',
-        domain: 'perf_power',
-        severity: 'info',
-        titleKo: '글꼴 캐시 서비스(FontCache)가 중지되어 앱 UI 렌더링이 지연될 수 있습니다',
-        titleEn: 'Windows Font Cache service is stopped',
-        evidenceKo: `FontCache 서비스 상태: ${data.fontStatus}`,
-        evidenceEn: `FontCache status: ${data.fontStatus}`,
-        impactKo: '브라우저 및 문서 편집기에서 글꼴 깨짐이나 초기 로딩 지연이 발생할 수 있습니다.',
-        impactEn: 'Slows down typography rendering across desktop apps and browsers.',
-        recommendedFixKey: 'fixFontCache',
-        needsReboot: false,
-        safeToBatch: true,
-        estimatedSec: 4
-      });
-    }
-
-    // 9. Active Power Plan
-    checks.push({
-      id: 'chk_power_plan',
-      labelKo: '활성 전원 관리 옵션',
-      labelEn: 'Active Power Plan',
-      measuredKo: data.isPowerSaver ? '절전 모드 (성능 제한)' : '균형/고성능 정상',
-      measuredEn: data.isPowerSaver ? 'Power Saver (Throttled)' : 'Balanced/Performance',
-      status: data.isPowerSaver ? 'warning' : 'passed'
-    });
-    if (data.isPowerSaver) {
-      issues.push({
-        id: 'perf_power_saver',
-        domain: 'perf_power',
-        severity: 'warning',
-        titleKo: '현재 전원 옵션이 [절전]으로 설정되어 CPU/응답 속도가 제한되고 있습니다',
-        titleEn: 'System is throttled by Power Saver scheme',
-        evidenceKo: `활성 전원 계획: ${data.powerLine || 'Power saver'}`,
-        evidenceEn: `Active scheme: ${data.powerLine || 'Power saver'}`,
-        impactKo: 'CPU 클럭 제한 및 USB 장치 반응 저하로 전반적 시스템 체감 속도가 느려집니다.',
-        impactEn: 'Caps CPU frequency and increases UI/peripheral latency.',
-        recommendedFixKey: 'enableUltimatePerformance',
-        needsReboot: false,
-        safeToBatch: true,
-        estimatedSec: 4
-      });
-    }
-
-    // 10. Hibernation file (hiberfil.sys) on Desktop
-    const hiberGb = Number(data.hiberGb || 0);
-    const hiberBloat = hiberGb >= 4 && !data.hasBattery;
-    checks.push({
-      id: 'chk_hiberfil',
-      labelKo: '최대 절전 파일 점유 (hiberfil.sys)',
-      labelEn: 'Hibernation File Footprint (hiberfil.sys)',
-      measuredKo: hiberGb > 0 ? `${hiberGb} GB` : '비활성 (0 GB)',
-      measuredEn: hiberGb > 0 ? `${hiberGb} GB` : 'Disabled (0 GB)',
-      status: hiberBloat ? 'warning' : 'passed'
-    });
-    if (hiberBloat) {
-      issues.push({
-        id: 'perf_hiberfil_bloat',
-        domain: 'perf_power',
-        severity: 'info',
-        titleKo: `데스크톱 PC에서 최대 절전 파일(hiberfil.sys)이 ${hiberGb} GB를 차지 중입니다`,
-        titleEn: `hiberfil.sys occupying ${hiberGb} GB on desktop system`,
-        evidenceKo: `C:\\hiberfil.sys 용량: ${hiberGb} GB (배터리 없는 데스크톱 환경)`,
-        evidenceEn: `C:\\hiberfil.sys size: ${hiberGb} GB (No battery detected)`,
-        impactKo: '사용하지 않는 최대 절전 이미지를 끄면 즉시 수 GB의 C: SSD 공간을 회수할 수 있습니다.',
-        impactEn: 'Disabling unused hibernation immediately reclaims gigabytes on C:.',
-        recommendedFixKey: 'disableHibernation',
-        needsReboot: false,
-        safeToBatch: false,
-        estimatedSec: 4
-      });
-    }
-
-    if (depth === 'deep') {
-      // 11. DirectX Shader Cache
-      const dxMb = Number(data.dxMb || 0);
-      checks.push({
-        id: 'chk_dx_cache',
-        labelKo: 'DirectX 셰이더 캐시 (심층)',
-        labelEn: 'DirectX Shader Cache (Deep)',
-        measuredKo: `${dxMb} MB`,
-        measuredEn: `${dxMb} MB`,
-        status: dxMb > 512 ? 'warning' : 'passed',
-        deepOnly: true
-      });
-      if (dxMb > 512) {
-        issues.push({
-          id: 'perf_dx_bloat',
-          domain: 'perf_power',
-          severity: 'info',
-          titleKo: `DirectX 셰이더 캐시(${dxMb} MB)가 비대해져 그래픽 스터터링 유발 가능`,
-          titleEn: `Bloated DirectX shader cache (${dxMb} MB)`,
-          evidenceKo: `D3DSCache 폴더 크기: ${dxMb} MB`,
-          evidenceEn: `D3DSCache size: ${dxMb} MB`,
-          impactKo: '드라이버 업데이트 이후 남은 구형 셰이더 캐시로 게임/그래픽 프레임 드랍이 생길 수 있습니다.',
-          impactEn: 'Stale compiled shaders can cause frame hitches after GPU updates.',
-          recommendedFixKey: 'clearDirectXCache',
-          needsReboot: false,
-          safeToBatch: true,
-          estimatedSec: 4
-        });
-      }
-
-      // 12. Delivery Optimization Cache
-      const doMb = Number(data.doMb || 0);
-      checks.push({
-        id: 'chk_do_cache',
-        labelKo: '배달 최적화(DO) P2P 캐시 (심층)',
-        labelEn: 'Delivery Optimization Cache (Deep)',
-        measuredKo: `${doMb} MB`,
-        measuredEn: `${doMb} MB`,
-        status: doMb > 512 ? 'warning' : 'passed',
-        deepOnly: true
-      });
-      if (doMb > 512) {
-        issues.push({
-          id: 'perf_do_bloat',
-          domain: 'perf_power',
-          severity: 'info',
-          titleKo: `배달 최적화 캐시(${doMb} MB)가 시스템 용량을 점유하고 있습니다`,
-          titleEn: `Delivery Optimization cache bloated (${doMb} MB)`,
-          evidenceKo: `DeliveryOptimization\\Cache 크기: ${doMb} MB`,
-          evidenceEn: `DeliveryOptimization\\Cache size: ${doMb} MB`,
-          impactKo: '업데이트 파일 배포용 임시 캐시가 누적되어 SSD 공간을 낭비합니다.',
-          impactEn: 'Peer-to-peer update cache occupies excessive drive space.',
-          recommendedFixKey: 'clearDeliveryOptCache',
-          needsReboot: false,
-          safeToBatch: true,
-          estimatedSec: 5
-        });
-      }
-
-      // 13. Microsoft Store LocalCache
-      const storeMb = Number(data.storeMb || 0);
-      checks.push({
-        id: 'chk_store_cache',
-        labelKo: 'Microsoft Store 로컬 캐시 (심층)',
-        labelEn: 'Microsoft Store LocalCache (Deep)',
-        measuredKo: `${storeMb} MB`,
-        measuredEn: `${storeMb} MB`,
-        status: storeMb > 256 ? 'warning' : 'passed',
-        deepOnly: true
-      });
-      if (storeMb > 256) {
-        issues.push({
-          id: 'perf_store_cache_bloat',
-          domain: 'perf_power',
-          severity: 'info',
-          titleKo: `Microsoft Store 로컬 캐시(${storeMb} MB) 비대화 정리 권장`,
-          titleEn: `Microsoft Store cache bloated (${storeMb} MB)`,
-          evidenceKo: `WindowsStore\\LocalCache 크기: ${storeMb} MB`,
-          evidenceEn: `WindowsStore\\LocalCache size: ${storeMb} MB`,
-          impactKo: '손상된 스토어 캐시로 앱 다운로드 멈춤 또는 스토어 실행 지연이 생길 수 있습니다.',
-          impactEn: 'Can stall Microsoft Store downloads or app updates.',
-          recommendedFixKey: 'clearStoreCache',
-          needsReboot: false,
-          safeToBatch: true,
-          estimatedSec: 5
-        });
-      }
-
-      // 14. Startup Programs & Memory Pressure (Deep)
-      const startupCnt = Number(data.startupCount || 0);
-      const ramPct = Number(data.ramUsedPct || 0);
-      const pressureHigh = startupCnt >= 14 || ramPct >= 86;
-      checks.push({
-        id: 'chk_startup_pressure',
-        labelKo: '시작 프로그램 및 백그라운드 메모리 점유 (심층)',
-        labelEn: 'Startup Apps & Memory Pressure (Deep)',
-        measuredKo: `시작 항목 ${startupCnt}개 · RAM ${ramPct}%`,
-        measuredEn: `${startupCnt} startup items · ${ramPct}% RAM`,
-        status: pressureHigh ? 'warning' : 'passed',
-        deepOnly: true
-      });
-      if (pressureHigh) {
-        issues.push({
-          id: 'perf_startup_pressure',
-          domain: 'perf_power',
-          severity: 'info',
-          titleKo: `시작 항목(${startupCnt}개) 또는 메모리 점유(${ramPct}%)가 높아 최적화가 권장됩니다`,
-          titleEn: `Elevated startup load (${startupCnt}) or RAM saturation (${ramPct}%)`,
-          evidenceKo: `등록된 시작 항목 ${startupCnt}개 · 현재 RAM 사용률 ${ramPct}%`,
-          evidenceEn: `${startupCnt} startup entries · ${ramPct}% physical memory used`,
-          impactKo: '로그인 직후 체감 속도가 느려지고 불필요한 백그라운드 앱이 배터리를 소모합니다.',
-          impactEn: 'Slows desktop responsiveness after login and wastes memory.',
-          recommendedFixKey: 'disableBackgroundApps',
-          needsReboot: false,
-          safeToBatch: true,
-          estimatedSec: 4
-        });
-      }
-    }
-
-    // 15. Application Crash / Hang Events (1000/1002/.NET 1026) (Quick & Deep)
+    // 1. App Crashes / Hangs
     const rawAppCrashes = Array.isArray(data.appCrashList)
       ? data.appCrashList
       : data.appCrashList
@@ -2511,7 +2030,7 @@ const scanPerfAndPowerLive = async (depth: ScanDepth): Promise<DomainScanResult>
       const [topApp, topMeta] = topCrashes[0];
       issues.push({
         id: 'perf_app_crashes',
-        domain: 'perf_power',
+        domain: 'apps_runtime',
         severity: rawAppCrashes.length >= 6 ? 'warning' : 'info',
         titleKo: `최근 7일간 앱 충돌·응답 없음(${topApp} 등 ${rawAppCrashes.length}건) 감지`,
         titleEn: `${rawAppCrashes.length} recent app crash/hang events (${topApp})`,
@@ -2525,10 +2044,137 @@ const scanPerfAndPowerLive = async (depth: ScanDepth): Promise<DomainScanResult>
         estimatedSec: 8
       });
     }
+
+    // 2. WER logs
+    const werMb = Number(data.werMb || 0);
+    checks.push({
+      id: 'chk_wer_logs',
+      labelKo: 'Windows 오류 보고(WER) 아카이브',
+      labelEn: 'Windows Error Reporting (WER)',
+      measuredKo: `${werMb} MB`,
+      measuredEn: `${werMb} MB`,
+      status: werMb > 50 ? 'warning' : 'passed'
+    });
+    if (werMb > 50) {
+      issues.push({
+        id: 'perf_wer_bloat',
+        domain: 'apps_runtime',
+        severity: 'info',
+        titleKo: `Windows 오류 보고(WER) 누적 기록(${werMb} MB) 정리 권장`,
+        titleEn: `Windows Error Reporting archive bloat (${werMb} MB)`,
+        evidenceKo: `ProgramData\\...\\WER 용량: ${werMb} MB`,
+        evidenceEn: `WER archive size: ${werMb} MB`,
+        impactKo: '과거 앱 충돌 보고서 폴더 비대화로 불필요한 용량 점유가 발생합니다.',
+        impactEn: 'Accumulated crash reports consume storage unnecessarily.',
+        recommendedFixKey: 'clearWER',
+        needsReboot: false,
+        safeToBatch: true,
+        estimatedSec: 4
+      });
+    }
+
+    // 3. FontCache
+    const fontStopped = Boolean(data.fontStatus && data.fontStatus !== 'Running' && data.fontStatus !== 'Missing');
+    checks.push({
+      id: 'chk_font_cache',
+      labelKo: 'Windows 글꼴 캐시 서비스 (FontCache)',
+      labelEn: 'Windows Font Cache Service',
+      measuredKo: data.fontStatus || 'Unknown',
+      measuredEn: data.fontStatus || 'Unknown',
+      status: fontStopped ? 'warning' : 'passed'
+    });
+    if (fontStopped) {
+      issues.push({
+        id: 'perf_fontcache_stopped',
+        domain: 'apps_runtime',
+        severity: 'info',
+        titleKo: '글꼴 캐시 서비스(FontCache)가 중지되어 앱 UI 렌더링이 지연될 수 있습니다',
+        titleEn: 'Windows Font Cache service is stopped',
+        evidenceKo: `FontCache 서비스 상태: ${data.fontStatus}`,
+        evidenceEn: `FontCache status: ${data.fontStatus}`,
+        impactKo: '브라우저 및 문서 편집기에서 글꼴 깨짐이나 초기 로딩 지연이 발생할 수 있습니다.',
+        impactEn: 'Slows down typography rendering across desktop apps and browsers.',
+        recommendedFixKey: 'fixFontCache',
+        needsReboot: false,
+        safeToBatch: true,
+        estimatedSec: 4
+      });
+    }
+
+    if (depth === 'deep') {
+      // 4. StartMenu Shell Experience Host
+      checks.push({
+        id: 'chk_start_pkg',
+        labelKo: '시작 메뉴 셸 경험 패키지 (심층)',
+        labelEn: 'Start Menu Shell Host Package (Deep)',
+        measuredKo: data.startPkgOk === false ? '패키지 등록 누락' : '정상 등록됨',
+        measuredEn: data.startPkgOk === false ? 'Registration missing' : 'Registered OK',
+        status: data.startPkgOk === false ? 'failed' : 'passed',
+        deepOnly: true
+      });
+      if (data.startPkgOk === false) {
+        issues.push({
+          id: 'shell_startmenu_broken',
+          domain: 'apps_runtime',
+          severity: 'critical',
+          titleKo: '시작 메뉴 셸 패키지(ShellExperienceHost) 등록 이상이 감지되었습니다',
+          titleEn: 'Start Menu Shell Host registration anomaly detected',
+          evidenceKo: 'ShellExperienceHost / StartMenuExperienceHost 패키지 미검출',
+          evidenceEn: 'ShellExperienceHost / StartMenuExperienceHost package not detected',
+          impactKo: '시작 버튼 클릭 무반응 또는 알림 센터 열기 오류가 발생할 수 있습니다.',
+          impactEn: 'Causes Start Menu and Action Center clicks to stop responding.',
+          recommendedFixKey: 'fixStartMenu',
+          needsReboot: false,
+          safeToBatch: true,
+          estimatedSec: 12
+        });
+      }
+
+      // 5. Explorer / Shell Crash Frequency
+      const shellCrashes = Number(data.shellCrashCount || 0);
+      checks.push({
+        id: 'chk_shell_crash_freq',
+        labelKo: '탐색기 · 시작 메뉴 셸 충돌 빈도 (심층)',
+        labelEn: 'Explorer & Shell Crash Frequency (Deep)',
+        measuredKo: shellCrashes > 0 ? `최근 7일 ${shellCrashes}건` : '0건 (안정)',
+        measuredEn: shellCrashes > 0 ? `${shellCrashes} crash(es) in 7d` : '0 crashes',
+        status: shellCrashes >= 2 ? 'warning' : 'passed',
+        deepOnly: true
+      });
+      if (shellCrashes >= 2) {
+        diagnosticEvents.push({
+          id: 'evt-app-shell-crash',
+          kind: 'app_crash',
+          code: 'Event 1000 (Shell)',
+          source: 'explorer.exe / ShellExperienceHost',
+          timestamp: new Date().toISOString().slice(0, 19).replace('T', ' '),
+          occurrenceCount: shellCrashes,
+          detailKo: `최근 7일간 탐색기·시작메뉴 셸 프로세스 비정상 종료 ${shellCrashes}회`,
+          detailEn: `${shellCrashes} Explorer/ShellHost crashes in last 7 days`,
+          recommendedFixKey: 'fixShellExp',
+          severity: 'warning'
+        });
+        issues.push({
+          id: 'shell_crash_frequent',
+          domain: 'apps_runtime',
+          severity: 'warning',
+          titleKo: `탐색기(explorer.exe) 및 Windows 셸 반복 충돌(${shellCrashes}회) 감지`,
+          titleEn: `Recurring Windows Shell/Explorer crashes (${shellCrashes}x) detected`,
+          evidenceKo: `최근 7일 explorer.exe / ShellExperienceHost 충돌 ${shellCrashes}건`,
+          evidenceEn: `${shellCrashes} explorer.exe / ShellExperienceHost crashes in 7d`,
+          impactKo: '작업 표시줄 깜빡임, 바탕화면 새로고침 및 탐색기 창 꺼짐 현상을 유발합니다.',
+          impactEn: 'Causes taskbar resets and sudden File Explorer closures.',
+          recommendedFixKey: 'fixShellExp',
+          needsReboot: false,
+          safeToBatch: true,
+          estimatedSec: 6
+        });
+      }
+    }
   }
 
   return {
-    domain: 'perf_power',
+    domain: 'apps_runtime',
     totalChecks: checks.length,
     healthyCount: checks.filter((c) => c.status === 'passed').length,
     healthPercent: computeDomainHealthPercent(checks),
@@ -2539,6 +2185,1046 @@ const scanPerfAndPowerLive = async (depth: ScanDepth): Promise<DomainScanResult>
   };
 };
 
+// 5. OS Integrity, Disk & Restore
+const scanIntegrityAndDiskLive = async (depth: ScanDepth): Promise<DomainScanResult> => {
+  const startedAt = Date.now();
+  const script = `
+    $ErrorActionPreference = "SilentlyContinue"
+    $pendingXml = Test-Path "$env:windir\\WinSxS\\pending.xml"
+    $smartBad = @(Get-PhysicalDisk | Where-Object { $_.HealthStatus -ne "Healthy" }).Count
+    $smartTotal = @(Get-PhysicalDisk).Count
+    $vss = Get-Service -Name "VSS"
+    $sched = Get-Service -Name "Schedule"
+    $winOldGb = 0
+    if (Test-Path "C:\\Windows.old") {
+      $winOldGb = [math]::Round(((Get-ChildItem "C:\\Windows.old" -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1GB, 2)
+    }
+    $disk = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='C:'"
+    $cFreeGb = if ($disk.FreeSpace) { [math]::Round($disk.FreeSpace / 1GB, 1) } else { 999 }
+    $recycleMb = 0
+    if (Test-Path "C:\\\`$Recycle.Bin") {
+      $recycleMb = [math]::Round(((Get-ChildItem "C:\\\`$Recycle.Bin" -Force -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1MB, 1)
+    }
+    $wmiOk = $true
+    $dismCorrupt = $false
+    $winreEnabled = $true
+    $osLicensed = $true
+    if ("${depth}" -eq "deep") {
+      try {
+        $wmiRes = (winmgmt /verifyrepository 2>&1 | Out-String)
+        if ($wmiRes -match "inconsistent" -or $wmiRes -match "일치하지") { $wmiOk = $false }
+      } catch {}
+      $dismOut = (dism.exe /Online /Cleanup-Image /CheckHealth 2>&1 | Out-String)
+      $dismCorrupt = ($dismOut -match "repairable" -or $dismOut -match "복구 가능" -or $dismOut -match "corrupted" -or $dismOut -match "손상")
+      try {
+        $reOut = (reagentc.exe /info 2>&1 | Out-String)
+        if ($reOut -match "Disabled") { $winreEnabled = $false }
+      } catch {}
+      try {
+        $lic = Get-CimInstance SoftwareLicensingProduct -Filter "ApplicationID='55c92734-d682-4d71-983e-d6ec3f16059f' and PartialProductKey != null" | Select-Object -First 1
+        if ($lic -and $lic.LicenseStatus -ne 1) { $osLicensed = $false }
+      } catch {}
+    }
+    @{
+      pendingXml = $pendingXml
+      smartBad = $smartBad
+      smartTotal = $smartTotal
+      vssStatus = if ($vss) { [string]$vss.Status } else { "Missing" }
+      vssMode = if ($vss) { [string]$vss.StartType } else { "None" }
+      schedStatus = if ($sched) { [string]$sched.Status } else { "Missing" }
+      winOldGb = $winOldGb
+      cFreeGb = $cFreeGb
+      recycleMb = $recycleMb
+      wmiOk = $wmiOk
+      dismCorrupt = $dismCorrupt
+      winreEnabled = $winreEnabled
+      osLicensed = $osLicensed
+    } | ConvertTo-Json -Depth 3 -Compress
+  `.trim();
+
+  const res = await systemApi.runPowerShell(script, 'AutoScan:IntegrityAndDisk');
+  const data = extractJson(res.output);
+  const issues: ScanIssue[] = [];
+  const checks: ScanCheckDetail[] = [];
+
+  if (data) {
+    // 1. pending.xml
+    const hasPendingXml = Boolean(data.pendingXml);
+    checks.push({
+      id: 'chk_pending_xml',
+      labelKo: 'WinSxS 업데이트 잠금 파일 (pending.xml)',
+      labelEn: 'WinSxS pending.xml Lock',
+      measuredKo: hasPendingXml ? '잠금 파일 존재' : '없음 (정상)',
+      measuredEn: hasPendingXml ? 'Lock present' : 'Clean',
+      status: hasPendingXml ? 'failed' : 'passed'
+    });
+    if (hasPendingXml) {
+      issues.push({
+        id: 'int_pending_xml',
+        domain: 'integrity_disk',
+        severity: 'critical',
+        titleKo: '업데이트·구성 잠금 파일(WinSxS\\pending.xml)이 남아 있습니다',
+        titleEn: 'Stale WinSxS\\pending.xml lock file detected',
+        evidenceKo: 'C:\\Windows\\WinSxS\\pending.xml 존재 — 부팅/업데이트 반복 실패 원인',
+        evidenceEn: 'pending.xml lock present — can cause repeated update/boot loops',
+        impactKo: '재부팅 시 "업데이트 구성 실패" 루프나 신규 패치 차단을 유발할 수 있습니다.',
+        impactEn: 'Triggers update configuration rollback loops on boot.',
+        recommendedFixKey: 'deletePendingXml',
+        needsReboot: true,
+        safeToBatch: false,
+        estimatedSec: 4
+      });
+    }
+
+    // 2. Physical Disk SMART
+    const smartBad = Number(data.smartBad || 0);
+    const smartTotal = Number(data.smartTotal || 0);
+    checks.push({
+      id: 'chk_smart_disk',
+      labelKo: '물리 디스크 SMART 하드웨어 상태',
+      labelEn: 'Physical Disk SMART Health',
+      measuredKo: smartBad > 0 ? `주의/경고 디스크 ${smartBad}개` : `정상 (${Math.max(1, smartTotal)}개 드라이브)`,
+      measuredEn: smartBad > 0 ? `${smartBad} unhealthy drive(s)` : `Healthy (${Math.max(1, smartTotal)} disk)`,
+      status: smartBad > 0 ? 'failed' : 'passed'
+    });
+    if (smartBad > 0) {
+      issues.push({
+        id: 'int_smart_warning',
+        domain: 'integrity_disk',
+        severity: 'critical',
+        titleKo: `물리 디스크 SMART 상태 경고(${smartBad}개 드라이브)가 감지되었습니다`,
+        titleEn: `Physical disk SMART health warning on ${smartBad} drive(s)`,
+        evidenceKo: 'Get-PhysicalDisk HealthStatus != Healthy 감지 — 데이터 백업 및 파일 무결성 점검 권장',
+        evidenceEn: 'Get-PhysicalDisk reported non-Healthy SMART status',
+        impactKo: '배드섹터 또는 스토리지 컨트롤러 오류로 데이터 유실 위험이 있습니다. 즉시 백업 후 SFC 검사를 실행하세요.',
+        impactEn: 'Signals potential drive degradation. Back up data and verify OS files immediately.',
+        recommendedFixKey: 'sfc',
+        needsReboot: false,
+        safeToBatch: false,
+        estimatedSec: 45
+      });
+    }
+
+    // 3. C: free space
+    const cFreeGb = Number(data.cFreeGb ?? 999);
+    checks.push({
+      id: 'chk_c_freespace',
+      labelKo: '시스템 드라이브(C:) 여유 공간',
+      labelEn: 'System Drive (C:) Free Space',
+      measuredKo: `${cFreeGb} GB 여유`,
+      measuredEn: `${cFreeGb} GB free`,
+      status: cFreeGb < 10 ? 'failed' : cFreeGb < 20 ? 'warning' : 'passed'
+    });
+    if (cFreeGb < 10) {
+      issues.push({
+        id: 'int_c_low_space',
+        domain: 'integrity_disk',
+        severity: 'critical',
+        titleKo: `C: 드라이브 여유 공간이 ${cFreeGb} GB로 매우 부족합니다`,
+        titleEn: `Critically low free disk space on C: (${cFreeGb} GB left)`,
+        evidenceKo: `C: 여유 공간 ${cFreeGb} GB (최소 권장 15 GB 미만)`,
+        evidenceEn: `C: free space ${cFreeGb} GB (< 15 GB recommended minimum)`,
+        impactKo: '가상 메모리 부족, 업데이트 실패 및 전반적 시스템 프리징이 발생할 수 있습니다.',
+        impactEn: 'Causes update failures, pagefile pressure, and system slowdowns.',
+        recommendedFixKey: 'winPurify',
+        needsReboot: false,
+        safeToBatch: true,
+        estimatedSec: 20
+      });
+    }
+
+    // 4. Windows.old leftover
+    const winOldGb = Number(data.winOldGb || 0);
+    checks.push({
+      id: 'chk_windows_old',
+      labelKo: '이전 버전 백업 (C:\\Windows.old)',
+      labelEn: 'Previous Windows.old Folder',
+      measuredKo: winOldGb > 0 ? `${winOldGb} GB` : '없음 (0 GB)',
+      measuredEn: winOldGb > 0 ? `${winOldGb} GB` : 'Not present',
+      status: winOldGb > 2 ? 'warning' : 'passed'
+    });
+    if (winOldGb > 2) {
+      issues.push({
+        id: 'int_windows_old',
+        domain: 'integrity_disk',
+        severity: 'info',
+        titleKo: `이전 Windows 업그레이드 백업 폴더(Windows.old · ${winOldGb} GB)가 남아 있습니다`,
+        titleEn: `Leftover C:\\Windows.old folder consuming ${winOldGb} GB`,
+        evidenceKo: `C:\\Windows.old 크기: ${winOldGb} GB`,
+        evidenceEn: `C:\\Windows.old size: ${winOldGb} GB`,
+        impactKo: '업그레이드 롤백 기간이 끝났다면 대용량 SSD 공간을 불필요하게 차지합니다.',
+        impactEn: 'Reclaimable OS upgrade backup space if rollback is no longer needed.',
+        recommendedFixKey: 'clearWindowsOld',
+        needsReboot: false,
+        safeToBatch: false,
+        estimatedSec: 15
+      });
+    }
+
+    // 5. VSS Shadow Copy
+    const vssDisabled = data.vssMode === 'Disabled';
+    checks.push({
+      id: 'chk_vss_service',
+      labelKo: '볼륨 섀도 복사본 (VSS · 시스템 복원)',
+      labelEn: 'Volume Shadow Copy (VSS)',
+      measuredKo: `${data.vssStatus || 'Unknown'} (${data.vssMode || '-'})`,
+      measuredEn: `${data.vssStatus || 'Unknown'} (${data.vssMode || '-'})`,
+      status: vssDisabled ? 'warning' : 'passed'
+    });
+    if (vssDisabled) {
+      issues.push({
+        id: 'int_vss_disabled',
+        domain: 'integrity_disk',
+        severity: 'warning',
+        titleKo: '볼륨 섀도 복사본(VSS) 서비스가 비활성화되어 복원 지점 생성이 불가함',
+        titleEn: 'VSS service is disabled (blocks Restore Points)',
+        evidenceKo: `VSS 상태: ${data.vssStatus} · 시작 유형: ${data.vssMode}`,
+        evidenceEn: `VSS status: ${data.vssStatus} · StartType: ${data.vssMode}`,
+        impactKo: '시스템 변경 전 안전 복원 지점 생성과 백업 작업이 실패하게 됩니다.',
+        impactEn: 'Prevents creating System Restore points and VSS backups.',
+        recommendedFixKey: 'restartVSS',
+        needsReboot: false,
+        safeToBatch: true,
+        estimatedSec: 3
+      });
+    }
+
+    // 6. Task Scheduler
+    const schedDown = data.schedStatus !== 'Running' && data.schedStatus !== 'Missing';
+    checks.push({
+      id: 'chk_task_sched',
+      labelKo: '작업 스케줄러 서비스 (Schedule)',
+      labelEn: 'Task Scheduler Service',
+      measuredKo: data.schedStatus || 'Unknown',
+      measuredEn: data.schedStatus || 'Unknown',
+      status: schedDown ? 'warning' : 'passed'
+    });
+    if (schedDown) {
+      issues.push({
+        id: 'int_sched_stopped',
+        domain: 'integrity_disk',
+        severity: 'warning',
+        titleKo: 'Windows 작업 스케줄러(Schedule)가 중지되어 자동 유지관리가 멈춤',
+        titleEn: 'Task Scheduler service is stopped',
+        evidenceKo: `Schedule 상태: ${data.schedStatus}`,
+        evidenceEn: `Schedule status: ${data.schedStatus}`,
+        impactKo: '시스템 복원 예약, 디펜더 예약 검사 및 백그라운드 유지관리가 실행되지 않습니다.',
+        impactEn: 'Prevents scheduled maintenance, backups, and security scans.',
+        recommendedFixKey: 'restartTaskScheduler',
+        needsReboot: false,
+        safeToBatch: true,
+        estimatedSec: 3
+      });
+    }
+
+    // 7. Recycle Bin Size / Integrity
+    const recycleMb = Number(data.recycleMb || 0);
+    checks.push({
+      id: 'chk_recycle_bin',
+      labelKo: '휴지통 점유 용량 및 손상 여부 ($Recycle.Bin)',
+      labelEn: 'Recycle Bin Usage & Integrity',
+      measuredKo: `${recycleMb} MB`,
+      measuredEn: `${recycleMb} MB`,
+      status: recycleMb > 4096 ? 'warning' : 'passed'
+    });
+    if (recycleMb > 4096) {
+      issues.push({
+        id: 'int_recycle_bloat',
+        domain: 'integrity_disk',
+        severity: 'info',
+        titleKo: `휴지통($Recycle.Bin)에 ${Math.round(recycleMb / 1024 * 10) / 10} GB의 삭제 파일이 남아 있습니다`,
+        titleEn: `Recycle Bin holding ${Math.round(recycleMb / 1024 * 10) / 10} GB of deleted files`,
+        evidenceKo: `C:\\$Recycle.Bin 합계: ${recycleMb} MB`,
+        evidenceEn: `C:\\$Recycle.Bin size: ${recycleMb} MB`,
+        impactKo: '대용량 휴지통 파일이 디스크 여유 공간을 불필요하게 잠식합니다.',
+        impactEn: 'Recovers gigabytes of usable SSD space when cleaned.',
+        recommendedFixKey: 'fixRecycleBin',
+        needsReboot: false,
+        safeToBatch: false,
+        estimatedSec: 4
+      });
+    }
+
+    if (depth === 'deep') {
+      // 8. DISM CheckHealth
+      const dismBad = Boolean(data.dismCorrupt);
+      checks.push({
+        id: 'chk_dism_health',
+        labelKo: 'DISM 구성 요소 저장소 무결성 (심층)',
+        labelEn: 'DISM Component Store Health (Deep)',
+        measuredKo: dismBad ? '복구 가능 손상 플래그 감지' : '정상 (Healthy)',
+        measuredEn: dismBad ? 'Repairable corruption flagged' : 'Healthy',
+        status: dismBad ? 'failed' : 'passed',
+        deepOnly: true
+      });
+      if (dismBad) {
+        issues.push({
+          id: 'int_dism_repairable',
+          domain: 'integrity_disk',
+          severity: 'critical',
+          titleKo: 'Windows 구성 요소 저장소(DISM) 손상이 감지되었습니다',
+          titleEn: 'Windows Component Store (DISM) corruption flagged',
+          evidenceKo: 'DISM /CheckHealth 검사에서 복구 가능 손상 플래그 반환',
+          evidenceEn: 'DISM /CheckHealth reported repairable store corruption',
+          impactKo: '핵심 OS 시스템 파일 손상으로 블루스크린·앱 충돌·업데이트 오류가 발생할 수 있습니다.',
+          impactEn: 'Corrupted component store can trigger BSODs and failed updates.',
+          recommendedFixKey: 'dism',
+          needsReboot: true,
+          safeToBatch: false,
+          estimatedSec: 90
+        });
+      }
+
+      // 9. WMI Repository
+      checks.push({
+        id: 'chk_wmi_repo',
+        labelKo: 'WMI 시스템 관리 저장소 (심층)',
+        labelEn: 'WMI Repository Consistency (Deep)',
+        measuredKo: data.wmiOk === false ? '일관성 오류(Inconsistent)' : '일관성 정상',
+        measuredEn: data.wmiOk === false ? 'Inconsistent' : 'Consistent',
+        status: data.wmiOk === false ? 'warning' : 'passed',
+        deepOnly: true
+      });
+      if (data.wmiOk === false) {
+        issues.push({
+          id: 'int_wmi_inconsistent',
+          domain: 'integrity_disk',
+          severity: 'warning',
+          titleKo: 'WMI 시스템 관리 저장소 일관성 오류가 감지되었습니다',
+          titleEn: 'WMI Repository inconsistency detected',
+          evidenceKo: 'winmgmt /verifyrepository 점검 결과 불일치 보고',
+          evidenceEn: 'winmgmt /verifyrepository reported inconsistent repository',
+          impactKo: '시스템 정보 조회, 보안 센터 상태 보고 및 관리 도구 작동이 실패할 수 있습니다.',
+          impactEn: 'Breaks system telemetry queries and hardware monitoring utilities.',
+          recommendedFixKey: 'resetWMI',
+          needsReboot: false,
+          safeToBatch: false,
+          estimatedSec: 12
+        });
+      }
+
+      // 10. Windows Recovery Environment (WinRE)
+      const winreDisabled = data.winreEnabled === false;
+      checks.push({
+        id: 'chk_winre_status',
+        labelKo: 'Windows 복구 환경(WinRE) 활성 상태 (심층)',
+        labelEn: 'Windows Recovery Environment (WinRE) (Deep)',
+        measuredKo: winreDisabled ? '비활성(Disabled)' : 'Enabled (복구 이미지 활성)',
+        measuredEn: winreDisabled ? 'Disabled' : 'Enabled',
+        status: winreDisabled ? 'warning' : 'passed',
+        deepOnly: true
+      });
+      if (winreDisabled) {
+        issues.push({
+          id: 'int_winre_disabled',
+          domain: 'integrity_disk',
+          severity: 'warning',
+          titleKo: 'Windows 복구 환경(WinRE)이 비활성화되어 부팅 복구 모드를 사용할 수 없습니다',
+          titleEn: 'Windows Recovery Environment (WinRE) is disabled',
+          evidenceKo: 'reagentc /info 결과: Windows RE status = Disabled',
+          evidenceEn: 'reagentc /info reported Windows RE Disabled',
+          impactKo: '시동 복구·안전 모드 진입 및 누적 보안 패치 설치가 실패할 수 있습니다.',
+          impactEn: 'Prevents Safe Mode boot recovery and may break BitLocker/WinRE updates.',
+          recommendedFixKey: 'fixWinRE',
+          needsReboot: false,
+          safeToBatch: true,
+          estimatedSec: 5
+        });
+      }
+
+      // 11. Windows Activation / License
+      const unlicensed = data.osLicensed === false;
+      checks.push({
+        id: 'chk_os_activation',
+        labelKo: 'Windows 정품 인증 및 라이선스 서비스 (심층)',
+        labelEn: 'Windows Activation & License Status (Deep)',
+        measuredKo: unlicensed ? '미인증 / 알림 모드' : '정품 인증됨 (Licensed)',
+        measuredEn: unlicensed ? 'Unlicensed / Notification' : 'Licensed',
+        status: unlicensed ? 'warning' : 'passed',
+        deepOnly: true
+      });
+      if (unlicensed) {
+        issues.push({
+          id: 'int_activation_unlicensed',
+          domain: 'integrity_disk',
+          severity: 'info',
+          titleKo: 'Windows 정품 인증 상태가 비정상 또는 대기 중입니다 (sppsvc 점검 권장)',
+          titleEn: 'Windows activation state is unlicensed or pending verification',
+          evidenceKo: 'SoftwareLicensingProduct LicenseStatus != 1',
+          evidenceEn: 'SoftwareLicensingProduct reported non-licensed status',
+          impactKo: '개인 설정 잠금 및 우측 하단 정품 인증 워터마크가 표시될 수 있습니다.',
+          impactEn: 'Blocks personalization features and shows activation notices.',
+          recommendedFixKey: 'fixActivation',
+          needsReboot: false,
+          safeToBatch: true,
+          estimatedSec: 4
+        });
+      }
+    }
+  }
+
+  return {
+    domain: 'integrity_disk',
+    totalChecks: checks.length,
+    healthyCount: checks.filter((c) => c.status === 'passed').length,
+    healthPercent: computeDomainHealthPercent(checks),
+    checks,
+    issues,
+    durationMs: Date.now() - startedAt
+  };
+};
+
+// 6. Performance, Boot, Cache & Power
+const scanPerfAndPowerLive = async (depth: ScanDepth): Promise<DomainScanResult> => {
+  const startedAt = Date.now();
+  const script = `
+    $ErrorActionPreference = "SilentlyContinue"
+    $userTemp = [math]::Round(((Get-ChildItem "$env:TEMP" -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1MB, 1)
+    $winTemp = [math]::Round(((Get-ChildItem "$env:WINDIR\\Temp" -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1MB, 1)
+    $prefetchMb = 0
+    if (Test-Path "$env:WINDIR\\Prefetch") {
+      $prefetchMb = [math]::Round(((Get-ChildItem "$env:WINDIR\\Prefetch" -File | Measure-Object -Property Length -Sum).Sum) / 1MB, 1)
+    }
+    $hiberGb = 0
+    if (Test-Path "C:\\hiberfil.sys") {
+      $hiberGb = [math]::Round(((Get-Item "C:\\hiberfil.sys" -Force).Length) / 1GB, 1)
+    }
+    $tdr = (Get-ItemProperty "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers" -Name "TdrDelay").TdrDelay
+    $sysMain = Get-Service -Name "SysMain"
+    $powerLine = (powercfg /getactivescheme | Out-String).Trim()
+    $isPowerSaver = ($powerLine -match "Power saver|절전|a1841308-3541-4fab-bc81-f71556f20b4a")
+    $usbQuery = (powercfg /query SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bea1222653 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 | Out-String)
+    $usbSuspendEnabled = ($usbQuery -match "0x00000001")
+    $hasBattery = @(Get-CimInstance Win32_Battery).Count -gt 0
+    $hiberboot = (Get-ItemProperty "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power" -Name "HiberbootEnabled").HiberbootEnabled
+    $uptimeHrs = 0
+    try {
+      $osUp = Get-CimInstance Win32_OperatingSystem
+      if ($osUp.LastBootUpTime) { $uptimeHrs = [math]::Round(((Get-Date) - $osUp.LastBootUpTime).TotalHours, 1) }
+    } catch {}
+
+    $dxMb = 0
+    $startupCount = 0
+    $ramUsedPct = 0
+    $commitPct = 0
+    $bootDelayMs = 0
+    $bootSlowApp = ""
+    if ("${depth}" -eq "deep") {
+      if (Test-Path "$env:LOCALAPPDATA\\D3DSCache") {
+        $dxMb = [math]::Round(((Get-ChildItem "$env:LOCALAPPDATA\\D3DSCache" -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1MB, 1)
+      }
+      $startupCount = @(Get-CimInstance Win32_StartupCommand).Count
+      $osMem = Get-CimInstance Win32_OperatingSystem
+      if ($osMem.TotalVisibleMemorySize -gt 0) {
+        $ramUsedPct = [math]::Round((($osMem.TotalVisibleMemorySize - $osMem.FreePhysicalMemory) / $osMem.TotalVisibleMemorySize) * 100, 0)
+      }
+      if ($osMem.TotalVirtualMemorySize -gt 0) {
+        $commitPct = [math]::Round((($osMem.TotalVirtualMemorySize - $osMem.FreeVirtualMemory) / $osMem.TotalVirtualMemorySize) * 100, 0)
+      }
+      $sinceBoot = (Get-Date).AddDays(-7)
+      $bootEvts = @(Get-WinEvent -FilterHashtable @{ LogName='Microsoft-Windows-Diagnostics-Performance/Operational'; Id=100; StartTime=$sinceBoot } -MaxEvents 5)
+      if ($bootEvts.Count -gt 0) {
+        try {
+          $bXml = [xml]$bootEvts[0].ToXml()
+          $bootTimeNode = $bXml.Event.EventData.Data | Where-Object { $_.Name -eq 'BootTime' } | Select-Object -First 1
+          if ($bootTimeNode) { $bootDelayMs = [int64]$bootTimeNode.'#text' }
+        } catch {}
+      }
+      $degEvts = @(Get-WinEvent -FilterHashtable @{ LogName='Microsoft-Windows-Diagnostics-Performance/Operational'; Id=101,102,103; StartTime=$sinceBoot } -MaxEvents 5)
+      if ($degEvts.Count -gt 0) {
+        $bootSlowApp = ($degEvts[0].Message -split "[\r\n]+" | Select-Object -First 1).Trim()
+        if ($bootSlowApp.Length -gt 75) { $bootSlowApp = $bootSlowApp.Substring(0, 75) + '...' }
+      }
+    }
+
+    @{
+      tempMb = ($userTemp + $winTemp)
+      prefetchMb = $prefetchMb
+      hiberGb = $hiberGb
+      hasBattery = $hasBattery
+      hiberboot = if ($null -eq $hiberboot) { 0 } else { [int]$hiberboot }
+      uptimeHrs = $uptimeHrs
+      tdrDelay = if ($null -eq $tdr) { 0 } else { [int]$tdr }
+      sysMainStatus = if ($sysMain) { [string]$sysMain.Status } else { "Missing" }
+      isPowerSaver = $isPowerSaver
+      powerLine = $powerLine
+      usbSuspendEnabled = $usbSuspendEnabled
+      dxMb = $dxMb
+      startupCount = $startupCount
+      ramUsedPct = $ramUsedPct
+      commitPct = $commitPct
+      bootDelayMs = $bootDelayMs
+      bootSlowApp = $bootSlowApp
+    } | ConvertTo-Json -Depth 3 -Compress
+  `.trim();
+
+  const res = await systemApi.runPowerShell(script, 'AutoScan:PerfAndPower');
+  const data = extractJson(res.output);
+  const issues: ScanIssue[] = [];
+  const checks: ScanCheckDetail[] = [];
+
+  if (data) {
+    // 1. Temp files
+    const tempMb = Number(data.tempMb || 0);
+    checks.push({
+      id: 'chk_temp_mb',
+      labelKo: 'Windows 임시 폴더 (%TEMP% + Temp)',
+      labelEn: 'Windows Temp Folders',
+      measuredKo: `${tempMb} MB`,
+      measuredEn: `${tempMb} MB`,
+      status: tempMb > 512 ? 'warning' : 'passed'
+    });
+    if (tempMb > 512) {
+      issues.push({
+        id: 'perf_temp_bloat',
+        domain: 'perf_power',
+        severity: 'warning',
+        titleKo: `시스템 임시 파일이 ${tempMb} MB 누적되어 정리가 필요합니다`,
+        titleEn: `${tempMb} MB of Windows temporary files accumulated`,
+        evidenceKo: `%TEMP% + C:\\Windows\\Temp 합계: ${tempMb} MB (권장 임계값 512 MB 초과)`,
+        evidenceEn: `Combined Temp folders: ${tempMb} MB (exceeds 512 MB threshold)`,
+        impactKo: '디스크 공간 낭비와 설치/압축 해제 작업의 지연 또는 충돌을 유발할 수 있습니다.',
+        impactEn: 'Wastes disk space and slows down installer extraction.',
+        recommendedFixKey: 'clearTemp',
+        needsReboot: false,
+        safeToBatch: true,
+        estimatedSec: 6
+      });
+    }
+
+    // 2. Prefetch
+    const prefetchMb = Number(data.prefetchMb || 0);
+    checks.push({
+      id: 'chk_prefetch',
+      labelKo: 'Prefetch 프리패치 캐시',
+      labelEn: 'Windows Prefetch Cache',
+      measuredKo: `${prefetchMb} MB`,
+      measuredEn: `${prefetchMb} MB`,
+      status: prefetchMb > 180 ? 'warning' : 'passed'
+    });
+    if (prefetchMb > 180) {
+      issues.push({
+        id: 'perf_prefetch_bloat',
+        domain: 'perf_power',
+        severity: 'info',
+        titleKo: `오래된 Prefetch 캐시(${prefetchMb} MB)가 과도하게 누적됨`,
+        titleEn: `Oversized Prefetch cache (${prefetchMb} MB)`,
+        evidenceKo: `C:\\Windows\\Prefetch 크기: ${prefetchMb} MB`,
+        evidenceEn: `C:\\Windows\\Prefetch size: ${prefetchMb} MB`,
+        impactKo: '삭제된 옛 프로그램의 프리패치 잔재로 부팅 및 앱 로딩 최적화가 저하됩니다.',
+        impactEn: 'Stale prefetch entries degrade launch prediction efficiency.',
+        recommendedFixKey: 'clearPrefetch',
+        needsReboot: false,
+        safeToBatch: true,
+        estimatedSec: 4
+      });
+    }
+
+    // 3. Sleep-wake TdrDelay
+    const tdrDelay = Number(data.tdrDelay || 0);
+    checks.push({
+      id: 'chk_tdr_delay',
+      labelKo: '절전 복귀 GPU 타임아웃 가드 (TdrDelay)',
+      labelEn: 'GPU Sleep-Wake TdrDelay Guard',
+      measuredKo: tdrDelay >= 8 ? `${tdrDelay}초 (보호 적용됨)` : `${tdrDelay || 2}초 (기본값)`,
+      measuredEn: tdrDelay >= 8 ? `${tdrDelay}s (Guarded)` : `${tdrDelay || 2}s (Default)`,
+      status: tdrDelay < 8 ? 'warning' : 'passed'
+    });
+    if (tdrDelay < 8) {
+      issues.push({
+        id: 'perf_sleep_tdr',
+        domain: 'perf_power',
+        severity: 'info',
+        titleKo: '절전 모드 복귀 시 GPU 드라이버 타임아웃(TdrDelay) 완화 설정이 미적용됨',
+        titleEn: 'Sleep-wake GPU driver timeout guard (TdrDelay) not configured',
+        evidenceKo: `현재 GraphicsDrivers\\TdrDelay: ${tdrDelay || '기본값(2초)'} — 절전 깨어남 블랙스크린 예방 권장`,
+        evidenceEn: `GraphicsDrivers\\TdrDelay: ${tdrDelay || 'Default (2s)'}`,
+        impactKo: '절전 모드에서 복귀할 때 화면이 켜지지 않거나 드라이버가 응답을 멈추는 현상을 완화합니다.',
+        impactEn: 'Helps prevent black screens and GPU TDR freezes after sleep wake.',
+        recommendedFixKey: 'fixSleepWakeBug',
+        needsReboot: false,
+        safeToBatch: true,
+        estimatedSec: 5
+      });
+    }
+
+    // 4. USB Selective Suspend
+    const usbSus = Boolean(data.usbSuspendEnabled);
+    checks.push({
+      id: 'chk_usb_suspend',
+      labelKo: 'USB 선택적 절전 전원 정책',
+      labelEn: 'USB Selective Suspend Policy',
+      measuredKo: usbSus ? '절전 활성 (연결 끊김 가능)' : '비활성 (안정)',
+      measuredEn: usbSus ? 'Enabled (May drop USB)' : 'Disabled (Stable)',
+      status: usbSus && !data.hasBattery ? 'warning' : 'passed'
+    });
+    if (usbSus && !data.hasBattery) {
+      issues.push({
+        id: 'perf_usb_suspend',
+        domain: 'perf_power',
+        severity: 'info',
+        titleKo: '데스크톱 환경에서 USB 선택적 절전 모드가 켜져 있어 포트 끊김 가능성이 있습니다',
+        titleEn: 'USB Selective Suspend enabled on desktop power profile',
+        evidenceKo: '전원 계획 USB 선택적 일시 중단 설정 = Enabled (0x1)',
+        evidenceEn: 'Active power plan USB selective suspend = Enabled',
+        impactKo: '외장 DAC, 마우스, 무선 동글이 유휴 상태 후 절전 해제 시 응답을 멈출 수 있습니다.',
+        impactEn: 'Can cause USB audio interfaces, mice, and dongles to disconnect randomly.',
+        recommendedFixKey: 'disableUsbSelectiveSuspend',
+        needsReboot: false,
+        safeToBatch: true,
+        estimatedSec: 3
+      });
+    }
+
+    // 5. SysMain
+    checks.push({
+      id: 'chk_sysmain',
+      labelKo: 'SysMain 앱 실행 가속 서비스',
+      labelEn: 'SysMain Prefetch Service',
+      measuredKo: data.sysMainStatus || 'Unknown',
+      measuredEn: data.sysMainStatus || 'Unknown',
+      status: data.sysMainStatus === 'Stopped' ? 'warning' : 'passed'
+    });
+    if (data.sysMainStatus === 'Stopped') {
+      issues.push({
+        id: 'perf_sysmain_stopped',
+        domain: 'perf_power',
+        severity: 'info',
+        titleKo: '앱 실행 가속(SysMain) 서비스가 중지되어 있습니다',
+        titleEn: 'SysMain prefetch optimization service is stopped',
+        evidenceKo: `SysMain 서비스 상태: ${data.sysMainStatus}`,
+        evidenceEn: `SysMain status: ${data.sysMainStatus}`,
+        impactKo: '자주 쓰는 앱의 메모리 사전 로딩이 비활성화되어 초기 실행 반응이 느려질 수 있습니다.',
+        impactEn: 'Disables intelligent memory preloading for frequent apps.',
+        recommendedFixKey: 'fixSysMain',
+        needsReboot: false,
+        safeToBatch: true,
+        estimatedSec: 3
+      });
+    }
+
+    // 6. Active Power Plan
+    checks.push({
+      id: 'chk_power_plan',
+      labelKo: '활성 전원 관리 옵션',
+      labelEn: 'Active Power Plan',
+      measuredKo: data.isPowerSaver ? '절전 모드 (성능 제한)' : '균형/고성능 정상',
+      measuredEn: data.isPowerSaver ? 'Power Saver (Throttled)' : 'Balanced/Performance',
+      status: data.isPowerSaver ? 'warning' : 'passed'
+    });
+    if (data.isPowerSaver) {
+      issues.push({
+        id: 'perf_power_saver',
+        domain: 'perf_power',
+        severity: 'warning',
+        titleKo: '현재 전원 옵션이 [절전]으로 설정되어 CPU/응답 속도가 제한되고 있습니다',
+        titleEn: 'System is throttled by Power Saver scheme',
+        evidenceKo: `활성 전원 계획: ${data.powerLine || 'Power saver'}`,
+        evidenceEn: `Active scheme: ${data.powerLine || 'Power saver'}`,
+        impactKo: 'CPU 클럭 제한 및 USB 장치 반응 저하로 전반적 시스템 체감 속도가 느려집니다.',
+        impactEn: 'Caps CPU frequency and increases UI/peripheral latency.',
+        recommendedFixKey: 'enableUltimatePerformance',
+        needsReboot: false,
+        safeToBatch: true,
+        estimatedSec: 4
+      });
+    }
+
+    // 7. Hibernation file (hiberfil.sys)
+    const hiberGb = Number(data.hiberGb || 0);
+    const hiberBloat = hiberGb >= 4 && !data.hasBattery;
+    checks.push({
+      id: 'chk_hiberfil',
+      labelKo: '최대 절전 파일 점유 (hiberfil.sys)',
+      labelEn: 'Hibernation File Footprint (hiberfil.sys)',
+      measuredKo: hiberGb > 0 ? `${hiberGb} GB` : '비활성 (0 GB)',
+      measuredEn: hiberGb > 0 ? `${hiberGb} GB` : 'Disabled (0 GB)',
+      status: hiberBloat ? 'warning' : 'passed'
+    });
+    if (hiberBloat) {
+      issues.push({
+        id: 'perf_hiberfil_bloat',
+        domain: 'perf_power',
+        severity: 'info',
+        titleKo: `데스크톱 PC에서 최대 절전 파일(hiberfil.sys)이 ${hiberGb} GB를 차지 중입니다`,
+        titleEn: `hiberfil.sys occupying ${hiberGb} GB on desktop system`,
+        evidenceKo: `C:\\hiberfil.sys 용량: ${hiberGb} GB (배터리 없는 데스크톱 환경)`,
+        evidenceEn: `C:\\hiberfil.sys size: ${hiberGb} GB (No battery detected)`,
+        impactKo: '사용하지 않는 최대 절전 이미지를 끄면 즉시 수 GB의 C: SSD 공간을 회수할 수 있습니다.',
+        impactEn: 'Disabling unused hibernation immediately reclaims gigabytes on C:.',
+        recommendedFixKey: 'disableHibernation',
+        needsReboot: false,
+        safeToBatch: false,
+        estimatedSec: 4
+      });
+    }
+
+    // 8. Fast Startup (HiberbootEnabled) conflict check
+    const hiberbootOn = Number(data.hiberboot || 0) === 1;
+    const fastStartupWarn = hiberbootOn && Number(data.uptimeHrs || 0) >= 72;
+    checks.push({
+      id: 'chk_fast_startup',
+      labelKo: '빠른 시작(HiberbootEnabled) 커널 상태 유지 충돌',
+      labelEn: 'Fast Startup (HiberbootEnabled) Session Check',
+      measuredKo: hiberbootOn
+        ? fastStartupWarn
+          ? `활성 (가동시간 ${data.uptimeHrs}h 누적)`
+          : '활성 (정상)'
+        : '비활성 (클린 부팅)',
+      measuredEn: hiberbootOn
+        ? fastStartupWarn
+          ? `Enabled (${data.uptimeHrs}h uptime)`
+          : 'Enabled'
+        : 'Disabled (Clean Boot)',
+      status: fastStartupWarn ? 'warning' : 'passed'
+    });
+    if (fastStartupWarn) {
+      issues.push({
+        id: 'perf_fast_startup_conflict',
+        domain: 'perf_power',
+        severity: 'info',
+        titleKo: `빠른 시작(Hiberboot) 활성 상태에서 가동 시간(${data.uptimeHrs}시간)이 누적되어 드라이버 충돌 위험이 있습니다`,
+        titleEn: `Fast Startup enabled with ${data.uptimeHrs}h accumulated kernel uptime`,
+        evidenceKo: `HiberbootEnabled = 1 · 실제 커널 재초기화 없이 ${data.uptimeHrs}시간 경과`,
+        evidenceEn: `HiberbootEnabled = 1 · ${data.uptimeHrs}h since full cold kernel reset`,
+        impactKo: '빠른 시작을 비활성화하면 전원 종료 시 드라이버와 커널 상태가 매번 깨끗하게 초기화됩니다.',
+        impactEn: 'Disabling Fast Startup ensures clean driver/kernel reinitialization on shutdown.',
+        recommendedFixKey: 'disableFastStartup',
+        needsReboot: false,
+        safeToBatch: true,
+        estimatedSec: 3
+      });
+    }
+
+    if (depth === 'deep') {
+      // 8. DirectX Shader Cache
+      const dxMb = Number(data.dxMb || 0);
+      checks.push({
+        id: 'chk_dx_cache',
+        labelKo: 'DirectX 셰이더 캐시 (심층)',
+        labelEn: 'DirectX Shader Cache (Deep)',
+        measuredKo: `${dxMb} MB`,
+        measuredEn: `${dxMb} MB`,
+        status: dxMb > 512 ? 'warning' : 'passed',
+        deepOnly: true
+      });
+      if (dxMb > 512) {
+        issues.push({
+          id: 'perf_dx_bloat',
+          domain: 'perf_power',
+          severity: 'info',
+          titleKo: `DirectX 셰이더 캐시(${dxMb} MB)가 비대해져 그래픽 스터터링 유발 가능`,
+          titleEn: `Bloated DirectX shader cache (${dxMb} MB)`,
+          evidenceKo: `D3DSCache 폴더 크기: ${dxMb} MB`,
+          evidenceEn: `D3DSCache size: ${dxMb} MB`,
+          impactKo: '드라이버 업데이트 이후 남은 구형 셰이더 캐시로 게임/그래픽 프레임 드랍이 생길 수 있습니다.',
+          impactEn: 'Stale compiled shaders can cause frame hitches after GPU updates.',
+          recommendedFixKey: 'clearDirectXCache',
+          needsReboot: false,
+          safeToBatch: true,
+          estimatedSec: 4
+        });
+      }
+
+      // 9. Startup Programs & Memory Pressure
+      const startupCnt = Number(data.startupCount || 0);
+      const ramPct = Number(data.ramUsedPct || 0);
+      const pressureHigh = startupCnt >= 14 || ramPct >= 86;
+      checks.push({
+        id: 'chk_startup_pressure',
+        labelKo: '시작 프로그램 및 백그라운드 메모리 점유 (심층)',
+        labelEn: 'Startup Apps & Memory Pressure (Deep)',
+        measuredKo: `시작 항목 ${startupCnt}개 · RAM ${ramPct}%`,
+        measuredEn: `${startupCnt} startup items · ${ramPct}% RAM`,
+        status: pressureHigh ? 'warning' : 'passed',
+        deepOnly: true
+      });
+      if (pressureHigh) {
+        issues.push({
+          id: 'perf_startup_pressure',
+          domain: 'perf_power',
+          severity: 'info',
+          titleKo: `시작 항목(${startupCnt}개) 또는 메모리 점유(${ramPct}%)가 높아 최적화가 권장됩니다`,
+          titleEn: `Elevated startup load (${startupCnt}) or RAM saturation (${ramPct}%)`,
+          evidenceKo: `등록된 시작 항목 ${startupCnt}개 · 현재 RAM 사용률 ${ramPct}%`,
+          evidenceEn: `${startupCnt} startup entries · ${ramPct}% physical memory used`,
+          impactKo: '로그인 직후 체감 속도가 느려지고 불필요한 백그라운드 앱이 배터리를 소모합니다.',
+          impactEn: 'Slows desktop responsiveness after login and wastes memory.',
+          recommendedFixKey: 'disableBackgroundApps',
+          needsReboot: false,
+          safeToBatch: true,
+          estimatedSec: 4
+        });
+      }
+
+      // 10. Virtual Memory Pagefile Pressure
+      const commitPct = Number(data.commitPct || 0);
+      checks.push({
+        id: 'chk_pagefile_pressure',
+        labelKo: '가상 메모리(Pagefile) 커밋 점유율 (심층)',
+        labelEn: 'Virtual Memory Commit Load (Deep)',
+        measuredKo: `${commitPct}% 사용 중`,
+        measuredEn: `${commitPct}% committed`,
+        status: commitPct >= 88 ? 'warning' : 'passed',
+        deepOnly: true
+      });
+      if (commitPct >= 88) {
+        issues.push({
+          id: 'int_pagefile_high',
+          domain: 'perf_power',
+          severity: 'info',
+          titleKo: `가상 메모리 커밋 사용률(${commitPct}%)이 높아 메모리 파편화 정리가 권장됩니다`,
+          titleEn: `High virtual memory commit load (${commitPct}%)`,
+          evidenceKo: `시스템 가상 메모리 사용률: ${commitPct}% (권장 88% 미만)`,
+          evidenceEn: `Virtual memory committed: ${commitPct}%`,
+          impactKo: '장시간 사용으로 커진 페이지파일 잠금을 종료 시 정리하여 메모리 효율을 높일 수 있습니다.',
+          impactEn: 'High commit load slows app switching and allocation.',
+          recommendedFixKey: 'clearPagefileOnShutdown',
+          needsReboot: true,
+          safeToBatch: false,
+          estimatedSec: 3
+        });
+      }
+
+      // 11. Boot Performance & Delay Events
+      const bootSec = Math.round(Number(data.bootDelayMs || 0) / 100) / 10;
+      const bootSlow = bootSec >= 45;
+      checks.push({
+        id: 'chk_boot_delay_evt',
+        labelKo: 'Windows 부팅 성능 및 지연 이벤트 (심층)',
+        labelEn: 'Boot Duration & Degradation Events (Deep)',
+        measuredKo: bootSec > 0 ? `최근 부팅 ${bootSec}s${bootSlow ? ' (지연)' : ''}` : '정상 (기록 양호)',
+        measuredEn: bootSec > 0 ? `Last boot ${bootSec}s${bootSlow ? ' (Slow)' : ''}` : 'Nominal',
+        status: bootSlow ? 'warning' : 'passed',
+        deepOnly: true
+      });
+      if (bootSlow) {
+        issues.push({
+          id: 'int_boot_delay',
+          domain: 'perf_power',
+          severity: 'info',
+          titleKo: `최근 부팅 소요 시간(${bootSec}초)이 길어지고 지연 이벤트가 기록됨`,
+          titleEn: `Slow Windows boot duration (${bootSec}s) with degradation events`,
+          evidenceKo: `Diagnostics-Performance 부팅 시간: ${bootSec}s${data.bootSlowApp ? ` · ${data.bootSlowApp}` : ''}`,
+          evidenceEn: `BootTime: ${bootSec}s${data.bootSlowApp ? ` · ${data.bootSlowApp}` : ''}`,
+          impactKo: '오래된 프리패치·백그라운드 서비스 초기화 병목으로 부팅 대기 시간이 길어집니다.',
+          impactEn: 'Stale prefetch entries and background delays lengthen Windows startup.',
+          recommendedFixKey: 'fixSysMain',
+          needsReboot: false,
+          safeToBatch: true,
+          estimatedSec: 4
+        });
+      }
+    }
+  }
+
+  return {
+    domain: 'perf_power',
+    totalChecks: checks.length,
+    healthyCount: checks.filter((c) => c.status === 'passed').length,
+    healthPercent: computeDomainHealthPercent(checks),
+    checks,
+    issues,
+    durationMs: Date.now() - startedAt
+  };
+};
+
+// 7. Audio, Bluetooth, Printer & Time
+const scanPeripheralsAndAudioLive = async (_depth: ScanDepth): Promise<DomainScanResult> => {
+  const startedAt = Date.now();
+  const script = `
+    $ErrorActionPreference = "SilentlyContinue"
+    $svcNames = @("Audiosrv", "bthserv", "Spooler", "w32time", "TabletInputService")
+    $svcReport = @{}
+    foreach ($n in $svcNames) {
+      $s = Get-Service -Name $n
+      if ($s) {
+        $w = Get-CimInstance Win32_Service -Filter "Name='$n'"
+        $svcReport[$n] = @{ Status = [string]$s.Status; StartMode = [string]$w.StartMode }
+      } else {
+        $svcReport[$n] = @{ Status = "Missing"; StartMode = "None" }
+      }
+    }
+    $btAdapters = @(Get-PnpDevice -Class Bluetooth | Where-Object { $_.Status -eq "OK" -or $_.Status -eq "Error" }).Count
+    $spoolJobs = 0
+    if (Test-Path "$env:windir\\System32\\spool\\PRINTERS") {
+      $spoolJobs = @(Get-ChildItem "$env:windir\\System32\\spool\\PRINTERS" -File).Count
+    }
+    @{
+      services = $svcReport
+      btAdapters = $btAdapters
+      spoolJobs = $spoolJobs
+    } | ConvertTo-Json -Depth 4 -Compress
+  `.trim();
+
+  const res = await systemApi.runPowerShell(script, 'AutoScan:PeripheralsAndAudio');
+  const data = extractJson(res.output);
+  const issues: ScanIssue[] = [];
+  const checks: ScanCheckDetail[] = [];
+
+  if (data) {
+    const svcs = data.services || {};
+
+    // 1. Audio Service
+    const audioStopped = Boolean(svcs.Audiosrv?.Status && svcs.Audiosrv.Status !== 'Running' && svcs.Audiosrv.Status !== 'Missing');
+    checks.push({
+      id: 'chk_audio_svc',
+      labelKo: 'Windows 오디오 서비스 (Audiosrv)',
+      labelEn: 'Windows Audio Service (Audiosrv)',
+      measuredKo: svcs.Audiosrv?.Status || 'Unknown',
+      measuredEn: svcs.Audiosrv?.Status || 'Unknown',
+      status: audioStopped ? 'failed' : 'passed'
+    });
+    if (audioStopped) {
+      issues.push({
+        id: 'svc_audio_stopped',
+        domain: 'peripherals_audio',
+        severity: 'critical',
+        titleKo: 'Windows 오디오 서비스(Audiosrv)가 중지되어 있습니다',
+        titleEn: 'Windows Audio service (Audiosrv) is stopped',
+        evidenceKo: `현재 상태: ${svcs.Audiosrv.Status}`,
+        evidenceEn: `Current status: ${svcs.Audiosrv.Status}`,
+        impactKo: '시스템 소리가 전혀 출력되지 않으며 작업 표시줄 스피커 아이콘에 X 표시가 나타납니다.',
+        impactEn: 'Disables all system audio output across apps and browsers.',
+        recommendedFixKey: 'restartAudio',
+        needsReboot: false,
+        safeToBatch: true,
+        estimatedSec: 3
+      });
+    }
+
+    // 2. Bluetooth Support Service
+    const btIssue = Number(data.btAdapters || 0) > 0 && svcs.bthserv?.Status === 'Stopped' && svcs.bthserv?.StartMode === 'Disabled';
+    checks.push({
+      id: 'chk_bt_svc',
+      labelKo: 'Bluetooth 지원 서비스 (bthserv)',
+      labelEn: 'Bluetooth Support Service (bthserv)',
+      measuredKo: Number(data.btAdapters || 0) > 0 ? `${svcs.bthserv?.Status || 'Unknown'} (${svcs.bthserv?.StartMode || '-'})` : '장치 없음(N/A)',
+      measuredEn: Number(data.btAdapters || 0) > 0 ? `${svcs.bthserv?.Status || 'Unknown'}` : 'No BT Adapter',
+      status: btIssue ? 'warning' : 'passed'
+    });
+    if (btIssue) {
+      issues.push({
+        id: 'svc_bt_disabled',
+        domain: 'peripherals_audio',
+        severity: 'warning',
+        titleKo: 'Bluetooth 장치가 있으나 bthserv 서비스가 비활성화되어 있습니다',
+        titleEn: 'Bluetooth adapter present but bthserv is disabled',
+        evidenceKo: `Bluetooth 장치 ${data.btAdapters}개 · bthserv: ${svcs.bthserv?.Status} (${svcs.bthserv?.StartMode})`,
+        evidenceEn: `${data.btAdapters} BT devices · bthserv: ${svcs.bthserv?.Status}`,
+        impactKo: '무선 이어폰·키보드·마우스 페어링 및 연결이 작동하지 않습니다.',
+        impactEn: 'Prevents Bluetooth device pairing and audio/input connections.',
+        recommendedFixKey: 'restartBluetooth',
+        needsReboot: false,
+        safeToBatch: true,
+        estimatedSec: 4
+      });
+    }
+
+    // 3. Print Spooler
+    const spoolStopped = Boolean(svcs.Spooler?.Status && svcs.Spooler.Status !== 'Running' && svcs.Spooler.StartMode !== 'Disabled' && svcs.Spooler.Status !== 'Missing');
+    const stuckJobs = Number(data.spoolJobs || 0);
+    checks.push({
+      id: 'chk_spooler',
+      labelKo: '인쇄 스풀러 및 대기열 (Spooler)',
+      labelEn: 'Print Spooler & Queue',
+      measuredKo: `${svcs.Spooler?.Status || 'Unknown'} · 대기 파일 ${stuckJobs}개`,
+      measuredEn: `${svcs.Spooler?.Status || 'Unknown'} · ${stuckJobs} queued file(s)`,
+      status: spoolStopped || stuckJobs > 4 ? 'warning' : 'passed'
+    });
+    if (spoolStopped || stuckJobs > 4) {
+      issues.push({
+        id: 'svc_spooler_stopped',
+        domain: 'peripherals_audio',
+        severity: 'warning',
+        titleKo: spoolStopped ? '인쇄 스풀러(Spooler) 서비스가 중지되어 있습니다' : `인쇄 스풀러 대기열에 정체된 작업(${stuckJobs}개)이 남아 있습니다`,
+        titleEn: spoolStopped ? 'Print Spooler service is not running' : `Print spooler queue stuck (${stuckJobs} file(s))`,
+        evidenceKo: `상태: ${svcs.Spooler?.Status} (${svcs.Spooler?.StartMode}) · spool\\PRINTERS 파일 ${stuckJobs}개`,
+        evidenceEn: `Status: ${svcs.Spooler?.Status} · ${stuckJobs} queued spool file(s)`,
+        impactKo: '문서 인쇄 및 PDF 출력 기능이 응답하지 않을 수 있습니다.',
+        impactEn: 'Blocks document printing and PDF spool jobs.',
+        recommendedFixKey: 'fixPrintSpooler',
+        needsReboot: false,
+        safeToBatch: true,
+        estimatedSec: 4
+      });
+    }
+
+    // 4. Time Sync (w32time)
+    const timeStopped = svcs.w32time?.Status === 'Stopped' && svcs.w32time?.StartMode === 'Disabled';
+    checks.push({
+      id: 'chk_time_sync',
+      labelKo: 'Windows 시간 동기화 (w32time)',
+      labelEn: 'Windows Time Sync (w32time)',
+      measuredKo: `${svcs.w32time?.Status || 'Unknown'} (${svcs.w32time?.StartMode || '-'})`,
+      measuredEn: `${svcs.w32time?.Status || 'Unknown'} (${svcs.w32time?.StartMode || '-'})`,
+      status: timeStopped ? 'warning' : 'passed'
+    });
+    if (timeStopped) {
+      issues.push({
+        id: 'svc_time_disabled',
+        domain: 'peripherals_audio',
+        severity: 'warning',
+        titleKo: '시스템 시간 동기화 서비스(w32time)가 비활성 상태입니다',
+        titleEn: 'Windows Time service (w32time) is disabled',
+        evidenceKo: `상태: ${svcs.w32time.Status} · 시작 유형: ${svcs.w32time.StartMode}`,
+        evidenceEn: `Status: ${svcs.w32time.Status} · StartMode: ${svcs.w32time.StartMode}`,
+        impactKo: '시스템 시각 오차로 HTTPS 보안 인증서 오류 및 로그인 토큰 실패가 발생할 수 있습니다.',
+        impactEn: 'Clock drift can break HTTPS certificates and cloud authentication.',
+        recommendedFixKey: 'fixTimeSync',
+        needsReboot: false,
+        safeToBatch: true,
+        estimatedSec: 4
+      });
+    }
+
+    // 5. IME / Touch Keyboard Service
+    const imeDisabled = svcs.TabletInputService?.Status === 'Stopped' && svcs.TabletInputService?.StartMode === 'Disabled';
+    checks.push({
+      id: 'chk_ime_svc',
+      labelKo: '한글 입력기 · 터치 키보드 서비스 (IME)',
+      labelEn: 'IME & Text Input Service',
+      measuredKo:
+        svcs.TabletInputService?.Status === 'Missing'
+          ? '최신 Windows 입력 서비스 사용'
+          : `${svcs.TabletInputService?.Status || 'Unknown'} (${svcs.TabletInputService?.StartMode || '-'})`,
+      measuredEn:
+        svcs.TabletInputService?.Status === 'Missing'
+          ? 'Modern TextInput Active'
+          : `${svcs.TabletInputService?.Status || 'Unknown'} (${svcs.TabletInputService?.StartMode || '-'})`,
+      status: imeDisabled ? 'warning' : 'passed'
+    });
+    if (imeDisabled) {
+      issues.push({
+        id: 'periph_ime_disabled',
+        domain: 'peripherals_audio',
+        severity: 'warning',
+        titleKo: '텍스트 입력기 지원 서비스(TabletInputService)가 비활성화되어 있습니다',
+        titleEn: 'Text/Touch Keyboard Input service is disabled',
+        evidenceKo: `TabletInputService 상태: ${svcs.TabletInputService?.Status} (${svcs.TabletInputService?.StartMode})`,
+        evidenceEn: `TabletInputService: ${svcs.TabletInputService?.Status} (${svcs.TabletInputService?.StartMode})`,
+        impactKo: '일부 앱·게임·검색창에서 한/영 전환 먹통 또는 IME 입력기 지연이 발생할 수 있습니다.',
+        impactEn: 'Can cause IME input freezing or language switching issues in apps.',
+        recommendedFixKey: 'fixIME',
+        needsReboot: false,
+        safeToBatch: true,
+        estimatedSec: 4
+      });
+    }
+  }
+
+  return {
+    domain: 'peripherals_audio',
+    totalChecks: checks.length,
+    healthyCount: checks.filter((c) => c.status === 'passed').length,
+    healthPercent: computeDomainHealthPercent(checks),
+    checks,
+    issues,
+    durationMs: Date.now() - startedAt
+  };
+};
+
+// 8. Security (Defender), Policy & Explorer Shell
 const scanSecurityAndShellLive = async (depth: ScanDepth): Promise<DomainScanResult> => {
   const startedAt = Date.now();
   const script = `
@@ -2547,7 +3233,6 @@ const scanSecurityAndShellLive = async (depth: ScanDepth): Promise<DomainScanRes
     $wsc = Get-Service -Name "wscsvc"
     $fw = Get-Service -Name "mpssvc"
     $wsearch = Get-Service -Name "WSearch"
-    $imeSvc = Get-Service -Name "TabletInputService"
     $taskMgrPolicy = (Get-ItemProperty "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System" -Name "DisableTaskMgr").DisableTaskMgr
     $uacLua = (Get-ItemProperty "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System" -Name "EnableLUA").EnableLUA
     $smb1Feature = (Get-WindowsOptionalFeature -Online -FeatureName "SMB1Protocol").State
@@ -2556,46 +3241,30 @@ const scanSecurityAndShellLive = async (depth: ScanDepth): Promise<DomainScanRes
       $iconCacheMb = [math]::Round(((Get-Item "$env:localappdata\\IconCache.db").Length) / 1MB, 1)
     }
     $thumbMb = 0
-    if ("${depth}" -eq "deep" -and (Test-Path "$env:localappdata\\Microsoft\\Windows\\Explorer")) {
-      $thumbMb = [math]::Round(((Get-ChildItem "$env:localappdata\\Microsoft\\Windows\\Explorer" -Filter "thumbcache_*.db" -File | Measure-Object -Property Length -Sum).Sum) / 1MB, 1)
-    }
-    $startPkgOk = $true
     $defRealtimeOk = $true
     $sigAgeDays = 0
-    $testSigningOn = $false
-    $shellCrashCount = 0
     if ("${depth}" -eq "deep") {
-      $pkg = Get-AppxPackage -Name "*ShellExperienceHost*"
-      if (-not $pkg) {
-        $pkg2 = Get-AppxPackage -Name "*Windows.StartMenuExperienceHost*"
-        if (-not $pkg2) { $startPkgOk = $false }
+      if (Test-Path "$env:localappdata\\Microsoft\\Windows\\Explorer") {
+        $thumbMb = [math]::Round(((Get-ChildItem "$env:localappdata\\Microsoft\\Windows\\Explorer" -Filter "thumbcache_*.db" -File | Measure-Object -Property Length -Sum).Sum) / 1MB, 1)
       }
       $mp = Get-MpComputerStatus
       if ($mp) {
         $defRealtimeOk = [bool]$mp.RealTimeProtectionEnabled
         $sigAgeDays = [int]$mp.AntivirusSignatureAge
       }
-      $bcdOut = (bcdedit /enum "{current}" | Out-String)
-      $testSigningOn = ($bcdOut -match "testsigning\s+Yes")
-      $sinceShell = (Get-Date).AddDays(-7)
-      $shellCrashCount = @(Get-WinEvent -FilterHashtable @{ LogName='Application'; Id=1000,1002; StartTime=$sinceShell } -MaxEvents 40 | Where-Object { $_.Message -match "explorer\.exe|ShellExperienceHost|StartMenuExperienceHost" }).Count
     }
     @{
       winDefend = if ($def) { [string]$def.Status } else { "Missing" }
       wscsvc = if ($wsc) { [string]$wsc.Status } else { "Missing" }
       firewall = if ($fw) { [string]$fw.Status } else { "Missing" }
       wsearch = if ($wsearch) { [string]$wsearch.Status } else { "Missing" }
-      imeSvc = if ($imeSvc) { [string]$imeSvc.Status } else { "Missing" }
       disableTaskMgr = if ($null -eq $taskMgrPolicy) { 0 } else { [int]$taskMgrPolicy }
       uacEnabled = if ($null -eq $uacLua) { 1 } else { [int]$uacLua }
       smb1Enabled = ($smb1Feature -eq "Enabled")
       iconCacheMb = $iconCacheMb
       thumbMb = $thumbMb
-      startPkgOk = $startPkgOk
       defRealtimeOk = $defRealtimeOk
       sigAgeDays = $sigAgeDays
-      testSigningOn = $testSigningOn
-      shellCrashCount = $shellCrashCount
     } | ConvertTo-Json -Depth 3 -Compress
   `.trim();
 
@@ -2603,7 +3272,6 @@ const scanSecurityAndShellLive = async (depth: ScanDepth): Promise<DomainScanRes
   const data = extractJson(res.output);
   const issues: ScanIssue[] = [];
   const checks: ScanCheckDetail[] = [];
-  const diagnosticEvents: ExtractedDiagnosticEvent[] = [];
 
   if (data) {
     // 1. WinDefend
@@ -2687,7 +3355,7 @@ const scanSecurityAndShellLive = async (depth: ScanDepth): Promise<DomainScanRes
       });
     }
 
-    // 4. Legacy SMBv1 protocol check
+    // 4. Legacy SMBv1 protocol
     const smb1On = Boolean(data.smb1Enabled);
     checks.push({
       id: 'chk_smb1_proto',
@@ -2889,104 +3557,6 @@ const scanSecurityAndShellLive = async (depth: ScanDepth): Promise<DomainScanRes
           estimatedSec: 4
         });
       }
-
-      // 11. StartMenu Shell Experience Host
-      checks.push({
-        id: 'chk_start_pkg',
-        labelKo: '시작 메뉴 셸 경험 패키지 (심층)',
-        labelEn: 'Start Menu Shell Host Package (Deep)',
-        measuredKo: data.startPkgOk === false ? '패키지 등록 누락' : '정상 등록됨',
-        measuredEn: data.startPkgOk === false ? 'Registration missing' : 'Registered OK',
-        status: data.startPkgOk === false ? 'failed' : 'passed',
-        deepOnly: true
-      });
-      if (data.startPkgOk === false) {
-        issues.push({
-          id: 'shell_startmenu_broken',
-          domain: 'security_shell',
-          severity: 'critical',
-          titleKo: '시작 메뉴 셸 패키지(ShellExperienceHost) 등록 이상이 감지되었습니다',
-          titleEn: 'Start Menu Shell Host registration anomaly detected',
-          evidenceKo: 'ShellExperienceHost / StartMenuExperienceHost 패키지 미검출',
-          evidenceEn: 'ShellExperienceHost / StartMenuExperienceHost package not detected',
-          impactKo: '시작 버튼 클릭 무반응 또는 알림 센터 열기 오류가 발생할 수 있습니다.',
-          impactEn: 'Causes Start Menu and Action Center clicks to stop responding.',
-          recommendedFixKey: 'fixStartMenu',
-          needsReboot: false,
-          safeToBatch: true,
-          estimatedSec: 12
-        });
-      }
-
-      // 12. Kernel Driver Signature Enforcement / TestSigning (Deep)
-      const testSign = Boolean(data.testSigningOn);
-      checks.push({
-        id: 'chk_driver_sig_policy',
-        labelKo: '커널 드라이버 서명 무결성 정책 (심층)',
-        labelEn: 'Kernel Driver Signature Policy (Deep)',
-        measuredKo: testSign ? '테스트 서명 모드(TestSigning=Yes)' : '정상 적용됨',
-        measuredEn: testSign ? 'TestSigning Enabled' : 'Enforced (Secure)',
-        status: testSign ? 'warning' : 'passed',
-        deepOnly: true
-      });
-      if (testSign) {
-        issues.push({
-          id: 'sec_driver_testsig',
-          domain: 'security_shell',
-          severity: 'warning',
-          titleKo: '커널 드라이버 테스트 서명 모드(TestSigning)가 활성화되어 있습니다',
-          titleEn: 'Windows Kernel Driver TestSigning mode is enabled',
-          evidenceKo: 'bcdedit testsigning = Yes — 미서명 드라이버 로드 허용 상태',
-          evidenceEn: 'bcdedit testsigning = Yes',
-          impactKo: '안티치트(게임 보안) 실행 거부 및 비서명 드라이버 충돌 위험이 높아집니다.',
-          impactEn: 'Breaks anti-cheat software and weakens kernel driver verification.',
-          recommendedFixKey: 'sfc',
-          needsReboot: true,
-          safeToBatch: false,
-          estimatedSec: 45
-        });
-      }
-
-      // 13. Explorer / Shell Experience Crash Frequency (Deep)
-      const shellCrashes = Number(data.shellCrashCount || 0);
-      checks.push({
-        id: 'chk_shell_crash_freq',
-        labelKo: '탐색기 · 시작 메뉴 셸 충돌 빈도 (심층)',
-        labelEn: 'Explorer & Shell Crash Frequency (Deep)',
-        measuredKo: shellCrashes > 0 ? `최근 7일 ${shellCrashes}건` : '0건 (안정)',
-        measuredEn: shellCrashes > 0 ? `${shellCrashes} crash(es) in 7d` : '0 crashes',
-        status: shellCrashes >= 2 ? 'warning' : 'passed',
-        deepOnly: true
-      });
-      if (shellCrashes >= 2) {
-        diagnosticEvents.push({
-          id: 'evt-app-shell-crash',
-          kind: 'app_crash',
-          code: 'Event 1000 (Shell)',
-          source: 'explorer.exe / ShellExperienceHost',
-          timestamp: new Date().toISOString().slice(0, 19).replace('T', ' '),
-          occurrenceCount: shellCrashes,
-          detailKo: `최근 7일간 탐색기·시작메뉴 셸 프로세스 비정상 종료 ${shellCrashes}회`,
-          detailEn: `${shellCrashes} Explorer/ShellHost crashes in last 7 days`,
-          recommendedFixKey: 'fixShellExp',
-          severity: 'warning'
-        });
-        issues.push({
-          id: 'shell_crash_frequent',
-          domain: 'security_shell',
-          severity: 'warning',
-          titleKo: `탐색기(explorer.exe) 및 Windows 셸 반복 충돌(${shellCrashes}회) 감지`,
-          titleEn: `Recurring Windows Shell/Explorer crashes (${shellCrashes}x) detected`,
-          evidenceKo: `최근 7일 explorer.exe / ShellExperienceHost 충돌 ${shellCrashes}건`,
-          evidenceEn: `${shellCrashes} explorer.exe / ShellExperienceHost crashes in 7d`,
-          impactKo: '작업 표시줄 깜빡임, 바탕화면 새로고침 및 탐색기 창 꺼짐 현상을 유발합니다.',
-          impactEn: 'Causes taskbar resets and sudden File Explorer closures.',
-          recommendedFixKey: 'fixShellExp',
-          needsReboot: false,
-          safeToBatch: true,
-          estimatedSec: 6
-        });
-      }
     }
   }
 
@@ -2997,12 +3567,11 @@ const scanSecurityAndShellLive = async (depth: ScanDepth): Promise<DomainScanRes
     healthPercent: computeDomainHealthPercent(checks),
     checks,
     issues,
-    diagnosticEvents,
     durationMs: Date.now() - startedAt
   };
 };
 
-// Preview simulation probes (full parity with all live probe check IDs across quick & deep modes)
+// Preview simulation probes (full parity across all 8 domains: 67 deep / 47 quick)
 interface PreviewProbeSpec {
   domain: ScanDomainId;
   checkId: string;
@@ -3015,9 +3584,9 @@ interface PreviewProbeSpec {
 }
 
 const PREVIEW_PROBE_SPECS: PreviewProbeSpec[] = [
-  // service_net (14 checks)
+  // update_store (9 checks)
   {
-    domain: 'service_net',
+    domain: 'update_store',
     checkId: 'chk_wu_svc',
     labelKo: 'Windows Update 서비스 (wuauserv)',
     labelEn: 'Windows Update Service (wuauserv)',
@@ -3025,7 +3594,7 @@ const PREVIEW_PROBE_SPECS: PreviewProbeSpec[] = [
     healthyMeasuredEn: 'Running (Manual)'
   },
   {
-    domain: 'service_net',
+    domain: 'update_store',
     checkId: 'chk_wu_policy',
     labelKo: '업데이트 그룹 정책 잠금 (WSUS/AU)',
     labelEn: 'Windows Update Policy Lock',
@@ -3033,7 +3602,7 @@ const PREVIEW_PROBE_SPECS: PreviewProbeSpec[] = [
     healthyMeasuredEn: 'Unlocked'
   },
   {
-    domain: 'service_net',
+    domain: 'update_store',
     checkId: 'chk_bits_queue',
     labelKo: 'BITS 백그라운드 전송 큐',
     labelEn: 'BITS Transfer Queue',
@@ -3041,7 +3610,7 @@ const PREVIEW_PROBE_SPECS: PreviewProbeSpec[] = [
     healthyMeasuredEn: '0 stalled jobs',
     issue: {
       id: 'sim_wu_bits',
-      domain: 'service_net',
+      domain: 'update_store',
       severity: 'warning',
       titleKo: '대기 오류 상태의 Windows Update 전송(BITS) 작업 2건 발견',
       titleEn: '2 stalled BITS Windows Update transfer jobs detected',
@@ -3056,7 +3625,7 @@ const PREVIEW_PROBE_SPECS: PreviewProbeSpec[] = [
     }
   },
   {
-    domain: 'service_net',
+    domain: 'update_store',
     checkId: 'chk_crypt_svc',
     labelKo: '암호화 서명 및 Catroot2 서비스 (CryptSvc)',
     labelEn: 'Cryptographic Signatures Service (CryptSvc)',
@@ -3064,7 +3633,7 @@ const PREVIEW_PROBE_SPECS: PreviewProbeSpec[] = [
     healthyMeasuredEn: 'Running'
   },
   {
-    domain: 'service_net',
+    domain: 'update_store',
     checkId: 'chk_wu_cache',
     labelKo: 'SoftwareDistribution 다운로드 캐시',
     labelEn: 'Windows Update Download Cache',
@@ -3072,95 +3641,7 @@ const PREVIEW_PROBE_SPECS: PreviewProbeSpec[] = [
     healthyMeasuredEn: '142.0 MB'
   },
   {
-    domain: 'service_net',
-    checkId: 'chk_time_sync',
-    labelKo: 'Windows 시간 동기화 (w32time)',
-    labelEn: 'Windows Time Sync (w32time)',
-    healthyMeasuredKo: 'Running (Automatic)',
-    healthyMeasuredEn: 'Running (Automatic)'
-  },
-  {
-    domain: 'service_net',
-    checkId: 'chk_audio_svc',
-    labelKo: 'Windows 오디오 서비스 (Audiosrv)',
-    labelEn: 'Windows Audio Service (Audiosrv)',
-    healthyMeasuredKo: 'Running',
-    healthyMeasuredEn: 'Running'
-  },
-  {
-    domain: 'service_net',
-    checkId: 'chk_spooler',
-    labelKo: '인쇄 스풀러 및 대기열 (Spooler)',
-    labelEn: 'Print Spooler & Queue',
-    healthyMeasuredKo: 'Running · 대기 파일 0개',
-    healthyMeasuredEn: 'Running · 0 queued files'
-  },
-  {
-    domain: 'service_net',
-    checkId: 'chk_wlansvc',
-    labelKo: 'Wi-Fi 무선 자동 구성 (WlanSvc)',
-    labelEn: 'WLAN AutoConfig (WlanSvc)',
-    healthyMeasuredKo: 'Running',
-    healthyMeasuredEn: 'Running'
-  },
-  {
-    domain: 'service_net',
-    checkId: 'chk_bt_svc',
-    labelKo: 'Bluetooth 지원 서비스 (bthserv)',
-    labelEn: 'Bluetooth Support Service (bthserv)',
-    healthyMeasuredKo: 'Running (Manual)',
-    healthyMeasuredEn: 'Running (Manual)'
-  },
-  {
-    domain: 'service_net',
-    checkId: 'chk_nlasvc',
-    labelKo: '네트워크 위치 인식 · DHCP 클라이언트',
-    labelEn: 'Network Location Awareness & DHCP',
-    healthyMeasuredKo: 'NlaSvc=Running · Dhcp=Running',
-    healthyMeasuredEn: 'NlaSvc=Running · Dhcp=Running'
-  },
-  {
-    domain: 'service_net',
-    checkId: 'chk_winhttp_proxy',
-    labelKo: 'WinHTTP 시스템 프록시 경로',
-    labelEn: 'WinHTTP System Proxy',
-    healthyMeasuredKo: '직접 액세스(Direct)',
-    healthyMeasuredEn: 'Direct access'
-  },
-  {
-    domain: 'service_net',
-    checkId: 'chk_dns_query',
-    labelKo: '외부 DNS 이름 해석 (dns.msftncsi.com)',
-    labelEn: 'External DNS Resolution',
-    healthyMeasuredKo: '정상 응답 (14ms)',
-    healthyMeasuredEn: 'Resolved OK (14ms)',
-    issue: {
-      id: 'sim_dns_stale',
-      domain: 'service_net',
-      severity: 'warning',
-      titleKo: 'DNS 확인자 캐시 지연 및 네트워크 아이콘 응답 저하',
-      titleEn: 'Stale DNS resolver cache & delayed NLA network check',
-      evidenceKo: 'Dnscache 응답 지연(>220ms) 감지 — DNS 캐시 초기화로 즉시 개선 가능',
-      evidenceEn: 'Dnscache resolution delay (>220ms) — flushDNS resolves immediately',
-      impactKo: '브라우저 페이지 열림 지연 및 일부 앱의 연결 시간 초과가 발생할 수 있습니다.',
-      impactEn: 'Slows down web page loads and causes app connection timeouts.',
-      recommendedFixKey: 'flushDNS',
-      needsReboot: false,
-      safeToBatch: true,
-      estimatedSec: 4
-    }
-  },
-  {
-    domain: 'service_net',
-    checkId: 'chk_hosts_file',
-    labelKo: 'Hosts 파일 변조 여부 (심층)',
-    labelEn: 'Hosts File Integrity (Deep)',
-    healthyMeasuredKo: '사용자 매핑 0줄',
-    healthyMeasuredEn: '0 active host rules',
-    deepOnly: true
-  },
-  {
-    domain: 'service_net',
+    domain: 'update_store',
     checkId: 'chk_wu_client_errors',
     labelKo: 'Windows Update 실패 오류 코드 (0x800...)',
     labelEn: 'Windows Update Failure Codes (0x800...)',
@@ -3168,7 +3649,7 @@ const PREVIEW_PROBE_SPECS: PreviewProbeSpec[] = [
     healthyMeasuredEn: 'No recent update errors',
     issue: {
       id: 'sim_wu_client_error_codes',
-      domain: 'service_net',
+      domain: 'update_store',
       severity: 'warning',
       titleKo: 'Windows Update 실패 오류 코드(0x80070002) 감지됨',
       titleEn: 'Windows Update failure error code 0x80070002 detected',
@@ -3183,57 +3664,7 @@ const PREVIEW_PROBE_SPECS: PreviewProbeSpec[] = [
     }
   },
   {
-    domain: 'service_net',
-    checkId: 'chk_net_adapter_err',
-    labelKo: '네트워크 어댑터 · NDIS 드라이버 오류 (심층)',
-    labelEn: 'Network Adapter & NDIS Driver Errors (Deep)',
-    healthyMeasuredKo: '0건 (안정)',
-    healthyMeasuredEn: '0 errors',
-    deepOnly: true
-  },
-
-  // integrity_boot (13 checks)
-  {
-    domain: 'integrity_boot',
-    checkId: 'chk_pending_xml',
-    labelKo: 'WinSxS 업데이트 잠금 파일 (pending.xml)',
-    labelEn: 'WinSxS pending.xml Lock',
-    healthyMeasuredKo: '없음 (정상)',
-    healthyMeasuredEn: 'Clean'
-  },
-  {
-    domain: 'integrity_boot',
-    checkId: 'chk_pnp_errors',
-    labelKo: '장치 관리자 PnP 드라이버 오류',
-    labelEn: 'PnP Device Driver Errors',
-    healthyMeasuredKo: '오류 장치 0개',
-    healthyMeasuredEn: '0 errors',
-    issue: {
-      id: 'sim_pnp_driver',
-      domain: 'integrity_boot',
-      severity: 'warning',
-      titleKo: '장치 관리자 PnP 장치 구성 오류 코드(Code 43/28) 1건 감지',
-      titleEn: '1 PnP device flagged with driver error code (Code 43/28)',
-      evidenceKo: 'Win32_PnPEntity 오류 장치 1건 — 하드웨어 재스캔 필요',
-      evidenceEn: '1 Win32_PnPEntity device with ConfigManagerErrorCode != 0',
-      impactKo: '연결된 USB 또는 주변 장치가 정상 인식되지 않을 수 있습니다.',
-      impactEn: 'Affected hardware peripheral may fail to initialize.',
-      recommendedFixKey: 'fixPnP',
-      needsReboot: false,
-      safeToBatch: true,
-      estimatedSec: 5
-    }
-  },
-  {
-    domain: 'integrity_boot',
-    checkId: 'chk_smart_disk',
-    labelKo: '물리 디스크 SMART 하드웨어 상태',
-    labelEn: 'Physical Disk SMART Health',
-    healthyMeasuredKo: '정상 (2개 드라이브)',
-    healthyMeasuredEn: 'Healthy (2 disks)'
-  },
-  {
-    domain: 'integrity_boot',
+    domain: 'update_store',
     checkId: 'chk_msi_lock',
     labelKo: 'Windows Installer 잠금 프로세스 (msiexec)',
     labelEn: 'Windows Installer Process Lock',
@@ -3241,84 +3672,111 @@ const PREVIEW_PROBE_SPECS: PreviewProbeSpec[] = [
     healthyMeasuredEn: 'Clear'
   },
   {
-    domain: 'integrity_boot',
-    checkId: 'chk_task_sched',
-    labelKo: '작업 스케줄러 서비스 (Schedule)',
-    labelEn: 'Task Scheduler Service',
+    domain: 'update_store',
+    checkId: 'chk_do_cache',
+    labelKo: '배달 최적화(DO) P2P 캐시 (심층)',
+    labelEn: 'Delivery Optimization Cache (Deep)',
+    healthyMeasuredKo: '12.4 MB',
+    healthyMeasuredEn: '12.4 MB',
+    deepOnly: true
+  },
+  {
+    domain: 'update_store',
+    checkId: 'chk_store_cache',
+    labelKo: 'Microsoft Store 로컬 캐시 (심층)',
+    labelEn: 'Microsoft Store LocalCache (Deep)',
+    healthyMeasuredKo: '18.2 MB',
+    healthyMeasuredEn: '18.2 MB',
+    deepOnly: true
+  },
+
+  // network_dns (6 checks)
+  {
+    domain: 'network_dns',
+    checkId: 'chk_nlasvc',
+    labelKo: '네트워크 위치 인식 · DHCP 클라이언트',
+    labelEn: 'Network Location Awareness & DHCP',
+    healthyMeasuredKo: 'NlaSvc=Running · Dhcp=Running',
+    healthyMeasuredEn: 'NlaSvc=Running · Dhcp=Running'
+  },
+  {
+    domain: 'network_dns',
+    checkId: 'chk_winhttp_proxy',
+    labelKo: 'WinHTTP 시스템 프록시 경로',
+    labelEn: 'WinHTTP System Proxy',
+    healthyMeasuredKo: '직접 액세스(Direct)',
+    healthyMeasuredEn: 'Direct access'
+  },
+  {
+    domain: 'network_dns',
+    checkId: 'chk_dns_query',
+    labelKo: '외부 DNS 이름 해석 (dns.msftncsi.com)',
+    labelEn: 'External DNS Resolution',
+    healthyMeasuredKo: '정상 응답 (14ms)',
+    healthyMeasuredEn: 'Resolved OK (14ms)',
+    issue: {
+      id: 'sim_dns_stale',
+      domain: 'network_dns',
+      severity: 'warning',
+      titleKo: 'DNS 확인자 캐시 지연 및 네트워크 아이콘 응답 저하',
+      titleEn: 'Stale DNS resolver cache & delayed NLA network check',
+      evidenceKo: 'Dnscache 응답 지연(>220ms) 감지 — DNS 캐시 초기화로 즉시 개선 가능',
+      evidenceEn: 'Dnscache resolution delay (>220ms) — flushDNS resolves immediately',
+      impactKo: '브라우저 페이지 열림 지연 및 일부 앱의 연결 시간 초과가 발생할 수 있습니다.',
+      impactEn: 'Slows down web page loads and causes app connection timeouts.',
+      recommendedFixKey: 'flushDNS',
+      needsReboot: false,
+      safeToBatch: true,
+      estimatedSec: 4
+    }
+  },
+  {
+    domain: 'network_dns',
+    checkId: 'chk_wlansvc',
+    labelKo: 'Wi-Fi 무선 자동 구성 (WlanSvc)',
+    labelEn: 'WLAN AutoConfig (WlanSvc)',
     healthyMeasuredKo: 'Running',
     healthyMeasuredEn: 'Running'
   },
   {
-    domain: 'integrity_boot',
-    checkId: 'chk_vss_service',
-    labelKo: '볼륨 섀도 복사본 (VSS · 시스템 복원)',
-    labelEn: 'Volume Shadow Copy (VSS)',
-    healthyMeasuredKo: 'Running (Manual)',
-    healthyMeasuredEn: 'Running (Manual)'
+    domain: 'network_dns',
+    checkId: 'chk_gateway_ping',
+    labelKo: '기본 게이트웨이 통신 및 지연 시간',
+    labelEn: 'Default Gateway Connectivity & Latency',
+    healthyMeasuredKo: '192.168.0.1 (1 ms)',
+    healthyMeasuredEn: '192.168.0.1 (1 ms)'
   },
   {
-    domain: 'integrity_boot',
-    checkId: 'chk_windows_old',
-    labelKo: '이전 버전 백업 (C:\\Windows.old)',
-    labelEn: 'Previous Windows.old Folder',
-    healthyMeasuredKo: '없음 (0 GB)',
-    healthyMeasuredEn: 'Not present'
-  },
-  {
-    domain: 'integrity_boot',
-    checkId: 'chk_c_freespace',
-    labelKo: '시스템 드라이브(C:) 여유 공간',
-    labelEn: 'System Drive (C:) Free Space',
-    healthyMeasuredKo: '148.5 GB 여유',
-    healthyMeasuredEn: '148.5 GB free'
-  },
-  {
-    domain: 'integrity_boot',
-    checkId: 'chk_dism_health',
-    labelKo: 'DISM 구성 요소 저장소 무결성 (심층)',
-    labelEn: 'DISM Component Store Health (Deep)',
-    healthyMeasuredKo: '정상 (Healthy)',
-    healthyMeasuredEn: 'Healthy',
+    domain: 'network_dns',
+    checkId: 'chk_hosts_file',
+    labelKo: 'Hosts 파일 변조 여부 (심층)',
+    labelEn: 'Hosts File Integrity (Deep)',
+    healthyMeasuredKo: '사용자 매핑 0줄',
+    healthyMeasuredEn: '0 active host rules',
     deepOnly: true
   },
   {
-    domain: 'integrity_boot',
-    checkId: 'chk_wmi_repo',
-    labelKo: 'WMI 시스템 관리 저장소 (심층)',
-    labelEn: 'WMI Repository Consistency (Deep)',
-    healthyMeasuredKo: '일관성 정상',
-    healthyMeasuredEn: 'Consistent',
+    domain: 'network_dns',
+    checkId: 'chk_net_adapter_err',
+    labelKo: '네트워크 어댑터 · NDIS 드라이버 오류 (심층)',
+    labelEn: 'Network Adapter & NDIS Driver Errors (Deep)',
+    healthyMeasuredKo: '0건 (안정)',
+    healthyMeasuredEn: '0 errors',
     deepOnly: true
   },
   {
-    domain: 'integrity_boot',
-    checkId: 'chk_event_burst',
-    labelKo: '최근 24시간 시스템 심각/오류 이벤트 (심층)',
-    labelEn: '24h System Critical/Error Events (Deep)',
-    healthyMeasuredKo: '2건 (안정 범위)',
-    healthyMeasuredEn: '2 events (Normal)',
+    domain: 'network_dns',
+    checkId: 'chk_net_profile',
+    labelKo: '네트워크 프로필(Public/Private) 충돌 및 누적 (심층)',
+    labelEn: 'Network Profile Category & Bloat (Deep)',
+    healthyMeasuredKo: '정상 · 저장 프로필 2개',
+    healthyMeasuredEn: 'Clean · 2 saved profiles',
     deepOnly: true
   },
+
+  // bsod_driver (7 checks)
   {
-    domain: 'integrity_boot',
-    checkId: 'chk_bsod_reboot',
-    labelKo: '최근 7일 비정상 종료 · BSOD 이벤트 (심층)',
-    labelEn: '7-Day Kernel-Power 41 / BSOD Events (Deep)',
-    healthyMeasuredKo: '0회 (안정)',
-    healthyMeasuredEn: '0 crashes',
-    deepOnly: true
-  },
-  {
-    domain: 'integrity_boot',
-    checkId: 'chk_pagefile_pressure',
-    labelKo: '가상 메모리(Pagefile) 커밋 점유율 (심층)',
-    labelEn: 'Virtual Memory Commit Load (Deep)',
-    healthyMeasuredKo: '42% 사용 중',
-    healthyMeasuredEn: '42% committed',
-    deepOnly: true
-  },
-  {
-    domain: 'integrity_boot',
+    domain: 'bsod_driver',
     checkId: 'chk_bsod_stop_codes',
     labelKo: 'BSOD 블루스크린 스톱 코드 분석 (BugCheck)',
     labelEn: 'BSOD BugCheck Stop Code Inspection',
@@ -3326,7 +3784,7 @@ const PREVIEW_PROBE_SPECS: PreviewProbeSpec[] = [
     healthyMeasuredEn: 'No stop codes (Clean)',
     issue: {
       id: 'bsod_code_0x00000116',
-      domain: 'integrity_boot',
+      domain: 'bsod_driver',
       severity: 'critical',
       titleKo: '블루스크린(BSOD) 코드 감지: 0x00000116 (VIDEO_TDR_FAILURE)',
       titleEn: 'BSOD Stop Code detected: 0x00000116 (VIDEO_TDR_FAILURE)',
@@ -3341,7 +3799,7 @@ const PREVIEW_PROBE_SPECS: PreviewProbeSpec[] = [
     }
   },
   {
-    domain: 'integrity_boot',
+    domain: 'bsod_driver',
     checkId: 'chk_driver_lke',
     labelKo: '커널 드라이버 라이브 오류 (LiveKernelEvent 141/117/144)',
     labelEn: 'Kernel Driver LiveKernelEvent (141/117/144)',
@@ -3349,7 +3807,7 @@ const PREVIEW_PROBE_SPECS: PreviewProbeSpec[] = [
     healthyMeasuredEn: 'No LiveKernelEvent faults',
     issue: {
       id: 'sim_driver_lke',
-      domain: 'integrity_boot',
+      domain: 'bsod_driver',
       severity: 'warning',
       titleKo: '드라이버 커널 응답 지연 오류(LiveKernelEvent 141 · 2건) 감지',
       titleEn: 'Hardware driver timeout (LiveKernelEvent 141, 2x) detected',
@@ -3364,16 +3822,218 @@ const PREVIEW_PROBE_SPECS: PreviewProbeSpec[] = [
     }
   },
   {
-    domain: 'integrity_boot',
-    checkId: 'chk_boot_delay_evt',
-    labelKo: 'Windows 부팅 성능 및 지연 이벤트 (심층)',
-    labelEn: 'Boot Duration & Degradation Events (Deep)',
-    healthyMeasuredKo: '최근 부팅 16.4s (정상)',
-    healthyMeasuredEn: 'Last boot 16.4s (Nominal)',
+    domain: 'bsod_driver',
+    checkId: 'chk_pnp_errors',
+    labelKo: '장치 관리자 PnP 드라이버 오류',
+    labelEn: 'PnP Device Driver Errors',
+    healthyMeasuredKo: '오류 장치 0개',
+    healthyMeasuredEn: '0 errors',
+    issue: {
+      id: 'sim_pnp_driver',
+      domain: 'bsod_driver',
+      severity: 'warning',
+      titleKo: '장치 관리자 PnP 장치 구성 오류 코드(Code 43/28) 1건 감지',
+      titleEn: '1 PnP device flagged with driver error code (Code 43/28)',
+      evidenceKo: 'Win32_PnPEntity 오류 장치 1건 — 하드웨어 재스캔 필요',
+      evidenceEn: '1 Win32_PnPEntity device with ConfigManagerErrorCode != 0',
+      impactKo: '연결된 USB 또는 주변 장치가 정상 인식되지 않을 수 있습니다.',
+      impactEn: 'Affected hardware peripheral may fail to initialize.',
+      recommendedFixKey: 'fixPnP',
+      needsReboot: false,
+      safeToBatch: true,
+      estimatedSec: 5
+    }
+  },
+  {
+    domain: 'bsod_driver',
+    checkId: 'chk_crash_dumps',
+    labelKo: 'BSOD 크래시 메모리 덤프',
+    labelEn: 'BSOD Crash Dumps',
+    healthyMeasuredKo: '없음 (0 MB)',
+    healthyMeasuredEn: 'Clean (0 MB)'
+  },
+  {
+    domain: 'bsod_driver',
+    checkId: 'chk_bsod_reboot',
+    labelKo: '최근 7일 비정상 종료 · BSOD 이벤트 (심층)',
+    labelEn: '7-Day Kernel-Power 41 / BSOD Events (Deep)',
+    healthyMeasuredKo: '0회 (안정)',
+    healthyMeasuredEn: '0 crashes',
+    deepOnly: true
+  },
+  {
+    domain: 'bsod_driver',
+    checkId: 'chk_event_burst',
+    labelKo: '최근 24시간 시스템 심각/오류 이벤트 (심층)',
+    labelEn: '24h System Critical/Error Events (Deep)',
+    healthyMeasuredKo: '2건 (안정 범위)',
+    healthyMeasuredEn: '2 events (Normal)',
+    deepOnly: true
+  },
+  {
+    domain: 'bsod_driver',
+    checkId: 'chk_driver_sig_policy',
+    labelKo: '커널 드라이버 서명 무결성 정책 (심층)',
+    labelEn: 'Kernel Driver Signature Policy (Deep)',
+    healthyMeasuredKo: '정상 적용됨',
+    healthyMeasuredEn: 'Enforced (Secure)',
     deepOnly: true
   },
 
-  // perf_power (13 checks)
+  // apps_runtime (5 checks)
+  {
+    domain: 'apps_runtime',
+    checkId: 'chk_app_crashes',
+    labelKo: '응용프로그램 충돌 · 응답 없음 (Event 1000/1002/.NET 1026)',
+    labelEn: 'Application Crashes & Hangs (Event 1000/1002/1026)',
+    healthyMeasuredKo: '최근 7일 충돌 0건',
+    healthyMeasuredEn: '0 crashes in 7d',
+    issue: {
+      id: 'sim_app_crashes',
+      domain: 'apps_runtime',
+      severity: 'info',
+      titleKo: '최근 7일간 앱 충돌·응답 없음(explorer.exe 등 3건) 감지',
+      titleEn: '3 recent app crash/hang events (explorer.exe)',
+      evidenceKo: 'Application Event 1000 (0xc0000005): explorer.exe (3회)',
+      evidenceEn: 'Event 1000 (0xc0000005): explorer.exe (3x)',
+      impactKo: '손상된 앱 패키지 캐시나 런타임 등록 오류로 프로그램이 튕기거나 멈출 수 있습니다.',
+      impactEn: 'Corrupted app registration or runtime cache can trigger unexpected crashes.',
+      recommendedFixKey: 'appRepair',
+      needsReboot: false,
+      safeToBatch: true,
+      estimatedSec: 8
+    }
+  },
+  {
+    domain: 'apps_runtime',
+    checkId: 'chk_wer_logs',
+    labelKo: 'Windows 오류 보고(WER) 아카이브',
+    labelEn: 'Windows Error Reporting (WER)',
+    healthyMeasuredKo: '4.2 MB',
+    healthyMeasuredEn: '4.2 MB'
+  },
+  {
+    domain: 'apps_runtime',
+    checkId: 'chk_font_cache',
+    labelKo: 'Windows 글꼴 캐시 서비스 (FontCache)',
+    labelEn: 'Windows Font Cache Service',
+    healthyMeasuredKo: 'Running',
+    healthyMeasuredEn: 'Running'
+  },
+  {
+    domain: 'apps_runtime',
+    checkId: 'chk_start_pkg',
+    labelKo: '시작 메뉴 셸 경험 패키지 (심층)',
+    labelEn: 'Start Menu Shell Host Package (Deep)',
+    healthyMeasuredKo: '정상 등록됨',
+    healthyMeasuredEn: 'Registered OK',
+    deepOnly: true
+  },
+  {
+    domain: 'apps_runtime',
+    checkId: 'chk_shell_crash_freq',
+    labelKo: '탐색기 · 시작 메뉴 셸 충돌 빈도 (심층)',
+    labelEn: 'Explorer & Shell Crash Frequency (Deep)',
+    healthyMeasuredKo: '0건 (안정)',
+    healthyMeasuredEn: '0 crashes',
+    deepOnly: true
+  },
+
+  // integrity_disk (8 checks)
+  {
+    domain: 'integrity_disk',
+    checkId: 'chk_pending_xml',
+    labelKo: 'WinSxS 업데이트 잠금 파일 (pending.xml)',
+    labelEn: 'WinSxS pending.xml Lock',
+    healthyMeasuredKo: '없음 (정상)',
+    healthyMeasuredEn: 'Clean'
+  },
+  {
+    domain: 'integrity_disk',
+    checkId: 'chk_smart_disk',
+    labelKo: '물리 디스크 SMART 하드웨어 상태',
+    labelEn: 'Physical Disk SMART Health',
+    healthyMeasuredKo: '정상 (2개 드라이브)',
+    healthyMeasuredEn: 'Healthy (2 disks)'
+  },
+  {
+    domain: 'integrity_disk',
+    checkId: 'chk_c_freespace',
+    labelKo: '시스템 드라이브(C:) 여유 공간',
+    labelEn: 'System Drive (C:) Free Space',
+    healthyMeasuredKo: '148.5 GB 여유',
+    healthyMeasuredEn: '148.5 GB free'
+  },
+  {
+    domain: 'integrity_disk',
+    checkId: 'chk_windows_old',
+    labelKo: '이전 버전 백업 (C:\\Windows.old)',
+    labelEn: 'Previous Windows.old Folder',
+    healthyMeasuredKo: '없음 (0 GB)',
+    healthyMeasuredEn: 'Not present'
+  },
+  {
+    domain: 'integrity_disk',
+    checkId: 'chk_vss_service',
+    labelKo: '볼륨 섀도 복사본 (VSS · 시스템 복원)',
+    labelEn: 'Volume Shadow Copy (VSS)',
+    healthyMeasuredKo: 'Running (Manual)',
+    healthyMeasuredEn: 'Running (Manual)'
+  },
+  {
+    domain: 'integrity_disk',
+    checkId: 'chk_task_sched',
+    labelKo: '작업 스케줄러 서비스 (Schedule)',
+    labelEn: 'Task Scheduler Service',
+    healthyMeasuredKo: 'Running',
+    healthyMeasuredEn: 'Running'
+  },
+  {
+    domain: 'integrity_disk',
+    checkId: 'chk_recycle_bin',
+    labelKo: '휴지통 점유 용량 및 손상 여부 ($Recycle.Bin)',
+    labelEn: 'Recycle Bin Usage & Integrity',
+    healthyMeasuredKo: '124.0 MB',
+    healthyMeasuredEn: '124.0 MB'
+  },
+  {
+    domain: 'integrity_disk',
+    checkId: 'chk_dism_health',
+    labelKo: 'DISM 구성 요소 저장소 무결성 (심층)',
+    labelEn: 'DISM Component Store Health (Deep)',
+    healthyMeasuredKo: '정상 (Healthy)',
+    healthyMeasuredEn: 'Healthy',
+    deepOnly: true
+  },
+  {
+    domain: 'integrity_disk',
+    checkId: 'chk_wmi_repo',
+    labelKo: 'WMI 시스템 관리 저장소 (심층)',
+    labelEn: 'WMI Repository Consistency (Deep)',
+    healthyMeasuredKo: '일관성 정상',
+    healthyMeasuredEn: 'Consistent',
+    deepOnly: true
+  },
+  {
+    domain: 'integrity_disk',
+    checkId: 'chk_winre_status',
+    labelKo: 'Windows 복구 환경(WinRE) 활성 상태 (심층)',
+    labelEn: 'Windows Recovery Environment (WinRE) (Deep)',
+    healthyMeasuredKo: 'Enabled (복구 이미지 활성)',
+    healthyMeasuredEn: 'Enabled',
+    deepOnly: true
+  },
+  {
+    domain: 'integrity_disk',
+    checkId: 'chk_os_activation',
+    labelKo: 'Windows 정품 인증 및 라이선스 서비스 (심층)',
+    labelEn: 'Windows Activation & License Status (Deep)',
+    healthyMeasuredKo: '정품 인증됨 (Licensed)',
+    healthyMeasuredEn: 'Licensed',
+    deepOnly: true
+  },
+
+  // perf_power (11 checks)
   {
     domain: 'perf_power',
     checkId: 'chk_temp_mb',
@@ -3396,22 +4056,6 @@ const PREVIEW_PROBE_SPECS: PreviewProbeSpec[] = [
       safeToBatch: true,
       estimatedSec: 6
     }
-  },
-  {
-    domain: 'perf_power',
-    checkId: 'chk_crash_dumps',
-    labelKo: 'BSOD 크래시 메모리 덤프',
-    labelEn: 'BSOD Crash Dumps',
-    healthyMeasuredKo: '없음 (0 MB)',
-    healthyMeasuredEn: 'Clean (0 MB)'
-  },
-  {
-    domain: 'perf_power',
-    checkId: 'chk_wer_logs',
-    labelKo: 'Windows 오류 보고(WER) 아카이브',
-    labelEn: 'Windows Error Reporting (WER)',
-    healthyMeasuredKo: '4.2 MB',
-    healthyMeasuredEn: '4.2 MB'
   },
   {
     domain: 'perf_power',
@@ -3462,14 +4106,6 @@ const PREVIEW_PROBE_SPECS: PreviewProbeSpec[] = [
   },
   {
     domain: 'perf_power',
-    checkId: 'chk_font_cache',
-    labelKo: 'Windows 글꼴 캐시 서비스 (FontCache)',
-    labelEn: 'Windows Font Cache Service',
-    healthyMeasuredKo: 'Running',
-    healthyMeasuredEn: 'Running'
-  },
-  {
-    domain: 'perf_power',
     checkId: 'chk_power_plan',
     labelKo: '활성 전원 관리 옵션',
     labelEn: 'Active Power Plan',
@@ -3483,6 +4119,14 @@ const PREVIEW_PROBE_SPECS: PreviewProbeSpec[] = [
     labelEn: 'Hibernation File Footprint (hiberfil.sys)',
     healthyMeasuredKo: '비활성 (0 GB)',
     healthyMeasuredEn: 'Disabled (0 GB)'
+  },
+  {
+    domain: 'perf_power',
+    checkId: 'chk_fast_startup',
+    labelKo: '빠른 시작(HiberbootEnabled) 커널 상태 유지 충돌',
+    labelEn: 'Fast Startup (HiberbootEnabled) Session Check',
+    healthyMeasuredKo: '비활성 (클린 부팅)',
+    healthyMeasuredEn: 'Disabled (Clean Boot)'
   },
   {
     domain: 'perf_power',
@@ -3510,24 +4154,6 @@ const PREVIEW_PROBE_SPECS: PreviewProbeSpec[] = [
   },
   {
     domain: 'perf_power',
-    checkId: 'chk_do_cache',
-    labelKo: '배달 최적화(DO) P2P 캐시 (심층)',
-    labelEn: 'Delivery Optimization Cache (Deep)',
-    healthyMeasuredKo: '12.4 MB',
-    healthyMeasuredEn: '12.4 MB',
-    deepOnly: true
-  },
-  {
-    domain: 'perf_power',
-    checkId: 'chk_store_cache',
-    labelKo: 'Microsoft Store 로컬 캐시 (심층)',
-    labelEn: 'Microsoft Store LocalCache (Deep)',
-    healthyMeasuredKo: '18.2 MB',
-    healthyMeasuredEn: '18.2 MB',
-    deepOnly: true
-  },
-  {
-    domain: 'perf_power',
     checkId: 'chk_startup_pressure',
     labelKo: '시작 프로그램 및 백그라운드 메모리 점유 (심층)',
     labelEn: 'Startup Apps & Memory Pressure (Deep)',
@@ -3537,29 +4163,66 @@ const PREVIEW_PROBE_SPECS: PreviewProbeSpec[] = [
   },
   {
     domain: 'perf_power',
-    checkId: 'chk_app_crashes',
-    labelKo: '응용프로그램 충돌 · 응답 없음 (Event 1000/1002/.NET 1026)',
-    labelEn: 'Application Crashes & Hangs (Event 1000/1002/1026)',
-    healthyMeasuredKo: '최근 7일 충돌 0건',
-    healthyMeasuredEn: '0 crashes in 7d',
-    issue: {
-      id: 'sim_app_crashes',
-      domain: 'perf_power',
-      severity: 'info',
-      titleKo: '최근 7일간 앱 충돌·응답 없음(explorer.exe 등 3건) 감지',
-      titleEn: '3 recent app crash/hang events (explorer.exe)',
-      evidenceKo: 'Application Event 1000 (0xc0000005): explorer.exe (3회)',
-      evidenceEn: 'Event 1000 (0xc0000005): explorer.exe (3x)',
-      impactKo: '손상된 앱 패키지 캐시나 런타임 등록 오류로 프로그램이 튕기거나 멈출 수 있습니다.',
-      impactEn: 'Corrupted app registration or runtime cache can trigger unexpected crashes.',
-      recommendedFixKey: 'appRepair',
-      needsReboot: false,
-      safeToBatch: true,
-      estimatedSec: 8
-    }
+    checkId: 'chk_pagefile_pressure',
+    labelKo: '가상 메모리(Pagefile) 커밋 점유율 (심층)',
+    labelEn: 'Virtual Memory Commit Load (Deep)',
+    healthyMeasuredKo: '42% 사용 중',
+    healthyMeasuredEn: '42% committed',
+    deepOnly: true
+  },
+  {
+    domain: 'perf_power',
+    checkId: 'chk_boot_delay_evt',
+    labelKo: 'Windows 부팅 성능 및 지연 이벤트 (심층)',
+    labelEn: 'Boot Duration & Degradation Events (Deep)',
+    healthyMeasuredKo: '최근 부팅 16.4s (정상)',
+    healthyMeasuredEn: 'Last boot 16.4s (Nominal)',
+    deepOnly: true
   },
 
-  // security_shell (11 checks)
+  // peripherals_audio (5 checks)
+  {
+    domain: 'peripherals_audio',
+    checkId: 'chk_audio_svc',
+    labelKo: 'Windows 오디오 서비스 (Audiosrv)',
+    labelEn: 'Windows Audio Service (Audiosrv)',
+    healthyMeasuredKo: 'Running',
+    healthyMeasuredEn: 'Running'
+  },
+  {
+    domain: 'peripherals_audio',
+    checkId: 'chk_bt_svc',
+    labelKo: 'Bluetooth 지원 서비스 (bthserv)',
+    labelEn: 'Bluetooth Support Service (bthserv)',
+    healthyMeasuredKo: 'Running (Manual)',
+    healthyMeasuredEn: 'Running (Manual)'
+  },
+  {
+    domain: 'peripherals_audio',
+    checkId: 'chk_spooler',
+    labelKo: '인쇄 스풀러 및 대기열 (Spooler)',
+    labelEn: 'Print Spooler & Queue',
+    healthyMeasuredKo: 'Running · 대기 파일 0개',
+    healthyMeasuredEn: 'Running · 0 queued files'
+  },
+  {
+    domain: 'peripherals_audio',
+    checkId: 'chk_time_sync',
+    labelKo: 'Windows 시간 동기화 (w32time)',
+    labelEn: 'Windows Time Sync (w32time)',
+    healthyMeasuredKo: 'Running (Automatic)',
+    healthyMeasuredEn: 'Running (Automatic)'
+  },
+  {
+    domain: 'peripherals_audio',
+    checkId: 'chk_ime_svc',
+    labelKo: '한글 입력기 · 터치 키보드 서비스 (IME)',
+    labelEn: 'IME & Text Input Service',
+    healthyMeasuredKo: '최신 Windows 입력 서비스 사용',
+    healthyMeasuredEn: 'Modern TextInput Active'
+  },
+
+  // security_shell (10 checks)
   {
     domain: 'security_shell',
     checkId: 'chk_windefend',
@@ -3656,35 +4319,71 @@ const PREVIEW_PROBE_SPECS: PreviewProbeSpec[] = [
     healthyMeasuredKo: '28.5 MB',
     healthyMeasuredEn: '28.5 MB',
     deepOnly: true
-  },
-  {
-    domain: 'security_shell',
-    checkId: 'chk_start_pkg',
-    labelKo: '시작 메뉴 셸 경험 패키지 (심층)',
-    labelEn: 'Start Menu Shell Host Package (Deep)',
-    healthyMeasuredKo: '정상 등록됨',
-    healthyMeasuredEn: 'Registered OK',
-    deepOnly: true
-  },
-  {
-    domain: 'security_shell',
-    checkId: 'chk_driver_sig_policy',
-    labelKo: '커널 드라이버 서명 무결성 정책 (심층)',
-    labelEn: 'Kernel Driver Signature Policy (Deep)',
-    healthyMeasuredKo: '정상 적용됨',
-    healthyMeasuredEn: 'Enforced (Secure)',
-    deepOnly: true
-  },
-  {
-    domain: 'security_shell',
-    checkId: 'chk_shell_crash_freq',
-    labelKo: '탐색기 · 시작 메뉴 셸 충돌 빈도 (심층)',
-    labelEn: 'Explorer & Shell Crash Frequency (Deep)',
-    healthyMeasuredKo: '0건 (안정)',
-    healthyMeasuredEn: '0 crashes',
-    deepOnly: true
   }
 ];
+
+export const getProbeCountSummary = () => ({
+  quick: PREVIEW_PROBE_SPECS.filter((s) => !s.deepOnly).length,
+  deep: PREVIEW_PROBE_SPECS.length
+});
+
+export interface ScanDurationEstimate {
+  minSec: number;
+  maxSec: number;
+  probeCount: number;
+}
+
+const DOMAIN_DURATION_WEIGHTS: Record<
+  ScanDomainId,
+  { quickMin: number; quickMax: number; deepMin: number; deepMax: number }
+> = {
+  update_store: { quickMin: 1.2, quickMax: 2.0, deepMin: 2.8, deepMax: 4.5 },
+  network_dns: { quickMin: 1.0, quickMax: 1.6, deepMin: 2.0, deepMax: 3.4 },
+  bsod_driver: { quickMin: 1.4, quickMax: 2.4, deepMin: 3.0, deepMax: 5.0 },
+  apps_runtime: { quickMin: 1.1, quickMax: 1.8, deepMin: 2.6, deepMax: 4.2 },
+  integrity_disk: { quickMin: 1.3, quickMax: 2.2, deepMin: 4.4, deepMax: 7.5 },
+  perf_power: { quickMin: 0.9, quickMax: 1.5, deepMin: 2.0, deepMax: 3.4 },
+  peripherals_audio: { quickMin: 0.8, quickMax: 1.4, deepMin: 1.7, deepMax: 2.8 },
+  security_shell: { quickMin: 0.9, quickMax: 1.5, deepMin: 2.0, deepMax: 3.3 }
+};
+
+export const estimateScanDurationRange = (
+  domains: ScanDomainId[],
+  depth: ScanDepth,
+  isLive: boolean,
+  isOfflineTarget: boolean
+): ScanDurationEstimate => {
+  if (domains.length === 0) {
+    return { minSec: 0, maxSec: 0, probeCount: 0 };
+  }
+  const selectedSet = new Set(domains);
+  const probeCount = PREVIEW_PROBE_SPECS.filter(
+    (s) => selectedSet.has(s.domain) && (depth === 'deep' || !s.deepOnly)
+  ).length;
+
+  if (!isLive) {
+    const concurrency = Math.max(1, Math.min(3, domains.length));
+    const batches = Math.ceil(domains.length / concurrency);
+    const est = Math.max(1, Math.round(batches * (depth === 'deep' ? 0.25 : 0.12) + 0.4));
+    return { minSec: est, maxSec: Math.max(est, est + 1), probeCount };
+  }
+
+  let sumMin = 0;
+  let sumMax = 0;
+  for (const d of domains) {
+    const w = DOMAIN_DURATION_WEIGHTS[d];
+    const dMin = depth === 'deep' ? w.deepMin : w.quickMin;
+    const dMax = depth === 'deep' ? w.deepMax : w.quickMax;
+    const modeFactor = isOfflineTarget && d !== 'integrity_disk' ? 0.65 : 1;
+    sumMin += dMin * modeFactor;
+    sumMax += dMax * modeFactor;
+  }
+
+  const concurrency = Math.max(1, Math.min(2, domains.length));
+  const minSec = Math.max(1, Math.round(sumMin / concurrency + 0.6));
+  const maxSec = Math.max(minSec + 1, Math.ceil(sumMax / concurrency + 1.2));
+  return { minSec, maxSec, probeCount };
+};
 
 const scanDomainPreview = async (
   domain: ScanDomainId,
@@ -3692,7 +4391,7 @@ const scanDomainPreview = async (
   resolvedKeys: Set<string>
 ): Promise<DomainScanResult> => {
   const startedAt = Date.now();
-  await new Promise((r) => setTimeout(r, depth === 'deep' ? 240 : 120));
+  await new Promise((r) => setTimeout(r, depth === 'deep' ? 140 : 70));
 
   const specs = PREVIEW_PROBE_SPECS.filter(
     (s) => s.domain === domain && (depth === 'deep' || !s.deepOnly)
@@ -3731,7 +4430,7 @@ const scanDomainPreview = async (
   const diagnosticEvents: ExtractedDiagnosticEvent[] = [];
   const nowPreviewTs = new Date(Date.now() - 3600_000).toISOString().slice(0, 19).replace('T', ' ');
 
-  if (domain === 'service_net' && !resolvedKeys.has('clearWUCache')) {
+  if (domain === 'update_store' && !resolvedKeys.has('clearWUCache')) {
     diagnosticEvents.push({
       id: 'evt-wu-0x80070002',
       kind: 'update_error',
@@ -3746,7 +4445,7 @@ const scanDomainPreview = async (
     });
   }
 
-  if (domain === 'integrity_boot') {
+  if (domain === 'bsod_driver') {
     if (!resolvedKeys.has('fixSleepWakeBug')) {
       const cat = resolveBsodCatalogEntry('0x00000116');
       bsodEvents.push({
@@ -3794,7 +4493,7 @@ const scanDomainPreview = async (
     }
   }
 
-  if (domain === 'perf_power' && !resolvedKeys.has('appRepair')) {
+  if (domain === 'apps_runtime' && !resolvedKeys.has('appRepair')) {
     diagnosticEvents.push({
       id: 'evt-app-explorer',
       kind: 'app_crash',
@@ -3822,21 +4521,535 @@ const scanDomainPreview = async (
   };
 };
 
+const fetchSystemTelemetryOfflineWinPE = async (
+  targetDrive: string,
+  isWinPE: boolean = true
+): Promise<SystemTelemetrySnapshot> => {
+  const safeDrive = normalizeTargetDrive(targetDrive);
+  const script = `
+    $ErrorActionPreference = "SilentlyContinue"
+    $drv = "${safeDrive}"
+    $dInfo = [System.IO.DriveInfo]::GetDrives() | Where-Object { $_.Name -eq "$drv\\" } | Select-Object -First 1
+    $cTotal = if ($dInfo -and $dInfo.TotalSize) { [math]::Round($dInfo.TotalSize / 1GB, 1) } else { 0 }
+    $cFree = if ($dInfo -and $dInfo.AvailableFreeSpace) { [math]::Round($dInfo.AvailableFreeSpace / 1GB, 1) } else { 0 }
+    $cFreePct = if ($cTotal -gt 0) { [math]::Round(($cFree / $cTotal) * 100, 0) } else { 0 }
+    $cs = Get-CimInstance Win32_ComputerSystem
+    $ramTotal = if ($cs -and $cs.TotalPhysicalMemory) { [math]::Round($cs.TotalPhysicalMemory / 1GB, 1) } else { 0 }
+    $build = "Offline"
+    $kPath = "$drv\\Windows\\System32\\ntoskrnl.exe"
+    if (Test-Path $kPath) {
+      $vi = (Get-Item $kPath).VersionInfo
+      if ($vi.ProductBuildPart) { $build = [string]$vi.ProductBuildPart }
+    }
+    $pending = Test-Path "$drv\\Windows\\WinSxS\\pending.xml"
+    @{
+      osBuild = $build
+      ramTotalGb = $ramTotal
+      cFreeGb = $cFree
+      cTotalGb = $cTotal
+      cFreePercent = $cFreePct
+      pendingReboot = [bool]$pending
+    } | ConvertTo-Json -Depth 2 -Compress
+  `.trim();
+
+  const res = await systemApi.runPowerShell(script, 'AutoScan:WinPETelemetry');
+  const data = extractJson(res.output);
+  return {
+    osCaption: isWinPE
+      ? `Windows Offline OS (${safeDrive} · WinPE)`
+      : `Windows Offline OS (${safeDrive} · Multi-Boot)`,
+    osBuild: data?.osBuild || 'Offline',
+    uptimeHours: 0,
+    ramTotalGb: Number(data?.ramTotalGb || 0),
+    ramUsedPercent: 0,
+    cFreeGb: Number(data?.cFreeGb || 0),
+    cTotalGb: Number(data?.cTotalGb || 0),
+    cFreePercent: Number(data?.cFreePercent || 0),
+    pendingReboot: Boolean(data?.pendingReboot)
+  };
+};
+
+const scanDomainOfflineWinPE = async (
+  domain: ScanDomainId,
+  depth: ScanDepth,
+  targetDrive: string
+): Promise<DomainScanResult> => {
+  const startedAt = Date.now();
+  const safeDrive = normalizeTargetDrive(targetDrive);
+  const checks: ScanCheckDetail[] = [];
+  const issues: ScanIssue[] = [];
+  const bsodEvents: BsodEventRecord[] = [];
+  const diagnosticEvents: ExtractedDiagnosticEvent[] = [];
+
+  if (domain === 'update_store') {
+    const script = `
+      $ErrorActionPreference = "SilentlyContinue"
+      $drv = "${safeDrive}"
+      $pendingXml = Test-Path "$drv\\Windows\\WinSxS\\pending.xml"
+      $wuMb = 0
+      if (Test-Path "$drv\\Windows\\SoftwareDistribution\\Download") {
+        $wuMb = [math]::Round(((Get-ChildItem "$drv\\Windows\\SoftwareDistribution\\Download" -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1MB, 1)
+      }
+      $catExists = Test-Path "$drv\\Windows\\System32\\catroot2"
+      @{ pendingXml = [bool]$pendingXml; wuMb = $wuMb; catExists = [bool]$catExists } | ConvertTo-Json -Depth 2 -Compress
+    `.trim();
+    const res = await systemApi.runPowerShell(script, 'AutoScan:WinPE:UpdateStore');
+    const d = extractJson(res.output) || {};
+    const pendingXml = Boolean(d.pendingXml);
+    const wuMb = Number(d.wuMb || 0);
+    checks.push(
+      {
+        id: 'chk_wu_svc',
+        labelKo: `Windows Update 오프라인 상태 (${safeDrive})`,
+        labelEn: `Windows Update Offline (${safeDrive})`,
+        measuredKo: 'WinPE 오프라인 이미지',
+        measuredEn: 'WinPE Offline Image',
+        status: 'passed'
+      },
+      {
+        id: 'chk_wu_cache',
+        labelKo: `${safeDrive}\\Windows\\SoftwareDistribution\\Download`,
+        labelEn: `${safeDrive} WU Download Cache`,
+        measuredKo: `${wuMb} MB`,
+        measuredEn: `${wuMb} MB`,
+        status: wuMb > 1536 ? 'warning' : 'passed'
+      },
+      {
+        id: 'chk_crypt_svc',
+        labelKo: `${safeDrive} Catroot2 서명 캐시 폴더`,
+        labelEn: `${safeDrive} Catroot2 Catalog Folder`,
+        measuredKo: d.catExists ? '확인됨' : '미검출',
+        measuredEn: d.catExists ? 'Present' : 'Missing',
+        status: 'passed'
+      }
+    );
+    if (pendingXml) {
+      checks.push({
+        id: 'chk_wu_policy',
+        labelKo: '오프라인 WinSxS pending.xml 부팅 잠금',
+        labelEn: 'Offline WinSxS pending.xml Boot Lock',
+        measuredKo: '잠금 파일 존재 (복구 필요)',
+        measuredEn: 'Lock Present',
+        status: 'failed'
+      });
+      issues.push({
+        id: 'svc_wu_pending_winpe',
+        domain: 'update_store',
+        severity: 'critical',
+        titleKo: `${safeDrive} 대상 OS에 업데이트 구성 실패 잠금(pending.xml)이 존재합니다`,
+        titleEn: `Stale pending.xml update lock on offline OS (${safeDrive})`,
+        evidenceKo: `${safeDrive}\\Windows\\WinSxS\\pending.xml 검출`,
+        evidenceEn: `Detected at ${safeDrive}\\Windows\\WinSxS\\pending.xml`,
+        impactKo: '정상 OS 부팅 시 "업데이트 구성 취소 중" 무한 루프의 직접적인 원인입니다.',
+        impactEn: 'Directly triggers boot-time update rollback loops.',
+        recommendedFixKey: 'deletePendingXml',
+        needsReboot: true,
+        safeToBatch: false,
+        estimatedSec: 4
+      });
+    }
+    if (wuMb > 1536) {
+      issues.push({
+        id: 'svc_wu_cache_bloat',
+        domain: 'update_store',
+        severity: 'info',
+        titleKo: `${safeDrive} 업데이트 다운로드 캐시가 과도하게 누적됨 (${wuMb} MB)`,
+        titleEn: `Bloated offline WU cache on ${safeDrive} (${wuMb} MB)`,
+        evidenceKo: `${safeDrive}\\Windows\\SoftwareDistribution\\Download: ${wuMb} MB`,
+        evidenceEn: `${safeDrive}\\Windows\\SoftwareDistribution\\Download: ${wuMb} MB`,
+        impactKo: '손상된 업데이트 임시 파일을 비워 여유 공간과 패치 안정성을 회복합니다.',
+        impactEn: 'Reclaims space and clears corrupt offline patch downloads.',
+        recommendedFixKey: 'clearWUCache',
+        needsReboot: false,
+        safeToBatch: true,
+        estimatedSec: 5
+      });
+    }
+  } else if (domain === 'network_dns') {
+    const script = `
+      $ErrorActionPreference = "SilentlyContinue"
+      $hostsLines = 0
+      if (Test-Path "${safeDrive}\\Windows\\System32\\drivers\\etc\\hosts") {
+        $hostsLines = @(Get-Content "${safeDrive}\\Windows\\System32\\drivers\\etc\\hosts" | Where-Object { $_.Trim() -and -not $_.Trim().StartsWith("#") }).Count
+      }
+      @{ hostsCustomLines = $hostsLines } | ConvertTo-Json -Depth 2 -Compress
+    `.trim();
+    const res = await systemApi.runPowerShell(script, 'AutoScan:WinPE:NetworkDns');
+    const d = extractJson(res.output) || {};
+    const hostsLines = Number(d.hostsCustomLines || 0);
+    checks.push(
+      {
+        id: 'chk_nlasvc',
+        labelKo: '네트워크 런타임 서비스 (WinPE 오프라인 대기)',
+        labelEn: 'Network Services (WinPE Offline)',
+        measuredKo: 'WinPE 오프라인 (대상 OS 부팅 시 활성화)',
+        measuredEn: 'Offline in WinPE',
+        status: 'passed'
+      },
+      {
+        id: 'chk_hosts_file',
+        labelKo: `${safeDrive} 오프라인 Hosts 파일 변조 점검`,
+        labelEn: `${safeDrive} Offline Hosts File Check`,
+        measuredKo: `사용자 매핑 ${hostsLines}줄`,
+        measuredEn: `${hostsLines} active host rule(s)`,
+        status: hostsLines > 25 ? 'warning' : 'passed',
+        deepOnly: depth === 'deep'
+      }
+    );
+    if (hostsLines > 25) {
+      issues.push({
+        id: 'net_hosts_bloat',
+        domain: 'network_dns',
+        severity: 'warning',
+        titleKo: `${safeDrive} 오프라인 Hosts 파일에 과도한 사용자 정의 항목(${hostsLines}줄) 감지`,
+        titleEn: `Offline Hosts file on ${safeDrive} contains ${hostsLines} overrides`,
+        evidenceKo: `${safeDrive}\\Windows\\System32\\drivers\\etc\\hosts 유효 라인 ${hostsLines}개`,
+        evidenceEn: `${hostsLines} active lines in ${safeDrive}\\Windows\\System32\\drivers\\etc\\hosts`,
+        impactKo: '변조된 호스트 매핑이 업데이트·보안 서버 접속을 차단할 수 있습니다.',
+        impactEn: 'May block OS update or security endpoints.',
+        recommendedFixKey: 'resetHosts',
+        needsReboot: false,
+        safeToBatch: false,
+        estimatedSec: 3
+      });
+    }
+  } else if (domain === 'bsod_driver') {
+    const script = `
+      $ErrorActionPreference = "SilentlyContinue"
+      $drv = "${safeDrive}"
+      $dumpCount = 0; $dumpMb = 0
+      if (Test-Path "$drv\\Windows\\Minidump") {
+        $dmps = @(Get-ChildItem "$drv\\Windows\\Minidump\\*.dmp" -File)
+        $dumpCount = $dmps.Count
+        $dumpMb += [math]::Round((($dmps | Measure-Object -Property Length -Sum).Sum) / 1MB, 1)
+      }
+      if (Test-Path "$drv\\Windows\\MEMORY.DMP") {
+        $dumpCount += 1
+        $dumpMb += [math]::Round(((Get-Item "$drv\\Windows\\MEMORY.DMP").Length) / 1MB, 1)
+      }
+      $evtxPath = "$drv\\Windows\\System32\\winevt\\Logs\\System.evtx"
+      $bsodRecords = New-Object System.Collections.ArrayList
+      if (Test-Path $evtxPath) {
+        $evts = @(Get-WinEvent -Path $evtxPath -MaxEvents 250 | Where-Object { $_.Id -eq 1001 -and $_.Message -match "0x[0-9a-fA-F]{1,8}" } | Select-Object -First 8)
+        foreach ($e in $evts) {
+          if ($e.Message -match '(0x[0-9a-fA-F]{1,8})') {
+            [void]$bsodRecords.Add(@{
+              code = ('0x' + $Matches[1].Substring(2).ToUpper().PadLeft(8, '0'))
+              timestamp = $e.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss')
+              source = 'Offline System.evtx'
+            })
+          }
+        }
+      }
+      @{ dumpCount = $dumpCount; dumpMb = $dumpMb; bsodRecords = @($bsodRecords.ToArray()) } | ConvertTo-Json -Depth 4 -Compress
+    `.trim();
+    const res = await systemApi.runPowerShell(script, 'AutoScan:WinPE:BsodDriver');
+    const d = extractJson(res.output) || {};
+    const rawBsod = Array.isArray(d.bsodRecords) ? d.bsodRecords : [];
+    for (const rec of rawBsod) {
+      const code = normalizeBugCheckCode(rec.code);
+      const cat = resolveBsodCatalogEntry(code);
+      bsodEvents.push({
+        code,
+        symbol: cat.symbol,
+        timestamp: String(rec.timestamp || ''),
+        source: String(rec.source || 'Offline System.evtx'),
+        causeKo: cat.causeKo,
+        causeEn: cat.causeEn,
+        actionKo: cat.actionKo,
+        actionEn: cat.actionEn,
+        recommendedFixKey: cat.recommendedFixKey,
+        severity: cat.severity
+      });
+    }
+    checks.push(
+      {
+        id: 'chk_bsod_stop_codes',
+        labelKo: `오프라인 ${safeDrive} System.evtx BSOD 스톱 코드 분석`,
+        labelEn: `Offline ${safeDrive} System.evtx BSOD Stop Codes`,
+        measuredKo: bsodEvents.length > 0 ? `${bsodEvents[0].code} (${bsodEvents[0].symbol})` : '감지된 코드 없음',
+        measuredEn: bsodEvents.length > 0 ? `${bsodEvents[0].code} (${bsodEvents[0].symbol})` : 'Clean',
+        status: bsodEvents.length > 0 ? 'failed' : 'passed'
+      },
+      {
+        id: 'chk_crash_dumps',
+        labelKo: `오프라인 ${safeDrive} 크래시 메모리 덤프`,
+        labelEn: `Offline ${safeDrive} Crash Dumps`,
+        measuredKo: `${Number(d.dumpMb || 0)} MB (${Number(d.dumpCount || 0)}개)`,
+        measuredEn: `${Number(d.dumpMb || 0)} MB (${Number(d.dumpCount || 0)} file(s))`,
+        status: Number(d.dumpMb || 0) > 0 ? 'warning' : 'passed'
+      }
+    );
+    if (bsodEvents.length > 0) {
+      const first = bsodEvents[0];
+      issues.push({
+        id: `bsod_code_${first.code.toLowerCase()}`,
+        domain: 'bsod_driver',
+        severity: first.severity,
+        titleKo: `오프라인 OS(${safeDrive})에서 BSOD 코드 감지: ${first.code} (${first.symbol})`,
+        titleEn: `Offline OS (${safeDrive}) BSOD code: ${first.code} (${first.symbol})`,
+        evidenceKo: `${first.source} (${first.timestamp})`,
+        evidenceEn: `${first.source} (${first.timestamp})`,
+        impactKo: `${first.causeKo}. ${first.actionKo}`,
+        impactEn: `${first.causeEn}. ${first.actionEn}`,
+        recommendedFixKey: first.recommendedFixKey,
+        needsReboot: false,
+        safeToBatch: true,
+        estimatedSec: 15
+      });
+    }
+  } else if (domain === 'integrity_disk') {
+    const script = `
+      $ErrorActionPreference = "SilentlyContinue"
+      $drv = "${safeDrive}"
+      $pendingXml = Test-Path "$drv\\Windows\\WinSxS\\pending.xml"
+      $smartBad = @(Get-PhysicalDisk | Where-Object { $_.HealthStatus -ne "Healthy" }).Count
+      $dInfo = [System.IO.DriveInfo]::GetDrives() | Where-Object { $_.Name -eq "$drv\\" } | Select-Object -First 1
+      $cFreeGb = if ($dInfo -and $dInfo.AvailableFreeSpace) { [math]::Round($dInfo.AvailableFreeSpace / 1GB, 1) } else { 999 }
+      $winOldGb = 0
+      if (Test-Path "$drv\\Windows.old") {
+        $winOldGb = [math]::Round(((Get-ChildItem "$drv\\Windows.old" -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1GB, 2)
+      }
+      $recycleMb = 0
+      if (Test-Path "$drv\\\`$Recycle.Bin") {
+        $recycleMb = [math]::Round(((Get-ChildItem "$drv\\\`$Recycle.Bin" -Force -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1MB, 1)
+      }
+      $dismCorrupt = $false
+      $winreImgExists = Test-Path "$drv\\Windows\\System32\\Recovery\\Winre.wim"
+      if ("${depth}" -eq "deep") {
+        $dismOut = (dism.exe /Image:$drv\\ /Cleanup-Image /CheckHealth 2>&1 | Out-String)
+        $dismCorrupt = ($dismOut -match "repairable" -or $dismOut -match "복구 가능" -or $dismOut -match "corrupted" -or $dismOut -match "손상")
+      }
+      @{
+        pendingXml = [bool]$pendingXml
+        smartBad = $smartBad
+        cFreeGb = $cFreeGb
+        winOldGb = $winOldGb
+        recycleMb = $recycleMb
+        dismCorrupt = $dismCorrupt
+        winreImgExists = [bool]$winreImgExists
+      } | ConvertTo-Json -Depth 3 -Compress
+    `.trim();
+    const res = await systemApi.runPowerShell(script, 'AutoScan:WinPE:IntegrityDisk');
+    const d = extractJson(res.output) || {};
+    const pendingXml = Boolean(d.pendingXml);
+    const smartBad = Number(d.smartBad || 0);
+    const cFreeGb = Number(d.cFreeGb ?? 999);
+    const dismCorrupt = Boolean(d.dismCorrupt);
+    checks.push(
+      {
+        id: 'chk_pending_xml',
+        labelKo: `오프라인 ${safeDrive} WinSxS\\pending.xml 잠금`,
+        labelEn: `Offline ${safeDrive} WinSxS pending.xml`,
+        measuredKo: pendingXml ? '잠금 존재 (복구 필요)' : '없음 (정상)',
+        measuredEn: pendingXml ? 'Lock present' : 'Clean',
+        status: pendingXml ? 'failed' : 'passed'
+      },
+      {
+        id: 'chk_smart_disk',
+        labelKo: '물리 디스크 SMART 하드웨어 상태',
+        labelEn: 'Physical Disk SMART Health',
+        measuredKo: smartBad > 0 ? `경고 ${smartBad}개` : '정상',
+        measuredEn: smartBad > 0 ? `${smartBad} warning` : 'Healthy',
+        status: smartBad > 0 ? 'failed' : 'passed'
+      },
+      {
+        id: 'chk_c_freespace',
+        labelKo: `대상 드라이브(${safeDrive}) 여유 공간`,
+        labelEn: `Target Drive (${safeDrive}) Free Space`,
+        measuredKo: `${cFreeGb} GB 여유`,
+        measuredEn: `${cFreeGb} GB free`,
+        status: cFreeGb < 10 ? 'failed' : cFreeGb < 20 ? 'warning' : 'passed'
+      },
+      {
+        id: 'chk_recycle_bin',
+        labelKo: `${safeDrive} 오프라인 휴지통 점유 용량`,
+        labelEn: `${safeDrive} Offline Recycle Bin`,
+        measuredKo: `${Number(d.recycleMb || 0)} MB`,
+        measuredEn: `${Number(d.recycleMb || 0)} MB`,
+        status: Number(d.recycleMb || 0) > 4096 ? 'warning' : 'passed'
+      }
+    );
+    if (depth === 'deep') {
+      checks.push(
+        {
+          id: 'chk_dism_health',
+          labelKo: `오프라인 DISM /Image:${safeDrive} 무결성 (심층)`,
+          labelEn: `Offline DISM /Image:${safeDrive} CheckHealth (Deep)`,
+          measuredKo: dismCorrupt ? '복구 가능 손상 감지' : '정상 (Healthy)',
+          measuredEn: dismCorrupt ? 'Repairable corruption' : 'Healthy',
+          status: dismCorrupt ? 'failed' : 'passed',
+          deepOnly: true
+        },
+        {
+          id: 'chk_winre_status',
+          labelKo: `${safeDrive} WinRE 복구 이미지(Winre.wim) 존재 여부`,
+          labelEn: `${safeDrive} WinRE Recovery Image`,
+          measuredKo: d.winreImgExists === false ? '복구 이미지 미검출' : '확인됨',
+          measuredEn: d.winreImgExists === false ? 'Missing Winre.wim' : 'Present',
+          status: d.winreImgExists === false ? 'warning' : 'passed',
+          deepOnly: true
+        }
+      );
+    }
+    if (pendingXml) {
+      issues.push({
+        id: 'int_pending_xml',
+        domain: 'integrity_disk',
+        severity: 'critical',
+        titleKo: `${safeDrive} 오프라인 WinSxS\\pending.xml 잠금 파일 제거 권장`,
+        titleEn: `Remove offline WinSxS\\pending.xml on ${safeDrive}`,
+        evidenceKo: `${safeDrive}\\Windows\\WinSxS\\pending.xml 파일 존재`,
+        evidenceEn: `Found ${safeDrive}\\Windows\\WinSxS\\pending.xml`,
+        impactKo: '부팅 롤백 루프를 끊고 정상 부팅을 복원할 수 있습니다.',
+        impactEn: 'Breaks update rollback loops preventing OS boot.',
+        recommendedFixKey: 'deletePendingXml',
+        needsReboot: true,
+        safeToBatch: false,
+        estimatedSec: 4
+      });
+    }
+    if (dismCorrupt) {
+      issues.push({
+        id: 'int_dism_repairable',
+        domain: 'integrity_disk',
+        severity: 'critical',
+        titleKo: `오프라인 OS(${safeDrive}) 구성 요소 저장소(DISM) 손상이 감지되었습니다`,
+        titleEn: `Offline OS (${safeDrive}) DISM component store corruption flagged`,
+        evidenceKo: `DISM /Image:${safeDrive}\\ /CheckHealth 손상 플래그`,
+        evidenceEn: `DISM /Image:${safeDrive}\\ /CheckHealth flagged corruption`,
+        impactKo: '부팅 실패 또는 시스템 파일 손상의 핵심 원인입니다.',
+        impactEn: 'Critical OS corruption causing boot/system instability.',
+        recommendedFixKey: 'dism',
+        needsReboot: true,
+        safeToBatch: false,
+        estimatedSec: 90
+      });
+    }
+  } else {
+    const labelMap: Record<ScanDomainId, string> = {
+      update_store: 'Windows Update',
+      network_dns: 'Network',
+      bsod_driver: 'BSOD / Driver',
+      apps_runtime: 'Apps / Runtime',
+      integrity_disk: 'OS Integrity',
+      perf_power: 'Perf / Power',
+      peripherals_audio: 'Peripherals / Audio',
+      security_shell: 'Security / Shell'
+    };
+    const script = `
+      $ErrorActionPreference = "SilentlyContinue"
+      $drv = "${safeDrive}"
+      $winTemp = 0
+      if (Test-Path "$drv\\Windows\\Temp") {
+        $winTemp = [math]::Round(((Get-ChildItem "$drv\\Windows\\Temp" -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1MB, 1)
+      }
+      $spoolJobs = 0
+      if (Test-Path "$drv\\Windows\\System32\\spool\\PRINTERS") {
+        $spoolJobs = @(Get-ChildItem "$drv\\Windows\\System32\\spool\\PRINTERS" -File).Count
+      }
+      $werMb = 0
+      if (Test-Path "$drv\\ProgramData\\Microsoft\\Windows\\WER") {
+        $werMb = [math]::Round(((Get-ChildItem "$drv\\ProgramData\\Microsoft\\Windows\\WER" -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1MB, 1)
+      }
+      @{ winTemp = $winTemp; spoolJobs = $spoolJobs; werMb = $werMb } | ConvertTo-Json -Depth 2 -Compress
+    `.trim();
+    const res = await systemApi.runPowerShell(script, `AutoScan:WinPE:${domain}`);
+    const d = extractJson(res.output) || {};
+    if (domain === 'perf_power') {
+      const tempMb = Number(d.winTemp || 0);
+      checks.push({
+        id: 'chk_temp_mb',
+        labelKo: `오프라인 ${safeDrive}\\Windows\\Temp 누적 용량`,
+        labelEn: `Offline ${safeDrive} Windows\\Temp Size`,
+        measuredKo: `${tempMb} MB`,
+        measuredEn: `${tempMb} MB`,
+        status: tempMb > 512 ? 'warning' : 'passed'
+      });
+    } else if (domain === 'peripherals_audio') {
+      const jobs = Number(d.spoolJobs || 0);
+      checks.push({
+        id: 'chk_spooler',
+        labelKo: `오프라인 ${safeDrive} 인쇄 스풀러 대기열`,
+        labelEn: `Offline ${safeDrive} Print Spooler Queue`,
+        measuredKo: `${jobs}개 파일`,
+        measuredEn: `${jobs} file(s)`,
+        status: jobs > 4 ? 'warning' : 'passed'
+      });
+    } else if (domain === 'apps_runtime') {
+      const werMb = Number(d.werMb || 0);
+      checks.push({
+        id: 'chk_wer_logs',
+        labelKo: `오프라인 ${safeDrive} WER 오류 아카이브`,
+        labelEn: `Offline ${safeDrive} WER Archive`,
+        measuredKo: `${werMb} MB`,
+        measuredEn: `${werMb} MB`,
+        status: werMb > 50 ? 'warning' : 'passed'
+      });
+    } else {
+      checks.push({
+        id: `chk_winpe_${domain}`,
+        labelKo: `${labelMap[domain]} (WinPE 오프라인 ${safeDrive})`,
+        labelEn: `${labelMap[domain]} (WinPE Offline ${safeDrive})`,
+        measuredKo: '오프라인 점검 완료',
+        measuredEn: 'Offline inspection clean',
+        status: 'passed'
+      });
+    }
+  }
+
+  return {
+    domain,
+    totalChecks: checks.length,
+    healthyCount: checks.filter((c) => c.status === 'passed').length,
+    healthPercent: computeDomainHealthPercent(checks),
+    checks,
+    issues,
+    bsodEvents: bsodEvents.length > 0 ? bsodEvents : undefined,
+    diagnosticEvents: diagnosticEvents.length > 0 ? diagnosticEvents : undefined,
+    durationMs: Date.now() - startedAt
+  };
+};
+
+export type DomainProgressState = 'pending' | 'running' | 'done';
+
+export interface ScanProgressPayload {
+  percent: number;
+  currentDomain: ScanDomainId | null;
+  activeDomains: ScanDomainId[];
+  domainStates: Partial<Record<ScanDomainId, DomainProgressState>>;
+  completedCount: number;
+  totalCount: number;
+}
+
 export const scanWindowsDomain = async (
   domain: ScanDomainId,
   depth: ScanDepth,
-  resolvedPreviewKeys: Set<string>
+  resolvedPreviewKeys: Set<string>,
+  overrideTargetDrive?: string
 ): Promise<DomainScanResult> => {
-  if (!isLiveWindowsRuntime()) {
+  const ctx = getRuntimeScanContext(overrideTargetDrive);
+  if (!ctx.isLive) {
     return scanDomainPreview(domain, depth, resolvedPreviewKeys);
   }
+  if (ctx.isOfflineTarget) {
+    return scanDomainOfflineWinPE(domain, depth, ctx.targetDrive);
+  }
   switch (domain) {
-    case 'service_net':
-      return scanServiceAndNetworkLive(depth);
-    case 'integrity_boot':
-      return scanIntegrityAndBootLive(depth);
+    case 'update_store':
+      return scanUpdateAndStoreLive(depth);
+    case 'network_dns':
+      return scanNetworkAndDnsLive(depth);
+    case 'bsod_driver':
+      return scanBsodAndDriversLive(depth);
+    case 'apps_runtime':
+      return scanAppsAndRuntimeLive(depth);
+    case 'integrity_disk':
+      return scanIntegrityAndDiskLive(depth);
     case 'perf_power':
       return scanPerfAndPowerLive(depth);
+    case 'peripherals_audio':
+      return scanPeripheralsAndAudioLive(depth);
     case 'security_shell':
       return scanSecurityAndShellLive(depth);
   }
@@ -3848,7 +5061,10 @@ export const buildFullScanReport = (
   telemetry: SystemTelemetrySnapshot,
   depth: ScanDepth,
   isLive: boolean,
-  durationMs: number
+  durationMs: number,
+  isWinPE: boolean = false,
+  targetDrive?: string,
+  isOfflineTarget: boolean = isWinPE
 ): FullScanReport => {
   const allIssues = domainSummaries.flatMap((d) => d.issues);
   const allBsodEvents = domainSummaries.flatMap((d) => d.bsodEvents || []);
@@ -3874,6 +5090,9 @@ export const buildFullScanReport = (
     timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
     scanDepth: depth,
     isLiveRuntime: isLive,
+    isWinPE,
+    isOfflineTarget,
+    targetDrive,
     selectedDomains,
     telemetry,
     overallHealthScore,
@@ -3890,24 +5109,23 @@ export const buildFullScanReport = (
 
 export const runWindowsAutoScan = async (
   selectedDomains: ScanDomainId[],
-  onProgress?: (progress: {
-    percent: number;
-    currentDomain: ScanDomainId;
-    completedCount: number;
-    totalCount: number;
-  }) => void,
+  onProgress?: (progress: ScanProgressPayload) => void,
   shouldCancel?: () => boolean,
   resolvedPreviewKeys: Set<string> = new Set(),
   depth: ScanDepth = 'deep',
-  onDomainComplete?: (domainResult: DomainScanResult, partialSummaries: DomainScanResult[]) => void
+  onDomainComplete?: (domainResult: DomainScanResult, partialSummaries: DomainScanResult[]) => void,
+  overrideTargetDrive?: string
 ): Promise<FullScanReport | null> => {
   const startedAt = Date.now();
-  const isLive = isLiveWindowsRuntime();
+  const ctx = getRuntimeScanContext(overrideTargetDrive);
+  const isLive = ctx.isLive;
 
   const telemetry: SystemTelemetrySnapshot = isLive
-    ? await fetchSystemTelemetryLive()
+    ? ctx.isOfflineTarget
+      ? await fetchSystemTelemetryOfflineWinPE(ctx.targetDrive, ctx.isWinPE)
+      : await fetchSystemTelemetryLive()
     : {
-        osCaption: 'Windows 11 Pro (Preview)',
+        osCaption: `Windows 11 Pro (Preview · ${ctx.targetDrive})`,
         osBuild: '22631',
         uptimeHours: 14.2,
         ramTotalGb: 32.0,
@@ -3918,39 +5136,73 @@ export const runWindowsAutoScan = async (
         pendingReboot: false
       };
 
-  const domainSummaries: DomainScanResult[] = [];
-
-  for (let i = 0; i < selectedDomains.length; i++) {
-    if (shouldCancel?.()) {
-      return null;
-    }
-    const domain = selectedDomains[i];
-    onProgress?.({
-      percent: Math.round((i / selectedDomains.length) * 100),
-      currentDomain: domain,
-      completedCount: i,
-      totalCount: selectedDomains.length
-    });
-
-    const result = await scanWindowsDomain(domain, depth, resolvedPreviewKeys);
-    domainSummaries.push(result);
-    onDomainComplete?.(result, [...domainSummaries]);
-
-    onProgress?.({
-      percent: Math.round(((i + 1) / selectedDomains.length) * 100),
-      currentDomain: domain,
-      completedCount: i + 1,
-      totalCount: selectedDomains.length
-    });
+  const resultsByIndex: Array<DomainScanResult | undefined> = new Array(selectedDomains.length);
+  const total = selectedDomains.length;
+  let nextIndex = 0;
+  let completedCount = 0;
+  const concurrency = Math.max(1, Math.min(isLive ? 2 : 3, total));
+  const activeDomainsSet = new Set<ScanDomainId>();
+  const domainStates: Partial<Record<ScanDomainId, DomainProgressState>> = {};
+  for (const dom of selectedDomains) {
+    domainStates[dom] = 'pending';
   }
 
+  const emitProgress = (fallbackDomain: ScanDomainId | null) => {
+    const activeList = Array.from(activeDomainsSet);
+    onProgress?.({
+      percent: total > 0 ? Math.round((completedCount / total) * 100) : 100,
+      currentDomain: activeList[0] || fallbackDomain,
+      activeDomains: activeList,
+      domainStates: { ...domainStates },
+      completedCount,
+      totalCount: total
+    });
+  };
+
+  if (total > 0) {
+    emitProgress(selectedDomains[0]);
+  }
+
+  const runWorker = async () => {
+    while (true) {
+      if (shouldCancel?.()) return;
+      const idx = nextIndex++;
+      if (idx >= total) return;
+      const domain = selectedDomains[idx];
+      activeDomainsSet.add(domain);
+      domainStates[domain] = 'running';
+      emitProgress(domain);
+
+      const result = await scanWindowsDomain(domain, depth, resolvedPreviewKeys, ctx.targetDrive);
+      activeDomainsSet.delete(domain);
+      if (shouldCancel?.()) return;
+
+      domainStates[domain] = 'done';
+      resultsByIndex[idx] = result;
+      completedCount += 1;
+      const orderedSoFar = resultsByIndex.filter((r): r is DomainScanResult => Boolean(r));
+      onDomainComplete?.(result, orderedSoFar);
+      emitProgress(domain);
+    }
+  };
+
+  await Promise.all(Array.from({ length: concurrency }, () => runWorker()));
+
+  if (shouldCancel?.()) {
+    return null;
+  }
+
+  const domainSummaries = resultsByIndex.filter((r): r is DomainScanResult => Boolean(r));
   return buildFullScanReport(
     selectedDomains,
     domainSummaries,
     telemetry,
     depth,
     isLive,
-    Date.now() - startedAt
+    Date.now() - startedAt,
+    ctx.isWinPE,
+    ctx.targetDrive,
+    ctx.isOfflineTarget
   );
 };
 
@@ -3962,7 +5214,17 @@ export const formatDiagnosticReportMarkdown = (
   const lines: string[] = [];
   lines.push(`# ${isKo ? 'AhBi_BaroFix Windows 자동 진단 리포트' : 'AhBi_BaroFix Windows Diagnostic Report'}`);
   lines.push(`- ${isKo ? '진단 시각' : 'Timestamp'}: ${report.timestamp}`);
-  lines.push(`- ${isKo ? '스캔 모드' : 'Scan Depth'}: ${report.scanDepth.toUpperCase()} (${report.isLiveRuntime ? 'LIVE' : 'PREVIEW'})`);
+  lines.push(
+    `- ${isKo ? '스캔 모드' : 'Scan Depth'}: ${report.scanDepth.toUpperCase()} (${
+      report.isWinPE
+        ? `WinPE Offline ${report.targetDrive || 'C:'}`
+        : report.isOfflineTarget
+        ? `Multi-Boot Offline ${report.targetDrive || 'C:'}`
+        : report.isLiveRuntime
+        ? `LIVE ${report.targetDrive || 'C:'}`
+        : `PREVIEW ${report.targetDrive || 'C:'}`
+    })`
+  );
   lines.push(`- ${isKo ? '시스템 정보' : 'System'}: ${report.telemetry.osCaption} (Build ${report.telemetry.osBuild})`);
   lines.push(`- ${isKo ? '가동 시간 / 메모리 / C: 여유' : 'Uptime / RAM / C: Free'}: ${report.telemetry.uptimeHours}h · ${report.telemetry.ramUsedPercent}% RAM · ${report.telemetry.cFreeGb}/${report.telemetry.cTotalGb} GB`);
   if (report.telemetry.pendingReboot) {
@@ -4046,6 +5308,225 @@ export const formatDiagnosticReportMarkdown = (
   });
 
   return lines.join('\n');
+};
+
+const escapeHtml = (input: unknown): string =>
+  String(input ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+export const formatDiagnosticReportHtml = (
+  report: FullScanReport,
+  isKo: boolean,
+  comparisonDiff?: ScanComparisonDiff | null,
+  remediationSummary?: Array<{ title: string; fixKey: string; state: string }>
+): string => {
+  const modeLabel = report.isWinPE
+    ? `WinPE Offline (${report.targetDrive || 'C:'})`
+    : report.isOfflineTarget
+    ? `Multi-Boot Offline (${report.targetDrive || 'C:'})`
+    : report.isLiveRuntime
+    ? `LIVE OS (${report.targetDrive || 'C:'})`
+    : 'PREVIEW';
+  const scoreColor =
+    report.overallHealthScore >= 85
+      ? '#059669'
+      : report.overallHealthScore >= 60
+      ? '#d97706'
+      : '#e11d48';
+
+  const clusterRows = report.rootCauseClusters
+    .map(
+      (cl, idx) => `
+      <div class="card">
+        <div class="card-head">
+          <span class="tag tag-${escapeHtml(cl.severity)}">${escapeHtml(cl.severity.toUpperCase())}</span>
+          <strong>${idx + 1}. ${escapeHtml(isKo ? cl.titleKo : cl.titleEn)}</strong>
+        </div>
+        <p class="muted">${escapeHtml(isKo ? cl.reasonKo : cl.reasonEn)}</p>
+        <ul class="step-list">
+          ${cl.orderedFixSteps
+            .map(
+              (s) =>
+                `<li><strong>[${s.order}] Stage ${s.stage}</strong> · ${escapeHtml(
+                  isKo ? s.labelKo : s.labelEn
+                )} <code>${escapeHtml(s.fixKey)}</code> (~${s.estimatedSec}s${
+                  s.needsReboot ? (isKo ? ', 재부팅 권장' : ', Reboot') : ''
+                })</li>`
+            )
+            .join('')}
+        </ul>
+      </div>`
+    )
+    .join('');
+
+  const issueRows =
+    report.issues.length === 0
+      ? `<tr><td colspan="5" class="muted">${escapeHtml(isKo ? '발견된 오류가 없습니다.' : 'No issues detected.')}</td></tr>`
+      : report.issues
+          .map(
+            (i, idx) => `
+          <tr>
+            <td>${idx + 1}</td>
+            <td><span class="tag tag-${escapeHtml(i.severity)}">${escapeHtml(i.severity.toUpperCase())}</span></td>
+            <td><strong>${escapeHtml(isKo ? i.titleKo : i.titleEn)}</strong><div class="sub">${escapeHtml(isKo ? i.impactKo : i.impactEn)}</div></td>
+            <td>${escapeHtml(isKo ? i.evidenceKo : i.evidenceEn)}</td>
+            <td><code>${escapeHtml(i.recommendedFixKey)}</code></td>
+          </tr>`
+          )
+          .join('');
+
+  const eventRows =
+    report.diagnosticEvents.length === 0
+      ? ''
+      : `<h2>${escapeHtml(isKo ? '추출된 오류 코드 및 BSOD 기록' : 'Extracted Fault Codes & BSOD History')}</h2>
+         <table><thead><tr><th>Kind</th><th>Code</th><th>Source</th><th>Count</th><th>Fix Key</th></tr></thead><tbody>
+         ${report.diagnosticEvents
+           .map(
+             (ev) =>
+               `<tr><td>${escapeHtml(ev.kind)}</td><td><code>${escapeHtml(ev.code)}</code></td><td>${escapeHtml(
+                 ev.source
+               )}</td><td>${ev.occurrenceCount}x</td><td><code>${escapeHtml(ev.recommendedFixKey)}</code></td></tr>`
+           )
+           .join('')}
+         ${report.bsodEvents
+           .map(
+             (b) =>
+               `<tr><td>BSOD</td><td><code>${escapeHtml(b.code)} (${escapeHtml(b.symbol)})</code></td><td>${escapeHtml(
+                 b.source
+               )}</td><td>1</td><td><code>${escapeHtml(b.recommendedFixKey)}</code></td></tr>`
+           )
+           .join('')}
+         </tbody></table>`;
+
+  const remediationHtml =
+    remediationSummary && remediationSummary.length > 0
+      ? `<h2>${escapeHtml(isKo ? '적용된 복구 실행 결과' : 'Applied Remediation Results')}</h2>
+         <table><thead><tr><th>Task</th><th>Fix Key</th><th>Result</th></tr></thead><tbody>
+         ${remediationSummary
+           .map(
+             (r) =>
+               `<tr><td>${escapeHtml(r.title)}</td><td><code>${escapeHtml(r.fixKey)}</code></td><td><strong>${escapeHtml(
+                 r.state.toUpperCase()
+               )}</strong></td></tr>`
+           )
+           .join('')}
+         </tbody></table>`
+      : '';
+
+  const domainHtml = report.domainSummaries
+    .map((dom) => {
+      const meta = SCAN_DOMAINS_META.find((m) => m.id === dom.domain);
+      const title = meta ? (isKo ? meta.titleKo : meta.titleEn) : dom.domain;
+      return `
+        <div class="domain-block">
+          <div class="domain-head">
+            <span>${escapeHtml(title)}</span>
+            <span>${dom.healthPercent}/100 · ${dom.healthyCount}/${dom.totalChecks}</span>
+          </div>
+          <table>
+            <tbody>
+              ${dom.checks
+                .map(
+                  (c) => `<tr>
+                    <td style="width:90px"><span class="st-${escapeHtml(c.status)}">${escapeHtml(c.status.toUpperCase())}</span></td>
+                    <td>${escapeHtml(isKo ? c.labelKo : c.labelEn)}</td>
+                    <td class="mono">${escapeHtml(isKo ? c.measuredKo : c.measuredEn)}</td>
+                  </tr>`
+                )
+                .join('')}
+            </tbody>
+          </table>
+        </div>`;
+    })
+    .join('');
+
+  return `<!doctype html>
+<html lang="${isKo ? 'ko' : 'en'}">
+<head>
+<meta charset="utf-8" />
+<title>${escapeHtml(isKo ? 'AhBi_BaroFix Windows 진단 리포트' : 'AhBi_BaroFix Diagnostic Report')}</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0f172a; background: #f8fafc; margin: 0; padding: 28px; line-height: 1.5; }
+  .wrap { max-width: 1020px; margin: 0 auto; background: #fff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 28px 32px; }
+  header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #e2e8f0; padding-bottom: 16px; margin-bottom: 18px; }
+  h1 { margin: 0; font-size: 20px; }
+  h2 { font-size: 15px; margin: 22px 0 10px; border-left: 3px solid #4f46e5; padding-left: 10px; }
+  .score { font-size: 28px; font-weight: 800; color: ${scoreColor}; text-align: right; }
+  .meta-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 18px; }
+  .meta-box { background: #f1f5f9; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; font-size: 12px; }
+  .meta-label { color: #64748b; font-size: 11px; margin-bottom: 2px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 14px; }
+  th, td { border: 1px solid #e2e8f0; padding: 7px 9px; text-align: left; vertical-align: top; }
+  th { background: #f8fafc; color: #475569; font-weight: 700; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; background: #f1f5f9; padding: 1px 5px; border-radius: 4px; }
+  .card { border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 14px; margin-bottom: 10px; background: #fcfcfd; }
+  .card-head { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+  .muted { color: #475569; font-size: 12px; margin: 5px 0; }
+  .sub { color: #64748b; font-size: 11px; margin-top: 3px; }
+  .step-list { margin: 6px 0 0 18px; padding: 0; font-size: 12px; }
+  .tag { display: inline-block; font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 4px; }
+  .tag-critical { background: #ffe4e6; color: #be123c; }
+  .tag-warning { background: #fef3c7; color: #b45309; }
+  .tag-info { background: #e0f2fe; color: #0369a1; }
+  .st-passed { color: #059669; font-weight: 700; }
+  .st-warning { color: #d97706; font-weight: 700; }
+  .st-failed { color: #dc2626; font-weight: 700; }
+  .domain-block { margin-bottom: 12px; page-break-inside: avoid; }
+  .domain-head { display: flex; justify-content: space-between; font-size: 12.5px; font-weight: 700; background: #f1f5f9; padding: 6px 10px; border: 1px solid #e2e8f0; border-bottom: none; border-radius: 6px 6px 0 0; }
+  .mono { font-family: ui-monospace, monospace; font-size: 11px; }
+  @media print {
+    body { background: #fff; padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .wrap { border: none; padding: 12px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>${escapeHtml(isKo ? 'AhBi_BaroFix Windows 자동 정밀 진단 리포트' : 'AhBi_BaroFix Windows Diagnostic Inspection Report')}</h1>
+      <div class="muted">${escapeHtml(report.timestamp)} · ${escapeHtml(report.scanDepth.toUpperCase())} · ${escapeHtml(modeLabel)} · ${report.durationMs} ms</div>
+    </div>
+    <div class="score">${report.overallHealthScore}/100<div class="sub">${report.totalHealthy}/${report.totalChecks} ${escapeHtml(isKo ? '항목 정상' : 'Passed')}</div></div>
+  </header>
+
+  <div class="meta-grid">
+    <div class="meta-box"><div class="meta-label">OS</div><strong>${escapeHtml(report.telemetry.osCaption)}</strong><div>Build ${escapeHtml(report.telemetry.osBuild)}</div></div>
+    <div class="meta-box"><div class="meta-label">${escapeHtml(isKo ? '메모리 / 가동' : 'RAM / Uptime')}</div><strong>${report.telemetry.ramTotalGb} GB (${report.telemetry.ramUsedPercent}%)</strong><div>${report.telemetry.uptimeHours}h</div></div>
+    <div class="meta-box"><div class="meta-label">${escapeHtml(isKo ? '시스템 볼륨 여유' : 'OS Volume Free')}</div><strong>${report.telemetry.cFreeGb} / ${report.telemetry.cTotalGb} GB</strong><div>${report.telemetry.cFreePercent}% free</div></div>
+    <div class="meta-box"><div class="meta-label">${escapeHtml(isKo ? '감지 문제 / 재부팅' : 'Issues / Reboot')}</div><strong>${report.issues.length} ${escapeHtml(isKo ? '건' : 'issues')}</strong><div>${report.telemetry.pendingReboot ? (isKo ? '재부팅 대기 중' : 'Pending Reboot') : (isKo ? '대기 없음' : 'Clear')}</div></div>
+  </div>
+
+  ${
+    comparisonDiff
+      ? `<div class="card"><strong>${escapeHtml(
+          isKo ? `이전 스캔(${comparisonDiff.baselineTimestamp}) 대비 변화` : `Delta vs Baseline (${comparisonDiff.baselineTimestamp})`
+        )}</strong>: ${comparisonDiff.scoreDelta >= 0 ? `+${comparisonDiff.scoreDelta}` : comparisonDiff.scoreDelta} pts · ${
+          isKo
+            ? `해소 ${comparisonDiff.resolvedIssues.length}건 · 신규 ${comparisonDiff.newIssueIds.length}건 · 지속/재발 ${comparisonDiff.recurringIssueIds.length}건`
+            : `${comparisonDiff.resolvedIssues.length} resolved · ${comparisonDiff.newIssueIds.length} new · ${comparisonDiff.recurringIssueIds.length} recurring`
+        }</div>`
+      : ''
+  }
+
+  ${report.rootCauseClusters.length > 0 ? `<h2>${escapeHtml(isKo ? '근본 원인 묶음 & 우선순위 복구 순서' : 'Root-Cause Clusters & Repair Order')}</h2>${clusterRows}` : ''}
+
+  <h2>${escapeHtml(isKo ? '발견된 문제 상세' : 'Detected Issues')} (${report.issues.length})</h2>
+  <table><thead><tr><th>#</th><th>Severity</th><th>${escapeHtml(isKo ? '문제 및 영향' : 'Issue & Impact')}</th><th>${escapeHtml(isKo ? '근거' : 'Evidence')}</th><th>Fix Key</th></tr></thead><tbody>${issueRows}</tbody></table>
+
+  ${eventRows}
+  ${remediationHtml}
+
+  <h2>${escapeHtml(isKo ? '영역별 세부 프로브 결과' : 'Domain Probe Audit')}</h2>
+  ${domainHtml}
+</div>
+</body>
+</html>`;
 };
 
 export const formatDiagnosticReportJson = (

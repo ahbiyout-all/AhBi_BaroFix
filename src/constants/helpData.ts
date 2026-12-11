@@ -1309,6 +1309,22 @@ export const HELP_DATA: Record<string, HelpItem> = {
     technicalDetail: 'HKCR\\*\\shell\\runas 및 HKCR\\Directory\\shell\\runas 경로에 추가되었던 레지스트리 키를 삭제합니다.',
     riskLevel: 'LOW',
     category: 'SYSTEM'
+  },
+  disableFastStartup: {
+    title: '빠른 시작(Hiberboot) 비활성화',
+    description: '빠른 시작 모드(HiberbootEnabled=1)로 인한 드라이버 초기화 충돌 및 이중 부팅·절전 오류를 차단합니다.',
+    technicalDetail: 'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power\\HiberbootEnabled 값을 0으로 설정하여 종료 시 커널 세션을 완전히 초기화합니다.',
+    riskLevel: 'LOW',
+    category: 'POWER',
+    safeModeReady: true
+  },
+  fixWinRE: {
+    title: 'Windows 복구 환경(WinRE) 재활성화',
+    description: '비활성화된 Windows 복구 환경(WinRE) 에이전트를 다시 활성화하여 부팅 오류 복구·안전모드 진입 기능을 복구합니다.',
+    technicalDetail: 'reagentc /enable 및 reagentc /info 명령을 실행하여 복구 파티션 기반 WinRE 복구 에이전트를 활성화하고 등록 상태를 확인합니다.',
+    riskLevel: 'LOW',
+    category: 'REPAIR',
+    safeModeReady: true
   }
 };
 
@@ -2604,5 +2620,21 @@ export const HELP_DATA_EN: Record<string, HelpItem> = {
     technicalDetail: 'Deletes the custom keys added to HKCR\\*\\shell\\runas and HKCR\\Directory\\shell\\runas.',
     riskLevel: 'LOW',
     category: 'SYSTEM'
+  },
+  disableFastStartup: {
+    title: 'Disable Fast Startup (Hiberboot)',
+    description: 'Turns off Fast Startup (HiberbootEnabled=0) to perform clean kernel shutdowns and prevent driver/boot conflicts.',
+    technicalDetail: 'Sets HiberbootEnabled registry value to 0 under Session Manager\\Power so hardware and kernel drivers reinitialize cleanly on every boot.',
+    riskLevel: 'LOW',
+    category: 'POWER',
+    safeModeReady: true
+  },
+  fixWinRE: {
+    title: 'Re-Enable Windows Recovery (WinRE)',
+    description: 'Re-enables the Windows Recovery Environment (WinRE) agent so boot repair and Safe Mode tools remain available.',
+    technicalDetail: 'Executes reagentc /enable and reagentc /info to re-register the Windows Recovery Environment image.',
+    riskLevel: 'LOW',
+    category: 'REPAIR',
+    safeModeReady: true
   }
 };

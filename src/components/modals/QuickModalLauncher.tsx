@@ -1,12 +1,20 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useModalStore, ModalType } from '@/store/useModalStore';
-import { 
-  Search, 
-  X, 
-  CornerDownLeft, 
+import { useKnowledgeStore } from '@/store/useKnowledgeStore';
+import { FIX_COMMAND_CATALOG } from '@/services/fixCommandCatalog';
+import { HELP_DATA, HELP_DATA_EN } from '@/constants/helpData';
+import { WizardIssueRecord } from '@/services/wizardKnowledgeService';
+import {
+  Search,
+  X,
+  CornerDownLeft,
   RotateCcw,
   Sliders,
-  FileText
+  FileText,
+  Wrench,
+  BookOpen,
+  Play,
+  HelpCircle
 } from 'lucide-react';
 
 interface QuickModalLauncherProps {
@@ -15,18 +23,35 @@ interface QuickModalLauncherProps {
   lang: 'KO' | 'EN';
 }
 
+type PaletteCategory = 'all' | 'fix' | 'wizard' | 'shell';
+
 interface ModalItem {
   id: ModalType;
   titleKo: string;
   titleEn: string;
   descKo: string;
   descEn: string;
-  category: 'docs' | 'shell';
   badgeKo: string;
   badgeEn: string;
   color: string;
   icon: React.ReactNode;
-  defaultPayload?: any;
+  defaultPayload?: Record<string, unknown>;
+}
+
+interface PaletteEntry {
+  uid: string;
+  kind: 'fix' | 'wizard' | 'shell';
+  title: string;
+  desc: string;
+  metaCode: string;
+  badge: string;
+  color: string;
+  searchText: string;
+  modalItem?: ModalItem;
+  fixKey?: string;
+  helpTitle?: string;
+  helpDesc?: string;
+  wizardIssue?: WizardIssueRecord;
 }
 
 const MODAL_ITEMS: ModalItem[] = [
@@ -34,9 +59,8 @@ const MODAL_ITEMS: ModalItem[] = [
     id: 'HELP_DETAIL',
     titleKo: '마스터 원클릭 해결 종합 가이드',
     titleEn: 'One-Click Misc Fixes Comprehensive Guide',
-    descKo: '오디오, 네트워크, 인쇄 스풀러, 탐색기 등 170+ 원클릭 오류 해결 현장 노하우',
-    descEn: 'Comprehensive troubleshooting guide for 170+ one-click Windows error fixes',
-    category: 'docs',
+    descKo: '오디오, 네트워크, 인쇄 스풀러, 탐색기 등 180+ 원클릭 오류 해결 현장 노하우',
+    descEn: 'Comprehensive troubleshooting guide for 180+ one-click Windows error fixes',
     badgeKo: '가이드',
     badgeEn: 'DOCS',
     color: 'text-teal-400 bg-teal-500/10 border-teal-500/30',
@@ -49,7 +73,6 @@ const MODAL_ITEMS: ModalItem[] = [
     titleEn: 'GitHub Releases Live Update Checker',
     descKo: 'GitHub 리포지토리의 최신 릴리즈 바이너리 및 패치노트 대조 확인',
     descEn: 'Check for latest binaries and SemVer releases on GitHub',
-    category: 'shell',
     badgeKo: '업데이트',
     badgeEn: 'UPDATER',
     color: 'text-indigo-400 bg-indigo-500/10 border-indigo-500/30',
@@ -61,7 +84,6 @@ const MODAL_ITEMS: ModalItem[] = [
     titleEn: 'Startup Mode Selector (Portable vs Installed)',
     descKo: 'USB 포터블 단독 실행 모드 또는 로컬 C: 드라이브 영구 설치 모드 재선택',
     descEn: 'Select USB portable mode or local C: drive permanent installation mode',
-    category: 'shell',
     badgeKo: '구동 모드',
     badgeEn: 'STARTUP MODE',
     color: 'text-amber-400 bg-amber-500/10 border-amber-500/30',
@@ -73,7 +95,6 @@ const MODAL_ITEMS: ModalItem[] = [
     titleEn: 'Software License & Open Source Notice',
     descKo: 'AhBi_BaroFix 정식 사용 허가권 및 서드파티 오픈소스 라이선스 약관',
     descEn: 'AhBi_BaroFix commercial license and third-party open source notices',
-    category: 'docs',
     badgeKo: '라이선스',
     badgeEn: 'LICENSE',
     color: 'text-sky-400 bg-sky-500/10 border-sky-500/30',
@@ -81,17 +102,20 @@ const MODAL_ITEMS: ModalItem[] = [
   }
 ];
 
+const MAX_PALETTE_RESULTS = 60;
+
 export const QuickModalLauncher: React.FC<QuickModalLauncherProps> = ({ isOpen, onClose, lang }) => {
   const { openModal } = useModalStore();
+  const wizardIssues = useKnowledgeStore((s) => s.issues);
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const [activeCategory, setActiveCategory] = useState<string>('all');
+  const [activeCategory, setActiveCategory] = useState<PaletteCategory>('all');
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
   const isKo = lang === 'KO';
+  const helpMap = isKo ? HELP_DATA : HELP_DATA_EN;
 
-  // Focus input when opened
   useEffect(() => {
     if (isOpen) {
       setQuery('');
@@ -102,43 +126,190 @@ export const QuickModalLauncher: React.FC<QuickModalLauncherProps> = ({ isOpen, 
     }
   }, [isOpen]);
 
-  // Filter items
-  const filteredItems = useMemo(() => {
-    const q = query.toLowerCase().trim();
-    return MODAL_ITEMS.filter(item => {
-      if (activeCategory !== 'all' && item.category !== activeCategory) {
-        return false;
-      }
-      if (!q) return true;
-      const matchKo = item.titleKo.toLowerCase().includes(q) || item.descKo.toLowerCase().includes(q);
-      const matchEn = item.titleEn.toLowerCase().includes(q) || item.descEn.toLowerCase().includes(q);
-      const matchId = item.id.toLowerCase().includes(q);
-      const matchBadge = item.badgeKo.toLowerCase().includes(q) || item.badgeEn.toLowerCase().includes(q);
-      return matchKo || matchEn || matchId || matchBadge;
-    });
-  }, [query, activeCategory]);
+  const allEntries = useMemo<PaletteEntry[]>(() => {
+    const entries: PaletteEntry[] = [];
 
-  // Adjust selected index if it exceeds filtered length
+    // 1. Shell & Info Modals
+    for (const modal of MODAL_ITEMS) {
+      const title = isKo ? modal.titleKo : modal.titleEn;
+      const desc = isKo ? modal.descKo : modal.descEn;
+      const badge = isKo ? modal.badgeKo : modal.badgeEn;
+      entries.push({
+        uid: `shell:${modal.id}`,
+        kind: 'shell',
+        title,
+        desc,
+        metaCode: modal.id,
+        badge,
+        color: modal.color,
+        searchText: `${modal.titleKo} ${modal.titleEn} ${modal.descKo} ${modal.descEn} ${modal.id} ${modal.badgeKo} ${modal.badgeEn}`.toLowerCase(),
+        modalItem: modal
+      });
+    }
+
+    // 2. Built-in One-Click Fixes (181)
+    for (const fixKey of Object.keys(FIX_COMMAND_CATALOG)) {
+      const spec = FIX_COMMAND_CATALOG[fixKey];
+      const koMeta = HELP_DATA[fixKey];
+      const enMeta = HELP_DATA_EN[fixKey];
+      const displayMeta = helpMap[fixKey] || koMeta || enMeta;
+      const title = displayMeta?.title || fixKey;
+      const desc = displayMeta?.description || (isKo ? spec.loadingKo : spec.loadingEn);
+      const risk = displayMeta?.riskLevel || 'LOW';
+      const color =
+        risk === 'HIGH'
+          ? 'text-rose-400 bg-rose-500/10 border-rose-500/30'
+          : risk === 'MEDIUM'
+          ? 'text-amber-400 bg-amber-500/10 border-amber-500/30'
+          : 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30';
+
+      entries.push({
+        uid: `fix:${fixKey}`,
+        kind: 'fix',
+        title,
+        desc,
+        metaCode: fixKey,
+        badge: isKo ? `원클릭 (${risk})` : `FIX (${risk})`,
+        color,
+        searchText: `${fixKey} ${spec.actionId} ${koMeta?.title || ''} ${koMeta?.description || ''} ${enMeta?.title || ''} ${enMeta?.description || ''} ${koMeta?.category || ''}`.toLowerCase(),
+        fixKey,
+        helpTitle: displayMeta?.title,
+        helpDesc: displayMeta?.description
+      });
+    }
+
+    // 3. Fix Wizard Collected Knowledge Issues
+    for (const issue of wizardIssues) {
+      const title = isKo ? issue.title || issue.titleEn : issue.titleEn || issue.title;
+      const desc = isKo ? issue.symptoms || issue.symptomsEn : issue.symptomsEn || issue.symptoms;
+      entries.push({
+        uid: `wizard:${issue.id}`,
+        kind: 'wizard',
+        title,
+        desc,
+        metaCode: issue.code || issue.category,
+        badge: issue.category,
+        color: 'text-indigo-400 bg-indigo-500/10 border-indigo-500/30',
+        searchText: `${issue.id} ${issue.code} ${issue.category} ${issue.title} ${issue.titleEn} ${issue.symptoms} ${issue.symptomsEn} ${(issue.searchKeywords || []).join(' ')} ${(issue.mappedFixKeys || []).join(' ')}`.toLowerCase(),
+        wizardIssue: issue
+      });
+    }
+
+    return entries;
+  }, [isKo, helpMap, wizardIssues]);
+
+  const counts = useMemo(() => {
+    const fixCount = Object.keys(FIX_COMMAND_CATALOG).length;
+    const wizardCount = wizardIssues.length;
+    const shellCount = MODAL_ITEMS.length;
+    return {
+      all: fixCount + wizardCount + shellCount,
+      fix: fixCount,
+      wizard: wizardCount,
+      shell: shellCount
+    };
+  }, [wizardIssues.length]);
+
+  const { visibleItems, totalMatchedCount } = useMemo(() => {
+    const q = query.toLowerCase().trim();
+    const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+    const pool = activeCategory === 'all' ? allEntries : allEntries.filter((e) => e.kind === activeCategory);
+
+    if (tokens.length === 0) {
+      return {
+        visibleItems: pool.slice(0, MAX_PALETTE_RESULTS),
+        totalMatchedCount: pool.length
+      };
+    }
+
+    const scored: Array<{ entry: PaletteEntry; score: number }> = [];
+    for (const entry of pool) {
+      let matchedAll = true;
+      let score = 0;
+      const titleLower = entry.title.toLowerCase();
+      const codeLower = entry.metaCode.toLowerCase();
+
+      for (const tok of tokens) {
+        if (!entry.searchText.includes(tok)) {
+          matchedAll = false;
+          break;
+        }
+        if (codeLower === tok) score += 20;
+        else if (codeLower.includes(tok)) score += 10;
+        if (titleLower.startsWith(tok)) score += 12;
+        else if (titleLower.includes(tok)) score += 6;
+        score += 2;
+      }
+
+      if (matchedAll) {
+        if (entry.kind === 'shell') score += 3;
+        else if (entry.kind === 'fix') score += 2;
+        scored.push({ entry, score });
+      }
+    }
+
+    scored.sort((a, b) => b.score - a.score);
+    return {
+      visibleItems: scored.slice(0, MAX_PALETTE_RESULTS).map((s) => s.entry),
+      totalMatchedCount: scored.length
+    };
+  }, [allEntries, query, activeCategory]);
+
   useEffect(() => {
     setSelectedIndex(0);
-  }, [filteredItems.length]);
+  }, [visibleItems.length, activeCategory, query]);
 
-  const handleLaunch = (item: ModalItem) => {
+  const handleLaunch = (entry: PaletteEntry) => {
     onClose();
-    openModal(item.id, item.defaultPayload);
+    if (entry.kind === 'shell' && entry.modalItem) {
+      openModal(entry.modalItem.id, entry.modalItem.defaultPayload);
+      return;
+    }
+    if (entry.kind === 'fix' && entry.fixKey) {
+      window.dispatchEvent(new CustomEvent('ahbi-run-builtin-fix', { detail: { fixKey: entry.fixKey } }));
+      return;
+    }
+    if (entry.kind === 'wizard' && entry.wizardIssue) {
+      const target = entry.wizardIssue;
+      const related = wizardIssues
+        .filter((w) => w.category === target.category && w.id !== target.id)
+        .slice(0, 5);
+      openModal('WIZARD_GUIDE', {
+        issue: target,
+        relatedIssues: [target, ...related],
+        onExecuteBuiltinFix: (fixKey: string) => {
+          window.dispatchEvent(new CustomEvent('ahbi-run-builtin-fix', { detail: { fixKey } }));
+        }
+      });
+    }
+  };
+
+  const handleOpenHelp = (e: React.MouseEvent, entry: PaletteEntry) => {
+    e.stopPropagation();
+    if (!entry.fixKey) return;
+    onClose();
+    openModal('HELP_DETAIL', {
+      helpKey: entry.fixKey,
+      overrideTitle: entry.helpTitle,
+      overrideDesc: entry.helpDesc
+    });
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setSelectedIndex(prev => (prev + 1) % Math.max(1, filteredItems.length));
+      if (visibleItems.length > 0) {
+        setSelectedIndex((prev) => (prev + 1) % visibleItems.length);
+      }
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      setSelectedIndex(prev => (prev - 1 + filteredItems.length) % Math.max(1, filteredItems.length));
+      if (visibleItems.length > 0) {
+        setSelectedIndex((prev) => (prev - 1 + visibleItems.length) % visibleItems.length);
+      }
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      if (filteredItems[selectedIndex]) {
-        handleLaunch(filteredItems[selectedIndex]);
+      if (visibleItems[selectedIndex]) {
+        handleLaunch(visibleItems[selectedIndex]);
       }
     } else if (e.key === 'Escape') {
       e.preventDefault();
@@ -146,24 +317,23 @@ export const QuickModalLauncher: React.FC<QuickModalLauncherProps> = ({ isOpen, 
     }
   };
 
-  // Scroll active item into view
   useEffect(() => {
-    if (listRef.current) {
-      const activeEl = listRef.current.children[selectedIndex] as HTMLElement;
+    if (listRef.current && visibleItems.length > 0) {
+      const activeEl = listRef.current.children[selectedIndex] as HTMLElement | undefined;
       if (activeEl) {
         activeEl.scrollIntoView({ block: 'nearest' });
       }
     }
-  }, [selectedIndex]);
+  }, [selectedIndex, visibleItems.length]);
 
   if (!isOpen) return null;
 
   return (
-    <div 
+    <div
       onClick={onClose}
       className="fixed inset-0 z-[99999] bg-black/75 backdrop-blur-md flex items-start justify-center pt-[10vh] p-4 animate-in fade-in duration-150 cursor-pointer"
     >
-      <div 
+      <div
         onClick={(e) => e.stopPropagation()}
         className="bg-slate-900 border border-slate-700/80 rounded-3xl shadow-2xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[80vh] cursor-default animate-in zoom-in-95 duration-150"
       >
@@ -176,34 +346,47 @@ export const QuickModalLauncher: React.FC<QuickModalLauncherProps> = ({ isOpen, 
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder={isKo ? '보조 도구 및 가이드 모달 검색... (예: AI, 가이드, 업데이트, 모드, 라이선스)' : 'Search assistant & guide modals... (AI, Guide, Update, Startup, License)'}
+            placeholder={
+              isKo
+                ? `통합 명령 팔레트 검색... (${counts.fix}개 원클릭 복구 · ${counts.wizard}개 Fix Wizard · 0x800 · DNS · BSOD)`
+                : `Unified command palette... (${counts.fix} quick fixes · ${counts.wizard} Wizard guides · error codes)`
+            }
             className="flex-1 bg-transparent text-sm font-medium text-slate-100 placeholder:text-slate-500 outline-none"
           />
           {query ? (
             <button
-              onClick={() => { setQuery(''); inputRef.current?.focus(); }}
+              type="button"
+              onClick={() => {
+                setQuery('');
+                inputRef.current?.focus();
+              }}
+              aria-label={isKo ? '검색어 지우기' : 'Clear query'}
               className="p-1 text-slate-400 hover:text-white rounded-lg transition-colors cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
           ) : (
             <div className="flex items-center gap-1 px-2 py-0.5 rounded bg-white/5 text-[10px] font-mono text-slate-400 border border-white/5 select-none">
-              <span>ESC to close</span>
+              <span>ESC</span>
             </div>
           )}
         </div>
 
         {/* Category Filter Tabs */}
         <div className="flex items-center gap-1.5 px-4 py-2 border-b border-white/5 bg-slate-950/30 overflow-x-auto custom-scrollbar text-xs font-mono">
-          {[
-            { id: 'all', labelKo: '전체 (All)', labelEn: 'All' },
-            { id: 'shell', labelKo: '🛠️ 셸 도구', labelEn: 'Shell Tools' },
-            { id: 'docs', labelKo: '📘 가이드 / 약관', labelEn: 'Docs & Legal' },
-          ].map(tab => (
+          {(
+            [
+              { id: 'all', labelKo: `전체 (${counts.all})`, labelEn: `All (${counts.all})` },
+              { id: 'fix', labelKo: `원클릭 복구 (${counts.fix})`, labelEn: `Quick Fixes (${counts.fix})` },
+              { id: 'wizard', labelKo: `Fix Wizard (${counts.wizard})`, labelEn: `Wizard Guides (${counts.wizard})` },
+              { id: 'shell', labelKo: `셸 도구 (${counts.shell})`, labelEn: `Shell Tools (${counts.shell})` }
+            ] as const
+          ).map((tab) => (
             <button
               key={tab.id}
+              type="button"
               onClick={() => setActiveCategory(tab.id)}
-              className={`px-2.5 py-1 rounded-xl transition-all whitespace-nowrap cursor-pointer text-[11px] font-bold ${
+              className={`px-2.5 py-1 rounded-xl transition-all whitespace-nowrap cursor-pointer text-[11px] font-bold tabular-nums ${
                 activeCategory === tab.id
                   ? 'bg-indigo-600 text-white shadow-sm'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-white/5'
@@ -216,18 +399,29 @@ export const QuickModalLauncher: React.FC<QuickModalLauncherProps> = ({ isOpen, 
 
         {/* Results List */}
         <div ref={listRef} className="overflow-y-auto flex-1 p-2 space-y-1 custom-scrollbar">
-          {filteredItems.length === 0 ? (
+          {visibleItems.length === 0 ? (
             <div className="p-10 text-center text-slate-400 space-y-2">
-              <p className="font-bold text-sm">{isKo ? '일치하는 모달 도구가 없습니다.' : 'No matching modal tools found.'}</p>
-              <p className="text-xs text-slate-500">{isKo ? '검색어를 변경하거나 카테고리 필터를 초기화해 보세요.' : 'Try a different search query or reset category filter.'}</p>
+              <p className="font-bold text-sm">{isKo ? '일치하는 복구 항목이나 가이드가 없습니다.' : 'No matching fixes, guides, or tools found.'}</p>
+              <p className="text-xs text-slate-500">
+                {isKo ? '검색어를 변경하거나 카테고리 필터를 전체로 전환해 보세요.' : 'Try a different keyword or switch back to All.'}
+              </p>
             </div>
           ) : (
-            filteredItems.map((item, idx) => {
+            visibleItems.map((entry, idx) => {
               const isSelected = idx === selectedIndex;
+              const iconNode =
+                entry.kind === 'shell' && entry.modalItem ? (
+                  entry.modalItem.icon
+                ) : entry.kind === 'fix' ? (
+                  <Wrench className="w-4 h-4" />
+                ) : (
+                  <BookOpen className="w-4 h-4" />
+                );
+
               return (
                 <div
-                  key={item.id}
-                  onClick={() => handleLaunch(item)}
+                  key={entry.uid}
+                  onClick={() => handleLaunch(entry)}
                   onMouseEnter={() => setSelectedIndex(idx)}
                   className={`p-3 rounded-2xl transition-all cursor-pointer flex items-center justify-between gap-3 border ${
                     isSelected
@@ -236,29 +430,38 @@ export const QuickModalLauncher: React.FC<QuickModalLauncherProps> = ({ isOpen, 
                   }`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <div className={`p-2 rounded-xl border shrink-0 ${item.color}`}>
-                      {item.icon}
-                    </div>
+                    <div className={`p-2 rounded-xl border shrink-0 ${entry.color}`}>{iconNode}</div>
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="text-xs font-bold text-slate-100 truncate">
-                          {isKo ? item.titleKo : item.titleEn}
-                        </span>
-                        <span className={`text-[9.5px] font-mono font-bold px-1.5 py-0.2 rounded border shrink-0 ${item.color}`}>
-                          {isKo ? item.badgeKo : item.badgeEn}
+                        <span className="text-xs font-bold text-slate-100 truncate">{entry.title}</span>
+                        <span className={`text-[9.5px] font-mono font-bold px-1.5 py-0.5 rounded border shrink-0 ${entry.color}`}>
+                          {entry.badge}
                         </span>
                       </div>
-                      <p className="text-[11px] text-slate-400 truncate mt-0.5">
-                        {isKo ? item.descKo : item.descEn}
-                      </p>
+                      <p className="text-[11px] text-slate-400 truncate mt-0.5">{entry.desc}</p>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="text-[10px] font-mono text-slate-500 hidden sm:inline">
-                      {item.id}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {entry.kind === 'fix' && entry.fixKey && (
+                      <button
+                        type="button"
+                        onClick={(e) => handleOpenHelp(e, entry)}
+                        title={isKo ? '상세 설명 및 기술 정보 보기' : 'View help details'}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-white/10 bg-white/5 text-[10.5px] font-semibold text-slate-300 hover:text-white hover:bg-white/15 cursor-pointer"
+                      >
+                        <HelpCircle className="w-3 h-3" />
+                        <span>{isKo ? '가이드' : 'Guide'}</span>
+                      </button>
+                    )}
+                    <span className="text-[10px] font-mono text-slate-500 hidden sm:inline max-w-[120px] truncate">
+                      {entry.metaCode}
                     </span>
-                    <CornerDownLeft className={`w-4 h-4 transition-all ${isSelected ? 'text-indigo-400 translate-x-0.5' : 'opacity-0'}`} />
+                    {entry.kind === 'fix' ? (
+                      <Play className={`w-3.5 h-3.5 transition-all ${isSelected ? 'text-emerald-400' : 'opacity-40'}`} />
+                    ) : (
+                      <CornerDownLeft className={`w-4 h-4 transition-all ${isSelected ? 'text-indigo-400 translate-x-0.5' : 'opacity-0'}`} />
+                    )}
                   </div>
                 </div>
               );
@@ -269,17 +472,22 @@ export const QuickModalLauncher: React.FC<QuickModalLauncherProps> = ({ isOpen, 
         {/* Footer info */}
         <div className="px-4 py-2.5 bg-slate-950/70 border-t border-white/5 flex items-center justify-between text-[11px] font-mono text-slate-400">
           <div className="flex items-center gap-3">
-            <span>↑↓ 이동 (Navigate)</span>
+            <span>↑↓ {isKo ? '이동' : 'Navigate'}</span>
             <span>·</span>
-            <span>↵ 실행 (Launch)</span>
+            <span>↵ {isKo ? '실행/열기' : 'Run / Open'}</span>
             <span>·</span>
-            <span>Esc 닫기 (Close)</span>
+            <span>Esc {isKo ? '닫기' : 'Close'}</span>
           </div>
-          <span className="text-indigo-400 font-bold">
-            {isKo ? `총 ${filteredItems.length}개 모달` : `${filteredItems.length} Modals`}
+          <span className="text-indigo-400 font-bold tabular-nums">
+            {totalMatchedCount > visibleItems.length
+              ? (isKo
+                  ? `${totalMatchedCount}건 중 상위 ${visibleItems.length}건`
+                  : `${visibleItems.length} of ${totalMatchedCount}`)
+              : (isKo ? `총 ${totalMatchedCount}개` : `${totalMatchedCount} Items`)}
           </span>
         </div>
       </div>
     </div>
   );
 };
+

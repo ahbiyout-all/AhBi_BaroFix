@@ -1,0 +1,1395 @@
+export interface FixCommandSpec {
+  actionId: string;
+  cmd: string;
+  loadingKo: string;
+  loadingEn: string;
+}
+
+export const FIX_COMMAND_CATALOG: Record<string, FixCommandSpec> = {
+  fixPrintSpooler: {
+    actionId: 'fix-print-spooler',
+    cmd: `Stop-Service -Name Spooler -Force -ErrorAction SilentlyContinue
+Remove-Item -Path "$env:windir\\System32\\spool\\PRINTERS\\*.*" -Force -Recurse -ErrorAction SilentlyContinue
+Start-Service -Name Spooler -ErrorAction SilentlyContinue`,
+    loadingKo: '프린터 스풀러 초기화 중...',
+    loadingEn: 'Resetting Print Spooler...'
+  },
+  fixWindowsUpdate: {
+    actionId: 'fix-windows-update',
+    cmd: `Stop-Service -Name wuauserv -Force -ErrorAction SilentlyContinue
+Stop-Service -Name cryptSvc -Force -ErrorAction SilentlyContinue
+Stop-Service -Name bits -Force -ErrorAction SilentlyContinue
+Stop-Service -Name msiserver -Force -ErrorAction SilentlyContinue
+Rename-Item -Path "$env:windir\\SoftwareDistribution" -NewName "SoftwareDistribution.old" -ErrorAction SilentlyContinue
+Rename-Item -Path "$env:windir\\System32\\catroot2" -NewName "catroot2.old" -ErrorAction SilentlyContinue
+Start-Service -Name wuauserv -ErrorAction SilentlyContinue
+Start-Service -Name cryptSvc -ErrorAction SilentlyContinue
+Start-Service -Name bits -ErrorAction SilentlyContinue
+Start-Service -Name msiserver -ErrorAction SilentlyContinue`,
+    loadingKo: '업데이트 폴더 초기화 중...',
+    loadingEn: 'Resetting Windows Update...'
+  },
+  fixIconCache: {
+    actionId: 'fix-icon-cache',
+    cmd: `ie4uinit.exe -show
+taskkill /IM explorer.exe /F
+Remove-Item -Path "$env:localappdata\\IconCache.db" -Force -ErrorAction SilentlyContinue
+Remove-Item -Path "$env:localappdata\\Microsoft\\Windows\\Explorer\\iconcache*" -Force -ErrorAction SilentlyContinue
+Start-Process explorer.exe`,
+    loadingKo: '아이콘 캐시 초기화 중...',
+    loadingEn: 'Resetting Icon Cache...'
+  },
+  fixNetworkIcon: {
+    actionId: 'fix-network-icon',
+    cmd: `Restart-Service -Name NlaSvc -Force -ErrorAction SilentlyContinue
+Restart-Service -Name netprofm -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '네트워크 아이콘 복구 중...',
+    loadingEn: 'Fixing Network Icon...'
+  },
+  resetStore: {
+    actionId: 'reset-store',
+    cmd: `wsreset.exe`,
+    loadingKo: '스토어 초기화 중...',
+    loadingEn: 'Resetting Windows Store...'
+  },
+  flushDNS: {
+    actionId: 'flush-dns',
+    cmd: `ipconfig /flushdns
+ipconfig /registerdns
+ipconfig /release
+ipconfig /renew`,
+    loadingKo: 'DNS 캐시 초기화 중...',
+    loadingEn: 'Flushing DNS Cache...'
+  },
+  restartAudio: {
+    actionId: 'restart-audio',
+    cmd: `Restart-Service -Name Audiosrv -Force -ErrorAction SilentlyContinue
+Restart-Service -Name AudioEndpointBuilder -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '오디오 서비스 재시작 중...',
+    loadingEn: 'Restarting Audio Services...'
+  },
+  fixStartMenu: {
+    actionId: 'fix-start-menu',
+    cmd: `Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
+Stop-Process -Name StartMenuExperienceHost -Force -ErrorAction SilentlyContinue
+Stop-Process -Name SearchHost -Force -ErrorAction SilentlyContinue
+Start-Process explorer.exe`,
+    loadingKo: '시작 메뉴/작업표시줄 복구 중...',
+    loadingEn: 'Fixing Start Menu/Taskbar...'
+  },
+  clearTemp: {
+    actionId: 'clear-temp',
+    cmd: `Remove-Item -Path "$env:TEMP\\*" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -Path "$env:WINDIR\\Temp\\*" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -Path "$env:WINDIR\\Prefetch\\*" -Recurse -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '임시 파일 정리 중...',
+    loadingEn: 'Clearing Temp Files...'
+  },
+  restartBluetooth: {
+    actionId: 'restart-bluetooth',
+    cmd: `Restart-Service -Name bthserv -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '블루투스 서비스 재시작 중...',
+    loadingEn: 'Restarting Bluetooth Service...'
+  },
+  resetNetwork: {
+    actionId: 'reset-network',
+    cmd: `netsh winsock reset
+netsh int ip reset`,
+    loadingKo: 'TCP/IP 및 Winsock 초기화 중...',
+    loadingEn: 'Resetting TCP/IP & Winsock...'
+  },
+  clearThumbnails: {
+    actionId: 'clear-thumbnails',
+    cmd: `Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
+Remove-Item -Path "$env:localappdata\\Microsoft\\Windows\\Explorer\\thumbcache_*.db" -Force -ErrorAction SilentlyContinue
+Start-Process explorer.exe`,
+    loadingKo: '미리보기 썸네일 캐시 초기화 중...',
+    loadingEn: 'Clearing Thumbnail Cache...'
+  },
+  fixTimeSync: {
+    actionId: 'fix-time-sync',
+    cmd: `Stop-Service w32time -ErrorAction SilentlyContinue
+w32tm /unregister
+w32tm /register
+Start-Service w32time -ErrorAction SilentlyContinue
+w32tm /resync`,
+    loadingKo: '시간 동기화 복구 중...',
+    loadingEn: 'Fixing Time Sync...'
+  },
+  resetClipboard: {
+    actionId: 'reset-clipboard',
+    cmd: `Restart-Service -Name cbdhsvc* -Force -ErrorAction SilentlyContinue
+echo off | clip`,
+    loadingKo: '클립보드 초기화 중...',
+    loadingEn: 'Resetting Clipboard...'
+  },
+  fixIME: {
+    actionId: 'fix-ime',
+    cmd: `Stop-Process -Name ctfmon -Force -ErrorAction SilentlyContinue
+Start-Process "$env:windir\\System32\\ctfmon.exe"`,
+    loadingKo: '한영 전환 복구 중...',
+    loadingEn: 'Fixing IME...'
+  },
+  fixSearch: {
+    actionId: 'fix-search',
+    cmd: `Stop-Process -Name SearchHost -Force -ErrorAction SilentlyContinue
+Stop-Process -Name SearchUI -Force -ErrorAction SilentlyContinue
+Restart-Service -Name WSearch -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '윈도우 검색 복구 중...',
+    loadingEn: 'Fixing Windows Search...'
+  },
+  fixDefender: {
+    actionId: 'fix-defender',
+    cmd: `Get-AppxPackage Microsoft.SecHealthUI -AllUsers | Reset-AppxPackage -ErrorAction SilentlyContinue`,
+    loadingKo: '윈도우 보안 앱 초기화 중...',
+    loadingEn: 'Resetting Windows Security...'
+  },
+  fixDisplayCache: {
+    actionId: 'fix-display-cache',
+    cmd: `Remove-Item -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers\\Configuration" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers\\Connectivity" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers\\ScaleFactors" -Recurse -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '디스플레이 캐시 초기화 중...',
+    loadingEn: 'Clearing Display Cache...'
+  },
+  fixInstaller: {
+    actionId: 'fix-installer',
+    cmd: `Stop-Service -Name msiserver -Force -ErrorAction SilentlyContinue
+msiexec /unregister
+msiexec /regserver
+Start-Service -Name msiserver -ErrorAction SilentlyContinue`,
+    loadingKo: 'Windows Installer 복구 중...',
+    loadingEn: 'Fixing Windows Installer...'
+  },
+  fixNightLight: {
+    actionId: 'fix-night-light',
+    cmd: `Remove-Item -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\CloudStore\\Store\\DefaultAccount\\Current\\default$windows.data.bluelightreduction.bluelightreductionstate" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\CloudStore\\Store\\DefaultAccount\\Current\\default$windows.data.bluelightreduction.settings" -Recurse -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '야간 모드 복구 중...',
+    loadingEn: 'Fixing Night Light...'
+  },
+  fixNotifications: {
+    actionId: 'fix-notifications',
+    cmd: `Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
+Remove-Item -Path "$env:localappdata\\Microsoft\\Windows\\Notifications\\wpndatabase.db" -Force -ErrorAction SilentlyContinue
+Start-Process explorer.exe`,
+    loadingKo: '알림 센터 초기화 중...',
+    loadingEn: 'Resetting Notifications...'
+  },
+  fixCamera: {
+    actionId: 'fix-camera',
+    cmd: `Restart-Service -Name FrameServer -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '카메라 서비스 재시작 중...',
+    loadingEn: 'Restarting Camera Service...'
+  },
+  fixSysMain: {
+    actionId: 'fix-sysmain',
+    cmd: `Restart-Service -Name SysMain -Force -ErrorAction SilentlyContinue`,
+    loadingKo: 'SysMain 서비스 재시작 중...',
+    loadingEn: 'Restarting SysMain...'
+  },
+  fixFontCache: {
+    actionId: 'fix-font-cache',
+    cmd: `Stop-Service -Name FontCache -Force -ErrorAction SilentlyContinue
+Stop-Service -Name FontCache3.0.0.0 -Force -ErrorAction SilentlyContinue
+Remove-Item -Path "$env:windir\\ServiceProfiles\\LocalService\\AppData\\Local\\FontCache\\*.*" -Force -Recurse -ErrorAction SilentlyContinue
+Start-Service -Name FontCache -ErrorAction SilentlyContinue`,
+    loadingKo: '폰트 캐시 초기화 중...',
+    loadingEn: 'Clearing Font Cache...'
+  },
+  fixBiometrics: {
+    actionId: 'fix-biometrics',
+    cmd: `Stop-Service -Name WbioSrvc -Force -ErrorAction SilentlyContinue
+Start-Service -Name WbioSrvc -ErrorAction SilentlyContinue`,
+    loadingKo: '생체 인식 서비스 재시작 중...',
+    loadingEn: 'Restarting Biometric Service...'
+  },
+  fixTaskManager: {
+    actionId: 'fix-task-manager',
+    cmd: `Remove-ItemProperty -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System" -Name "DisableTaskMgr" -ErrorAction SilentlyContinue
+Remove-ItemProperty -Path "HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System" -Name "DisableTaskMgr" -ErrorAction SilentlyContinue`,
+    loadingKo: '작업 관리자 잠금 해제 중...',
+    loadingEn: 'Unlocking Task Manager...'
+  },
+  fixDeliveryOpt: {
+    actionId: 'fix-delivery-opt',
+    cmd: `Stop-Service -Name DoSvc -Force -ErrorAction SilentlyContinue
+Remove-Item -Path "$env:windir\\SoftwareDistribution\\DeliveryOptimization\\*" -Recurse -Force -ErrorAction SilentlyContinue
+Start-Service -Name DoSvc -ErrorAction SilentlyContinue`,
+    loadingKo: '전송 최적화 캐시 초기화 중...',
+    loadingEn: 'Clearing Delivery Optimization Cache...'
+  },
+  fixQuickAccess: {
+    actionId: 'fix-quick-access',
+    cmd: `Remove-Item -Path "$env:APPDATA\\Microsoft\\Windows\\Recent\\*" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -Path "$env:APPDATA\\Microsoft\\Windows\\Recent\\AutomaticDestinations\\*" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -Path "$env:APPDATA\\Microsoft\\Windows\\Recent\\CustomDestinations\\*" -Recurse -Force -ErrorAction SilentlyContinue
+Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
+Start-Process explorer.exe`,
+    loadingKo: '바로 가기/최근 항목 초기화 중...',
+    loadingEn: 'Clearing Quick Access Cache...'
+  },
+  fixActivation: {
+    actionId: 'fix-activation',
+    cmd: `Stop-Service -Name sppsvc -Force -ErrorAction SilentlyContinue
+Start-Service -Name sppsvc -ErrorAction SilentlyContinue`,
+    loadingKo: '정품 인증 서비스 재시작 중...',
+    loadingEn: 'Restarting Software Protection Service...'
+  },
+  fixGameBar: {
+    actionId: 'fix-game-bar',
+    cmd: `Get-AppxPackage Microsoft.XboxGamingOverlay -AllUsers | Reset-AppxPackage -ErrorAction SilentlyContinue`,
+    loadingKo: 'Xbox Game Bar 초기화 중...',
+    loadingEn: 'Resetting Xbox Game Bar...'
+  },
+  fixHyperV: {
+    actionId: 'fix-hyper-v',
+    cmd: `Restart-Service -Name vmcompute -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '가상화 서비스 재시작 중...',
+    loadingEn: 'Restarting Hyper-V Service...'
+  },
+  fixLocation: {
+    actionId: 'fix-location',
+    cmd: `Restart-Service -Name lfsvc -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '위치 서비스 재시작 중...',
+    loadingEn: 'Restarting Location Service...'
+  },
+  fixTouchpad: {
+    actionId: 'fix-touchpad',
+    cmd: `Restart-Service -Name TabletInputService -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '터치/펜 서비스 재시작 중...',
+    loadingEn: 'Restarting Touch/Pen Service...'
+  },
+  fixFirewall: {
+    actionId: 'fix-firewall',
+    cmd: `netsh advfirewall reset`,
+    loadingKo: '방화벽 설정 초기화 중...',
+    loadingEn: 'Resetting Windows Firewall...'
+  },
+  clearEventLogs: {
+    actionId: 'clear-event-logs',
+    cmd: `wevtutil el | ForEach-Object { wevtutil cl $_ } -ErrorAction SilentlyContinue`,
+    loadingKo: '이벤트 로그 초기화 중...',
+    loadingEn: 'Clearing Event Logs...'
+  },
+  resetPowerPlans: {
+    actionId: 'reset-power-plans',
+    cmd: `powercfg -restoredefaultschemes`,
+    loadingKo: '전원 관리 옵션 초기화 중...',
+    loadingEn: 'Resetting Power Plans...'
+  },
+  fixSpotlight: {
+    actionId: 'fix-spotlight',
+    cmd: `Remove-Item -Path "$env:localappdata\\Packages\\Microsoft.Windows.ContentDeliveryManager_cw5n1h2txyewy\\LocalState\\Assets\\*" -Force -ErrorAction SilentlyContinue
+Remove-Item -Path "$env:localappdata\\Packages\\Microsoft.Windows.ContentDeliveryManager_cw5n1h2txyewy\\Settings\\*" -Force -ErrorAction SilentlyContinue
+Add-AppxPackage -Register "$env:windir\\SystemApps\\Microsoft.Windows.ContentDeliveryManager_cw5n1h2txyewy\\AppxManifest.xml" -DisableDevelopmentMode -ErrorAction SilentlyContinue`,
+    loadingKo: '잠금화면 배경 복구 중...',
+    loadingEn: 'Fixing Windows Spotlight...'
+  },
+  resetWMI: {
+    actionId: 'reset-wmi',
+    cmd: `Stop-Service -Name winmgmt -Force -ErrorAction SilentlyContinue
+winmgmt /resetrepository
+Start-Service -Name winmgmt -ErrorAction SilentlyContinue`,
+    loadingKo: 'WMI 저장소 초기화 중...',
+    loadingEn: 'Resetting WMI Repository...'
+  },
+  clearARP: {
+    actionId: 'clear-arp',
+    cmd: `arp -d *`,
+    loadingKo: 'ARP 캐시 초기화 중...',
+    loadingEn: 'Clearing ARP Cache...'
+  },
+  resetGPO: {
+    actionId: 'reset-gpo',
+    cmd: `Remove-Item -Path "$env:windir\\System32\\GroupPolicyUsers" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -Path "$env:windir\\System32\\GroupPolicy" -Recurse -Force -ErrorAction SilentlyContinue
+gpupdate /force`,
+    loadingKo: '그룹 정책 초기화 중...',
+    loadingEn: 'Resetting Group Policy...'
+  },
+  clearWER: {
+    actionId: 'clear-wer',
+    cmd: `Remove-Item -Path "$env:ProgramData\\Microsoft\\Windows\\WER\\ReportArchive\\*" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -Path "$env:ProgramData\\Microsoft\\Windows\\WER\\ReportQueue\\*" -Recurse -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '오류 보고 파일 정리 중...',
+    loadingEn: 'Clearing WER Archive...'
+  },
+  restartDWM: {
+    actionId: 'restart-dwm',
+    cmd: `Stop-Process -Name dwm -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '데스크톱 창 관리자 재시작 중...',
+    loadingEn: 'Restarting DWM...'
+  },
+  resetHosts: {
+    actionId: 'reset-hosts',
+    cmd: `$hostsPath = "$env:windir\\System32\\drivers\\etc\\hosts"
+$defaultHosts = "# Copyright (c) 1993-2009 Microsoft Corp.\`r\`n#\`r\`n# This is a sample HOSTS file used by Microsoft TCP/IP for Windows.\`r\`n#\`r\`n127.0.0.1 localhost\`r\`n::1 localhost"
+Set-Content -Path $hostsPath -Value $defaultHosts -Force`,
+    loadingKo: 'Hosts 파일 초기화 중...',
+    loadingEn: 'Resetting Hosts File...'
+  },
+  fixShellExp: {
+    actionId: 'fix-shell-exp',
+    cmd: `Stop-Process -Name ShellExperienceHost -Force -ErrorAction SilentlyContinue
+Stop-Process -Name StartMenuExperienceHost -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '팝업 UI 프로세스 재시작 중...',
+    loadingEn: 'Restarting Shell Experience Host...'
+  },
+  reRegisterApps: {
+    actionId: 're-register-apps',
+    cmd: `Get-AppXPackage -AllUsers | Foreach {Add-AppxPackage -DisableDevelopmentMode -Register "$($_.InstallLocation)\\AppXManifest.xml"} -ErrorAction SilentlyContinue`,
+    loadingKo: '기본 앱 재등록 중...',
+    loadingEn: 'Re-registering Apps...'
+  },
+  clearDefenderHistory: {
+    actionId: 'clear-defender-history',
+    cmd: `Remove-Item -Path "$env:ProgramData\\Microsoft\\Windows Defender\\Scans\\History\\Service\\*" -Recurse -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '디펜더 기록 삭제 중...',
+    loadingEn: 'Clearing Defender History...'
+  },
+  resetFolderViews: {
+    actionId: 'reset-folder-views',
+    cmd: `Remove-Item -Path "HKCU:\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -Path "HKCU:\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\Bags" -Recurse -Force -ErrorAction SilentlyContinue
+Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
+Start-Process explorer.exe`,
+    loadingKo: '폴더 보기 설정 초기화 중...',
+    loadingEn: 'Resetting Folder Views...'
+  },
+  fixRecycleBin: {
+    actionId: 'fix-recycle-bin',
+    cmd: `Remove-Item -Path "$env:SystemDrive\\$Recycle.bin" -Recurse -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '휴지통 복구 중...',
+    loadingEn: 'Fixing Recycle Bin...'
+  },
+  fixAutoTuning: {
+    actionId: 'fix-auto-tuning',
+    cmd: `netsh int tcp set global autotuninglevel=normal`,
+    loadingKo: 'TCP 자동 튜닝 복구 중...',
+    loadingEn: 'Fixing TCP Auto-Tuning...'
+  },
+  clearBitsQueue: {
+    actionId: 'clear-bits-queue',
+    cmd: `bitsadmin /reset /allusers`,
+    loadingKo: 'BITS 대기열 초기화 중...',
+    loadingEn: 'Clearing BITS Queue...'
+  },
+  resetNgc: {
+    actionId: 'reset-ngc',
+    cmd: `Takeown /f "$env:windir\\ServiceProfiles\\LocalService\\AppData\\Local\\Microsoft\\Ngc" /r /d y
+icacls "$env:windir\\ServiceProfiles\\LocalService\\AppData\\Local\\Microsoft\\Ngc" /grant administrators:F /t
+Remove-Item -Path "$env:windir\\ServiceProfiles\\LocalService\\AppData\\Local\\Microsoft\\Ngc\\*" -Recurse -Force -ErrorAction SilentlyContinue`,
+    loadingKo: 'PIN 데이터 초기화 중...',
+    loadingEn: 'Resetting PIN Data...'
+  },
+  restartVSS: {
+    actionId: 'restart-vss',
+    cmd: `Stop-Service -Name vss -Force -ErrorAction SilentlyContinue
+Start-Service -Name vss -ErrorAction SilentlyContinue`,
+    loadingKo: 'VSS 서비스 재시작 중...',
+    loadingEn: 'Restarting VSS...'
+  },
+  clearRDPHistory: {
+    actionId: 'clear-rdp-history',
+    cmd: `Remove-Item -Path "HKCU:\\Software\\Microsoft\\Terminal Server Client\\Default" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -Path "HKCU:\\Software\\Microsoft\\Terminal Server Client\\Servers" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -Path "$env:USERPROFILE\\Documents\\Default.rdp" -Force -ErrorAction SilentlyContinue`,
+    loadingKo: 'RDP 기록 삭제 중...',
+    loadingEn: 'Clearing RDP History...'
+  },
+  setNetworkPrivate: {
+    actionId: 'set-network-private',
+    cmd: `Get-NetConnectionProfile | Set-NetConnectionProfile -NetworkCategory Private`,
+    loadingKo: '네트워크 프로필 변경 중...',
+    loadingEn: 'Setting Network to Private...'
+  },
+  fixWUPolicies: {
+    actionId: 'fix-wu-policies',
+    cmd: `Remove-Item -Path "HKLM:\\Software\\Policies\\Microsoft\\Windows\\WindowsUpdate" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -Path "HKCU:\\Software\\Policies\\Microsoft\\Windows\\WindowsUpdate" -Recurse -Force -ErrorAction SilentlyContinue
+Restart-Service -Name wuauserv -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '업데이트 정책 초기화 중...',
+    loadingEn: 'Resetting Update Policies...'
+  },
+  fixAudioMixer: {
+    actionId: 'fix-audio-mixer',
+    cmd: `Remove-Item -Path "HKCU:\\Software\\Microsoft\\Internet Explorer\\LowRegistry\\Audio\\PolicyConfig\\PropertyStore" -Recurse -Force -ErrorAction SilentlyContinue
+Restart-Service -Name Audiosrv -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '볼륨 믹서 초기화 중...',
+    loadingEn: 'Resetting Audio Mixer...'
+  },
+  fixTrayIcons: {
+    actionId: 'fix-tray-icons',
+    cmd: `Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
+Remove-ItemProperty -Path "HKCU:\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\TrayNotify" -Name "IconStreams" -ErrorAction SilentlyContinue
+Remove-ItemProperty -Path "HKCU:\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\TrayNotify" -Name "PastIconsStream" -ErrorAction SilentlyContinue
+Start-Process explorer.exe`,
+    loadingKo: '트레이 아이콘 초기화 중...',
+    loadingEn: 'Resetting Tray Icons...'
+  },
+  clearActivityHistory: {
+    actionId: 'clear-activity-history',
+    cmd: `Remove-Item -Path "$env:localappdata\\ConnectedDevicesPlatform\\*" -Recurse -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '활동 기록 삭제 중...',
+    loadingEn: 'Clearing Activity History...'
+  },
+  clearRDPCache: {
+    actionId: 'clear-rdp-cache',
+    cmd: `Remove-Item -Path "$env:localappdata\\Microsoft\\Terminal Server Client\\Cache\\*" -Force -ErrorAction SilentlyContinue`,
+    loadingKo: 'RDP 캐시 삭제 중...',
+    loadingEn: 'Clearing RDP Cache...'
+  },
+  restartNetAdapters: {
+    actionId: 'restart-net-adapters',
+    cmd: `Get-NetAdapter | Restart-NetAdapter -ErrorAction SilentlyContinue`,
+    loadingKo: '네트워크 어댑터 재시작 중...',
+    loadingEn: 'Restarting Network Adapters...'
+  },
+  clearRunHistory: {
+    actionId: 'clear-run-history',
+    cmd: `Remove-Item -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\RunMRU" -Recurse -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '실행 기록 삭제 중...',
+    loadingEn: 'Clearing Run History...'
+  },
+  clearExplorerSearch: {
+    actionId: 'clear-explorer-search',
+    cmd: `Remove-Item -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\WordWheelQuery" -Recurse -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '탐색기 검색 기록 삭제 중...',
+    loadingEn: 'Clearing Explorer Search...'
+  },
+  resetPerfCounters: {
+    actionId: 'reset-perf-counters',
+    cmd: `lodctr /r`,
+    loadingKo: '성능 카운터 초기화 중...',
+    loadingEn: 'Resetting Performance Counters...'
+  },
+  resetWinHTTPProxy: {
+    actionId: 'reset-winhttp-proxy',
+    cmd: `netsh winhttp reset proxy`,
+    loadingKo: 'WinHTTP 프록시 초기화 중...',
+    loadingEn: 'Resetting WinHTTP Proxy...'
+  },
+  clearWUCache: {
+    actionId: 'clear-wu-cache',
+    cmd: `Stop-Service -Name wuauserv -Force -ErrorAction SilentlyContinue
+Stop-Service -Name bits -Force -ErrorAction SilentlyContinue
+Remove-Item -Path "$env:windir\\SoftwareDistribution\\Download\\*" -Recurse -Force -ErrorAction SilentlyContinue
+Start-Service -Name wuauserv -ErrorAction SilentlyContinue
+Start-Service -Name bits -ErrorAction SilentlyContinue`,
+    loadingKo: '윈도우 업데이트 캐시 삭제 중...',
+    loadingEn: 'Clearing Windows Update Cache...'
+  },
+  resetNetworkProfiles: {
+    actionId: 'reset-network-profiles',
+    cmd: `Remove-Item -Path "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\NetworkList\\Profiles\\*" -Recurse -Force -ErrorAction SilentlyContinue
+Restart-Service -Name nlasvc -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '네트워크 프로필 초기화 중...',
+    loadingEn: 'Resetting Network Profiles...'
+  },
+  killMsiExec: {
+    actionId: 'kill-msiexec',
+    cmd: `Stop-Process -Name msiexec -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '설치 프로세스 강제 종료 중...',
+    loadingEn: 'Killing Installer Processes...'
+  },
+  resetDefenderSigs: {
+    actionId: 'reset-defender-sigs',
+    cmd: `& "$env:ProgramFiles\\Windows Defender\\MpCmdRun.exe" -RemoveDefinitions -All
+& "$env:ProgramFiles\\Windows Defender\\MpCmdRun.exe" -SignatureUpdate`,
+    loadingKo: '디펜더 엔진/시그니처 초기화 중...',
+    loadingEn: 'Resetting Defender Signatures...'
+  },
+  restartVaultSvc: {
+    actionId: 'restart-vaultsvc',
+    cmd: `Restart-Service -Name VaultSvc -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '자격 증명 관리자 재시작 중...',
+    loadingEn: 'Restarting Credential Manager...'
+  },
+  restartAudioEndpoint: {
+    actionId: 'restart-audio-endpoint',
+    cmd: `Restart-Service -Name AudioEndpointBuilder -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '오디오 엔드포인트 재시작 중...',
+    loadingEn: 'Restarting Audio Endpoint Builder...'
+  },
+  clearPrefetch: {
+    actionId: 'clear-prefetch',
+    cmd: `Remove-Item -Path "$env:windir\\Prefetch\\*" -Force -ErrorAction SilentlyContinue`,
+    loadingKo: 'Prefetch 캐시 삭제 중...',
+    loadingEn: 'Clearing Prefetch Cache...'
+  },
+  deletePendingXml: {
+    actionId: 'delete-pending-xml',
+    cmd: `Takeown /f "$env:windir\\WinSxS\\pending.xml" /a
+icacls "$env:windir\\WinSxS\\pending.xml" /grant administrators:F
+Remove-Item -Path "$env:windir\\WinSxS\\pending.xml" -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '보류 중인 업데이트 파일 삭제 중...',
+    loadingEn: 'Deleting Pending Update XML...'
+  },
+  clearStoreCache: {
+    actionId: 'clear-store-cache',
+    cmd: `Remove-Item -Path "$env:localappdata\\Packages\\Microsoft.WindowsStore_8wekyb3d8bbwe\\LocalCache\\*" -Recurse -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '스토어 로컬 캐시 삭제 중...',
+    loadingEn: 'Clearing Store Local Cache...'
+  },
+  rebuildSearchIndex: {
+    actionId: 'rebuild-search-index',
+    cmd: `Stop-Service -Name WSearch -Force -ErrorAction SilentlyContinue
+Remove-Item -Path "$env:ProgramData\\Microsoft\\Search\\Data\\Applications\\Windows\\*" -Recurse -Force -ErrorAction SilentlyContinue
+Start-Service -Name WSearch -ErrorAction SilentlyContinue`,
+    loadingKo: '검색 인덱스 재구축 중...',
+    loadingEn: 'Rebuilding Search Index...'
+  },
+  fixOneDrive: {
+    actionId: 'fix-onedrive',
+    cmd: `$onedrive = "$env:localappdata\\Microsoft\\OneDrive\\onedrive.exe"
+if (Test-Path $onedrive) {
+  Start-Process $onedrive -ArgumentList "/reset" -Wait -NoNewWindow
+  Start-Process $onedrive
+} else {
+  $onedrive = "$env:ProgramFiles\\Microsoft OneDrive\\onedrive.exe"
+  if (Test-Path $onedrive) {
+    Start-Process $onedrive -ArgumentList "/reset" -Wait -NoNewWindow
+    Start-Process $onedrive
+  }
+}`,
+    loadingKo: 'OneDrive 초기화 중...',
+    loadingEn: 'Resetting OneDrive...'
+  },
+  clearCrashDumps: {
+    actionId: 'clear-crash-dumps',
+    cmd: `Remove-Item -Path "$env:windir\\Minidump\\*" -Force -Recurse -ErrorAction SilentlyContinue
+Remove-Item -Path "$env:windir\\MEMORY.DMP" -Force -ErrorAction SilentlyContinue
+Remove-Item -Path "$env:localappdata\\CrashDumps\\*" -Force -Recurse -ErrorAction SilentlyContinue`,
+    loadingKo: '크래시 덤프 삭제 중...',
+    loadingEn: 'Clearing Crash Dumps...'
+  },
+  clearDirectXCache: {
+    actionId: 'clear-directx-cache',
+    cmd: `Remove-Item -Path "$env:localappdata\\D3DSCache\\*" -Force -Recurse -ErrorAction SilentlyContinue
+Remove-Item -Path "$env:localappdata\\NVIDIA\\GLCache\\*" -Force -Recurse -ErrorAction SilentlyContinue
+Remove-Item -Path "$env:localappdata\\AMD\\DxCache\\*" -Force -Recurse -ErrorAction SilentlyContinue`,
+    loadingKo: 'DirectX 캐시 삭제 중...',
+    loadingEn: 'Clearing DirectX Cache...'
+  },
+  fixAppReadiness: {
+    actionId: 'fix-app-readiness',
+    cmd: `Restart-Service -Name AppReadiness -Force -ErrorAction SilentlyContinue`,
+    loadingKo: 'App Readiness 재시작 중...',
+    loadingEn: 'Restarting App Readiness...'
+  },
+  clearRecentDocs: {
+    actionId: 'clear-recent-docs',
+    cmd: `Remove-Item -Path "$env:appdata\\Microsoft\\Windows\\Recent\\*" -Force -Recurse -ErrorAction SilentlyContinue
+Remove-Item -Path "$env:appdata\\Microsoft\\Windows\\Recent\\AutomaticDestinations\\*" -Force -Recurse -ErrorAction SilentlyContinue
+Remove-Item -Path "$env:appdata\\Microsoft\\Windows\\Recent\\CustomDestinations\\*" -Force -Recurse -ErrorAction SilentlyContinue`,
+    loadingKo: '최근 문서 기록 삭제 중...',
+    loadingEn: 'Clearing Recent Docs...'
+  },
+  fixWLANAutoConfig: {
+    actionId: 'fix-wlan-autoconfig',
+    cmd: `Restart-Service -Name WlanSvc -Force -ErrorAction SilentlyContinue`,
+    loadingKo: 'WLAN AutoConfig 재시작 중...',
+    loadingEn: 'Restarting WLAN AutoConfig...'
+  },
+  clearCatroot2: {
+    actionId: 'clear-catroot2',
+    cmd: `Stop-Service -Name cryptsvc -Force -ErrorAction SilentlyContinue
+Remove-Item -Path "$env:windir\\System32\\catroot2\\*" -Force -Recurse -ErrorAction SilentlyContinue
+Start-Service -Name cryptsvc -ErrorAction SilentlyContinue`,
+    loadingKo: 'Catroot2 초기화 중...',
+    loadingEn: 'Clearing Catroot2...'
+  },
+  fixXboxLive: {
+    actionId: 'fix-xbox-live',
+    cmd: `Restart-Service -Name XblAuthManager -Force -ErrorAction SilentlyContinue
+Restart-Service -Name XblGameSave -Force -ErrorAction SilentlyContinue
+Restart-Service -Name XboxNetApiSvc -Force -ErrorAction SilentlyContinue`,
+    loadingKo: 'Xbox 서비스 재시작 중...',
+    loadingEn: 'Restarting Xbox Services...'
+  },
+  clearSystemRestore: {
+    actionId: 'clear-system-restore',
+    cmd: `vssadmin delete shadows /all /quiet`,
+    loadingKo: '시스템 복원 지점 삭제 중...',
+    loadingEn: 'Deleting System Restore Points...'
+  },
+  fixPrintQueue: {
+    actionId: 'fix-print-queue',
+    cmd: `Stop-Service -Name Spooler -Force -ErrorAction SilentlyContinue
+Remove-Item -Path "$env:windir\\System32\\spool\\PRINTERS\\*" -Force -Recurse -ErrorAction SilentlyContinue
+Start-Service -Name Spooler -ErrorAction SilentlyContinue`,
+    loadingKo: '인쇄 대기열 삭제 중...',
+    loadingEn: 'Clearing Print Queue...'
+  },
+  resetTCPGlobal: {
+    actionId: 'reset-tcp-global',
+    cmd: `netsh int tcp reset`,
+    loadingKo: 'TCP 글로벌 파라미터 초기화 중...',
+    loadingEn: 'Resetting TCP Global Parameters...'
+  },
+  fixWWANAutoConfig: {
+    actionId: 'fix-wwan-autoconfig',
+    cmd: `Restart-Service -Name WwanSvc -Force -ErrorAction SilentlyContinue`,
+    loadingKo: 'WWAN AutoConfig 재시작 중...',
+    loadingEn: 'Restarting WWAN AutoConfig...'
+  },
+  clearWindowsOld: {
+    actionId: 'clear-windows-old',
+    cmd: `if (Test-Path "$env:SystemDrive\\Windows.old") {
+  takeown /F "$env:SystemDrive\\Windows.old" /A /R /D Y 2>$null
+  icacls "$env:SystemDrive\\Windows.old" /grant Administrators:F /T /C /Q 2>$null
+  Remove-Item -Path "$env:SystemDrive\\Windows.old" -Recurse -Force -ErrorAction SilentlyContinue
+  Write-Host "Windows.old folder cleaned successfully."
+} else {
+  Write-Host "Windows.old folder does not exist."
+}`,
+    loadingKo: 'Windows.old 폴더 권한 획득 및 삭제 중...',
+    loadingEn: 'Acquiring Ownership and Deleting Windows.old...'
+  },
+  resetWinsat: {
+    actionId: 'reset-winsat',
+    cmd: `Remove-Item -Path "$env:windir\\Performance\\WinSAT\\DataStore\\*" -Force -Recurse -ErrorAction SilentlyContinue`,
+    loadingKo: 'WinSAT 데이터 삭제 중...',
+    loadingEn: 'Clearing WinSAT Data...'
+  },
+  fixPnP: {
+    actionId: 'fix-pnp',
+    cmd: `Restart-Service -Name PlugPlay -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '플러그 앤 플레이 재시작 중...',
+    loadingEn: 'Restarting Plug and Play...'
+  },
+  clearBranchCache: {
+    actionId: 'clear-branchcache',
+    cmd: `Clear-BCCache -Force -ErrorAction SilentlyContinue`,
+    loadingKo: 'BranchCache 초기화 중...',
+    loadingEn: 'Clearing BranchCache...'
+  },
+  resetWinRM: {
+    actionId: 'reset-winrm',
+    cmd: `winrm quickconfig -q
+Restart-Service -Name WinRM -Force -ErrorAction SilentlyContinue`,
+    loadingKo: 'WinRM 초기화 중...',
+    loadingEn: 'Resetting WinRM...'
+  },
+  clearSteamCache: {
+    actionId: 'clear-steam-cache',
+    cmd: `$steamPath = (Get-ItemProperty -Path "HKCU:\\Software\\Valve\\Steam" -Name "SteamPath" -ErrorAction SilentlyContinue).SteamPath
+if ($steamPath) {
+  $steamPath = $steamPath -replace '/', '\\'
+  Remove-Item -Path "$steamPath\\appcache\\*" -Force -Recurse -ErrorAction SilentlyContinue
+  Remove-Item -Path "$steamPath\\depotcache\\*" -Force -Recurse -ErrorAction SilentlyContinue
+}`,
+    loadingKo: 'Steam 캐시 삭제 중...',
+    loadingEn: 'Clearing Steam Cache...'
+  },
+  repairEdge: {
+    actionId: 'repair-edge',
+    cmd: `Get-AppXPackage -AllUsers -Name Microsoft.MicrosoftEdge | Foreach {Add-AppxPackage -DisableDevelopmentMode -Register "$($_.InstallLocation)\\AppXManifest.xml" -Verbose}`,
+    loadingKo: 'Edge 브라우저 복구 중...',
+    loadingEn: 'Repairing Microsoft Edge...'
+  },
+  disableHibernation: {
+    actionId: 'disable-hibernation',
+    cmd: `powercfg /h off`,
+    loadingKo: '최대 절전 모드 끄기 중...',
+    loadingEn: 'Disabling Hibernation...'
+  },
+  fixMsiExecReg: {
+    actionId: 'fix-msiexec-reg',
+    cmd: `msiexec /unreg
+msiexec /regserver`,
+    loadingKo: 'Windows Installer 재등록 중...',
+    loadingEn: 'Re-registering Windows Installer...'
+  },
+  clearWUDataStore: {
+    actionId: 'clear-wu-datastore',
+    cmd: `Stop-Service -Name wuauserv -Force -ErrorAction SilentlyContinue
+Remove-Item -Path "$env:windir\\SoftwareDistribution\\DataStore\\*" -Recurse -Force -ErrorAction SilentlyContinue
+Start-Service -Name wuauserv -ErrorAction SilentlyContinue`,
+    loadingKo: '업데이트 기록(DataStore) 삭제 중...',
+    loadingEn: 'Clearing Update DataStore...'
+  },
+  clearDefenderQuarantine: {
+    actionId: 'clear-defender-quarantine',
+    cmd: `Remove-Item -Path "$env:ProgramData\\Microsoft\\Windows Defender\\Quarantine\\*" -Recurse -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '디펜더 격리소 비우기 중...',
+    loadingEn: 'Clearing Defender Quarantine...'
+  },
+  clearTelemetryLogs: {
+    actionId: 'clear-telemetry-logs',
+    cmd: `Stop-Service -Name DiagTrack -Force -ErrorAction SilentlyContinue
+Remove-Item -Path "$env:ProgramData\\Microsoft\\Diagnosis\\ETLLogs\\*" -Recurse -Force -ErrorAction SilentlyContinue
+Start-Service -Name DiagTrack -ErrorAction SilentlyContinue`,
+    loadingKo: '원격 분석(Telemetry) 로그 삭제 중...',
+    loadingEn: 'Clearing Telemetry Logs...'
+  },
+  restartTaskScheduler: {
+    actionId: 'restart-task-scheduler',
+    cmd: `Restart-Service -Name Schedule -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '작업 스케줄러 재시작 중...',
+    loadingEn: 'Restarting Task Scheduler...'
+  },
+  clearSetupLogs: {
+    actionId: 'clear-setup-logs',
+    cmd: `Remove-Item -Path "$env:windir\\Panther\\*" -Recurse -Force -ErrorAction SilentlyContinue`,
+    loadingKo: 'Windows 설치 로그 삭제 중...',
+    loadingEn: 'Clearing Setup Logs...'
+  },
+  clearWULogs: {
+    actionId: 'clear-wu-logs',
+    cmd: `Remove-Item -Path "$env:windir\\Logs\\WindowsUpdate\\*" -Recurse -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '업데이트 로그 삭제 중...',
+    loadingEn: 'Clearing Update Logs...'
+  },
+  clearDWriteCache: {
+    actionId: 'clear-dwrite-cache',
+    cmd: `Remove-Item -Path "$env:localappdata\\Microsoft\\Windows\\DWrite\\*" -Recurse -Force -ErrorAction SilentlyContinue`,
+    loadingKo: 'DirectWrite 폰트 캐시 삭제 중...',
+    loadingEn: 'Clearing DirectWrite Cache...'
+  },
+  restartWscsvc: {
+    actionId: 'restart-wscsvc',
+    cmd: `Restart-Service -Name wscsvc -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '보안 센터 서비스 재시작 중...',
+    loadingEn: 'Restarting Security Center...'
+  },
+  clearDiagCache: {
+    actionId: 'clear-diag-cache',
+    cmd: `Remove-Item -Path "$env:localappdata\\Diagnostics\\*" -Recurse -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '문제 해결사 캐시 삭제 중...',
+    loadingEn: 'Clearing Diagnostics Cache...'
+  },
+  resetTaskbarToolbars: {
+    actionId: 'reset-taskbar-toolbars',
+    cmd: `Remove-Item -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Streams\\Desktop" -Force -ErrorAction SilentlyContinue
+Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '작업표시줄 도구 모음 초기화 중...',
+    loadingEn: 'Resetting Taskbar Toolbars...'
+  },
+  clearWMPCache: {
+    actionId: 'clear-wmp-cache',
+    cmd: `Remove-Item -Path "$env:localappdata\\Microsoft\\Media Player\\*" -Recurse -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '미디어 플레이어 캐시 삭제 중...',
+    loadingEn: 'Clearing Media Player Cache...'
+  },
+  resetSearchApp: {
+    actionId: 'reset-search-app',
+    cmd: `Get-AppxPackage Microsoft.Windows.Search | Reset-AppxPackage -ErrorAction SilentlyContinue`,
+    loadingKo: 'Windows Search 앱 초기화 중...',
+    loadingEn: 'Resetting Windows Search App...'
+  },
+  clearDeliveryOptCache: {
+    actionId: 'clear-delivery-opt-cache',
+    cmd: `Remove-Item -Path "$env:windir\\SoftwareDistribution\\DeliveryOptimization\\*" -Recurse -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '전송 최적화 캐시 삭제 중...',
+    loadingEn: 'Clearing Delivery Optimization Cache...'
+  },
+  enableGameMode: {
+    actionId: 'enable-game-mode',
+    cmd: `Set-ItemProperty -Path "HKCU:\\Software\\Microsoft\\GameBar" -Name "AutoGameModeEnabled" -Value 1 -ErrorAction SilentlyContinue`,
+    loadingKo: '게임 모드 강제 활성화 중...',
+    loadingEn: 'Enabling Game Mode...'
+  },
+  resetPhotosApp: {
+    actionId: 'reset-photos-app',
+    cmd: `Get-AppxPackage Microsoft.Windows.Photos | Reset-AppxPackage -ErrorAction SilentlyContinue`,
+    loadingKo: '사진 앱 초기화 중...',
+    loadingEn: 'Resetting Photos App...'
+  },
+  resetSnippingTool: {
+    actionId: 'reset-snipping-tool',
+    cmd: `Get-AppxPackage Microsoft.ScreenSketch | Reset-AppxPackage -ErrorAction SilentlyContinue`,
+    loadingKo: '캡처 도구 초기화 중...',
+    loadingEn: 'Resetting Snipping Tool...'
+  },
+  resetCalculator: {
+    actionId: 'reset-calculator',
+    cmd: `Get-AppxPackage Microsoft.WindowsCalculator | Reset-AppxPackage -ErrorAction SilentlyContinue`,
+    loadingKo: '계산기 앱 초기화 중...',
+    loadingEn: 'Resetting Calculator App...'
+  },
+  resetStickyNotes: {
+    actionId: 'reset-sticky-notes',
+    cmd: `Get-AppxPackage Microsoft.MicrosoftStickyNotes | Reset-AppxPackage -ErrorAction SilentlyContinue`,
+    loadingKo: '스티커 메모 초기화 중...',
+    loadingEn: 'Resetting Sticky Notes...'
+  },
+  resetTerminal: {
+    actionId: 'reset-terminal',
+    cmd: `Remove-Item -Path "$env:localappdata\\Packages\\Microsoft.WindowsTerminal_8wekyb3d8bbwe\\LocalState\\settings.json" -Force -ErrorAction SilentlyContinue`,
+    loadingKo: 'Windows Terminal 설정 초기화 중...',
+    loadingEn: 'Resetting Windows Terminal...'
+  },
+  enableUltimatePerformance: {
+    actionId: 'enable-ultimate-performance',
+    cmd: `powercfg -duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61`,
+    loadingKo: '최고의 성능 전원 옵션 활성화 중...',
+    loadingEn: 'Enabling Ultimate Performance Plan...'
+  },
+  disableUsbSelectiveSuspend: {
+    actionId: 'disable-usb-selective-suspend',
+    cmd: `powercfg /setacvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bea1222653 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0
+powercfg /setdcvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bea1222653 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0
+powercfg /setactive SCHEME_CURRENT`,
+    loadingKo: 'USB 선택적 절전 모드 끄는 중...',
+    loadingEn: 'Disabling USB Selective Suspend...'
+  },
+  disablePcieLspm: {
+    actionId: 'disable-pcie-lspm',
+    cmd: `powercfg /setacvalueindex SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 0
+powercfg /setdcvalueindex SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 0
+powercfg /setactive SCHEME_CURRENT`,
+    loadingKo: 'PCIe 링크 상태 전원 관리 끄는 중...',
+    loadingEn: 'Disabling PCIe Link State Power Management...'
+  },
+  generateBatteryReport: {
+    actionId: 'generate-battery-report',
+    cmd: `powercfg /batteryreport /output "C:\\battery-report.html"
+Invoke-Item "C:\\battery-report.html"`,
+    loadingKo: '배터리 보고서 생성 중...',
+    loadingEn: 'Generating Battery Report...'
+  },
+  clearPagefileOnShutdown: {
+    actionId: 'clear-pagefile-on-shutdown',
+    cmd: `Set-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management" -Name "ClearPageFileAtShutdown" -Value 1 -Type DWord -Force`,
+    loadingKo: '종료 시 Pagefile 초기화 설정 중...',
+    loadingEn: 'Setting Clear Pagefile on Shutdown...'
+  },
+  rebuildPerfCounters: {
+    actionId: 'rebuild-perf-counters',
+    cmd: `lodctr /R`,
+    loadingKo: '성능 카운터 재구축 중...',
+    loadingEn: 'Rebuilding Performance Counters...'
+  },
+  disableVbs: {
+    actionId: 'disable-vbs',
+    cmd: `Set-ItemProperty -Path "HKLM:\\System\\CurrentControlSet\\Control\\DeviceGuard" -Name "EnableVirtualizationBasedSecurity" -Value 0 -Type DWord -Force`,
+    loadingKo: 'VBS 비활성화 중...',
+    loadingEn: 'Disabling VBS...'
+  },
+  disableWebSearch: {
+    actionId: 'disable-web-search',
+    cmd: `New-Item -Path "HKCU:\\Software\\Policies\\Microsoft\\Windows\\Explorer" -Force -ErrorAction SilentlyContinue
+Set-ItemProperty -Path "HKCU:\\Software\\Policies\\Microsoft\\Windows\\Explorer" -Name "DisableSearchBoxSuggestions" -Value 1 -Type DWord -Force`,
+    loadingKo: '웹 검색 차단 중...',
+    loadingEn: 'Disabling Web Search...'
+  },
+  resetSecPol: {
+    actionId: 'reset-secpol',
+    cmd: `secedit /configure /cfg $env:windir\\inf\\defltbase.inf /db defltbase.sdb /verbose`,
+    loadingKo: '보안 정책 초기화 중...',
+    loadingEn: 'Resetting Security Policy...'
+  },
+  disableBackgroundApps: {
+    actionId: 'disable-background-apps',
+    cmd: `New-Item -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\BackgroundAccessApplications" -Force -ErrorAction SilentlyContinue
+Set-ItemProperty -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\BackgroundAccessApplications" -Name "GlobalUserDisabled" -Value 1 -Type DWord -Force
+New-Item -Path "HKLM:\\Software\\Policies\\Microsoft\\Windows\\AppPrivacy" -Force -ErrorAction SilentlyContinue
+Set-ItemProperty -Path "HKLM:\\Software\\Policies\\Microsoft\\Windows\\AppPrivacy" -Name "LetAppsRunInBackground" -Value 2 -Type DWord -Force`,
+    loadingKo: '백그라운드 앱 차단 중...',
+    loadingEn: 'Disabling Background Apps...'
+  },
+  disableTelemetry: {
+    actionId: 'disable-telemetry',
+    cmd: `Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection" -Name "AllowTelemetry" -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue
+Stop-Service -Name DiagTrack -Force -ErrorAction SilentlyContinue
+Set-Service -Name DiagTrack -StartupType Disabled -ErrorAction SilentlyContinue
+Stop-Service -Name dmwappushservice -Force -ErrorAction SilentlyContinue
+Set-Service -Name dmwappushservice -StartupType Disabled -ErrorAction SilentlyContinue`,
+    loadingKo: '윈도우 원격 분석 차단 중...',
+    loadingEn: 'Blocking Windows Telemetry...'
+  },
+  enableVerboseStatus: {
+    actionId: 'enable-verbose-status',
+    cmd: `Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System" -Name "verbosestatus" -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '상세 상태 표시 설정 중...',
+    loadingEn: 'Enabling Verbose Status...'
+  },
+  disableUac: {
+    actionId: 'disable-uac',
+    cmd: `Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System" -Name "EnableLUA" -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue
+Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System" -Name "ConsentPromptBehaviorAdmin" -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue`,
+    loadingKo: 'UAC 비활성화 중...',
+    loadingEn: 'Disabling UAC...'
+  },
+  takeOwnership: {
+    actionId: 'take-ownership',
+    cmd: `$path = "HKCR:\\*\\shell\\runas"
+New-Item -Path $path -Force | Out-Null
+Set-ItemProperty -Path $path -Name "(default)" -Value "Take Ownership"
+Set-ItemProperty -Path $path -Name "NoWorkingDirectory" -Value ""
+Set-ItemProperty -Path $path -Name "Position" -Value "middle"
+$cmdPath = "$path\\command"
+New-Item -Path $cmdPath -Force | Out-Null
+Set-ItemProperty -Path $cmdPath -Name "(default)" -Value 'cmd.exe /c takeown /f "%1" && icacls "%1" /grant administrators:F /c /l & pause'
+Set-ItemProperty -Path "$path" -Name "IsolatedCommand" -Value 'cmd.exe /c takeown /f "%1" && icacls "%1" /grant administrators:F /c /l & pause'
+
+$pathDir = "HKCR:\\Directory\\shell\\runas"
+New-Item -Path $pathDir -Force | Out-Null
+Set-ItemProperty -Path $pathDir -Name "(default)" -Value "Take Ownership"
+Set-ItemProperty -Path $pathDir -Name "NoWorkingDirectory" -Value ""
+Set-ItemProperty -Path $pathDir -Name "Position" -Value "middle"
+$cmdDir = "$pathDir\\command"
+New-Item -Path $cmdDir -Force | Out-Null
+Set-ItemProperty -Path $cmdDir -Name "(default)" -Value 'cmd.exe /c takeown /f "%1" /r /d y && icacls "%1" /grant administrators:F /t /c /l /q & pause'
+Set-ItemProperty -Path "$pathDir" -Name "IsolatedCommand" -Value 'cmd.exe /c takeown /f "%1" /r /d y && icacls "%1" /grant administrators:F /t /c /l /q & pause'`,
+    loadingKo: '소유권 가져오기 메뉴 추가 중...',
+    loadingEn: 'Adding Take Ownership Menu...'
+  },
+  removeTakeOwnership: {
+    actionId: 'remove-take-ownership',
+    cmd: `Remove-Item -Path "HKCR:\\*\\shell\\runas" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -Path "HKCR:\\Directory\\shell\\runas" -Recurse -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '소유권 가져오기 메뉴 제거 중...',
+    loadingEn: 'Removing Take Ownership Menu...'
+  },
+  createRestorePoint: {
+    actionId: 'create-restore-point',
+    cmd: `Checkpoint-Computer -Description "AhBiYoutHelper_Manual_$(Get-Date -Format 'yyyyMMdd_HHmm')" -RestorePointType "MODIFY_SETTINGS" -ErrorAction Stop`,
+    loadingKo: '복원 지점 생성 중...',
+    loadingEn: 'Creating Restore Point...'
+  },
+  netReset: {
+    actionId: 'net-reset',
+    cmd: `netsh winsock reset
+netsh int ip reset
+ipconfig /release
+ipconfig /renew
+ipconfig /flushdns`,
+    loadingKo: '네트워크 스택 초기화 중...',
+    loadingEn: 'Resetting Network Stack...'
+  },
+  masterRepair: {
+    actionId: 'master-repair',
+    cmd: `dism /online /cleanup-image /restorehealth
+sfc /scannow`,
+    loadingKo: '마스터 시스템 복구 중...',
+    loadingEn: 'Running Master System Repair...'
+  },
+  ultimatePower: {
+    actionId: 'ultimate-power',
+    cmd: `powercfg -duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61`,
+    loadingKo: '최고의 성능 전원 옵션 추가 중...',
+    loadingEn: 'Enabling Ultimate Performance...'
+  },
+  wifiExport: {
+    actionId: 'wifi-export',
+    cmd: `netsh wlan export profile folder="$env:userprofile\\Desktop" key=clear`,
+    loadingKo: 'WiFi 프로필 바탕화면에 내보내는 중...',
+    loadingEn: 'Exporting WiFi Profiles to Desktop...'
+  },
+  driverUpdate: {
+    actionId: 'driver-update',
+    cmd: `pnputil /scan-devices
+$session = New-Object -ComObject Microsoft.Update.Session
+$searcher = $session.CreateUpdateSearcher()
+$searcher.Search("IsInstalled=0 and Type='Driver'") | Out-Null
+Write-Host "Driver scan completed."`,
+    loadingKo: '드라이버 업데이트 수동 검색 및 동기화 중...',
+    loadingEn: 'Scanning and Triggering Driver Updates...'
+  },
+  pauseUpdate: {
+    actionId: 'pause-update',
+    cmd: `$targetDate = (Get-Date).AddDays(35).ToString("yyyy-MM-ddTHH:mm:ssZ")
+$currentDate = (Get-Date).ToString("yyyy-MM-ddTHH:mm:ssZ")
+if (!(Test-Path "HKLM:\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings")) {
+  New-Item -Path "HKLM:\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings" -Force | Out-Null
+}
+Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings" -Name "PauseFeatureUpdatesStartTime" -Value $currentDate -Force -ErrorAction SilentlyContinue
+Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings" -Name "PauseQualityUpdatesStartTime" -Value $currentDate -Force -ErrorAction SilentlyContinue
+Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings" -Name "PauseUpdatesExpiryTime" -Value $targetDate -Force -ErrorAction SilentlyContinue
+Write-Host "Windows Update paused for 35 days until $targetDate"`,
+    loadingKo: '업데이트 35일간 일시 중지 설정 중...',
+    loadingEn: 'Pausing Windows Updates for 35 Days...'
+  },
+  deliveryOptimization: {
+    actionId: 'delivery-optimization',
+    cmd: `Set-Service -Name DoSvc -StartupType Disabled -ErrorAction SilentlyContinue
+Stop-Service -Name DoSvc -Force -ErrorAction SilentlyContinue`,
+    loadingKo: '배달 최적화 비활성화 중...',
+    loadingEn: 'Disabling Delivery Optimization...'
+  },
+  updateReset: {
+    actionId: 'update-reset',
+    cmd: `Stop-Service -Name wuauserv, bits, cryptsvc, msiserver -Force -ErrorAction SilentlyContinue
+Remove-Item -Path "$env:windir\\SoftwareDistribution\\*" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -Path "$env:windir\\System32\\catroot2\\*" -Recurse -Force -ErrorAction SilentlyContinue
+Start-Service -Name wuauserv, bits, cryptsvc -ErrorAction SilentlyContinue
+Write-Host "Windows Update and cache reset completed."`,
+    loadingKo: '윈도우 업데이트 및 캐시 완전 초기화 중...',
+    loadingEn: 'Completely Resetting Windows Update & Cache...'
+  },
+  darkMode: {
+    actionId: 'dark-mode',
+    cmd: `Set-ItemProperty -Path "HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize" -Name "AppsUseLightTheme" -Value 0 -Force
+Set-ItemProperty -Path "HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize" -Name "SystemUsesLightTheme" -Value 0 -Force`,
+    loadingKo: '시스템 다크 모드 적용 중...',
+    loadingEn: 'Applying Dark Mode...'
+  },
+  classicMenu: {
+    actionId: 'classic-menu',
+    cmd: `New-Item -Path "HKCU:\\Software\\Classes\\CLSID\\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\\InprocServer32" -Force | Out-Null
+Set-ItemProperty -Path "HKCU:\\Software\\Classes\\CLSID\\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\\InprocServer32" -Name "(default)" -Value "" -Force
+Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 500
+Start-Process explorer.exe`,
+    loadingKo: '윈도우 11 클래식 우클릭 메뉴 적용 중...',
+    loadingEn: 'Applying Windows 11 Classic Context Menu...'
+  },
+  tcpPing: {
+    actionId: 'tcp-ping',
+    cmd: `Test-Connection -ComputerName 8.8.8.8 -Count 4`,
+    loadingKo: '네트워크 Ping 4회 진단 중...',
+    loadingEn: 'Running 4-count Network Ping Diagnostics...'
+  },
+  winPurify: {
+    actionId: 'win-purify',
+    cmd: `Cleanmgr.exe /sagerun:1`,
+    loadingKo: '시스템 용량 확보 실행 중...',
+    loadingEn: 'Running System Space Purification...'
+  },
+  uwpPurge: {
+    actionId: 'uwp-purge',
+    cmd: `Get-AppxPackage -AllUsers | Where-Object {$_.IsFramework -eq $false} | Select-Object Name, PackageFullName`,
+    loadingKo: '유휴 UWP 앱 목록 분석 중...',
+    loadingEn: 'Analyzing Unused UWP Apps...'
+  },
+  appRepair: {
+    actionId: 'app-repair',
+    cmd: `wsreset.exe`,
+    loadingKo: '마이크로소프트 스토어 초기화 중...',
+    loadingEn: 'Resetting MS Store...'
+  },
+  sfc: {
+    actionId: 'sfc',
+    cmd: `sfc /scannow`,
+    loadingKo: 'SFC 시스템 파일 무결성 검사 중...',
+    loadingEn: 'Running SFC System File Scan...'
+  },
+  dism: {
+    actionId: 'dism',
+    cmd: `dism /online /cleanup-image /restorehealth`,
+    loadingKo: 'DISM 이미지 복구 중...',
+    loadingEn: 'Running DISM Component Restore...'
+  },
+  gpedit: {
+    actionId: 'gpedit',
+    cmd: `$packages = Get-ChildItem "$env:SystemRoot\\servicing\\Packages\\Microsoft-Windows-GroupPolicy-ClientExtensions-Package~3*.mum", "$env:SystemRoot\\servicing\\Packages\\Microsoft-Windows-GroupPolicy-ClientTools-Package~3*.mum" -ErrorAction SilentlyContinue
+foreach ($pkg in $packages) {
+  dism /online /norestart /add-package:"$($pkg.FullName)"
+}
+Write-Host "Group Policy Editor installation completed."`,
+    loadingKo: '로컬 그룹 정책 편집기(gpedit.msc) 설치 중...',
+    loadingEn: 'Installing Group Policy Editor...'
+  },
+  advancedSharing: {
+    actionId: 'advanced-sharing',
+    cmd: `netsh advfirewall firewall set rule group="File and Printer Sharing" new enable=Yes`,
+    loadingKo: '고급 공유 방화벽 허용 중...',
+    loadingEn: 'Enabling Advanced Sharing Firewall Rules...'
+  },
+  pathProtection: {
+    actionId: 'path-protection',
+    cmd: `Set-MpPreference -DisableRealtimeMonitoring $false`,
+    loadingKo: '실시간 감시 활성화 중...',
+    loadingEn: 'Enabling Real-time Protection...'
+  },
+  passwordSharing: {
+    actionId: 'password-sharing',
+    cmd: `Set-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Lsa" -Name "everyoneincludesanonymous" -Value 0 -Force -ErrorAction SilentlyContinue
+Set-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Lsa" -Name "limitblankpassworduse" -Value 1 -Force -ErrorAction SilentlyContinue
+Write-Host "Password protected sharing configured."`,
+    loadingKo: '암호 보호 공유 제어 중...',
+    loadingEn: 'Configuring Password Protected Sharing...'
+  },
+  repairServices: {
+    actionId: 'repair-services',
+    cmd: `net start wuauserv
+net start LanmanServer
+net start LanmanWorkstation`,
+    loadingKo: '필수 서비스 재정비 중...',
+    loadingEn: 'Repairing Core System Services...'
+  },
+  accountPreset: {
+    actionId: 'account-preset',
+    cmd: `net user`,
+    loadingKo: '계정 정보 분석 중...',
+    loadingEn: 'Analyzing User Accounts...'
+  },
+  logonFix: {
+    actionId: 'logon-fix',
+    cmd: `reg add "HKLM\\SYSTEM\\CurrentControlSet\\Services\\LanmanWorkstation\\Parameters" /v "AllowInsecureGuestAuth" /t REG_DWORD /d 1 /f`,
+    loadingKo: '안전하지 않은 게스트 로그온 수정 중...',
+    loadingEn: 'Enabling Insecure Guest Logon...'
+  },
+  msaClean: {
+    actionId: 'msa-clean',
+    cmd: `Remove-Item -Path "$env:LOCALAPPDATA\\Microsoft\\TokenBroker\\Cache\\*" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -Path "$env:LOCALAPPDATA\\Microsoft\\IdentityCache\\*" -Recurse -Force -ErrorAction SilentlyContinue
+Write-Host "MSA TokenBroker & Identity cache cleaned."`,
+    loadingKo: 'MSA 계정 인증 토큰 캐시 정리 중...',
+    loadingEn: 'Cleaning MSA Authentication Cache...'
+  },
+  adminAccount: {
+    actionId: 'admin-account',
+    cmd: `net user administrator /active:yes`,
+    loadingKo: '기본 관리자 계정 활성화 중...',
+    loadingEn: 'Activating Administrator Account...'
+  },
+  energyRec: {
+    actionId: 'energy-rec',
+    cmd: `powercfg /energy /output "$env:userprofile\\Desktop\\energy-report.html"`,
+    loadingKo: '에너지 효율 분석 보고서 생성 중...',
+    loadingEn: 'Generating Power Efficiency Report...'
+  },
+  godMode: {
+    actionId: 'god-mode',
+    cmd: `$path = Join-Path ([Environment]::GetFolderPath("Desktop")) "GodMode.{ED7BA470-8E54-465E-825C-99712043E01C}"
+if (!(Test-Path $path)) { New-Item -ItemType Directory -Path $path -Force }`,
+    loadingKo: '바탕화면에 갓모드 생성 중...',
+    loadingEn: 'Creating GodMode on Desktop...'
+  },
+  smartAppControl: {
+    actionId: 'smart-app-control',
+    cmd: `Get-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\CI\\Policy" -Name "VerifiedAndReputablePolicyState" -ErrorAction SilentlyContinue`,
+    loadingKo: '스마트 앱 컨트롤 상태 확인 중...',
+    loadingEn: 'Checking Smart App Control Status...'
+  },
+  notificationsGlobal: {
+    actionId: 'notifications-global',
+    cmd: `if (!(Test-Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications")) {
+  New-Item -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications" -Force | Out-Null
+}
+Set-ItemProperty -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications" -Name "ToastEnabled" -Value 1 -Force -ErrorAction SilentlyContinue
+Set-ItemProperty -Path "HKCU:\\Software\\Policies\\Microsoft\\Windows\\CurrentVersion\\PushNotifications" -Name "NoToastApplicationNotification" -Value 0 -Force -ErrorAction SilentlyContinue
+Write-Host "Global toast notifications enabled."`,
+    loadingKo: '전역 알림 활성화 설정 중...',
+    loadingEn: 'Enabling Global Toast Notifications...'
+  },
+  hiddenNotificationTray: {
+    actionId: 'hidden-notification-tray',
+    cmd: `Set-ItemProperty -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer" -Name "EnableAutoTray" -Value 0 -Force -ErrorAction SilentlyContinue
+Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 500
+Start-Process explorer.exe
+Write-Host "All notification tray icons set to always visible."`,
+    loadingKo: '숨겨진 트레이 아이콘 항상 표시 설정 중...',
+    loadingEn: 'Setting All Tray Icons Always Visible...'
+  },
+  lockScreenNotifications: {
+    actionId: 'lock-screen-notifications',
+    cmd: `if (!(Test-Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings")) {
+  New-Item -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings" -Force | Out-Null
+}
+Set-ItemProperty -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings" -Name "NOC_GLOBAL_SETTING_ALLOW_TOASTS_ABOVE_LOCK" -Value 1 -Force -ErrorAction SilentlyContinue
+Write-Host "Lock screen notifications configured."`,
+    loadingKo: '잠금 화면 알림 표시 허용 중...',
+    loadingEn: 'Configuring Lock Screen Notifications...'
+  },
+  notificationSound: {
+    actionId: 'notification-sound',
+    cmd: `if (!(Test-Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings")) {
+  New-Item -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings" -Force | Out-Null
+}
+Set-ItemProperty -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings" -Name "NOC_GLOBAL_SETTING_ALLOW_CRITICAL_TOASTS_WITH_SOUND" -Value 1 -Force -ErrorAction SilentlyContinue
+Write-Host "Notification sound enabled."`,
+    loadingKo: '알림 사운드 재생 활성화 중...',
+    loadingEn: 'Enabling Notification Sound...'
+  },
+  windowsTipNotifications: {
+    actionId: 'windows-tip-notifications',
+    cmd: `if (!(Test-Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager")) {
+  New-Item -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager" -Force | Out-Null
+}
+Set-ItemProperty -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager" -Name "SubscribedContent-338389Enabled" -Value 0 -Force -ErrorAction SilentlyContinue
+Set-ItemProperty -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager" -Name "SoftLandingEnabled" -Value 0 -Force -ErrorAction SilentlyContinue
+Set-ItemProperty -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager" -Name "SubscribedContent-310093Enabled" -Value 0 -Force -ErrorAction SilentlyContinue
+Write-Host "Windows tips and promotional notifications blocked."`,
+    loadingKo: '윈도우 팁 및 맞춤 프로모션 알림 차단 중...',
+    loadingEn: 'Blocking Windows Tips & Promotional Notifications...'
+  },
+  actionCenter: {
+    actionId: 'action-center',
+    cmd: `if (!(Test-Path "HKCU:\\Software\\Policies\\Microsoft\\Windows\\Explorer")) {
+  New-Item -Path "HKCU:\\Software\\Policies\\Microsoft\\Windows\\Explorer" -Force | Out-Null
+}
+Set-ItemProperty -Path "HKCU:\\Software\\Policies\\Microsoft\\Windows\\Explorer" -Name "DisableNotificationCenter" -Value 0 -Force -ErrorAction SilentlyContinue
+Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 500
+Start-Process explorer.exe
+Write-Host "Action Center enabled."`,
+    loadingKo: '알림 센터 UI 활성화 중...',
+    loadingEn: 'Enabling Action Center UI...'
+  },
+  focusAssist: {
+    actionId: 'focus-assist',
+    cmd: `$path = "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings"
+if (!(Test-Path $path)) { New-Item -Path $path -Force | Out-Null }
+Set-ItemProperty -Path $path -Name "NOC_GLOBAL_SETTING_ALLOW_NOTIFICATION_IN_FOCUS_ASSIST" -Value 1 -Force -ErrorAction SilentlyContinue
+Write-Host "Focus Assist policy configured."`,
+    loadingKo: '방해 금지 모드(집중 지원) 제어 중...',
+    loadingEn: 'Configuring Focus Assist...'
+  },
+  guestAccount: {
+    actionId: 'guest-account',
+    cmd: `net user guest /active:yes`,
+    loadingKo: '게스트 계정 활성화 중...',
+    loadingEn: 'Enabling Guest Account...'
+  },
+  pingIpScan: {
+    actionId: 'ping-ip-scan',
+    cmd: `arp -a`,
+    loadingKo: '로컬 IP 대역 스캔 중...',
+    loadingEn: 'Scanning Local IP Network...'
+  },
+  disableFirstLogonAnimation: {
+    actionId: 'disable-first-logon-animation',
+    cmd: `reg add "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System" /v "EnableFirstLogonAnimation" /t REG_DWORD /d 0 /f`,
+    loadingKo: '최초 로그인 애니메이션 비활성화 중...',
+    loadingEn: 'Disabling First Logon Animation...'
+  },
+  captureWim: {
+    actionId: 'capture-wim',
+    cmd: `Get-Volume | Select-Object DriveLetter, FileSystemLabel, SizeRemaining, Size
+Write-Host "Ready for storage imaging capture in Disk Tab."`,
+    loadingKo: '드라이브 볼륨 현황 점검 중...',
+    loadingEn: 'Checking Drive Volume States for Capture...'
+  },
+  applyWim: {
+    actionId: 'apply-wim',
+    cmd: `Get-Disk | Select-Object Number, FriendlyName, OperationalStatus, TotalSize
+Write-Host "Ready for storage imaging apply in Disk Tab."`,
+    loadingKo: '적용 대상 디스크 점검 중...',
+    loadingEn: 'Checking Target Disks for Apply...'
+  },
+  formatPartition: {
+    actionId: 'format-partition',
+    cmd: `Get-Partition | Select-Object DiskNumber, PartitionNumber, DriveLetter, Size, Type`,
+    loadingKo: '파티션 레이아웃 분석 중...',
+    loadingEn: 'Analyzing Partition Layout...'
+  },
+  defenderScan: {
+    actionId: 'defender-scan',
+    cmd: `Start-MpScan -ScanType QuickScan`,
+    loadingKo: '디펜더 빠른 검사 트리거 중...',
+    loadingEn: 'Triggering Defender Quick Scan...'
+  },
+  fastStartup: {
+    actionId: 'fast-startup',
+    cmd: `powercfg /h on
+reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power" /v "HiberbootEnabled" /t REG_DWORD /d 1 /f`,
+    loadingKo: '빠른 시작 켜기 설정 중...',
+    loadingEn: 'Enabling Fast Startup...'
+  },
+  disableFastStartup: {
+    actionId: 'disable-fast-startup',
+    cmd: `reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power" /v "HiberbootEnabled" /t REG_DWORD /d 0 /f`,
+    loadingKo: '빠른 시작(Hiberboot) 비활성화 중...',
+    loadingEn: 'Disabling Fast Startup (Hiberboot)...'
+  },
+  fixWinRE: {
+    actionId: 'fix-winre',
+    cmd: `reagentc /enable
+reagentc /info`,
+    loadingKo: 'Windows 복구 환경(WinRE) 활성화 중...',
+    loadingEn: 'Enabling Windows Recovery Environment (WinRE)...'
+  },
+  storeUpdateBlock: {
+    actionId: 'store-update-block',
+    cmd: `reg add "HKLM\\SOFTWARE\\Policies\\Microsoft\\WindowsStore" /v "AutoDownload" /t REG_DWORD /d 2 /f`,
+    loadingKo: '스토어 앱 자동 업데이트 비활성화 중...',
+    loadingEn: 'Blocking Store Auto-Updates...'
+  },
+  visualEffects: {
+    actionId: 'visual-effects',
+    cmd: `reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VisualEffects" /v "VisualFXSetting" /t REG_DWORD /d 2 /f`,
+    loadingKo: '시각 효과 성능 최적화 중...',
+    loadingEn: 'Optimizing Visual Effects for Performance...'
+  },
+  disableSmb1: {
+    actionId: 'disable-smb1',
+    cmd: `Disable-WindowsOptionalFeature -Online -FeatureName "SMB1Protocol" -NoRestart`,
+    loadingKo: 'SMBv1 구버전 프로토콜 비활성화 중...',
+    loadingEn: 'Disabling SMBv1 Protocol...'
+  },
+  skipLockScreen: {
+    actionId: 'skip-lock-screen',
+    cmd: `reg add "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\Personalization" /v "NoLockScreen" /t REG_DWORD /d 1 /f`,
+    loadingKo: '잠금 화면 건너뛰기 등록 중...',
+    loadingEn: 'Configuring Lock Screen Bypass...'
+  },
+  disableIndexer: {
+    actionId: 'disable-indexer',
+    cmd: `Stop-Service -Name WSearch -Force -ErrorAction SilentlyContinue
+Set-Service -Name WSearch -StartupType Disabled`,
+    loadingKo: '인덱서(검색 서비스) 비활성화 중...',
+    loadingEn: 'Disabling Windows Search Indexer...'
+  },
+  fixSleepWakeBug: {
+    actionId: 'fix-sleep-wake-bug',
+    cmd: `powercfg /h off
+powercfg /setacvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bea1222653 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0
+powercfg /setdcvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bea1222653 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0
+powercfg /setacvalueindex SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 0
+powercfg /setdcvalueindex SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 0
+reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers" /v "TdrDelay" /t REG_DWORD /d 8 /f
+powercfg /setactive SCHEME_CURRENT`,
+    loadingKo: '절전 모드 깨어남/블랙스크린 오류 해결 중...',
+    loadingEn: 'Fixing Sleep Wake & Black Screen Issues...'
+  }
+};
+
+export const getFixCommandSpec = (fixKey: string): FixCommandSpec | null => {
+  return FIX_COMMAND_CATALOG[fixKey] || null;
+};
+
+/**
+ * Extracts unique registry paths referenced by PowerShell Set-ItemProperty / Remove-Item / reg add commands
+ * normalized into native `reg export` format (e.g., `HKLM\SYSTEM\...`).
+ */
+export const extractRegistryKeysFromCommand = (cmd: string): string[] => {
+  if (!cmd) return [];
+  const results: string[] = [];
+  const seen = new Set<string>();
+
+  const regex = /"(HK(?:LM|CU|CR|U|CC):?\\[^"$]+)"/gi;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(cmd)) !== null) {
+    let keyPath = match[1].replace(/^(HK(?:LM|CU|CR|U|CC)):\\/i, '$1\\');
+    keyPath = keyPath.replace(/\\\*+$/, '').replace(/\\+$/, '');
+    if (!keyPath || keyPath.includes('*')) continue;
+    const normUpper = keyPath.toUpperCase();
+    if (!seen.has(normUpper)) {
+      seen.add(normUpper);
+      results.push(keyPath);
+    }
+  }
+  return results;
+};
+
+export const buildRegistryBackupScript = (
+  registryKeys: string[],
+  backupDir = 'C:\\AhBiYout_Helper\\Backups\\Registry'
+): string => {
+  if (registryKeys.length === 0) return '';
+  const escapedDir = backupDir.replace(/'/g, "''");
+  const lines = [
+    `$ErrorActionPreference = "SilentlyContinue"`,
+    `$backupRoot = '${escapedDir}'`,
+    `if (!(Test-Path $backupRoot)) { New-Item -ItemType Directory -Path $backupRoot -Force | Out-Null }`,
+    `$stamp = Get-Date -Format 'yyyyMMdd_HHmmss'`
+  ];
+  registryKeys.forEach((rawKey, idx) => {
+    const psDriveKey = rawKey.replace(/^(HKLM|HKCU|HKCR|HKU|HKCC)\\/i, '$1:\\');
+    const safeSlug = rawKey
+      .replace(/[^A-Za-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(-36);
+    const outFile = `$backupRoot\\AutoBackup_${safeSlug}_${idx}_$stamp.reg`;
+    lines.push(
+      `if (Test-Path "${psDriveKey}") { reg export "${rawKey}" "${outFile}" /y | Out-Null }`
+    );
+  });
+  return lines.join('\n');
+};

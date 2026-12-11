@@ -10,6 +10,7 @@ export interface SystemBootstrapData {
   hasPowerShell: boolean;
   isWinPE: boolean;
   targetDrive: string;
+  bootDrive?: string;
   editionId: string;
   displayVersion: string;
   caption: string;
@@ -19,19 +20,182 @@ export interface SystemBootstrapData {
   winDrives?: WinpeDriveInfo[];
 }
 
+const DETECT_WIN_DRIVES_PS_BLOCK = `
+  $target = "C:"
+  $drivesList = @()
+  try {
+    $allDrives = [System.IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'Fixed' -and $_.Name -ne 'X:\\' }
+    foreach ($disk in $allDrives) {
+      $dl = $disk.Name.Substring(0, 2)
+      if (Test-Path "$dl\\Windows\\System32") {
+        $driveLetter = $dl.Substring(0, 1)
+        $osName = "Windows"
+        $osVer = ""
+        $detectedBuild = 0
+        
+        $regPath = "$dl\\Windows\\System32\\config\\SOFTWARE"
+        if (Test-Path $regPath) {
+          try {
+            reg unload "HKLM\\TempOffline_$driveLetter" 2>&1 | Out-Null
+            $loadRes = reg load "HKLM\\TempOffline_$driveLetter" "$regPath" 2>&1
+            if ($LASTEXITCODE -eq 0) {
+              $prodName = (Get-ItemProperty "HKLM:\\TempOffline_$driveLetter\\Microsoft\\Windows NT\\CurrentVersion" -Name ProductName -ErrorAction SilentlyContinue).ProductName
+              $dispVer = (Get-ItemProperty "HKLM:\\TempOffline_$driveLetter\\Microsoft\\Windows NT\\CurrentVersion" -Name DisplayVersion -ErrorAction SilentlyContinue).DisplayVersion
+              $regBuild = (Get-ItemProperty "HKLM:\\TempOffline_$driveLetter\\Microsoft\\Windows NT\\CurrentVersion" -Name CurrentBuild -ErrorAction SilentlyContinue).CurrentBuild
+              if (!$regBuild) {
+                $regBuild = (Get-ItemProperty "HKLM:\\TempOffline_$driveLetter\\Microsoft\\Windows NT\\CurrentVersion" -Name CurrentBuildNumber -ErrorAction SilentlyContinue).CurrentBuildNumber
+              }
+              if ($regBuild) { $detectedBuild = [int]$regBuild }
+              if (!$dispVer) {
+                $dispVer = (Get-ItemProperty "HKLM:\\TempOffline_$driveLetter\\Microsoft\\Windows NT\\CurrentVersion" -Name ReleaseId -ErrorAction SilentlyContinue).ReleaseId
+              }
+              if ($prodName) { $osName = $prodName }
+              if ($dispVer) { $osVer = $dispVer }
+              reg unload "HKLM\\TempOffline_$driveLetter" 2>&1 | Out-Null
+            }
+          } catch {}
+        }
+        
+        try {
+          $kernelPath = "$dl\\Windows\\System32\\ntoskrnl.exe"
+          if (Test-Path $kernelPath) {
+            $vInfo = (Get-Item $kernelPath).VersionInfo
+            $prodVer = $vInfo.ProductVersion
+            $kBuild = $vInfo.ProductBuildPart
+            if (!$kBuild) { $kBuild = $vInfo.FileBuildPart }
+            if (!$kBuild -and $prodVer -match '10\\.0\\.(\\d+)') {
+              $kBuild = [int]$matches[1]
+            }
+            if ($kBuild -gt 0) {
+              $detectedBuild = [int]$kBuild
+            }
+            if (!$osVer) {
+              $osVer = $prodVer
+            }
+          }
+        } catch {}
+        
+        if ($detectedBuild -ge 22000) {
+          if ($osName -eq "Windows" -or $osName -match "Windows 10/11") {
+            $osName = "Windows 11"
+          } elseif ($osName -match "Windows 10") {
+            $osName = $osName -replace "Windows 10", "Windows 11"
+          }
+        } elseif ($detectedBuild -ge 10240) {
+          if ($osName -eq "Windows" -or $osName -match "Windows 10/11") {
+            $osName = "Windows 10"
+          }
+        } elseif ($detectedBuild -ge 9600) {
+          if ($osName -eq "Windows") { $osName = "Windows 8.1" }
+        } elseif ($detectedBuild -ge 7600) {
+          if ($osName -eq "Windows") { $osName = "Windows 7" }
+        } else {
+          if ($osVer -match '10\\.0\\.(\\d+)') {
+            $b = [int]$matches[1]
+            if ($b -ge 22000) {
+              if ($osName -eq "Windows" -or $osName -match "Windows 10/11") {
+                $osName = "Windows 11"
+              } elseif ($osName -match "Windows 10") {
+                $osName = $osName -replace "Windows 10", "Windows 11"
+              }
+            } elseif ($b -ge 10240) {
+              if ($osName -eq "Windows") { $osName = "Windows 10" }
+            }
+          }
+        }
+        
+        $drivesList += "$driveLetter|$osName|$osVer"
+      }
+    }
+  } catch {}
+`;
+
+const parseWinDrivesString = (drStr: string): WinpeDriveInfo[] => {
+  if (!drStr) return [];
+  const parts = drStr.split(';');
+  const drivesList: WinpeDriveInfo[] = [];
+  for (const part of parts) {
+    if (!part) continue;
+    const [drive, name, version] = part.split('|');
+    if (drive) {
+      let resolvedName = name || 'Windows';
+      const verStr = version || 'Active';
+
+      const match = verStr.match(/10\.0\.(\d+)/) || verStr.match(/(\d{5})/);
+      if (match) {
+        const bNum = parseInt(match[1], 10);
+        if (bNum >= 22000) {
+          if (resolvedName.includes('Windows 10')) {
+            resolvedName = resolvedName.replace(/Windows 10/g, 'Windows 11');
+          } else if (resolvedName === 'Windows' || resolvedName === 'Windows 10/11') {
+            resolvedName = 'Windows 11';
+          }
+        }
+      }
+
+      drivesList.push({
+        drive: drive.replace(/[^A-Za-z]/g, '').toUpperCase() || 'C',
+        name: resolvedName,
+        version: verStr
+      });
+    }
+  }
+  return drivesList;
+};
+
 let cachedBootstrap: SystemBootstrapData | null = null;
 let bootstrapPromise: Promise<SystemBootstrapData> | null = null;
+
+export const getCachedBootstrapData = (): SystemBootstrapData | null => cachedBootstrap;
+
+export const refreshDetectedWindowsDrives = async (): Promise<WinpeDriveInfo[]> => {
+  const script = `
+    $ErrorActionPreference = "SilentlyContinue"
+    ${DETECT_WIN_DRIVES_PS_BLOCK}
+    $drStr = $drivesList -join ";"
+    if (!$drStr) { $drStr = "C|Windows 10/11|Active" }
+    Write-Output "WIN_DRIVES=$drStr"
+  `.trim();
+
+  try {
+    const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), 10000));
+    const res = await Promise.race([systemApi.runPowerShell(script, 'RefreshWinDrives').catch(() => null), timeout]);
+    const output = (res as any)?.output;
+    if ((res as any)?.success && typeof output === 'string' && output.includes('WIN_DRIVES=')) {
+      const line = output
+        .split(/\r?\n/)
+        .map((l: string) => l.trim())
+        .find((l: string) => l.startsWith('WIN_DRIVES='));
+      if (line) {
+        const parsed = parseWinDrivesString(line.split('=').slice(1).join('='));
+        if (parsed.length > 0) {
+          if (cachedBootstrap) {
+            cachedBootstrap.winDrives = parsed;
+          }
+          return parsed;
+        }
+      }
+    }
+  } catch {
+    // Fallback below
+  }
+
+  return cachedBootstrap?.winDrives && cachedBootstrap.winDrives.length > 0
+    ? cachedBootstrap.winDrives
+    : [{ drive: 'C', name: 'Windows 10/11', version: 'Active' }];
+};
 
 export const bootstrapSystemEnv = async (): Promise<SystemBootstrapData> => {
   if (cachedBootstrap) return cachedBootstrap;
   if (bootstrapPromise) return bootstrapPromise;
 
-    bootstrapPromise = (async () => {
+  bootstrapPromise = (async () => {
     // Default fallback in case things fail
     const data: SystemBootstrapData = {
       hasPowerShell: false,
       isWinPE: false,
       targetDrive: 'C:',
+      bootDrive: 'C:',
       editionId: 'Professional',
       displayVersion: '22H2',
       caption: 'Windows 10/11',
@@ -64,8 +228,6 @@ export const bootstrapSystemEnv = async (): Promise<SystemBootstrapData> => {
             $osCaption = (Get-ItemProperty "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion" -ErrorAction SilentlyContinue).ProductName
           } catch {}
         }
-        # In Windows 11, ProductName may still report 'Windows 10' for backwards compatibility.
-        # Check build number: Build >= 22000 is Windows 11 (21H2=22000, 22H2=22621, 23H2=22631, 24H2=26100, etc.)
         try {
           $curBuild = (Get-ItemProperty "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion" -ErrorAction SilentlyContinue).CurrentBuild
           if (!$curBuild) { $curBuild = (Get-ItemProperty "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion" -ErrorAction SilentlyContinue).CurrentBuildNumber }
@@ -80,107 +242,24 @@ export const bootstrapSystemEnv = async (): Promise<SystemBootstrapData> => {
         $out.IsPE = if ($isPE) { "YES" } else { "NO" }
 
         # 2. Target Disk & Offline Kernel Identification (.NET DriveInfo is super fast and avoids WMI hangs)
-        $target = "C:"
-        $drivesList = @()
-        try {
-          $allDrives = [System.IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'Fixed' -and $_.Name -ne 'X:\\' }
-          foreach ($disk in $allDrives) {
-            $dl = $disk.Name.Substring(0, 2)
-            if (Test-Path "$dl\\Windows\\System32") {
-              $driveLetter = $dl.Substring(0, 1)
-              $osName = "Windows"
-              $osVer = ""
-              $detectedBuild = 0
-              
-              # Try to get the real OS Name using registry or kernel file version
-              $regPath = "$dl\\Windows\\System32\\config\\SOFTWARE"
-              if (Test-Path $regPath) {
-                try {
-                  reg unload "HKLM\\TempOffline_$driveLetter" 2>&1 | Out-Null
-                  $loadRes = reg load "HKLM\\TempOffline_$driveLetter" "$regPath" 2>&1
-                  if ($LASTEXITCODE -eq 0) {
-                    $prodName = (Get-ItemProperty "HKLM:\\TempOffline_$driveLetter\\Microsoft\\Windows NT\\CurrentVersion" -Name ProductName -ErrorAction SilentlyContinue).ProductName
-                    $dispVer = (Get-ItemProperty "HKLM:\\TempOffline_$driveLetter\\Microsoft\\Windows NT\\CurrentVersion" -Name DisplayVersion -ErrorAction SilentlyContinue).DisplayVersion
-                    $regBuild = (Get-ItemProperty "HKLM:\\TempOffline_$driveLetter\\Microsoft\\Windows NT\\CurrentVersion" -Name CurrentBuild -ErrorAction SilentlyContinue).CurrentBuild
-                    if (!$regBuild) {
-                      $regBuild = (Get-ItemProperty "HKLM:\\TempOffline_$driveLetter\\Microsoft\\Windows NT\\CurrentVersion" -Name CurrentBuildNumber -ErrorAction SilentlyContinue).CurrentBuildNumber
-                    }
-                    if ($regBuild) { $detectedBuild = [int]$regBuild }
-                    if (!$dispVer) {
-                      $dispVer = (Get-ItemProperty "HKLM:\\TempOffline_$driveLetter\\Microsoft\\Windows NT\\CurrentVersion" -Name ReleaseId -ErrorAction SilentlyContinue).ReleaseId
-                    }
-                    if ($prodName) { $osName = $prodName }
-                    if ($dispVer) { $osVer = $dispVer }
-                    reg unload "HKLM\\TempOffline_$driveLetter" 2>&1 | Out-Null
-                  }
-                } catch {}
-              }
-              
-              # Kernel file check (ntoskrnl.exe) - works universally for active host & offline disks
-              try {
-                $kernelPath = "$dl\\Windows\\System32\\ntoskrnl.exe"
-                if (Test-Path $kernelPath) {
-                  $vInfo = (Get-Item $kernelPath).VersionInfo
-                  $prodVer = $vInfo.ProductVersion
-                  $kBuild = $vInfo.ProductBuildPart
-                  if (!$kBuild) { $kBuild = $vInfo.FileBuildPart }
-                  if (!$kBuild -and $prodVer -match '10\\.0\\.(\\d+)') {
-                    $kBuild = [int]$matches[1]
-                  }
-                  if ($kBuild -gt 0) {
-                    $detectedBuild = [int]$kBuild
-                  }
-                  if (!$osVer) {
-                    $osVer = $prodVer
-                  }
-                }
-              } catch {}
-              
-              # Accurate Windows 11 vs Windows 10 vs legacy OS detection
-              # Windows 11 begins at build 22000 (21H2=22000, 22H2=22621, 23H2=22631, 24H2=26100, 25H2/26H1=27000+)
-              if ($detectedBuild -ge 22000) {
-                if ($osName -eq "Windows" -or $osName -match "Windows 10/11") {
-                  $osName = "Windows 11"
-                } elseif ($osName -match "Windows 10") {
-                  $osName = $osName -replace "Windows 10", "Windows 11"
-                }
-              } elseif ($detectedBuild -ge 10240) {
-                if ($osName -eq "Windows" -or $osName -match "Windows 10/11") {
-                  $osName = "Windows 10"
-                }
-              } elseif ($detectedBuild -ge 9600) {
-                if ($osName -eq "Windows") { $osName = "Windows 8.1" }
-              } elseif ($detectedBuild -ge 7600) {
-                if ($osName -eq "Windows") { $osName = "Windows 7" }
-              } else {
-                # Fallback check based on version string (e.g. 10.0.26100.8246)
-                if ($osVer -match '10\\.0\\.(\\d+)') {
-                  $b = [int]$matches[1]
-                  if ($b -ge 22000) {
-                    if ($osName -eq "Windows" -or $osName -match "Windows 10/11") {
-                      $osName = "Windows 11"
-                    } elseif ($osName -match "Windows 10") {
-                      $osName = $osName -replace "Windows 10", "Windows 11"
-                    }
-                  } elseif ($b -ge 10240) {
-                    if ($osName -eq "Windows") { $osName = "Windows 10" }
-                  }
-                }
-              }
-              
-              $drivesList += "$driveLetter|$osName|$osVer"
-            }
-          }
-        } catch {}
+        ${DETECT_WIN_DRIVES_PS_BLOCK}
         
         $drStr = $drivesList -join ";"
+        $sysDrv = if ($env:SystemDrive) { $env:SystemDrive.Substring(0, 2).ToUpper() } else { "C:" }
+        $bootDrv = if ($isPE) { "X:" } else { $sysDrv }
         if (!$drStr) {
           $drStr = "C|Windows 10/11|Active"
-          $target = "C:"
+          $target = if ($isPE) { "C:" } else { $sysDrv }
         } else {
-          $target = "$($drivesList[0].Split('|')[0]):"
+          $firstDrv = "$($drivesList[0].Split('|')[0]):"
+          if (!$isPE -and ($drivesList | Where-Object { $_.Split('|')[0].ToUpper() -eq $sysDrv.Substring(0, 1) })) {
+            $target = $sysDrv
+          } else {
+            $target = $firstDrv
+          }
         }
         $out.TargetDrive = $target
+        $out.BootDrive = $bootDrv
         $out.WinDrives = $drStr
 
         # 3. Identity & OS Version
@@ -203,7 +282,6 @@ export const bootstrapSystemEnv = async (): Promise<SystemBootstrapData> => {
           }
         } catch {}
         
-        # WinPE always runs with administrative capabilities (SYSTEM or Administrator)
         if ($isPE) { $isAdmin = "YES" }
         
         $out.IsAdmin = $isAdmin
@@ -220,6 +298,7 @@ export const bootstrapSystemEnv = async (): Promise<SystemBootstrapData> => {
         Write-Output "===BOOTSTRAP_DATA==="
         Write-Output "IS_PE=$($out.IsPE)"
         Write-Output "TARGET_DRIVE=$safeDrive"
+        Write-Output "BOOT_DRIVE=$($out.BootDrive)"
         Write-Output "EDITION=$($out.EditionID)"
         Write-Output "VERSION=$($out.DisplayVersion)"
         Write-Output "CAPTION=$($out.Caption)"
@@ -238,7 +317,6 @@ export const bootstrapSystemEnv = async (): Promise<SystemBootstrapData> => {
         }
       `.trim();
 
-      // Use a race to ensure we don't hang indefinitely if PowerShell stalls
       const bootstrapTimeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), 15000));
       const result = await Promise.race([systemApi.runPowerShell(psScript).catch(() => null), bootstrapTimeout]);
       
@@ -249,6 +327,7 @@ export const bootstrapSystemEnv = async (): Promise<SystemBootstrapData> => {
           const t = line.trim();
           if (t.startsWith('IS_PE=')) data.isWinPE = t.split('=')[1] === 'YES';
           if (t.startsWith('TARGET_DRIVE=')) data.targetDrive = t.split('=')[1] || 'C:';
+          if (t.startsWith('BOOT_DRIVE=')) data.bootDrive = t.split('=')[1] || data.targetDrive;
           if (t.startsWith('EDITION=')) data.editionId = t.split('=')[1] || 'Professional';
           if (t.startsWith('VERSION=')) data.displayVersion = t.split('=')[1] || 'Unknown';
           if (t.startsWith('CAPTION=')) {
@@ -265,36 +344,8 @@ export const bootstrapSystemEnv = async (): Promise<SystemBootstrapData> => {
           if (t.startsWith('BASE_DIR=')) data.basePath = t.split('=').slice(1).join('=');
           if (t.startsWith('WIN_DRIVES=')) {
             const drStr = t.split('=')[1] || '';
-            if (drStr) {
-              const parts = drStr.split(';');
-              const drivesList: WinpeDriveInfo[] = [];
-              for (const part of parts) {
-                if (!part) continue;
-                const [drive, name, version] = part.split('|');
-                if (drive) {
-                  let resolvedName = name || 'Windows';
-                  const verStr = version || 'Active';
-
-                  // Double check Windows 11 build threshold (build >= 22000, e.g. 26100 for 24H2)
-                  const match = verStr.match(/10\.0\.(\d+)/) || verStr.match(/(\d{5})/);
-                  if (match) {
-                    const bNum = parseInt(match[1], 10);
-                    if (bNum >= 22000) {
-                      if (resolvedName.includes('Windows 10')) {
-                        resolvedName = resolvedName.replace(/Windows 10/g, 'Windows 11');
-                      } else if (resolvedName === 'Windows' || resolvedName === 'Windows 10/11') {
-                        resolvedName = 'Windows 11';
-                      }
-                    }
-                  }
-
-                  drivesList.push({
-                    drive: drive,
-                    name: resolvedName,
-                    version: verStr
-                  });
-                }
-              }
+            const drivesList = parseWinDrivesString(drStr);
+            if (drivesList.length > 0) {
               data.winDrives = drivesList;
             }
           }
@@ -304,7 +355,6 @@ export const bootstrapSystemEnv = async (): Promise<SystemBootstrapData> => {
         }
         systemApi.runCmd(`echo "WebClient" > "${data.basePath}\\Temp\\query"`).catch(() => {});
       } else {
-        // CMD Fallback Logic
         const cmdScript = `cmd /c "if exist X:\\Windows\\System32\\winpe.bmp (echo IS_PE=YES) else (echo IS_PE=NO) & reg query \\"HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\" /v EditionID & echo USER=%USERNAME% & (net session >nul 2>&1 && echo IS_ADMIN=YES || echo IS_ADMIN=NO)"`;
         const cmdResult = await systemApi.runCmd(cmdScript).catch(() => ({ success: false, output: '' }));
         
@@ -324,7 +374,6 @@ export const bootstrapSystemEnv = async (): Promise<SystemBootstrapData> => {
       console.error("Bootstrap critical failure:", e);
     }
 
-    // Direct Native Check for Electron / Windows OS (Ultra-reliable native kernel check)
     try {
       const nativeAdmin = await systemApi.checkIsAdmin();
       if (typeof nativeAdmin === 'boolean') {

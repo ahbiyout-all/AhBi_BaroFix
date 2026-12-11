@@ -1,3 +1,62 @@
+# 🛠 AhBi_BaroFix v0.6.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.6.0 (Pre-Flight Readiness, Multi-Boot Drive Selector & Live Parallel Progress)
+- **배포일**: 2026년 12월 11일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 스캔 시작 전 사전 점검 스트립 · 대상 OS 드라이브 선택기 · 자동 빠른 점검 (`AutoDiagnosticsPanel.tsx`, `systemBootstrapper.ts`, `useAppStore.ts`)
+- 진단 시작 전 **실행 환경(실시간 Windows / WinPE 오프라인 / 멀티부팅 보조 OS / 미리보기), 관리자 권한 준비 여부, PowerShell/DISM 엔진 상태**를 한눈에 보여주는 인라인 사전 점검(Pre-flight) 스트립을 추가했습니다.
+- WinPE 및 멀티부팅 환경에서 감지된 Windows 볼륨 목록(`C:`, `D:` 등)을 직접 전환하고 **볼륨 재탐색**으로 연결 드라이브를 새로 검색할 수 있으며, 부팅된 OS와 다른 드라이브 선택 시 오프라인 이미지 점검(`scanDomainOfflineWinPE`)으로 안전하게 분기합니다.
+- 초기 환경 감지 직후 8개 영역 빠른 점검을 자동 실행하는 **앱 실행 시 빠른 점검 자동 시작** 옵션(로컬 설정 영구 저장)을 추가했습니다.
+
+### 2. 동적 예상 소요 시간 · 원클릭 즉시 시작 프리셋 · 병렬 실시간 진행 모니터 (`windowsAutoScanner.ts`, `AutoDiagnosticsPanel.tsx`)
+- 선택한 영역 수·스캔 깊이(빠름/심층)·런타임에 맞춰 예상 소요 시간 범위(`~N초`)와 점검 항목 수를 실시간 산출하며, 클릭 한 번으로 프리셋 적용과 스캔 실행을 동시에 처리하는 **원클릭 즉시 시작 버튼 3종(지금 빠른 점검 / 전체 심층 정밀 / 업데이트·BSOD·부팅 긴급)**을 제공합니다.
+- 병렬 워커가 동시에 실행 중인 모든 영역(`대기 · 점검 중 · 완료`)과 실시간 경과 시간(`00:00.0` tabular-nums)을 진행 모니터 그리드에서 즉시 확인할 수 있습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.5.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.5.0 (Precision Diagnostics Expansion, WinPE Offline Audit & Unified Command Palette)
+- **배포일**: 2026년 12월 11일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 정밀 진단 프로브 확장 (심층 67개 / 빠른 점검 47개), 병렬 스캔 및 WinPE 오프라인 OS 자동 분기 (`windowsAutoScanner.ts`, `fixCommandCatalog.ts`)
+- 네트워크(게이트웨이 지연/손실 `clearARP`, 공용/사설 네트워크 프로필 충돌 `resetNetworkProfiles`), 무결성/디스크(휴지통 누적 `fixRecycleBin`, WinRE 복구 환경 `fixWinRE`, 정품 인증 상태 `fixActivation`), 성능/전원(빠른 시작 Hiberboot 커널 누적 충돌 `disableFastStartup`) 프로브 6종을 추가해 8개 영역 **심층 67개 / 빠른 점검 47개** 체계를 완성했습니다.
+- 선택된 8개 영역을 제한된 동시성 워커 풀(라이브 2 / 미리보기 3)로 **병렬 스캔**하여 전체 점검 속도를 크게 높였으며, WinPE 환경 감지 시 대상 OS 드라이브(`${targetDrive}`)를 겨냥한 **오프라인 DISM / WinSxS pending.xml / System.evtx BSOD / 덤프 / 휴지통 스캔**으로 자동 분기합니다.
+- 181개 원클릭 복구 스크립트를 `fixCommandCatalog.ts`로 단일 원천 통합하여 중복 코드를 대폭 절감했습니다.
+
+### 2. 실행 전 명령 미리보기 · 레지스트리 자동 백업(.reg) · 실패 대처 가이드 · HTML 인쇄 리포트 (`AutoDiagnosticsPanel.tsx`)
+- 재부팅 필요 또는 주의 항목 실행 전 **PowerShell 명령 미리보기, 원클릭 복사, 변경 대상 레지스트리 키 자동 `.reg` 백업 확인 모달**을 제공합니다.
+- 자동 복구 실패 시 권한 부족(`!isAdmin`)·WinPE 제약·서비스/파일 잠금 원인별 대처 안내와 **매칭 가이드 마법사 열기 / PowerShell 스크립트 복사** fallback을 카드 하단에 즉시 표시합니다.
+- 브라우저 인쇄 및 PDF 변환이 가능한 독립형 **HTML 진단 리포트 내보내기**를 추가했습니다.
+
+### 3. 통합 명령 팔레트 고도화 (`QuickModalLauncher.tsx`)
+- `Ctrl+Shift+P` 단축키로 셸 모달 4종뿐 아니라 **181개 내장 원클릭 복구**와 **217+개 Fix Wizard 가이드**를 점수 기반 실시간 검색·필터링하고 키보드만으로 즉시 실행하거나 도움말을 열 수 있습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.4.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.4.0 (8-Domain Precision Scan Scope & Granular Targeting)
+- **배포일**: 2026년 12월 10일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 점검 대상 영역 4개 → 8개 세분화 및 IME 프로브 추가 (`windowsAutoScanner.ts`)
+- 기존 4개 포괄 영역을 **① Windows 업데이트·스토어·설치, ② 네트워크·인터넷·DNS, ③ BSOD·커널·드라이버, ④ 응용프로그램·런타임·셸 충돌, ⑤ 시스템 무결성·디스크·복원, ⑥ 성능·부팅·캐시·전원, ⑦ 오디오·블루투스·프린터·시간, ⑧ 보안(Defender)·정책·탐색기** 8개 영역(심층 61개 / 빠른 점검 44개)으로 재구성했습니다.
+- 주변장치 영역에 한글/터치 입력기 서비스(`TabletInputService` IME) 점검과 `fixIME` 연동을 추가하고, 기존 저장된 스캔 기록·커스텀 프로필의 구형 영역 ID를 자동 마이그레이션하도록 지원합니다.
+
+### 2. 전체 선택/해제 제어 · 스캔 프로필 · 근본 원인 클러스터 연동 (`AutoDiagnosticsPanel.tsx`, `scanIntelligence.ts`)
+- 영역 선택 헤더에 **전체 선택 / 전체 해제** 토글 버튼을 추가하고, 내장 프리셋 5종(`업데이트·네트워크 집중`, `BSOD·드라이버·앱 충돌`, `성능·전원·주변장치` 등)과 **주변장치·입력기 서비스(`peripherals_services`)** 근본 원인 클러스터 및 지식베이스 카테고리 매핑을 동기화했습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.3.1 (PATCH) 노트 (Patch Notes)
 
 ## 📅 패치 개요

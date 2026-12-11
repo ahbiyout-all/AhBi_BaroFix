@@ -36,6 +36,10 @@ const App: React.FC = () => {
     isTooltipEnabled,
     isHelpMode, setIsHelpMode,
     setTargetDrive,
+    setBootDrive,
+    setIsWinPE,
+    setHasPowerShell: setStoreHasPowerShell,
+    setIsBootstrapReady,
     setDetectedDrives,
     uiScale, setUiScale,
     isStandalone,
@@ -143,6 +147,13 @@ const App: React.FC = () => {
           });
         }
 
+        setIsWinPE(envData.isWinPE);
+        setStoreHasPowerShell(envData.hasPowerShell);
+        if (envData.bootDrive || envData.targetDrive) {
+          const bootLetter = (envData.bootDrive || envData.targetDrive).replace(/:$/, '').toUpperCase();
+          setBootDrive(bootLetter || 'C');
+        }
+
         // Set the default target drive if found
         if (envData.targetDrive) {
           let driveLetter = envData.targetDrive;
@@ -223,6 +234,8 @@ const App: React.FC = () => {
       } catch (err) {
         console.error("Failed to initialize paths:", err);
         addLog(lang === 'KO' ? `경로 초기화 실패: ${err instanceof Error ? err.message : String(err)}` : `Path initialization failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+      } finally {
+        setIsBootstrapReady(true);
       }
     };
     initPaths();

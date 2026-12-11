@@ -41,6 +41,7 @@ export type RootCauseCategoryKey =
   | 'gpu_bsod_power'
   | 'os_driver_crash'
   | 'network_dns'
+  | 'peripherals_services'
   | 'storage_perf_shell'
   | 'security_policy';
 
@@ -91,13 +92,51 @@ export interface ScanProfile {
 
 const SCAN_PROFILES_STORAGE_KEY = 'ahbi_barofix_scan_profiles_v1';
 
+const ALL_DOMAINS: ScanDomainId[] = [
+  'update_store',
+  'network_dns',
+  'bsod_driver',
+  'apps_runtime',
+  'integrity_disk',
+  'perf_power',
+  'peripherals_audio',
+  'security_shell'
+];
+
+const VALID_DOMAIN_SET = new Set<string>(ALL_DOMAINS);
+
+const normalizeProfileDomains = (domains: unknown[]): ScanDomainId[] => {
+  const out: ScanDomainId[] = [];
+  const seen = new Set<ScanDomainId>();
+  const push = (d: ScanDomainId) => {
+    if (!seen.has(d)) {
+      seen.add(d);
+      out.push(d);
+    }
+  };
+  for (const item of domains) {
+    if (typeof item !== 'string') continue;
+    if (VALID_DOMAIN_SET.has(item)) {
+      push(item as ScanDomainId);
+    } else if (item === 'service_net') {
+      push('update_store');
+      push('network_dns');
+      push('peripherals_audio');
+    } else if (item === 'integrity_boot') {
+      push('bsod_driver');
+      push('integrity_disk');
+    }
+  }
+  return out;
+};
+
 export const BUILTIN_SCAN_PROFILE_PRESETS: ScanProfile[] = [
   {
     id: 'preset-full-deep',
     nameKo: '전체 정밀 감사',
     nameEn: 'Full Deep Audit',
     depth: 'deep',
-    domains: ['service_net', 'integrity_boot', 'perf_power', 'security_shell'],
+    domains: [...ALL_DOMAINS],
     isPreset: true
   },
   {
@@ -105,23 +144,31 @@ export const BUILTIN_SCAN_PROFILE_PRESETS: ScanProfile[] = [
     nameKo: '긴급 응급 점검',
     nameEn: 'Quick Emergency Triage',
     depth: 'quick',
-    domains: ['service_net', 'integrity_boot', 'perf_power', 'security_shell'],
+    domains: [...ALL_DOMAINS],
     isPreset: true
   },
   {
     id: 'preset-update-net',
-    nameKo: '업데이트·네트워크 집중',
+    nameKo: '업데이트 · 네트워크 집중',
     nameEn: 'Update & Network Focus',
     depth: 'deep',
-    domains: ['service_net', 'integrity_boot'],
+    domains: ['update_store', 'network_dns'],
     isPreset: true
   },
   {
-    id: 'preset-bsod-perf',
-    nameKo: 'BSOD·드라이버·성능 추적',
-    nameEn: 'BSOD, Drivers & Perf',
+    id: 'preset-bsod-crash',
+    nameKo: 'BSOD · 드라이버 · 앱 충돌',
+    nameEn: 'BSOD, Drivers & App Crashes',
     depth: 'deep',
-    domains: ['integrity_boot', 'perf_power'],
+    domains: ['bsod_driver', 'apps_runtime', 'integrity_disk'],
+    isPreset: true
+  },
+  {
+    id: 'preset-perf-periph',
+    nameKo: '성능 · 전원 · 주변장치',
+    nameEn: 'Perf, Power & Peripherals',
+    depth: 'deep',
+    domains: ['perf_power', 'peripherals_audio'],
     isPreset: true
   }
 ];
@@ -137,12 +184,16 @@ export const getCustomScanProfiles = (): ScanProfile[] => {
         (p): p is ScanProfile =>
           Boolean(p && typeof p.id === 'string' && typeof p.nameKo === 'string' && Array.isArray(p.domains) && p.domains.length > 0)
       )
-      .map((p) => ({
-        ...p,
-        nameEn: p.nameEn || p.nameKo,
-        depth: p.depth === 'quick' ? 'quick' : 'deep',
-        isPreset: false
-      }));
+      .map((p) => {
+        const normalized = normalizeProfileDomains(p.domains);
+        return {
+          ...p,
+          domains: normalized.length > 0 ? normalized : [...ALL_DOMAINS],
+          nameEn: p.nameEn || p.nameKo,
+          depth: p.depth === 'quick' ? 'quick' : 'deep',
+          isPreset: false
+        };
+      });
   } catch {
     return [];
   }
@@ -218,6 +269,7 @@ const classifyIssueCluster = (issue: ScanIssue): RootCauseCategoryKey => {
     id.includes('tdr') ||
     id.includes('sleep') ||
     id.includes('usb_suspend') ||
+    id.includes('fast_startup') ||
     id.includes('dx_') ||
     id.includes('kernel_power_41') ||
     id.includes('0x00000116') ||
@@ -229,6 +281,7 @@ const classifyIssueCluster = (issue: ScanIssue): RootCauseCategoryKey => {
     id.includes('driver_lke') ||
     key === 'fixSleepWakeBug' ||
     key === 'disableUsbSelectiveSuspend' ||
+    key === 'disableFastStartup' ||
     key === 'clearDirectXCache' ||
     key === 'restartDWM' ||
     key === 'resetPowerPlans'
@@ -243,30 +296,50 @@ const classifyIssueCluster = (issue: ScanIssue): RootCauseCategoryKey => {
     id.includes('dhcp') ||
     id.includes('nla') ||
     id.includes('wlan') ||
-    id.includes('bt_') ||
+    id.includes('gateway') ||
+    id.includes('profile') ||
     id.includes('0x000000d1') ||
     key === 'flushDNS' ||
+    key === 'clearARP' ||
+    key === 'resetNetworkProfiles' ||
     key === 'resetWinHTTPProxy' ||
     key === 'resetNetwork' ||
     key === 'restartNetAdapters' ||
     key === 'fixNetworkIcon' ||
     key === 'fixWLANAutoConfig' ||
-    key === 'restartBluetooth' ||
     key === 'resetHosts'
   ) {
     return 'network_dns';
   }
 
   if (
+    issue.domain === 'peripherals_audio' ||
+    id.includes('audio') ||
+    id.includes('spooler') ||
+    id.includes('bt_') ||
+    id.includes('time_') ||
+    id.includes('ime_') ||
+    key === 'restartAudio' ||
+    key === 'restartBluetooth' ||
+    key === 'fixPrintSpooler' ||
+    key === 'fixTimeSync' ||
+    key === 'fixIME'
+  ) {
+    return 'peripherals_services';
+  }
+
+  if (
     id.startsWith('sec_') ||
     id.includes('driver_sig') ||
+    id.includes('activation') ||
     key === 'fixDefender' ||
     key === 'restartWscsvc' ||
     key === 'fixFirewall' ||
     key === 'disableSmb1' ||
     key === 'fixTaskManager' ||
     key === 'resetSecPol' ||
-    key === 'resetDefenderSigs'
+    key === 'resetDefenderSigs' ||
+    key === 'fixActivation'
   ) {
     return 'security_policy';
   }
@@ -274,6 +347,7 @@ const classifyIssueCluster = (issue: ScanIssue): RootCauseCategoryKey => {
   if (
     id.includes('dism') ||
     id.includes('wmi') ||
+    id.includes('winre') ||
     id.includes('pnp') ||
     id.includes('app_crash') ||
     id.includes('event_burst') ||
@@ -285,6 +359,7 @@ const classifyIssueCluster = (issue: ScanIssue): RootCauseCategoryKey => {
     id.includes('smart') ||
     key === 'sfc' ||
     key === 'dism' ||
+    key === 'fixWinRE' ||
     key === 'fixPnP' ||
     key === 'driverUpdate' ||
     key === 'resetWMI' ||
@@ -341,6 +416,14 @@ const CLUSTER_METADATA: Record<
       'DNS 캐시 지연, WinHTTP 수동 프록시 잔재, 어댑터 드라이버 오류 및 NLA/DHCP 중단은 인터넷 연결 끊김과 온라인 업데이트 실패의 공통 원인입니다.',
     baseReasonEn:
       'Stale DNS caches, leftover WinHTTP proxies, adapter errors, and NLA/DHCP failures combine to break connectivity and cloud sync.'
+  },
+  peripherals_services: {
+    titleKo: '오디오 · 블루투스 · 프린터 · 입력기(IME) 주변장치 서비스 중단',
+    titleEn: 'Audio, Bluetooth, Printer Spooler & Input Service Faults',
+    baseReasonKo:
+      'Audiosrv, Bluetooth, Spooler, 시간 동기화(w32time) 또는 IME 입력 서비스가 중지되거나 대기열이 정체되면 소리·출력·무선 주변장치 및 한/영 입력이 멈춥니다.',
+    baseReasonEn:
+      'Stopped Audio, Bluetooth, Spooler, Time Sync, or IME services disrupt sound output, wireless peripherals, printing, and text input.'
   },
   storage_perf_shell: {
     titleKo: '시스템 셸(탐색기) · 캐시 비대화 · 시작/디스크 병목',

@@ -10,6 +10,7 @@ import { safeStorage } from '@/utils/safeStorage';
 import { useKnowledgeStore } from '@/store/useKnowledgeStore';
 import { useModalStore } from '@/store/useModalStore';
 import { searchWizardIssues } from '@/services/wizardKnowledgeService';
+import { FIX_COMMAND_CATALOG } from '@/services/fixCommandCatalog';
 import { Columns2, Columns3, Star, History, Globe, HelpCircle, Contrast, ScanSearch, Compass, Wrench, BookOpen, RefreshCw, Play } from 'lucide-react';
 
 type ExtraFeatureTab = 'auto_scan' | 'wizard' | 'catalog' | 'favorites';
@@ -111,11 +112,14 @@ const ExtraTab: React.FC<MiscTabProps> = ({
 
   const pendingActionPromiseRef = React.useRef<Promise<any> | null>(null);
   const actionLockRef = React.useRef<boolean>(false);
-  const runSystemAction: RunSystemAction = (action, payload, description, silence, isHighRisk) => {
-    const p = rawRunSystemAction(action, payload, description, silence, isHighRisk);
-    pendingActionPromiseRef.current = p;
-    return p;
-  };
+  const runSystemAction = React.useCallback<RunSystemAction>(
+    (action, payload, description, silence, isHighRisk) => {
+      const p = rawRunSystemAction(action, payload, description, silence, isHighRisk);
+      pendingActionPromiseRef.current = p;
+      return p;
+    },
+    [rawRunSystemAction]
+  );
 
   const [activeActionKey, setActiveActionKey] = React.useState<string | null>(null);
   const [featureTab, setFeatureTab] = React.useState<ExtraFeatureTab>(() => {

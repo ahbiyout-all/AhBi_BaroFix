@@ -30,6 +30,16 @@ interface AppState {
   setIsHelpMode: (mode: boolean | ((prev: boolean) => boolean)) => void;
   targetDrive: string;
   setTargetDrive: (drive: string) => void;
+  bootDrive: string;
+  setBootDrive: (drive: string) => void;
+  isWinPE: boolean;
+  setIsWinPE: (isWinPE: boolean) => void;
+  hasPowerShell: boolean | null;
+  setHasPowerShell: (has: boolean | null) => void;
+  isBootstrapReady: boolean;
+  setIsBootstrapReady: (ready: boolean) => void;
+  autoScanOnLaunch: boolean;
+  setAutoScanOnLaunch: (enabled: boolean) => void;
   detectedDrives: WinpeDriveInfo[];
   setDetectedDrives: (drives: WinpeDriveInfo[]) => void;
   uiScale: number;
@@ -164,6 +174,19 @@ export const useAppStore = create<AppState>((set) => ({
   })),
   targetDrive: 'C',
   setTargetDrive: (targetDrive) => set({ targetDrive }),
+  bootDrive: 'C',
+  setBootDrive: (bootDrive) => set({ bootDrive }),
+  isWinPE: false,
+  setIsWinPE: (isWinPE) => set({ isWinPE }),
+  hasPowerShell: null,
+  setHasPowerShell: (hasPowerShell) => set({ hasPowerShell }),
+  isBootstrapReady: false,
+  setIsBootstrapReady: (isBootstrapReady) => set({ isBootstrapReady }),
+  autoScanOnLaunch: safeStorage.getItem('ahbiyout_autoscan_on_launch') === 'true',
+  setAutoScanOnLaunch: (autoScanOnLaunch) => {
+    safeStorage.setItem('ahbiyout_autoscan_on_launch', String(autoScanOnLaunch));
+    set({ autoScanOnLaunch });
+  },
   detectedDrives: [],
   setDetectedDrives: (detectedDrives) => set({ detectedDrives }),
   uiScale: getInitialUiScale(),

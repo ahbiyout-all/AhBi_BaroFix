@@ -1,5 +1,6 @@
-import React, { useState, useRef, useMemo } from 'react';
+import React, { useState, useRef, useMemo, useEffect } from 'react';
 import {
+  ALL_SCAN_DOMAIN_IDS,
   SCAN_DOMAINS_META,
   ScanDomainId,
   ScanDepth,
@@ -8,6 +9,7 @@ import {
   DomainScanResult,
   FullScanReport,
   ScanHistoryEntry,
+  ScanProgressPayload,
   runWindowsAutoScan,
   scanWindowsDomain,
   buildFullScanReport,
@@ -19,8 +21,20 @@ import {
   clearIgnoredIssueIds,
   formatDiagnosticReportMarkdown,
   formatDiagnosticReportJson,
+  formatDiagnosticReportHtml,
+  getProbeCountSummary,
+  estimateScanDurationRange,
+  getRuntimeScanContext,
   isLiveWindowsRuntime
 } from '@/services/windowsAutoScanner';
+import { refreshDetectedWindowsDrives } from '@/services/systemBootstrapper';
+import {
+  getFixCommandSpec,
+  extractRegistryKeysFromCommand,
+  buildRegistryBackupScript
+} from '@/services/fixCommandCatalog';
+import { systemApi } from '@/services/systemApi';
+import { PathManager } from '@/utils/pathManager';
 import {
   ScanProfile,
   getScanProfiles,
@@ -66,7 +80,11 @@ import {
   BookOpen,
   BookmarkPlus,
   GitCompare,
-  Layers
+  Layers,
+  HardDrive,
+  Clock,
+  Cpu,
+  ShieldAlert
 } from 'lucide-react';
 
 interface AutoDiagnosticsPanelProps {
@@ -83,6 +101,23 @@ type IssueApplyState = 'pending' | 'applying' | 'applied' | 'failed';
 type SeverityFilter = 'all' | ScanSeverity;
 type DomainFilter = 'all' | ScanDomainId;
 
+interface LaunchScanOverride {
+  depth?: ScanDepth;
+  domains?: ScanDomainId[];
+  profileId?: string;
+  drive?: string;
+  isAutoLaunch?: boolean;
+}
+
+let hasAutoScannedThisSession = false;
+
+const formatElapsedTimer = (ms: number): string => {
+  const totalSec = Math.max(0, ms) / 1000;
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${String(mins).padStart(2, '0')}:${secs.toFixed(1).padStart(4, '0')}`;
+};
+
 export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
   lang,
   isLight = false,
@@ -92,28 +127,41 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
   onShowHelp
 }) => {
   const isKo = lang === 'KO';
-  const { setStatusBanner, isAdmin } = useAppStore();
+  const {
+    setStatusBanner,
+    isAdmin,
+    targetDrive,
+    setTargetDrive,
+    bootDrive,
+    isWinPE,
+    hasPowerShell,
+    isBootstrapReady,
+    detectedDrives,
+    setDetectedDrives,
+    autoScanOnLaunch,
+    setAutoScanOnLaunch
+  } = useAppStore();
   const wizardIssues = useKnowledgeStore((s) => s.issues);
   const openModal = useModalStore((s) => s.openModal);
   const helpMap: Record<string, HelpItem> = isKo ? HELP_DATA : HELP_DATA_EN;
 
   const [phase, setPhase] = useState<PanelPhase>('idle');
   const [scanDepth, setScanDepth] = useState<ScanDepth>('deep');
-  const [selectedDomains, setSelectedDomains] = useState<ScanDomainId[]>([
-    'service_net',
-    'integrity_boot',
-    'perf_power',
-    'security_shell'
-  ]);
+  const [selectedDomains, setSelectedDomains] = useState<ScanDomainId[]>(() => [...ALL_SCAN_DOMAIN_IDS]);
 
-  const [scanProgress, setScanProgress] = useState<{
-    percent: number;
-    currentDomain: ScanDomainId | null;
-    completedCount: number;
-    totalCount: number;
-  }>({ percent: 0, currentDomain: null, completedCount: 0, totalCount: 4 });
+  const [scanProgress, setScanProgress] = useState<ScanProgressPayload>({
+    percent: 0,
+    currentDomain: null,
+    activeDomains: [],
+    domainStates: {},
+    completedCount: 0,
+    totalCount: ALL_SCAN_DOMAIN_IDS.length
+  });
+  const [scanningDomainsOrder, setScanningDomainsOrder] = useState<ScanDomainId[]>(() => [...ALL_SCAN_DOMAIN_IDS]);
+  const [scanElapsedMs, setScanElapsedMs] = useState<number>(0);
   const [streamingDomains, setStreamingDomains] = useState<DomainScanResult[]>([]);
   const [rescanningDomainId, setRescanningDomainId] = useState<ScanDomainId | null>(null);
+  const [isRefreshingDrives, setIsRefreshingDrives] = useState<boolean>(false);
 
   const [report, setReport] = useState<FullScanReport | null>(null);
   const [scanHistory, setScanHistory] = useState<ScanHistoryEntry[]>(() => getScanHistory());
@@ -148,6 +196,42 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     currentTitle: string;
   } | null>(null);
   const [copiedSummary, setCopiedSummary] = useState<boolean>(false);
+  const [failedReasons, setFailedReasons] = useState<Record<string, string>>({});
+  const [copiedCmdKey, setCopiedCmdKey] = useState<string | null>(null);
+  const [previewCommandModal, setPreviewCommandModal] = useState<{
+    mode: 'single' | 'batch' | 'inspect';
+    issues: ScanIssue[];
+    autoBackupRegistry: boolean;
+  } | null>(null);
+
+  const probeCounts = useMemo(() => getProbeCountSummary(), []);
+  const runtimeCtx = useMemo(
+    () => getRuntimeScanContext(targetDrive),
+    [targetDrive, bootDrive, isWinPE]
+  );
+  const durationEstimate = useMemo(
+    () =>
+      estimateScanDurationRange(
+        selectedDomains,
+        scanDepth,
+        runtimeCtx.isLive,
+        runtimeCtx.isOfflineTarget
+      ),
+    [selectedDomains, scanDepth, runtimeCtx.isLive, runtimeCtx.isOfflineTarget]
+  );
+
+  const driveOptions = useMemo(() => {
+    const list = detectedDrives.length > 0 ? [...detectedDrives] : [];
+    const normalizedTarget = (targetDrive || 'C').replace(/[^A-Za-z]/g, '').toUpperCase() || 'C';
+    if (!list.some((d) => d.drive.toUpperCase() === normalizedTarget)) {
+      list.unshift({
+        drive: normalizedTarget,
+        name: runtimeCtx.isLive ? 'Windows' : 'Windows 11 Pro (Preview)',
+        version: runtimeCtx.isLive ? 'Active' : '22631'
+      });
+    }
+    return list;
+  }, [detectedDrives, targetDrive, runtimeCtx.isLive]);
 
   const [verifySummary, setVerifySummary] = useState<{
     beforeCount: number;
@@ -163,8 +247,19 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
   const cancelRequestedRef = useRef<boolean>(false);
   const onExecuteFixRef = useRef(onExecuteFix);
   onExecuteFixRef.current = onExecuteFix;
+  const initialAutoScanArmedRef = useRef<boolean>(autoScanOnLaunch);
 
   const isBusy = phase === 'scanning' || phase === 'applying' || phase === 'verifying' || rescanningDomainId !== null;
+
+  useEffect(() => {
+    if (phase !== 'scanning' && phase !== 'verifying') return;
+    const started = Date.now();
+    setScanElapsedMs(0);
+    const timer = window.setInterval(() => {
+      setScanElapsedMs(Date.now() - started);
+    }, 150);
+    return () => window.clearInterval(timer);
+  }, [phase]);
 
   const applyProfile = (profile: ScanProfile) => {
     if (isBusy) return;
@@ -199,6 +294,13 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     setSelectedDomains((prev) =>
       prev.includes(domainId) ? prev.filter((id) => id !== domainId) : [...prev, domainId]
     );
+  };
+
+  const allDomainsSelected = selectedDomains.length === SCAN_DOMAINS_META.length;
+  const handleToggleAllDomains = () => {
+    if (isBusy) return;
+    setActiveProfileId('custom');
+    setSelectedDomains(allDomainsSelected ? [] : [...ALL_SCAN_DOMAIN_IDS]);
   };
 
   const toggleAuditDomain = (domainId: ScanDomainId) => {
@@ -237,10 +339,40 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     setShowIgnored(false);
   };
 
-  const handleStartScan = async () => {
-    if (selectedDomains.length === 0 || isBusy) {
+  const handleRefreshDrives = async () => {
+    if (isBusy || isRefreshingDrives) return;
+    setIsRefreshingDrives(true);
+    try {
+      const drives = await refreshDetectedWindowsDrives();
+      setDetectedDrives(drives);
+      if (drives.length > 0 && !drives.some((d) => d.drive.toUpperCase() === targetDrive.toUpperCase())) {
+        setTargetDrive(drives[0].drive);
+      }
+      setStatusBanner({
+        id: `autoscan-drives-${Date.now()}`,
+        title: isKo ? '대상 OS 드라이브 재탐색 완료' : 'Windows Volumes Refreshed',
+        message: isKo
+          ? `${drives.length}개 Windows 설치 볼륨 확인됨: ${drives.map((d) => `${d.drive}: (${d.name})`).join(', ')}`
+          : `Detected ${drives.length} Windows volume(s): ${drives.map((d) => `${d.drive}: (${d.name})`).join(', ')}`,
+        type: 'info',
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      });
+    } finally {
+      setIsRefreshingDrives(false);
+    }
+  };
+
+  const handleStartScan = async (override?: LaunchScanOverride) => {
+    const effectiveDepth = override?.depth ?? scanDepth;
+    const effectiveDomains = override?.domains ?? selectedDomains;
+    const effectiveDrive = override?.drive ?? targetDrive;
+    if (effectiveDomains.length === 0 || isBusy) {
       return;
     }
+
+    if (override?.depth) setScanDepth(override.depth);
+    if (override?.domains) setSelectedDomains([...override.domains]);
+    if (override?.profileId) setActiveProfileId(override.profileId);
 
     cancelRequestedRef.current = false;
     setPhase('scanning');
@@ -249,40 +381,52 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     setIssueStates({});
     setApplyProgress(null);
     setStreamingDomains([]);
+    setScanningDomainsOrder([...effectiveDomains]);
     setSeverityFilter('all');
     setDomainFilter('all');
     setIssueSearch('');
+
+    const initStates: Record<string, 'pending'> = {};
+    for (const d of effectiveDomains) {
+      initStates[d] = 'pending';
+    }
     setScanProgress({
       percent: 0,
-      currentDomain: selectedDomains[0],
+      currentDomain: effectiveDomains[0],
+      activeDomains: [],
+      domainStates: initStates,
       completedCount: 0,
-      totalCount: selectedDomains.length
+      totalCount: effectiveDomains.length
     });
 
+    const launchCtx = getRuntimeScanContext(effectiveDrive);
     const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     setStatusBanner({
       id: `autoscan-start-${Date.now()}`,
-      title: isKo
-        ? scanDepth === 'deep'
+      title: override?.isAutoLaunch
+        ? (isKo ? '앱 시작 자동 빠른 점검 실행 중' : 'Startup Auto Quick-Scan Running')
+        : isKo
+        ? effectiveDepth === 'deep'
           ? '윈도우 정밀 심층 스캔'
           : '윈도우 빠른 점검'
-        : scanDepth === 'deep'
+        : effectiveDepth === 'deep'
         ? 'Windows Deep Audit'
         : 'Windows Quick Scan',
       message: isKo
-        ? `${selectedDomains.length}개 시스템 영역을 순차적으로 점검하고 있습니다...`
-        : `Inspecting ${selectedDomains.length} Windows system areas...`,
+        ? `대상 ${launchCtx.targetDrive}${launchCtx.isOfflineTarget ? ' (오프라인)' : ''} · ${effectiveDomains.length}개 영역 병렬 점검 중...`
+        : `Target ${launchCtx.targetDrive}${launchCtx.isOfflineTarget ? ' (Offline)' : ''} · Scanning ${effectiveDomains.length} areas in parallel...`,
       type: 'running',
       timestamp: nowStr
     });
 
     const result = await runWindowsAutoScan(
-      selectedDomains,
+      effectiveDomains,
       (prog) => setScanProgress(prog),
       () => cancelRequestedRef.current,
       resolvedPreviewKeysRef.current,
-      scanDepth,
-      (_domRes, partial) => setStreamingDomains(partial)
+      effectiveDepth,
+      (_domRes, partial) => setStreamingDomains(partial),
+      effectiveDrive
     );
 
     if (!result) {
@@ -324,11 +468,32 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     });
   };
 
+  const handleStartScanRef = useRef(handleStartScan);
+  handleStartScanRef.current = handleStartScan;
+
+  useEffect(() => {
+    if (!initialAutoScanArmedRef.current || !autoScanOnLaunch || hasAutoScannedThisSession) return;
+    if (runtimeCtx.isLive && !isBootstrapReady) return;
+    if (isBusy || isExecuting || report) return;
+    hasAutoScannedThisSession = true;
+    void handleStartScanRef.current({
+      depth: 'quick',
+      domains: [...ALL_SCAN_DOMAIN_IDS],
+      profileId: 'preset-quick-triage',
+      isAutoLaunch: true
+    });
+  }, [autoScanOnLaunch, isBootstrapReady, runtimeCtx.isLive, isBusy, isExecuting, report]);
+
   const handleRescanSingleDomain = async (domainId: ScanDomainId) => {
     if (!report || isBusy) return;
     setRescanningDomainId(domainId);
     try {
-      const updatedDom = await scanWindowsDomain(domainId, report.scanDepth, resolvedPreviewKeysRef.current);
+      const updatedDom = await scanWindowsDomain(
+        domainId,
+        report.scanDepth,
+        resolvedPreviewKeysRef.current,
+        report.targetDrive
+      );
       const updatedSummaries = report.domainSummaries.map((d) =>
         d.domain === domainId ? updatedDom : d
       );
@@ -338,7 +503,10 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
         report.telemetry,
         report.scanDepth,
         report.isLiveRuntime,
-        report.durationMs + updatedDom.durationMs
+        report.durationMs + updatedDom.durationMs,
+        Boolean(report.isWinPE),
+        report.targetDrive,
+        Boolean(report.isOfflineTarget ?? report.isWinPE)
       );
       const nextHistory = appendScanHistory(nextReport);
       setReport(nextReport);
@@ -413,6 +581,32 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     });
   };
 
+  const handleExportHtml = () => {
+    if (!report) return;
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    const remediationSummary = activeReportIssues
+      .filter((iss) => issueStates[iss.id])
+      .map((iss) => ({
+        title: isKo ? iss.titleKo : iss.titleEn,
+        fixKey: iss.recommendedFixKey,
+        state: issueStates[iss.id]
+      }));
+    triggerDownload(
+      formatDiagnosticReportHtml(report, isKo, activeComparisonDiff, remediationSummary),
+      `AhBi_BaroFix_Diagnostic_Report_${dateStamp}.html`,
+      'text/html;charset=utf-8'
+    );
+    setStatusBanner({
+      id: `autoscan-export-html-${Date.now()}`,
+      title: isKo ? 'HTML 인쇄용 리포트 저장됨' : 'HTML Report Exported',
+      message: isKo
+        ? `브라우저 인쇄/PDF 변환이 가능한 HTML 진단 리포트(${report.totalChecks}개 항목)를 다운로드했습니다.`
+        : `Downloaded standalone printable HTML report covering ${report.totalChecks} checks.`,
+      type: 'success',
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    });
+  };
+
   const handleCopySummary = async () => {
     if (!report) return;
     const md = formatDiagnosticReportMarkdown(report, isKo, activeComparisonDiff);
@@ -461,18 +655,103 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     setSelectedIssueIds([]);
   };
 
-  const applySingleIssue = async (issue: ScanIssue) => {
+  const getFailureGuidanceReason = (winpeMode?: boolean): string => {
+    if (isLiveWindowsRuntime() && isAdmin === false) {
+      return isKo
+        ? '관리자 권한이 없거나 UAC 승인이 취소되었습니다. 프로그램을 관리자 권한으로 재실행한 뒤 다시 적용하거나, 아래 명령어를 관리자 PowerShell에 붙여넣어 실행하세요.'
+        : 'Requires Administrator elevation or UAC prompt was declined. Re-launch as Administrator or copy the script below into an elevated PowerShell.';
+    }
+    if (winpeMode) {
+      return isKo
+        ? 'WinPE 오프라인 환경에서는 실행 중인 서비스 재시작·스토어·WMI 명령이 제한됩니다. 정상 Windows 부팅 후 적용하거나 아래 수집 가이드를 참고하세요.'
+        : 'Live service/WMI/Store commands are restricted in WinPE offline mode. Apply inside booted Windows or follow the guide below.';
+    }
+    return isKo
+      ? '관련 시스템 서비스/파일이 사용 중이거나 보안 정책·백신에 의해 차단되었을 수 있습니다. 안전 모드에서 재시도하거나 아래 가이드·수동 명령을 이용하세요.'
+      : 'A service or file may be locked by an active process or policy/AV. Try Safe Mode, or use the matched manual guide or PowerShell snippet below.';
+  };
+
+  const handleCopyCommand = async (keyId: string, cmdText: string) => {
+    if (!cmdText) return;
+    try {
+      await navigator.clipboard.writeText(cmdText);
+      setCopiedCmdKey(keyId);
+      setTimeout(() => setCopiedCmdKey((curr) => (curr === keyId ? null : curr)), 2000);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  const runRegistryBackupIfRequested = async (issues: ScanIssue[], shouldBackup: boolean) => {
+    if (!shouldBackup || !isLiveWindowsRuntime()) return;
+    const keySet = new Set<string>();
+    const regKeys: string[] = [];
+    for (const iss of issues) {
+      const spec = getFixCommandSpec(iss.recommendedFixKey);
+      if (!spec?.cmd) continue;
+      for (const k of extractRegistryKeysFromCommand(spec.cmd)) {
+        const upper = k.toUpperCase();
+        if (!keySet.has(upper)) {
+          keySet.add(upper);
+          regKeys.push(k);
+        }
+      }
+    }
+    if (regKeys.length === 0) return;
+
+    setStatusBanner({
+      id: `autoscan-regbak-${Date.now()}`,
+      title: isKo ? '변경 대상 레지스트리 자동 백업 중' : 'Backing Up Registry Keys',
+      message: isKo
+        ? `${regKeys.length}개 레지스트리 키를 ${PathManager.getConfig().registry} 경로에 .reg로 백업하고 있습니다...`
+        : `Exporting ${regKeys.length} registry key(s) to ${PathManager.getConfig().registry}...`,
+      type: 'running',
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    });
+
+    await systemApi.runPowerShell(
+      buildRegistryBackupScript(regKeys, PathManager.getConfig().registry),
+      'AutoScan:RegBackup'
+    );
+  };
+
+  const executeSingleIssueDirect = async (issue: ScanIssue, shouldBackupRegistry = false) => {
     if (isBusy || isExecuting) return;
 
     setIssueStates((prev) => ({ ...prev, [issue.id]: 'applying' }));
+    setFailedReasons((prev) => {
+      const next = { ...prev };
+      delete next[issue.id];
+      return next;
+    });
+
+    await runRegistryBackupIfRequested([issue], shouldBackupRegistry);
     const ok = await onExecuteFixRef.current(issue.recommendedFixKey);
     if (ok) {
       resolvedPreviewKeysRef.current.add(issue.recommendedFixKey);
+    } else {
+      setFailedReasons((prev) => ({
+        ...prev,
+        [issue.id]: getFailureGuidanceReason(report?.isWinPE)
+      }));
     }
     setIssueStates((prev) => ({ ...prev, [issue.id]: ok ? 'applied' : 'failed' }));
   };
 
-  const handleApplyAndVerify = async (issuesToApply: ScanIssue[]) => {
+  const applySingleIssue = async (issue: ScanIssue) => {
+    if (isBusy || isExecuting) return;
+    if (!issue.safeToBatch || issue.needsReboot) {
+      setPreviewCommandModal({
+        mode: 'single',
+        issues: [issue],
+        autoBackupRegistry: true
+      });
+      return;
+    }
+    await executeSingleIssueDirect(issue, false);
+  };
+
+  const executeBatchAndVerify = async (issuesToApply: ScanIssue[], shouldBackupRegistry = false) => {
     if (!report || issuesToApply.length === 0 || isBusy) {
       return;
     }
@@ -487,6 +766,8 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
       initialStates[i.id] = 'pending';
     });
     setIssueStates(initialStates);
+
+    await runRegistryBackupIfRequested(issuesToApply, shouldBackupRegistry);
 
     if (createRestoreBeforeApply && onCreateRestorePoint) {
       setRestorePointState('creating');
@@ -524,10 +805,23 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
       } else {
         failedCount++;
         setIssueStates((prev) => ({ ...prev, [issue.id]: 'failed' }));
+        setFailedReasons((prev) => ({
+          ...prev,
+          [issue.id]: getFailureGuidanceReason(report?.isWinPE)
+        }));
       }
     }
 
     setApplyProgress(null);
+    setScanningDomainsOrder([...report.selectedDomains]);
+    setScanProgress({
+      percent: 0,
+      currentDomain: report.selectedDomains[0] || null,
+      activeDomains: [],
+      domainStates: Object.fromEntries(report.selectedDomains.map((d) => [d, 'pending'])),
+      completedCount: 0,
+      totalCount: report.selectedDomains.length
+    });
     setPhase('verifying');
     setStreamingDomains([]);
     setStatusBanner({
@@ -546,7 +840,8 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
       undefined,
       resolvedPreviewKeysRef.current,
       report.scanDepth,
-      (_domRes, partial) => setStreamingDomains(partial)
+      (_domRes, partial) => setStreamingDomains(partial),
+      report.targetDrive
     );
 
     if (verifiedReport) {
@@ -586,13 +881,26 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     }
   };
 
+  const handleApplyAndVerify = async (issuesToApply: ScanIssue[]) => {
+    if (!report || issuesToApply.length === 0 || isBusy) {
+      return;
+    }
+    if (issuesToApply.some((i) => !i.safeToBatch || i.needsReboot)) {
+      setPreviewCommandModal({
+        mode: 'batch',
+        issues: issuesToApply,
+        autoBackupRegistry: true
+      });
+      return;
+    }
+    await executeBatchAndVerify(issuesToApply, false);
+  };
+
   const surfaceBg = isLight
     ? 'bg-white border-slate-200 text-slate-900'
     : 'bg-slate-900/80 border-white/10 text-slate-100';
 
   const mutedText = isLight ? 'text-slate-600' : 'text-slate-400';
-
-  const currentScanningDomainMeta = SCAN_DOMAINS_META.find((d) => d.id === scanProgress.currentDomain);
 
   const selectedIssues = activeReportIssues.filter((i) => selectedIssueIds.includes(i.id));
 
@@ -665,16 +973,30 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
               <h2 className={`text-base font-bold tracking-tight ${isLight ? 'text-slate-900' : 'text-white'}`}>
                 {isKo ? '윈도우 자동 오류 스캔 및 정밀 해결' : 'Windows Auto-Diagnostics & Verified Resolver'}
               </h2>
-              {report && (
+              {report ? (
                 <span className={`text-xs font-mono tabular-nums ${mutedText}`}>
-                  · {report.isLiveRuntime ? (isKo ? '실시간 Windows 점검' : 'Live Windows Probe') : (isKo ? '미리보기 진단' : 'Preview Simulation')}
+                  ·{' '}
+                  {report.isWinPE
+                    ? (isKo ? `WinPE 오프라인 (${report.targetDrive || 'C:'})` : `WinPE Offline (${report.targetDrive || 'C:'})`)
+                    : report.isOfflineTarget
+                    ? (isKo ? `멀티부팅 오프라인 (${report.targetDrive || 'C:'})` : `Multi-Boot Offline (${report.targetDrive || 'C:'})`)
+                    : report.isLiveRuntime
+                    ? (isKo ? `실시간 Windows (${report.targetDrive || 'C:'})` : `Live Windows (${report.targetDrive || 'C:'})`)
+                    : (isKo ? '미리보기 진단' : 'Preview Simulation')}
                 </span>
-              )}
+              ) : runtimeCtx.isLive && runtimeCtx.isOfflineTarget ? (
+                <span className={`text-xs font-mono tabular-nums ${isLight ? 'text-amber-700' : 'text-amber-300'}`}>
+                  ·{' '}
+                  {runtimeCtx.isWinPE
+                    ? (isKo ? `WinPE 오프라인 대상 (${runtimeCtx.targetDrive})` : `WinPE Target (${runtimeCtx.targetDrive})`)
+                    : (isKo ? `보조 OS 오프라인 대상 (${runtimeCtx.targetDrive})` : `Offline OS Target (${runtimeCtx.targetDrive})`)}
+                </span>
+              ) : null}
             </div>
             <p className={`text-xs mt-0.5 leading-relaxed ${mutedText}`}>
               {isKo
-                ? '서비스·업데이트 오류 코드(0x800), BSOD·LiveKernelEvent·PnP, 앱 충돌(1000/1002), 캐시·전원, 보안(Defender·서명)·셸 60개 항목을 분석해 근본 원인별 복구 순서를 제안합니다.'
-                : 'Runs 60 precision probes across update codes, BSOD/LiveKernelEvent/PnP, app crashes (1000/1002), caches/power, and security/shell with root-cause repair roadmaps.'}
+                ? `업데이트·네트워크·BSOD·앱 충돌·무결성·성능·주변장치·보안 8개 영역 심층 ${probeCounts.deep}항목(빠름 ${probeCounts.quick}항목)을 병렬 분석해 근본 원인별 복구 순서를 제안합니다.`
+                : `Runs ${probeCounts.deep} deep (${probeCounts.quick} quick) parallel probes across 8 Windows domains with root-cause repair roadmaps and offline WinPE support.`}
             </p>
           </div>
         </div>
@@ -785,6 +1107,18 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
                 <Download className="w-3.5 h-3.5" />
                 <span>JSON</span>
               </button>
+              <button
+                type="button"
+                onClick={handleExportHtml}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-2 min-h-[40px] rounded-xl border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                  isLight
+                    ? 'bg-slate-50 border-slate-300 text-slate-800 hover:bg-slate-100'
+                    : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
+                }`}
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>HTML</span>
+              </button>
             </div>
           )}
 
@@ -801,8 +1135,8 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
             <button
               type="button"
               disabled={selectedDomains.length === 0 || isBusy || isExecuting}
-              onClick={handleStartScan}
-              className="inline-flex items-center gap-2 px-4 py-2 min-h-[40px] rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              onClick={() => void handleStartScan()}
+              className="inline-flex items-center gap-2 px-4 py-2 min-h-[40px] rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {phase === 'verifying' ? <Loader2 className="w-4 h-4 animate-spin" /> : <ScanSearch className="w-4 h-4" />}
               <span>
@@ -816,24 +1150,249 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
       </div>
 
       <div className={`px-5 pb-5 pt-4 border-t space-y-5 ${isLight ? 'border-slate-200' : 'border-white/10'}`}>
-        {/* Standard Privilege Advisory when running live without Admin elevation */}
-        {isLiveWindowsRuntime() && isAdmin === false && (
-          <div
-            role="note"
-            className={`px-4 py-3 rounded-xl border flex items-start gap-2.5 text-xs ${
-              isLight
-                ? 'bg-amber-50 border-amber-300 text-amber-950'
-                : 'bg-amber-950/30 border-amber-500/35 text-amber-200'
-            }`}
-          >
-            <AlertCircle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
-            <span>
-              {isKo
-                ? '현재 표준 사용자 권한으로 실행 중입니다. 읽기 전용 자동 스캔은 정상 작동하지만, 서비스 재시작·DISM·레지스트리 해결 작업을 적용하려면 관리자 권한 실행을 권장합니다.'
-                : 'Running without Administrator elevation. Read-only auto-scans work normally, while applying service, DISM, or registry fixes requires elevated privileges.'}
+        {/* Inline Pre-Flight Readiness & Target Windows Drive Selector */}
+        <div
+          aria-label={isKo ? '사전 점검 및 대상 드라이브 설정' : 'Pre-flight Readiness & Target Drive'}
+          className={`px-3.5 py-2.5 rounded-xl border flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs ${
+            isLight ? 'bg-slate-50/90 border-slate-200 text-slate-800' : 'bg-slate-950/60 border-white/10 text-slate-200'
+          }`}
+        >
+          {/* Readiness Status Readout Strip (zero pills, icon + text + · separators) */}
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 min-w-0">
+            <span className="inline-flex items-center gap-1.5 font-semibold">
+              {runtimeCtx.isOfflineTarget ? (
+                <HardDrive className={`w-3.5 h-3.5 shrink-0 ${isLight ? 'text-amber-600' : 'text-amber-400'}`} />
+              ) : (
+                <Cpu className={`w-3.5 h-3.5 shrink-0 ${runtimeCtx.isLive ? 'text-emerald-500' : 'text-sky-500'}`} />
+              )}
+              <span>
+                {runtimeCtx.isWinPE
+                  ? (isKo ? `WinPE 오프라인 (${runtimeCtx.targetDrive})` : `WinPE Offline (${runtimeCtx.targetDrive})`)
+                  : runtimeCtx.isOfflineTarget
+                  ? (isKo
+                      ? `보조 OS 오프라인 점검 (${runtimeCtx.targetDrive} · 부팅 ${runtimeCtx.bootDrive})`
+                      : `Multi-Boot Offline (${runtimeCtx.targetDrive} · Boot ${runtimeCtx.bootDrive})`)
+                  : runtimeCtx.isLive
+                  ? (isKo ? `실시간 Windows (${runtimeCtx.bootDrive})` : `Live Windows (${runtimeCtx.bootDrive})`)
+                  : (isKo ? `미리보기 모드 (${runtimeCtx.targetDrive})` : `Preview Mode (${runtimeCtx.targetDrive})`)}
+              </span>
+            </span>
+
+            <span aria-hidden="true" className={mutedText}>·</span>
+
+            <span className="inline-flex items-center gap-1.5">
+              {!runtimeCtx.isLive ? (
+                <>
+                  <ShieldCheck className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+                  <span>{isKo ? '시뮬레이션 권한' : 'Preview Context'}</span>
+                </>
+              ) : isAdmin === false ? (
+                <>
+                  <ShieldAlert className={`w-3.5 h-3.5 shrink-0 ${isLight ? 'text-amber-600' : 'text-amber-400'}`} />
+                  <span className={isLight ? 'text-amber-800 font-semibold' : 'text-amber-300 font-semibold'}>
+                    {isKo ? '표준 사용자 (스캔 가능 · 일부 복구 제한)' : 'Standard User (Scan OK · Admin for fixes)'}
+                  </span>
+                </>
+              ) : isAdmin === true ? (
+                <>
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                  <span>{isKo ? '관리자 권한 준비' : 'Admin Elevated'}</span>
+                </>
+              ) : (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 opacity-70" />
+                  <span>{isKo ? '권한 확인 중' : 'Checking Elevation'}</span>
+                </>
+              )}
+            </span>
+
+            <span aria-hidden="true" className={mutedText}>·</span>
+
+            <span className={`inline-flex items-center gap-1.5 font-mono tabular-nums ${mutedText}`}>
+              <span>
+                {!runtimeCtx.isLive
+                  ? (isKo ? '웹 미리보기 프로브' : 'Web Preview Probes')
+                  : !isBootstrapReady
+                  ? (isKo ? '엔진 초기화 중...' : 'Bootstrapping Engine...')
+                  : hasPowerShell === false
+                  ? (isKo ? 'CMD 폴백 엔진' : 'CMD Fallback')
+                  : (isKo ? 'PowerShell + DISM 준비' : 'PowerShell + DISM Ready')}
+              </span>
             </span>
           </div>
-        )}
+
+          {/* Target OS Drive Selector + Re-detect + Startup Auto-Scan Opt-In */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="inline-flex items-center gap-1.5">
+              <label
+                htmlFor="autoscan-target-drive"
+                className={`text-[11px] font-semibold whitespace-nowrap ${mutedText}`}
+              >
+                {isKo ? '대상 OS:' : 'Target OS:'}
+              </label>
+              <select
+                id="autoscan-target-drive"
+                disabled={isBusy}
+                value={targetDrive.replace(/[^A-Za-z]/g, '').toUpperCase() || 'C'}
+                onChange={(e) => setTargetDrive(e.target.value)}
+                className={`px-2.5 py-1 min-h-[34px] rounded-lg border text-xs font-mono tabular-nums outline-none cursor-pointer disabled:opacity-50 ${
+                  isLight
+                    ? 'bg-white border-slate-300 text-slate-900'
+                    : 'bg-slate-900 border-white/15 text-slate-100'
+                }`}
+              >
+                {driveOptions.map((d) => {
+                  const drv = d.drive.replace(/[^A-Za-z]/g, '').toUpperCase();
+                  const isBootedLive = runtimeCtx.isLive && !runtimeCtx.isWinPE && `${drv}:` === runtimeCtx.bootDrive;
+                  const verTag = d.version && d.version !== 'Active' ? ` ${d.version}` : '';
+                  const roleTag = isBootedLive ? (isKo ? ' · 부팅됨' : ' · Booted') : '';
+                  return (
+                    <option key={drv} value={drv}>
+                      {`${drv}: ${d.name}${verTag}${roleTag}`}
+                    </option>
+                  );
+                })}
+              </select>
+              <button
+                type="button"
+                disabled={isBusy || isRefreshingDrives}
+                onClick={() => void handleRefreshDrives()}
+                title={isKo ? '연결된 Windows 드라이브 볼륨 다시 찾기' : 'Re-scan fixed volumes for Windows installations'}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 min-h-[34px] rounded-lg border text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-50 ${
+                  isLight
+                    ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                    : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
+                }`}
+              >
+                <RefreshCw className={`w-3 h-3 ${isRefreshingDrives ? 'animate-spin' : ''}`} />
+                <span>{isKo ? '볼륨 재탐색' : 'Refresh'}</span>
+              </button>
+            </div>
+
+            <label
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 min-h-[34px] rounded-lg border text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                autoScanOnLaunch
+                  ? isLight
+                    ? 'bg-emerald-50 border-emerald-400 text-emerald-900'
+                    : 'bg-emerald-950/35 border-emerald-500/40 text-emerald-200'
+                  : isLight
+                  ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                  : 'bg-white/5 border-white/15 text-slate-300 hover:bg-white/10'
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={autoScanOnLaunch}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setAutoScanOnLaunch(checked);
+                  setStatusBanner({
+                    id: `autoscan-opt-${Date.now()}`,
+                    title: checked
+                      ? (isKo ? '시작 시 자동 빠른 점검 활성화됨' : 'Startup Auto-Scan Enabled')
+                      : (isKo ? '시작 시 자동 빠른 점검 해제됨' : 'Startup Auto-Scan Disabled'),
+                    message: checked
+                      ? (isKo
+                          ? '다음 앱 실행 시 환경 감지 직후 8개 영역 빠른 점검이 자동으로 시작됩니다.'
+                          : 'Next app launch will automatically start an 8-domain Quick Scan after bootstrap.')
+                      : (isKo
+                          ? '앱 실행 후 사용자가 직접 스캔을 시작할 때까지 대기합니다.'
+                          : 'App will wait for manual scan launch on startup.'),
+                    type: 'info',
+                    timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+                  });
+                }}
+                className="w-3.5 h-3.5 accent-emerald-600 rounded cursor-pointer"
+              />
+              <span>{isKo ? '앱 실행 시 빠른 점검 자동 시작' : 'Auto Quick-Scan on Launch'}</span>
+            </label>
+          </div>
+        </div>
+
+        {/* One-Click Instant Launch Presets + Dynamic Estimated Duration */}
+        <div
+          className={`flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 pb-3 border-b ${
+            isLight ? 'border-slate-200' : 'border-white/10'
+          }`}
+        >
+          <div className="flex items-center gap-2 text-xs font-mono tabular-nums">
+            <Clock className={`w-3.5 h-3.5 shrink-0 ${isLight ? 'text-indigo-600' : 'text-indigo-400'}`} />
+            {selectedDomains.length === 0 ? (
+              <span className={mutedText}>
+                {isKo ? '점검할 영역을 1개 이상 선택하거나 아래 원클릭 프리셋으로 즉시 시작하세요.' : 'Select at least 1 domain or use an instant launch preset.'}
+              </span>
+            ) : (
+              <span className={isLight ? 'text-slate-700' : 'text-slate-200'}>
+                {isKo
+                  ? `예상 소요: 약 ${durationEstimate.minSec === durationEstimate.maxSec ? `${durationEstimate.minSec}초` : `${durationEstimate.minSec}~${durationEstimate.maxSec}초`} · ${durationEstimate.probeCount}항목 (${selectedDomains.length}개 영역 · ${scanDepth === 'deep' ? '심층' : '빠름'})`
+                  : `Est. Duration: ~${durationEstimate.minSec === durationEstimate.maxSec ? `${durationEstimate.minSec}s` : `${durationEstimate.minSec}–${durationEstimate.maxSec}s`} · ${durationEstimate.probeCount} probes (${selectedDomains.length} areas · ${scanDepth})`}
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            <span className={`text-[11px] font-semibold mr-0.5 ${mutedText}`}>
+              {isKo ? '원클릭 즉시 시작:' : 'Instant Launch:'}
+            </span>
+            <button
+              type="button"
+              disabled={isBusy || isExecuting}
+              onClick={() =>
+                void handleStartScan({
+                  depth: 'quick',
+                  domains: [...ALL_SCAN_DOMAIN_IDS],
+                  profileId: 'preset-quick-triage'
+                })
+              }
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[34px] rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+                isLight
+                  ? 'bg-emerald-50 border-emerald-300 text-emerald-900 hover:bg-emerald-100'
+                  : 'bg-emerald-500/15 border-emerald-500/35 text-emerald-200 hover:bg-emerald-500/25'
+              }`}
+            >
+              <Zap className="w-3.5 h-3.5" />
+              <span>{isKo ? '지금 빠른 점검 시작' : 'Quick Scan Now'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={isBusy || isExecuting}
+              onClick={() =>
+                void handleStartScan({
+                  depth: 'deep',
+                  domains: [...ALL_SCAN_DOMAIN_IDS],
+                  profileId: 'preset-full-deep'
+                })
+              }
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[34px] rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+                isLight
+                  ? 'bg-indigo-50 border-indigo-300 text-indigo-900 hover:bg-indigo-100'
+                  : 'bg-indigo-500/15 border-indigo-500/35 text-indigo-200 hover:bg-indigo-500/25'
+              }`}
+            >
+              <Microscope className="w-3.5 h-3.5" />
+              <span>{isKo ? '전체 심층 정밀 시작' : 'Full Deep Audit Now'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={isBusy || isExecuting}
+              onClick={() =>
+                void handleStartScan({
+                  depth: 'deep',
+                  domains: ['update_store', 'bsod_driver', 'apps_runtime', 'integrity_disk'],
+                  profileId: 'custom'
+                })
+              }
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[34px] rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+                isLight
+                  ? 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100'
+                  : 'bg-amber-500/15 border-amber-500/35 text-amber-200 hover:bg-amber-500/25'
+              }`}
+            >
+              <ShieldAlert className="w-3.5 h-3.5" />
+              <span>{isKo ? '업데이트·BSOD·부팅 긴급 시작' : 'Critical Update/BSOD Now'}</span>
+            </button>
+          </div>
+        </div>
 
         {/* Collapsible Scan History Timeline */}
         {showHistory && scanHistory.length > 0 && (
@@ -1038,20 +1597,40 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
           </div>
         </div>
 
-        {/* 4-Domain Scope Checkboxes */}
-        <div className="space-y-2">
+        {/* 8-Domain Scope Checkboxes */}
+        <div className="space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className={`text-xs font-semibold ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
               {isKo ? '점검 대상 영역 선택' : 'Select Scan Scope'}
               <span className={`ml-2 font-normal ${mutedText}`}>
                 · {scanDepth === 'deep'
-                  ? (isKo ? '심층(60항목): 업데이트 오류 코드 · 앱 충돌 · LiveKernelEvent · DISM · BSOD · 24h 이벤트 · 서명 정책' : 'Deep (60 probes): Update Codes, App Crashes, LiveKernelEvent, DISM, BSOD, 24h events & Drivers')
-                  : (isKo ? '빠른 점검(43항목): 핵심 서비스 · 업데이트 코드 · 앱 충돌 · SMART/PnP · BSOD · 전원 · 보안 정책' : 'Quick (43 probes): Services, Update Codes, App Crashes, SMART/PnP, BSOD, Power & Security')}
+                  ? (isKo
+                      ? `심층(${probeCounts.deep}항목): 8개 영역 전체 · DISM · WMI · NDIS · WinRE · 부팅/네트워크/보안 정밀 점검`
+                      : `Deep (${probeCounts.deep} probes): All 8 areas including DISM, WMI, NDIS, WinRE, boot & shell diagnostics`)
+                  : (isKo
+                      ? `빠른 점검(${probeCounts.quick}항목): 업데이트 · 게이트웨이 · BSOD · 앱 충돌 · 디스크 · 빠른 시작 · 주변장치 · 보안`
+                      : `Quick (${probeCounts.quick} probes): Update, Gateway, BSOD, App crashes, Disk, Fast Startup, Peripherals & Security`)}
               </span>
             </span>
-            <span className={`text-xs font-mono tabular-nums ${mutedText}`}>
-              {isKo ? `${selectedDomains.length} / 4 영역 선택됨` : `${selectedDomains.length} / 4 selected`}
-            </span>
+            <div className="flex items-center gap-2.5">
+              <span className={`text-xs font-mono tabular-nums ${mutedText}`}>
+                {isKo ? `${selectedDomains.length} / ${SCAN_DOMAINS_META.length} 영역 선택됨` : `${selectedDomains.length} / ${SCAN_DOMAINS_META.length} selected`}
+              </span>
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={handleToggleAllDomains}
+                className={`px-2.5 py-1 min-h-[28px] rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-50 ${
+                  isLight
+                    ? 'bg-slate-50 border-slate-300 text-slate-700 hover:bg-slate-100'
+                    : 'bg-white/5 border-white/15 text-slate-300 hover:bg-white/10'
+                }`}
+              >
+                {allDomainsSelected
+                  ? (isKo ? '전체 해제' : 'Clear All')
+                  : (isKo ? '전체 선택' : 'Select All')}
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
@@ -1087,60 +1666,124 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
           </div>
         </div>
 
-        {/* Scanning / Verifying Progress Bar + Live Progressive Domain Feed */}
-        {(phase === 'scanning' || phase === 'verifying') && (
-          <div
-            role="status"
-            aria-live="polite"
-            className={`p-4 rounded-xl border space-y-3 ${
-              isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/70 border-white/10'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="inline-flex items-center gap-2 font-semibold">
-                <Loader2 className="w-4 h-4 animate-spin text-emerald-500" />
-                <span>
-                  {phase === 'verifying'
-                    ? (isKo ? '해결 후 자동 재검증 중: ' : 'Verification rescan: ')
-                    : (isKo ? '자동 점검 진행 중: ' : 'Scanning: ')}
-                  {currentScanningDomainMeta
-                    ? (isKo ? currentScanningDomainMeta.titleKo : currentScanningDomainMeta.titleEn)
-                    : ''}
-                </span>
-              </span>
-              <span className="font-mono font-bold tabular-nums">
-                {scanProgress.percent}% ({scanProgress.completedCount}/{scanProgress.totalCount})
-              </span>
-            </div>
-            <div className={`w-full h-2 rounded-full overflow-hidden ${isLight ? 'bg-slate-200' : 'bg-white/10'}`}>
-              <div
-                className="h-full bg-emerald-500 transition-all duration-150"
-                style={{ width: `${Math.max(8, scanProgress.percent)}%` }}
-              />
-            </div>
+        {/* Scanning / Verifying Progress Bar + Live Parallel Domain Matrix & Elapsed Timer */}
+        {(phase === 'scanning' || phase === 'verifying') && (() => {
+          const activeList = scanProgress.activeDomains.length > 0
+            ? scanProgress.activeDomains
+            : scanProgress.currentDomain
+            ? [scanProgress.currentDomain]
+            : [];
+          const activeNames = activeList
+            .map((id) => {
+              const m = SCAN_DOMAINS_META.find((d) => d.id === id);
+              return m ? (isKo ? m.titleKo.split('·')[0].trim() : m.titleEn.split(',')[0].trim()) : id;
+            })
+            .join(', ');
+          const orderedTargets = scanningDomainsOrder.length > 0 ? scanningDomainsOrder : selectedDomains;
+          const completedByDomain = new Map(streamingDomains.map((sd) => [sd.domain, sd]));
 
-            {streamingDomains.length > 0 && (
+          return (
+            <div
+              role="status"
+              aria-live="polite"
+              className={`p-4 rounded-xl border space-y-3 ${
+                isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/70 border-white/10'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="inline-flex items-center gap-2 font-semibold min-w-0">
+                  <Loader2 className="w-4 h-4 animate-spin text-emerald-500 shrink-0" />
+                  <span className="truncate">
+                    {phase === 'verifying'
+                      ? (isKo ? '해결 후 병렬 재검증 중' : 'Verification rescan')
+                      : (isKo ? '병렬 점검 진행 중' : 'Parallel scan running')}
+                    {activeNames ? `: ${activeNames}` : ''}
+                  </span>
+                </span>
+                <div className="inline-flex items-center gap-2.5 font-mono tabular-nums shrink-0">
+                  <span className={`text-[11px] ${mutedText}`}>
+                    {isKo ? `경과 ${formatElapsedTimer(scanElapsedMs)}` : `Elapsed ${formatElapsedTimer(scanElapsedMs)}`}
+                  </span>
+                  <span aria-hidden="true" className={mutedText}>·</span>
+                  <span className="font-bold">
+                    {scanProgress.percent}% ({scanProgress.completedCount}/{scanProgress.totalCount})
+                  </span>
+                </div>
+              </div>
+
+              <div className={`w-full h-2 rounded-full overflow-hidden ${isLight ? 'bg-slate-200' : 'bg-white/10'}`}>
+                <div
+                  className="h-full bg-emerald-500 transition-all duration-150"
+                  style={{ width: `${Math.max(8, scanProgress.percent)}%` }}
+                />
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-1">
-                {streamingDomains.map((sd) => {
-                  const meta = SCAN_DOMAINS_META.find((m) => m.id === sd.domain);
+                {orderedTargets.map((domId) => {
+                  const meta = SCAN_DOMAINS_META.find((m) => m.id === domId);
+                  const shortTitle = meta
+                    ? isKo
+                      ? meta.titleKo.split('·')[0].trim()
+                      : meta.titleEn.split(',')[0].trim()
+                    : domId;
+                  const completed = completedByDomain.get(domId);
+                  const state = completed
+                    ? 'done'
+                    : scanProgress.domainStates[domId] || 'pending';
+
                   return (
                     <div
-                      key={sd.domain}
-                      className={`px-3 py-2 rounded-lg border text-[11px] flex items-center justify-between gap-2 ${
-                        isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-white/10'
+                      key={domId}
+                      className={`px-3 py-2 rounded-lg border text-[11px] flex items-center justify-between gap-2 transition-colors ${
+                        state === 'done'
+                          ? isLight
+                            ? 'bg-white border-emerald-300 text-slate-900'
+                            : 'bg-slate-900 border-emerald-500/35 text-slate-100'
+                          : state === 'running'
+                          ? isLight
+                            ? 'bg-indigo-50/70 border-indigo-300 text-indigo-950'
+                            : 'bg-indigo-950/35 border-indigo-500/40 text-indigo-100'
+                          : isLight
+                          ? 'bg-white/70 border-slate-200 text-slate-500'
+                          : 'bg-slate-900/50 border-white/10 text-slate-400'
                       }`}
                     >
-                      <span className="truncate font-semibold">{meta ? (isKo ? meta.titleKo.split('·')[0].trim() : meta.titleEn.split(',')[0]) : sd.domain}</span>
-                      <span className="font-mono tabular-nums shrink-0 text-emerald-500 font-bold">
-                        {sd.healthyCount}/{sd.totalChecks}
+                      <span className="inline-flex items-center gap-1.5 min-w-0">
+                        {state === 'done' ? (
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                        ) : state === 'running' ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-500 shrink-0" />
+                        ) : (
+                          <Clock className="w-3.5 h-3.5 opacity-55 shrink-0" />
+                        )}
+                        <span className="truncate font-semibold">{shortTitle}</span>
+                      </span>
+                      <span
+                        className={`font-mono tabular-nums shrink-0 font-bold ${
+                          completed
+                            ? completed.issues.length > 0
+                              ? isLight
+                                ? 'text-amber-700'
+                                : 'text-amber-300'
+                              : isLight
+                              ? 'text-emerald-700'
+                              : 'text-emerald-400'
+                            : ''
+                        }`}
+                      >
+                        {completed
+                          ? `${completed.healthyCount}/${completed.totalChecks}${completed.issues.length > 0 ? ` · ${completed.issues.length}!` : ''}`
+                          : state === 'running'
+                          ? (isKo ? '점검 중' : 'Running')
+                          : (isKo ? '대기' : 'Queued')}
                       </span>
                     </div>
                   );
                 })}
               </div>
-            )}
-          </div>
-        )}
+            </div>
+          );
+        })()}
 
         {/* Active Batch Remediation Progress Bar */}
         {phase === 'applying' && applyProgress && (
@@ -1219,8 +1862,8 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
               <span aria-hidden="true">·</span>
               <span>
                 {isKo
-                  ? `C: 여유 ${report.telemetry.cFreeGb}GB (${report.telemetry.cFreePercent}%)`
-                  : `C: Free ${report.telemetry.cFreeGb}GB (${report.telemetry.cFreePercent}%)`}
+                  ? `${report.isWinPE ? `WinPE 대상 ${report.targetDrive || 'C:'}` : report.isOfflineTarget ? `오프라인 ${report.targetDrive || 'C:'}` : (report.targetDrive || 'C:')} 여유 ${report.telemetry.cFreeGb}GB (${report.telemetry.cFreePercent}%)`
+                  : `${report.isWinPE ? `WinPE ${report.targetDrive || 'C:'}` : report.isOfflineTarget ? `Offline ${report.targetDrive || 'C:'}` : (report.targetDrive || 'C:')} Free ${report.telemetry.cFreeGb}GB (${report.telemetry.cFreePercent}%)`}
               </span>
               {report.telemetry.pendingReboot && (
                 <>
@@ -1406,7 +2049,12 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
             )}
 
             {/* BSOD BugCheck Stop Codes & Extracted Event Error Codes Panel */}
-            {(report.selectedDomains.includes('integrity_boot') || report.diagnosticEvents.length > 0) && (
+            {(report.selectedDomains.includes('bsod_driver') ||
+              report.selectedDomains.includes('update_store') ||
+              report.selectedDomains.includes('network_dns') ||
+              report.selectedDomains.includes('apps_runtime') ||
+              report.bsodEvents.length > 0 ||
+              report.diagnosticEvents.length > 0) && (
               <div
                 className={`p-3.5 rounded-xl border space-y-3 ${
                   report.bsodEvents.length > 0
@@ -2395,7 +3043,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
                                   }`}
                                 >
                                   <Terminal className="w-3.5 h-3.5" />
-                                  <span>{isKo ? '기술 세부' : 'Spec'}</span>
+                                  <span>{isKo ? '명령·세부' : 'Cmd / Spec'}</span>
                                 </button>
                               )}
 
@@ -2446,23 +3094,163 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
                             </div>
                           </div>
 
-                          {/* Technical Specification Drawer */}
-                          {isTechExpanded && fixInfo && (
-                            <div
-                              className={`p-3 rounded-lg border text-xs space-y-1.5 ${
-                                isLight ? 'bg-white border-slate-200 text-slate-700' : 'bg-slate-900/90 border-white/10 text-slate-300'
-                              }`}
-                            >
-                              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] tabular-nums">
-                                <span>{isKo ? `해결 키: ${issue.recommendedFixKey}` : `Handler: ${issue.recommendedFixKey}`}</span>
-                                <span aria-hidden="true">·</span>
-                                <span>{isKo ? `위험 등급: ${fixInfo.riskLevel}` : `Risk: ${fixInfo.riskLevel}`}</span>
-                                <span aria-hidden="true">·</span>
-                                <span>{isKo ? `배치 안전성: ${issue.safeToBatch ? '안전' : '수동 권장'}` : `Batch Safe: ${issue.safeToBatch ? 'Yes' : 'Manual'}`}</span>
+                          {/* Failure Action Guidance + Wizard Fallback */}
+                          {itemState === 'failed' && (() => {
+                            const cmdSpec = getFixCommandSpec(issue.recommendedFixKey);
+                            return (
+                              <div
+                                role="alert"
+                                className={`p-3 rounded-lg border text-xs space-y-2 ${
+                                  isLight
+                                    ? 'bg-rose-50/80 border-rose-200 text-rose-950'
+                                    : 'bg-rose-950/30 border-rose-500/35 text-rose-100'
+                                }`}
+                              >
+                                <div className="flex items-start gap-2">
+                                  <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                                  <div className="space-y-1 flex-1 min-w-0">
+                                    <div className="font-bold">
+                                      {isKo ? '자동 복구 실패 안내 및 수동 대처 방법' : 'Remediation Failed — Recommended Next Steps'}
+                                    </div>
+                                    <p className={isLight ? 'text-rose-900' : 'text-rose-200/90'}>
+                                      {failedReasons[issue.id] || getFailureGuidanceReason(report?.isWinPE)}
+                                    </p>
+                                  </div>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5 pl-6">
+                                  {matchedGuides.length > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        openModal('WIZARD_GUIDE', {
+                                          issue: matchedGuides[0],
+                                          relatedIssues: matchedGuides,
+                                          onExecuteBuiltinFix: onExecuteFixRef.current
+                                        })
+                                      }
+                                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 min-h-[32px] rounded-lg border text-xs font-semibold cursor-pointer ${
+                                        isLight
+                                          ? 'bg-white border-rose-300 text-indigo-700 hover:bg-indigo-50'
+                                          : 'bg-white/10 border-white/15 text-indigo-300 hover:bg-white/15'
+                                      }`}
+                                    >
+                                      <BookOpen className="w-3.5 h-3.5" />
+                                      <span>{isKo ? '관련 가이드 마법사 열기' : 'Open Troubleshooting Guide'}</span>
+                                    </button>
+                                  )}
+                                  {cmdSpec?.cmd && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleCopyCommand(`fail-${issue.id}`, cmdSpec.cmd)}
+                                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 min-h-[32px] rounded-lg border text-xs font-semibold cursor-pointer ${
+                                        isLight
+                                          ? 'bg-white border-rose-300 text-slate-800 hover:bg-slate-50'
+                                          : 'bg-white/10 border-white/15 text-slate-100 hover:bg-white/15'
+                                      }`}
+                                    >
+                                      {copiedCmdKey === `fail-${issue.id}` ? (
+                                        <Check className="w-3.5 h-3.5 text-emerald-500" />
+                                      ) : (
+                                        <Copy className="w-3.5 h-3.5" />
+                                      )}
+                                      <span>
+                                        {copiedCmdKey === `fail-${issue.id}`
+                                          ? (isKo ? 'PowerShell 명령 복사됨' : 'Script Copied')
+                                          : (isKo ? 'PowerShell 명령 복사' : 'Copy PowerShell Script')}
+                                      </span>
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setPreviewCommandModal({
+                                        mode: 'inspect',
+                                        issues: [issue],
+                                        autoBackupRegistry: true
+                                      })
+                                    }
+                                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 min-h-[32px] rounded-lg border text-xs font-semibold cursor-pointer ${
+                                      isLight
+                                        ? 'bg-white border-rose-300 text-slate-800 hover:bg-slate-50'
+                                        : 'bg-white/10 border-white/15 text-slate-100 hover:bg-white/15'
+                                    }`}
+                                  >
+                                    <Terminal className="w-3.5 h-3.5" />
+                                    <span>{isKo ? '명령어 자세히 보기' : 'Inspect Script'}</span>
+                                  </button>
+                                </div>
                               </div>
-                              <p className={`leading-relaxed ${mutedText}`}>{fixInfo.technicalDetail}</p>
-                            </div>
-                          )}
+                            );
+                          })()}
+
+                          {/* Technical Specification & Live PowerShell Preview Drawer */}
+                          {isTechExpanded && fixInfo && (() => {
+                            const cmdSpec = getFixCommandSpec(issue.recommendedFixKey);
+                            const regKeys = cmdSpec?.cmd ? extractRegistryKeysFromCommand(cmdSpec.cmd) : [];
+                            return (
+                              <div
+                                className={`p-3 rounded-lg border text-xs space-y-2 ${
+                                  isLight ? 'bg-white border-slate-200 text-slate-700' : 'bg-slate-900/90 border-white/10 text-slate-300'
+                                }`}
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] tabular-nums">
+                                    <span>{isKo ? `해결 키: ${issue.recommendedFixKey}` : `Handler: ${issue.recommendedFixKey}`}</span>
+                                    <span aria-hidden="true">·</span>
+                                    <span>{isKo ? `위험 등급: ${fixInfo.riskLevel}` : `Risk: ${fixInfo.riskLevel}`}</span>
+                                    <span aria-hidden="true">·</span>
+                                    <span>{isKo ? `배치 안전성: ${issue.safeToBatch ? '안전' : '수동/주의 권장'}` : `Batch Safe: ${issue.safeToBatch ? 'Yes' : 'Caution'}`}</span>
+                                  </div>
+                                  {cmdSpec?.cmd && (
+                                    <div className="flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleCopyCommand(`spec-${issue.id}`, cmdSpec.cmd)}
+                                        className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-semibold cursor-pointer ${
+                                          isLight ? 'bg-slate-50 border-slate-300 text-slate-700 hover:bg-slate-100' : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
+                                        }`}
+                                      >
+                                        {copiedCmdKey === `spec-${issue.id}` ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+                                        <span>{copiedCmdKey === `spec-${issue.id}` ? (isKo ? '복사됨' : 'Copied') : (isKo ? '명령 복사' : 'Copy Cmd')}</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setPreviewCommandModal({
+                                            mode: 'inspect',
+                                            issues: [issue],
+                                            autoBackupRegistry: true
+                                          })
+                                        }
+                                        className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-semibold cursor-pointer ${
+                                          isLight ? 'bg-slate-50 border-slate-300 text-indigo-700 hover:bg-indigo-50' : 'bg-white/5 border-white/15 text-indigo-300 hover:bg-white/10'
+                                        }`}
+                                      >
+                                        <Terminal className="w-3 h-3" />
+                                        <span>{isKo ? '실행 전 미리보기' : 'Preview Modal'}</span>
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+                                <p className={`leading-relaxed ${mutedText}`}>{fixInfo.technicalDetail}</p>
+                                {regKeys.length > 0 && (
+                                  <div className={`text-[11px] font-mono ${isLight ? 'text-amber-700' : 'text-amber-300'}`}>
+                                    {isKo ? `관련 레지스트리 백업 대상 (${regKeys.length}개): ` : `Registry backup targets (${regKeys.length}): `}
+                                    {regKeys.join(' | ')}
+                                  </div>
+                                )}
+                                {cmdSpec?.cmd && (
+                                  <pre
+                                    className={`p-2.5 rounded-lg border font-mono text-[11px] overflow-x-auto leading-relaxed ${
+                                      isLight ? 'bg-slate-50 border-slate-200 text-slate-800' : 'bg-slate-950 border-white/10 text-emerald-300'
+                                    }`}
+                                  >
+                                    {cmdSpec.cmd}
+                                  </pre>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </div>
                       );
                     })
@@ -2473,6 +3261,191 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
           </div>
         )}
       </div>
+
+      {/* Pre-Execution Command Preview & Registry Backup Confirmation Modal */}
+      {previewCommandModal && (() => {
+        const modalIssues = previewCommandModal.issues;
+        const allRegKeys = Array.from(
+          new Set(
+            modalIssues.flatMap((iss) => {
+              const spec = getFixCommandSpec(iss.recommendedFixKey);
+              return spec?.cmd ? extractRegistryKeysFromCommand(spec.cmd) : [];
+            })
+          )
+        );
+        const hasCautionItems = modalIssues.some((i) => !i.safeToBatch || i.needsReboot);
+        const isInspectOnly = previewCommandModal.mode === 'inspect';
+
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={isKo ? '명령어 미리보기 및 안전 확인' : 'Command Preview & Safety Confirmation'}
+            onClick={() => setPreviewCommandModal(null)}
+            className="fixed inset-0 z-[99990] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 cursor-pointer"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className={`w-full max-w-3xl max-h-[85vh] rounded-2xl border shadow-2xl overflow-hidden flex flex-col cursor-default ${
+                isLight ? 'bg-white border-slate-300 text-slate-900' : 'bg-slate-900 border-white/15 text-slate-100'
+              }`}
+            >
+              <div className={`px-5 py-4 border-b flex items-center justify-between gap-3 ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/70 border-white/10'}`}>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Terminal className={`w-5 h-5 shrink-0 ${hasCautionItems ? 'text-amber-500' : 'text-indigo-400'}`} />
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-bold truncate">
+                      {isInspectOnly
+                        ? (isKo ? 'PowerShell 실행 명령 미리보기 및 수동 복사' : 'PowerShell Script Preview & Copy')
+                        : (isKo
+                            ? `주의 필요 항목 포함 실행 확인 (${modalIssues.length}건)`
+                            : `Confirm Fix Execution (${modalIssues.length} item(s))`)}
+                    </h3>
+                    <p className={`text-[11px] font-mono ${mutedText}`}>
+                      {runtimeCtx.isLive && runtimeCtx.isWinPE
+                        ? (isKo ? `실행 대상: WinPE 오프라인 (${runtimeCtx.targetDrive})` : `Target: WinPE Offline (${runtimeCtx.targetDrive})`)
+                        : runtimeCtx.isLive
+                        ? (isKo ? '실행 대상: 실시간 Windows OS' : 'Target: Live Windows OS')
+                        : (isKo ? '실행 환경: 미리보기 시뮬레이션' : 'Target: Preview Simulation')}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPreviewCommandModal(null)}
+                  aria-label={isKo ? '닫기' : 'Close'}
+                  className={`p-1.5 rounded-lg cursor-pointer ${isLight ? 'text-slate-500 hover:bg-slate-200' : 'text-slate-400 hover:bg-white/10'}`}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 overflow-y-auto space-y-4 flex-1">
+                {hasCautionItems && (
+                  <div
+                    className={`p-3 rounded-xl border flex items-start gap-2.5 text-xs ${
+                      isLight ? 'bg-amber-50 border-amber-300 text-amber-950' : 'bg-amber-950/30 border-amber-500/35 text-amber-200'
+                    }`}
+                  >
+                    <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                    <span>
+                      {isKo
+                        ? '선택된 복구 항목 중 재부팅이 필요하거나 시스템 설정·서비스·레지스트리를 변경하는 주의 항목이 포함되어 있습니다. 실행 전 명령을 확인하고 계속하세요.'
+                        : 'Selected fixes include items that modify system settings/registry or recommend a reboot. Review the commands below before proceeding.'}
+                    </span>
+                  </div>
+                )}
+
+                {allRegKeys.length > 0 && (
+                  <div className={`p-3 rounded-xl border space-y-1.5 text-xs ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-white/10'}`}>
+                    <label className="inline-flex items-center gap-2 font-semibold cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={previewCommandModal.autoBackupRegistry}
+                        onChange={(e) =>
+                          setPreviewCommandModal((prev) =>
+                            prev ? { ...prev, autoBackupRegistry: e.target.checked } : prev
+                          )
+                        }
+                        className="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
+                      />
+                      <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" />
+                      <span>
+                        {isKo
+                          ? `실행 전 변경 대상 레지스트리 ${allRegKeys.length}개 자동 백업 (.reg 저장)`
+                          : `Auto-backup ${allRegKeys.length} registry key(s) to .reg before executing`}
+                      </span>
+                    </label>
+                    <div className={`text-[11px] font-mono pl-6 break-all ${mutedText}`}>
+                      {allRegKeys.join(' · ')}
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-3">
+                  {modalIssues.map((iss, idx) => {
+                    const spec = getFixCommandSpec(iss.recommendedFixKey);
+                    const helpEntry = helpMap[iss.recommendedFixKey];
+                    return (
+                      <div
+                        key={`modal-${iss.id}-${idx}`}
+                        className={`p-3.5 rounded-xl border space-y-2 ${
+                          isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/50 border-white/10'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold">
+                              {idx + 1}. {isKo ? iss.titleKo : iss.titleEn}
+                              {helpEntry ? ` — ${helpEntry.title}` : ''}
+                            </div>
+                            <div className={`text-[11px] font-mono tabular-nums ${mutedText}`}>
+                              {iss.recommendedFixKey}
+                              {!iss.safeToBatch ? (isKo ? ' · 주의 필요' : ' · Caution') : ''}
+                              {iss.needsReboot ? (isKo ? ' · 재부팅 권장' : ' · Reboot recommended') : ''}
+                            </div>
+                          </div>
+                          {spec?.cmd && (
+                            <button
+                              type="button"
+                              onClick={() => handleCopyCommand(`modal-${iss.id}`, spec.cmd)}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                                isLight ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100' : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
+                              }`}
+                            >
+                              {copiedCmdKey === `modal-${iss.id}` ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+                              <span>{copiedCmdKey === `modal-${iss.id}` ? (isKo ? '복사됨' : 'Copied') : (isKo ? '명령 복사' : 'Copy')}</span>
+                            </button>
+                          )}
+                        </div>
+                        <pre
+                          className={`p-2.5 rounded-lg border font-mono text-[11px] overflow-x-auto leading-relaxed ${
+                            isLight ? 'bg-white border-slate-200 text-slate-800' : 'bg-slate-950 border-white/10 text-emerald-300'
+                          }`}
+                        >
+                          {spec?.cmd || (isKo ? '# 내장 시스템 복구 루틴 (직접 스크립트 없음)' : '# Built-in system handler')}
+                        </pre>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className={`px-5 py-3.5 border-t flex items-center justify-end gap-2 ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/70 border-white/10'}`}>
+                <button
+                  type="button"
+                  onClick={() => setPreviewCommandModal(null)}
+                  className={`px-4 py-2 min-h-[38px] rounded-xl border text-xs font-semibold cursor-pointer ${
+                    isLight ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100' : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
+                  }`}
+                >
+                  {isKo ? '닫기' : 'Cancel'}
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const pending = previewCommandModal;
+                    setPreviewCommandModal(null);
+                    if (pending.mode === 'batch') {
+                      await executeBatchAndVerify(pending.issues, pending.autoBackupRegistry);
+                    } else if (pending.issues[0]) {
+                      await executeSingleIssueDirect(pending.issues[0], pending.autoBackupRegistry);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[38px] rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer transition-colors"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  <span>
+                    {previewCommandModal.mode === 'batch'
+                      ? (isKo ? `확인 후 ${modalIssues.length}개 적용 및 재스캔` : `Confirm & Apply (${modalIssues.length})`)
+                      : (isKo ? '확인 후 복구 실행' : 'Confirm & Run Fix')}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </section>
   );
 };
