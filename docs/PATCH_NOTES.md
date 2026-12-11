@@ -1,3 +1,18 @@
+# 🛠 AhBi_BaroFix v0.6.4 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.6.4 (CI Release Check Exit Code & NSIS Macro Hardening)
+- **배포일**: 2026년 12월 11일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. GitHub Actions 릴리즈 존재 여부 확인 오류(`exit code 1`) 및 NSIS 매크로 수정 (`.github/workflows/release.yml`, `installer.nsh`)
+- `ci-verify` 단계에서 미생성 태그에 대한 `gh release view` 종료 코드(`1`)가 PowerShell `$LASTEXITCODE`에 남아 단계가 실패하던 문제를 Node REST API 조회 방식으로 교체해 해결했습니다.
+- `Publish GitHub Release` 단계와 Visual Studio C++ 컴파일 단계(`vswhere.exe`)의 `$LASTEXITCODE` 초기화 및 `--repo` 인자를 보강했습니다.
+- `installer.nsh`의 `customInit`(.onInit 함수 컨텍스트) 내부에서 섹션 전용 명령(`DetailPrint`)을 제거해 NSIS 컴파일 오류를 방지했습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.6.3 (PATCH) 노트 (Patch Notes)
 
 ## 📅 패치 개요

@@ -1,11 +1,11 @@
-; AhBi_BaroFix - Custom NSIS Installation Script (v0.6.3)
+; AhBi_BaroFix - Custom NSIS Installation Script (v0.6.4)
 ; Unpacked Multi-File Deployment | Existing Install Detection | Silent (/S) Support | Dual Firewall Registration
 
 !include "LogicLib.nsh"
 
 !define APP_BASE_NAME "AhBi_BaroFix"
-!define APP_VERSION_TAG "v0.6.3"
-!define APP_VERSIONED_NAME "AhBi_BaroFix v0.6.3"
+!define APP_VERSION_TAG "v0.6.4"
+!define APP_VERSIONED_NAME "AhBi_BaroFix v0.6.4"
 
 !macro customHeader
   ShowInstDetails show
@@ -28,9 +28,7 @@
   ${OrIf} ${FileExists} "$INSTDIR\AhBiYout-Helper.exe"
     ${If} ${Silent}
       ; Silent (/S) mode: automatically proceed without prompt
-      ${If} $R1 != ""
-        DetailPrint "Silent mode: upgrading over existing installation..."
-      ${EndIf}
+      Nop
     ${Else}
       MessageBox MB_YESNOCANCEL|MB_ICONQUESTION \
         "이미 ${APP_BASE_NAME} (또는 이전 버전)이 설치되어 있습니다.$\n$\n[예(Yes)] 기존 버전을 먼저 삭제 후 새로 설치$\n[아니오(No)] 기존 경로에 덮어쓰기 설치$\n[취소(Cancel)] 설치 중단" \

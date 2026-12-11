@@ -1,6 +1,6 @@
 {
   "productName": "AhBi_BaroFix",
-  "version": "0.6.3",
+  "version": "0.6.4",
   "identifier": "com.ahbiyout.helper",
   "build": {
     "frontendDist": "../dist"

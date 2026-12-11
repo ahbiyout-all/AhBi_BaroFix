@@ -55,16 +55,35 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           node scripts/sync_version.js
-          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
-          $ver = $pkg.version
-          $tag = "v$ver"
-          $exists = "false"
-          gh release view $tag 2>$null | Out-Null
-          if ($LASTEXITCODE -eq 0) { $exists = "true" }
-          "VERSION=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          "VERSION_TAG=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          "RELEASE_EXISTS=$exists" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          Write-Host "Verified App Version: $tag (Existing Release: $exists)"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          node -e "
+            const fs = require('fs');
+            const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+            const ver = pkg.version;
+            const tag = 'v' + ver;
+            const repo = process.env.GITHUB_REPOSITORY;
+            const token = process.env.GH_TOKEN || '';
+            (async () => {
+              let exists = 'false';
+              if (repo && token) {
+                try {
+                  const res = await fetch('https://api.github.com/repos/' + repo + '/releases/tags/' + tag, {
+                    headers: {
+                      'Accept': 'application/vnd.github+json',
+                      'Authorization': 'Bearer ' + token,
+                      'User-Agent': 'AhBi_BaroFix-CI'
+                    }
+                  });
+                  if (res.status === 200) exists = 'true';
+                } catch {}
+              }
+              fs.appendFileSync(process.env.GITHUB_OUTPUT, 'VERSION=' + ver + '\n');
+              fs.appendFileSync(process.env.GITHUB_OUTPUT, 'VERSION_TAG=' + tag + '\n');
+              fs.appendFileSync(process.env.GITHUB_OUTPUT, 'RELEASE_EXISTS=' + exists + '\n');
+              console.log('Verified App Version: ' + tag + ' (Existing Release: ' + exists + ')');
+            })();
+          "
 
       - name: TypeScript Lint Verification
         run: npm run lint
@@ -101,23 +120,22 @@ jobs:
           VITE_PORT: 28080
 
       - name: Compile C++ Native Sidecar (ahbiyout_core.exe)
-        shell: cmd
+        shell: pwsh
         continue-on-error: true
         run: |
-          if not exist bin mkdir bin
-          set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
-          set "VSDEV="
-          if exist "%VSWHERE%" (
-            for /f "usebackq tokens=*" %%I in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do (
-              if exist "%%I\Common7\Tools\VsDevCmd.bat" set "VSDEV=%%I\Common7\Tools\VsDevCmd.bat"
-            )
-          )
-          if defined VSDEV (
-            call "%VSDEV%" -arch=x64 -no_logo
-            cl.exe /O2 /EHsc /Fe:bin\ahbiyout_core.exe src/services/ahbiyout-core.cpp src/native/AhBiTimerOpt.cpp src/native/AhBiShareAcl.cpp src/native/AhBiHiveMount.cpp src/native/AhBiDiskRaw.cpp src/native/AhBiVssLite.cpp src/native/AhBiNetFast.cpp src/native/AhBiAccountSam.cpp src/native/AhBiBcdBoot.cpp src/native/AhBiMemPurge.cpp src/native/AhBiFileUnlock.cpp src/native/AhBiCpuTopology.cpp src/native/AhBiScmOpt.cpp src/native/AhBiEvtClean.cpp src/native/AhBiAudioOpt.cpp src/native/AhBiSysRestore.cpp src/native/AhBiGpuOpt.cpp src/native/AhBiAutoRun.cpp Advapi32.lib Netapi32.lib User32.lib Shell32.lib Winmm.lib Avrt.lib Ole32.lib Ws2_32.lib Iphlpapi.lib Shlwapi.lib Psapi.lib Powrprof.lib Dxgi.lib Version.lib
-          ) else (
-            echo [INFO] Visual Studio C++ Build Tools not detected; skipping optional native sidecar compile.
-          )
+          if (!(Test-Path bin)) { New-Item -ItemType Directory -Path bin -Force | Out-Null }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = $null
+          if (Test-Path $vswhere) {
+            $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          }
+          if ($vsPath -and (Test-Path (Join-Path $vsPath "Common7\Tools\VsDevCmd.bat"))) {
+            $vsDevCmd = Join-Path $vsPath "Common7\Tools\VsDevCmd.bat"
+            cmd /c "`"$vsDevCmd`" -arch=x64 -no_logo && cl.exe /O2 /EHsc /Fe:bin\ahbiyout_core.exe src/services/ahbiyout-core.cpp src/native/AhBiTimerOpt.cpp src/native/AhBiShareAcl.cpp src/native/AhBiHiveMount.cpp src/native/AhBiDiskRaw.cpp src/native/AhBiVssLite.cpp src/native/AhBiNetFast.cpp src/native/AhBiAccountSam.cpp src/native/AhBiBcdBoot.cpp src/native/AhBiMemPurge.cpp src/native/AhBiFileUnlock.cpp src/native/AhBiCpuTopology.cpp src/native/AhBiScmOpt.cpp src/native/AhBiEvtClean.cpp src/native/AhBiAudioOpt.cpp src/native/AhBiSysRestore.cpp src/native/AhBiGpuOpt.cpp src/native/AhBiAutoRun.cpp Advapi32.lib Netapi32.lib User32.lib Shell32.lib Winmm.lib Avrt.lib Ole32.lib Ws2_32.lib Iphlpapi.lib Shlwapi.lib Psapi.lib Powrprof.lib Dxgi.lib Version.lib"
+          } else {
+            Write-Host "[INFO] Visual Studio C++ Build Tools not detected; skipping optional native sidecar compile."
+          }
+          $global:LASTEXITCODE = 0
 
       - name: Package Windows NSIS Unpacked Installer Only
         shell: cmd
@@ -174,10 +192,16 @@ jobs:
           $asset = "${{ steps.verify_installer.outputs.INSTALLER_PATH }}"
           $target = "${{ github.sha }}"
 
-          gh release view $tag 2>$null | Out-Null
-          if ($LASTEXITCODE -eq 0) {
-            gh release edit $tag --title "$title" --notes-file RELEASE_CHANGELOG.md
-            gh release upload $tag "$asset" --clobber
+          gh release view $tag --repo $env:GITHUB_REPOSITORY *>$null
+          $releaseFound = ($LASTEXITCODE -eq 0)
+          $global:LASTEXITCODE = 0
+
+          if ($releaseFound) {
+            gh release edit $tag --repo $env:GITHUB_REPOSITORY --title "$title" --notes-file RELEASE_CHANGELOG.md
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            gh release upload $tag "$asset" --repo $env:GITHUB_REPOSITORY --clobber
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } else {
-            gh release create $tag "$asset" --target "$target" --title "$title" --notes-file RELEASE_CHANGELOG.md
+            gh release create $tag "$asset" --repo $env:GITHUB_REPOSITORY --target "$target" --title "$title" --notes-file RELEASE_CHANGELOG.md
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }

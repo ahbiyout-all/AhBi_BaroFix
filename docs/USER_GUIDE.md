@@ -1,6 +1,6 @@
-# 📘 AhBi_BaroFix v0.6.3 사용자 가이드 (User Guide)
-**문서 식별자**: `DOC-AHBI-USER-GUIDE-v0.6.3`  
-**기준 버전**: AhBi_BaroFix v0.6.3  
+# 📘 AhBi_BaroFix v0.6.4 사용자 가이드 (User Guide)
+**문서 식별자**: `DOC-AHBI-USER-GUIDE-v0.6.4`  
+**기준 버전**: AhBi_BaroFix v0.6.4  
 **저작권**: Copyright © 1998-2026 AhBiYout. All Rights Reserved. ((주)청운정보시스템 / [cisnet.co.kr](https://www.cisnet.co.kr))  
 
 ---
@@ -34,4 +34,4 @@
 - **폴더 풀림(Unpacked Multi-File) 개별 파일 설치**: 실행 파일과 필수 리소스(`bin\ahbiyout_core.exe`, `Logs`, `Backups`)만 깔끔하게 풀림 설치되며 불필요한 문서나 포터블 파일은 포함되지 않습니다.
 - **기존 설치 감지**: 이미 설치된 버전이 발견되면 **기존 버전 삭제 후 새로 설치 / 덮어쓰기 / 설치 중단** 중 선택해 진행할 수 있습니다.
 - **무인 설치(Silent Install)**: `AhBi_BaroFix-Setup-v0.6.2.exe /S` (또는 `install.bat /S`) 실행 시 확인 창 없이 자동으로 설치됩니다.
-- **방화벽 사전 등록**: 설치 중 Windows 방화벽에 **기본 이름(`AhBi_BaroFix`)**과 **버전 포함 이름(`AhBi_BaroFix v0.6.3`)** 규칙을 조용히 등록하며, 프로그램 제거 시 자동으로 정리됩니다.
+- **방화벽 사전 등록**: 설치 중 Windows 방화벽에 **기본 이름(`AhBi_BaroFix`)**과 **버전 포함 이름(`AhBi_BaroFix v0.6.4`)** 규칙을 조용히 등록하며, 프로그램 제거 시 자동으로 정리됩니다.
