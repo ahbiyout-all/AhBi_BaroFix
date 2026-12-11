@@ -1,4 +1,4 @@
-# 📝 AhBi_BaroFix - 구글 블로거(Blogger) 공식 배포 문서 (`v0.6.2`)
+# 📝 AhBi_BaroFix - 구글 블로거(Blogger) 공식 배포 문서 (`v0.6.3`)
 
 > 이 문서는 구글 블로그([https://ahbiyoutvibe.blogspot.com/](https://ahbiyoutvibe.blogspot.com/)) 게시 시 그대로 복사하여 사용할 수 있도록 **[작성 모드 (서식 있는 텍스트)]**와 **[HTML 편집 모드]** 두 가지 형식으로 구성되어 있습니다.  
 > 구성 순서: **제목 → 본문 → 업데이트 → 앱 그림 → 다운로드 → 버전정보 → 시스템 요구 사항 → 제작자 및 공식 채널 안내 → 전체 업데이트 → 추천 태그**
@@ -8,7 +8,7 @@
 ## 1️⃣ [작성 모드 (서식 있는 텍스트)]
 
 ### 1. 제목
-`[공식 배포] AhBi_BaroFix v0.6.2 - Windows 자동 오류 진단 및 181개 원클릭 시스템 복구 스위트 (WinPE · 멀티부팅 지원)`
+`[공식 배포] AhBi_BaroFix v0.6.3 - Windows 자동 오류 진단 및 181개 원클릭 시스템 복구 스위트 (WinPE · 멀티부팅 지원)`
 
 ---
 
@@ -41,16 +41,16 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 ### 5. 다운로드
 - **공식 GitHub Releases 최신 설치 파일 다운로드**:  
   [https://github.com/AhBiYout-all/AhBi_BaroFix/releases/latest](https://github.com/AhBiYout-all/AhBi_BaroFix/releases/latest)
-- **설치 파일명**: `AhBi_BaroFix-Setup-v0.6.2.exe` *(Windows NSIS Unpacked Multi-File 공식 인스톨러)*
+- **설치 파일명**: `AhBi_BaroFix-Setup-v0.6.3.exe` *(Windows NSIS Unpacked Multi-File 공식 인스톨러)*
 - **무인(자동) 설치 명령 옵션**:  
-  `AhBi_BaroFix-Setup-v0.6.2.exe /S`
+  `AhBi_BaroFix-Setup-v0.6.3.exe /S`
 
 ---
 
 ### 6. 버전정보
 - **앱 이름**: AhBi_BaroFix
-- **최신 버전**: `v0.6.2` (Semantic Versioning 2.0.0 · PATCH)
-- **배포 형태**: Windows Unpacked Multi-File Setup Installer (`AhBi_BaroFix-Setup-v0.6.2.exe`)
+- **최신 버전**: `v0.6.3` (Semantic Versioning 2.0.0 · PATCH)
+- **배포 형태**: Windows Unpacked Multi-File Setup Installer (`AhBi_BaroFix-Setup-v0.6.3.exe`)
 - **자동 업데이트**: GitHub Releases API 실시간 버전 비교 및 업데이트 알림 지원
 
 ---
@@ -75,6 +75,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 ---
 
 ### 9. 전체 업데이트 (이전 기록 포함 · 기능 개선 내역)
+- **v0.6.3**: GitHub Actions Node.js 24 네이티브 액션 전환(`checkout@v5`, `setup-node@v5`) 및 `main` 푸시 시 미게시 버전 자동 인스톨러 릴리즈 트리거 연동
 - **v0.6.2**: 구글 블로거(`GOOGLE_BLOG_POST.md`) 및 GitHub(`GITHUB_GUIDE.md`) 공식 배포 문서 생성, 문서 인덱스·사용자 가이드(`v0.6.2`) 최신화 및 SemVer 버전 동기화 대상 확장
 - **v0.6.1**: GitHub Releases 실시간 자동 업데이트 알림 팝업(업데이트 버튼·GitHub 경로·버전 비교) 통합, GitHub Actions Windows 전용(Node 22/24) 인스톨러 단일 릴리즈 파이프라인 구축, Unpacked Multi-File 설치 구조 전환, 기존 설치 시 삭제/덮어쓰기 선택 및 `/S` 무인 설치 지원, 방화벽 기본·버전별 앱 규칙 조용한 사전 등록
 - **v0.6.0**: 스캔 전 권한·환경·엔진 사전 점검 스트립 추가, WinPE/멀티부팅 대상 OS 드라이브 선택기 및 볼륨 재탐색 기능 구현, 앱 실행 시 빠른 점검 자동 시작 옵션, 동적 예상 소요 시간 산출, 원클릭 즉시 시작 프리셋 3종, 병렬 진행 영역 실시간 상태 및 경과 시간 모니터 추가
@@ -95,7 +96,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 ## 2️⃣ [HTML 편집 모드]
 
 > 구글 블로거 글쓰기 화면 상단 좌측의 **연필 아이콘 ➔ HTML 보기**로 전환한 뒤 아래 코드를 전체 복사하여 붙여넣기 하세요.  
-> **제목 입력란**에는 `[공식 배포] AhBi_BaroFix v0.6.2 - Windows 자동 오류 진단 및 181개 원클릭 복구 스위트` 를 입력하세요.
+> **제목 입력란**에는 `[공식 배포] AhBi_BaroFix v0.6.3 - Windows 자동 오류 진단 및 181개 원클릭 복구 스위트` 를 입력하세요.
 
 ```html
 <div style="font-family:'Pretendard','Malgun Gothic',-apple-system,BlinkMacSystemFont,sans-serif;max-width:860px;margin:0 auto;color:#1e293b;line-height:1.75;font-size:15px;">
@@ -103,10 +104,10 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   <!-- 1. 제목 배너 -->
   <div style="background:linear-gradient(135deg,#0f172a 0%,#1e1b4b 55%,#312e81 100%);color:#f8fafc;padding:28px 26px;border-radius:16px;margin-bottom:24px;box-shadow:0 12px 30px rgba(15,23,42,0.18);">
     <div style="display:inline-block;background:rgba(99,102,241,0.28);border:1px solid rgba(129,140,248,0.45);color:#c7d2fe;font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;letter-spacing:0.6px;margin-bottom:10px;">
-      OFFICIAL RELEASE · v0.6.2
+      OFFICIAL RELEASE · v0.6.3
     </div>
     <h1 style="margin:0 0 8px 0;font-size:24px;line-height:1.35;color:#ffffff;font-weight:800;">
-      AhBi_BaroFix v0.6.2 — Windows 자동 오류 진단 &amp; 181개 원클릭 복구 스위트
+      AhBi_BaroFix v0.6.3 — Windows 자동 오류 진단 &amp; 181개 원클릭 복구 스위트
     </h1>
     <p style="margin:0;color:#cbd5e1;font-size:14px;">
       Windows 10/11 실시간 환경과 WinPE · 멀티부팅 오프라인 환경까지 완벽 지원하는 통합 진단 및 자동 복구 도구
@@ -143,7 +144,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   </h2>
   <div style="background:#0f172a;border:1px solid #334155;border-radius:14px;padding:18px;color:#e2e8f0;margin-bottom:20px;">
     <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1e293b;padding-bottom:10px;margin-bottom:14px;font-size:12px;">
-      <span style="font-weight:800;color:#ffffff;">AhBi_BaroFix v0.6.2 — Auto-Diagnostics &amp; One-Click Fix Suite</span>
+      <span style="font-weight:800;color:#ffffff;">AhBi_BaroFix v0.6.3 — Auto-Diagnostics &amp; One-Click Fix Suite</span>
       <span style="background:#10b981;color:#022c22;font-weight:700;padding:2px 8px;border-radius:6px;font-size:11px;">ADMIN READY · WinPE/Live</span>
     </div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;font-size:12px;">
@@ -175,10 +176,10 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
     </p>
     <a href="https://github.com/AhBiYout-all/AhBi_BaroFix/releases/latest" target="_blank" rel="noopener noreferrer"
        style="display:inline-block;background:#4f46e5;color:#ffffff;text-decoration:none;font-weight:800;font-size:14px;padding:12px 24px;border-radius:10px;">
-      AhBi_BaroFix-Setup-v0.6.2.exe 다운로드 (GitHub Releases)
+      AhBi_BaroFix-Setup-v0.6.3.exe 다운로드 (GitHub Releases)
     </a>
     <p style="margin:12px 0 0 0;font-size:12px;color:#475569;">
-      무인 자동 설치(Silent Install): <code>AhBi_BaroFix-Setup-v0.6.2.exe /S</code>
+      무인 자동 설치(Silent Install): <code>AhBi_BaroFix-Setup-v0.6.3.exe /S</code>
     </p>
   </div>
 
@@ -194,7 +195,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
       </tr>
       <tr>
         <th style="text-align:left;padding:10px 12px;border:1px solid #e2e8f0;">현재 버전</th>
-        <td style="padding:10px 12px;border:1px solid #e2e8f0;"><strong>v0.6.2</strong> (SemVer 2.0.0)</td>
+        <td style="padding:10px 12px;border:1px solid #e2e8f0;"><strong>v0.6.3</strong> (SemVer 2.0.0)</td>
       </tr>
       <tr style="background:#f8fafc;">
         <th style="text-align:left;padding:10px 12px;border:1px solid #e2e8f0;">패키징 방식</th>
@@ -239,6 +240,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   </h2>
   <div style="border:1px solid #e2e8f0;border-radius:12px;padding:16px 20px;margin-bottom:22px;font-size:14px;">
     <ul style="margin:0;padding-left:20px;">
+      <li style="margin-bottom:8px;"><strong>v0.6.3</strong> — GitHub Actions Node.js 24 네이티브 액션 전환(<code>checkout@v5</code>, <code>setup-node@v5</code>) 및 <code>main</code> 푸시 시 미게시 버전 자동 인스톨러 릴리즈 트리거 연동</li>
       <li style="margin-bottom:8px;"><strong>v0.6.2</strong> — 구글 블로거·GitHub 공식 배포 문서 추가 및 전체 문서·버전 동기화 범위 확장</li>
       <li style="margin-bottom:8px;"><strong>v0.6.1</strong> — GitHub Releases 실시간 자동 업데이트 알림 팝업 통합, Windows 전용 CI/CD 단일 인스톨러 릴리즈 자동화, Unpacked Multi-File 설치 구조 전환, 기존 설치 삭제/덮어쓰기 선택 안내, <code>/S</code> 무인 설치 및 기본·버전별 방화벽 규칙 자동 등록 구현</li>
       <li style="margin-bottom:8px;"><strong>v0.6.0</strong> — 스캔 시작 전 사전 점검 스트립, WinPE/멀티부팅 대상 OS 드라이브 선택기 및 볼륨 재탐색, 앱 실행 시 빠른 점검 자동 시작 옵션, 동적 예상 소요 시간 산출, 원클릭 즉시 시작 프리셋 3종, 병렬 진행 실시간 상태·경과 시간 모니터 추가</li>

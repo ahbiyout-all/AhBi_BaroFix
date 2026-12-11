@@ -1,11 +1,11 @@
-; AhBi_BaroFix - Custom NSIS Installation Script (v0.6.2)
+; AhBi_BaroFix - Custom NSIS Installation Script (v0.6.3)
 ; Unpacked Multi-File Deployment | Existing Install Detection | Silent (/S) Support | Dual Firewall Registration
 
 !include "LogicLib.nsh"
 
 !define APP_BASE_NAME "AhBi_BaroFix"
-!define APP_VERSION_TAG "v0.6.2"
-!define APP_VERSIONED_NAME "AhBi_BaroFix v0.6.2"
+!define APP_VERSION_TAG "v0.6.3"
+!define APP_VERSIONED_NAME "AhBi_BaroFix v0.6.3"
 
 !macro customHeader
   ShowInstDetails show

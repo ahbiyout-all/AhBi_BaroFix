@@ -41,10 +41,12 @@ console.log(`=======================================================`);
 
 let updatedCount = 0;
 
-function updateFile(relPath, replacerFn) {
+function updateFile(relPath, replacerFn, optional = false) {
   const fullPath = path.join(rootDir, relPath);
   if (!fs.existsSync(fullPath)) {
-    console.warn(`[SKIP] File not found: ${relPath}`);
+    if (!optional) {
+      console.warn(`[SKIP] File not found: ${relPath}`);
+    }
     return;
   }
   const original = fs.readFileSync(fullPath, 'utf8');
@@ -119,11 +121,16 @@ updateFile('src-tauri/tauri.conf.json', (content) => {
 });
 
 // 7. Batch build & local sync scripts
-const batFiles = ['build.bat', 'build_release.bat', 'github_sync.bat', 'github_release.bat'];
-batFiles.forEach((file) => {
+const batFiles = [
+  { file: 'build.bat', optional: false },
+  { file: 'build_release.bat', optional: false },
+  { file: 'github_sync.bat', optional: true },
+  { file: 'github_release.bat', optional: true },
+];
+batFiles.forEach(({ file, optional }) => {
   updateFile(file, (content) => {
     return content.replace(/v\d+\.\d+\.\d+/g, vTag);
-  });
+  }, optional);
 });
 
 // 8. Core Documentation Header Versions

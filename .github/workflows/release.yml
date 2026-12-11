@@ -31,15 +31,16 @@ jobs:
     outputs:
       version: ${{ steps.sync_ver.outputs.VERSION }}
       version_tag: ${{ steps.sync_ver.outputs.VERSION_TAG }}
+      release_exists: ${{ steps.sync_ver.outputs.RELEASE_EXISTS }}
 
     steps:
       - name: Checkout Core Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
-      - name: Set up Node.js 22 LTS
-        uses: actions/setup-node@v4
+      - name: Set up Node.js 22 LTS (Node 24 Action Runtime)
+        uses: actions/setup-node@v5
         with:
           node-version: '22'
           cache: 'npm'
@@ -47,17 +48,23 @@ jobs:
       - name: Install Dependencies
         run: npm ci
 
-      - name: Verify SemVer SSoT Sync
+      - name: Verify SemVer SSoT & Release Status
         id: sync_ver
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           node scripts/sync_version.js
           $pkg = Get-Content package.json -Raw | ConvertFrom-Json
           $ver = $pkg.version
           $tag = "v$ver"
+          $exists = "false"
+          gh release view $tag 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) { $exists = "true" }
           "VERSION=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "VERSION_TAG=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          Write-Host "Verified App Version: $tag"
+          "RELEASE_EXISTS=$exists" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Verified App Version: $tag (Existing Release: $exists)"
 
       - name: TypeScript Lint Verification
         run: npm run lint
@@ -70,17 +77,17 @@ jobs:
   build-and-release:
     name: Build & Publish Windows Installer (.exe)
     needs: ci-verify
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release != false)
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release != false) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.ci-verify.outputs.release_exists != 'true')
     runs-on: windows-latest
 
     steps:
       - name: Checkout Core Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
-      - name: Set up Node.js 22 LTS
-        uses: actions/setup-node@v4
+      - name: Set up Node.js 22 LTS (Node 24 Action Runtime)
+        uses: actions/setup-node@v5
         with:
           node-version: '22'
           cache: 'npm'
@@ -93,15 +100,24 @@ jobs:
         env:
           VITE_PORT: 28080
 
-      - name: Setup Developer Command Prompt
-        uses: ilammy/msvc-dev-cmd@v1
-
       - name: Compile C++ Native Sidecar (ahbiyout_core.exe)
         shell: cmd
         continue-on-error: true
         run: |
           if not exist bin mkdir bin
-          cl.exe /O2 /EHsc /Fe:bin\ahbiyout_core.exe src/services/ahbiyout-core.cpp src/native/AhBiTimerOpt.cpp src/native/AhBiShareAcl.cpp src/native/AhBiHiveMount.cpp src/native/AhBiDiskRaw.cpp src/native/AhBiVssLite.cpp src/native/AhBiNetFast.cpp src/native/AhBiAccountSam.cpp src/native/AhBiBcdBoot.cpp src/native/AhBiMemPurge.cpp src/native/AhBiFileUnlock.cpp src/native/AhBiCpuTopology.cpp src/native/AhBiScmOpt.cpp src/native/AhBiEvtClean.cpp src/native/AhBiAudioOpt.cpp src/native/AhBiSysRestore.cpp src/native/AhBiGpuOpt.cpp src/native/AhBiAutoRun.cpp Advapi32.lib Netapi32.lib User32.lib Shell32.lib Winmm.lib Avrt.lib Ole32.lib Ws2_32.lib Iphlpapi.lib Shlwapi.lib Psapi.lib Powrprof.lib Dxgi.lib Version.lib
+          set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+          set "VSDEV="
+          if exist "%VSWHERE%" (
+            for /f "usebackq tokens=*" %%I in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do (
+              if exist "%%I\Common7\Tools\VsDevCmd.bat" set "VSDEV=%%I\Common7\Tools\VsDevCmd.bat"
+            )
+          )
+          if defined VSDEV (
+            call "%VSDEV%" -arch=x64 -no_logo
+            cl.exe /O2 /EHsc /Fe:bin\ahbiyout_core.exe src/services/ahbiyout-core.cpp src/native/AhBiTimerOpt.cpp src/native/AhBiShareAcl.cpp src/native/AhBiHiveMount.cpp src/native/AhBiDiskRaw.cpp src/native/AhBiVssLite.cpp src/native/AhBiNetFast.cpp src/native/AhBiAccountSam.cpp src/native/AhBiBcdBoot.cpp src/native/AhBiMemPurge.cpp src/native/AhBiFileUnlock.cpp src/native/AhBiCpuTopology.cpp src/native/AhBiScmOpt.cpp src/native/AhBiEvtClean.cpp src/native/AhBiAudioOpt.cpp src/native/AhBiSysRestore.cpp src/native/AhBiGpuOpt.cpp src/native/AhBiAutoRun.cpp Advapi32.lib Netapi32.lib User32.lib Shell32.lib Winmm.lib Avrt.lib Ole32.lib Ws2_32.lib Iphlpapi.lib Shlwapi.lib Psapi.lib Powrprof.lib Dxgi.lib Version.lib
+          ) else (
+            echo [INFO] Visual Studio C++ Build Tools not detected; skipping optional native sidecar compile.
+          )
 
       - name: Package Windows NSIS Unpacked Installer Only
         shell: cmd
@@ -129,7 +145,6 @@ jobs:
           if ($fullPrimary -ne $fullCanonical) {
             Move-Item -Path $fullPrimary -Destination $fullCanonical -Force
           }
-          # Remove any non-installer leftovers so only the Setup installer is attached
           Get-ChildItem -Path "release" -File | Where-Object { $_.Name -ne $canonicalName } | Remove-Item -Force -ErrorAction SilentlyContinue
           Write-Host "Verified Release Installer: $canonicalPath"
           "INSTALLER_PATH=$canonicalPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
@@ -149,15 +164,20 @@ jobs:
             }
           "
 
-      - name: Create or Update GitHub Release (Installer Asset Only)
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ needs.ci-verify.outputs.version_tag }}
-          name: AhBi_BaroFix ${{ needs.ci-verify.outputs.version_tag }}
-          body_path: RELEASE_CHANGELOG.md
-          draft: false
-          prerelease: false
-          files: |
-            ${{ steps.verify_installer.outputs.INSTALLER_PATH }}
+      - name: Publish GitHub Release (Installer Asset Only)
+        shell: pwsh
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ needs.ci-verify.outputs.version_tag }}"
+          $title = "AhBi_BaroFix $tag"
+          $asset = "${{ steps.verify_installer.outputs.INSTALLER_PATH }}"
+          $target = "${{ github.sha }}"
+
+          gh release view $tag 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            gh release edit $tag --title "$title" --notes-file RELEASE_CHANGELOG.md
+            gh release upload $tag "$asset" --clobber
+          } else {
+            gh release create $tag "$asset" --target "$target" --title "$title" --notes-file RELEASE_CHANGELOG.md
+          }

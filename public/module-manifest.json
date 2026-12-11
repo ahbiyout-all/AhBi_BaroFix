@@ -1,13 +1,13 @@
 {
   "manifestVersion": "1.0",
   "generatedAt": "2026-10-21T08:18:00Z",
-  "coreVersion": "0.6.2",
+  "coreVersion": "0.6.3",
   "modules": [
     {
       "id": "allinone",
       "executable": "AhBiYout_AllInOne.exe",
       "bundlePath": "/modules/AhBiYout_AllInOne.js",
-      "version": "0.6.2",
+      "version": "0.6.3",
       "name": {
         "KO": "기타 오류 해결 (원클릭)",
         "EN": "One-Click Misc Fixes Suite"

@@ -1,3 +1,18 @@
+# 🛠 AhBi_BaroFix v0.6.3 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.6.3 (GitHub Actions Node 24 Native Runtime & Auto-Release Trigger Fix)
+- **배포일**: 2026년 12월 11일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. GitHub Actions Node.js 20 경고 완전 제거 및 `main` 푸시 자동 릴리즈 연동 (`.github/workflows/release.yml`, `scripts/sync_version.js`)
+- `actions/checkout@v4`·`actions/setup-node@v4` 및 Node 20 기반 서드파티 액션을 Node.js 24 네이티브 공식 액션(`actions/checkout@v5`, `actions/setup-node@v5`)과 Windows 러너 내장 도구(`vswhere.exe` + `gh` CLI)로 교체해 `Node.js 20 is deprecated` 경고를 제거했습니다.
+- `v*` 태그 푸시 또는 수동 실행뿐 아니라 `main` 브랜치 푸시 시에도 현재 버전 릴리즈가 아직 없으면 자동으로 Windows 인스톨러(`AhBi_BaroFix-Setup-vX.Y.Z.exe`)를 빌드해 GitHub Releases에 게시하도록 개선했습니다.
+- CI 환경에서 `.gitignore`로 제외된 로컬 푸시 스크립트(`github_sync.bat`, `github_release.bat`)의 불필요한 `[SKIP]` 경고를 숨기도록 `sync_version.js`를 다듬었습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.6.2 (PATCH) 노트 (Patch Notes)
 
 ## 📅 패치 개요
