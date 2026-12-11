@@ -1,12 +1,16 @@
 # 📂 AhBi_BaroFix - 문서 인덱스 (Documentation Index)
-**문서 식별자**: `DOC-AHBI-INDEX-v0.6.1`  
-**기준 버전**: AhBi_BaroFix v0.6.1 (SemVer 2.0.0)  
-**최종 갱신일**: 2026년 12월 10일  
-**저작권**: Copyright © 1998-2026 CISNET & AhBiYout. All Rights Reserved.  
+**문서 식별자**: `DOC-AHBI-INDEX-v0.6.2`  
+**기준 버전**: AhBi_BaroFix v0.6.2 (SemVer 2.0.0)  
+**최종 갱신일**: 2026년 12월 11일  
+**개발자 / 저작권**: AhBiYout (소속: [(주)청운정보시스템](https://www.cisnet.co.kr))  
+**공식 저장소**: [https://github.com/AhBiYout-all/AhBi_BaroFix](https://github.com/AhBiYout-all/AhBi_BaroFix)  
+**공식 구글 블로그**: [https://ahbiyoutvibe.blogspot.com/](https://ahbiyoutvibe.blogspot.com/)  
 
 ---
 
 ## 📌 문서 목록
 
-- [사용자 가이드 (`USER_GUIDE.md`)](./USER_GUIDE.md) — 자동 오류 스캔, 증상 마법사, 원클릭 복구 사용 안내
-- [패치 노트 (`PATCH_NOTES.md`)](./PATCH_NOTES.md) — 버전별 변경 이력 (SemVer 2.0.0)
+- [사용자 가이드 (`USER_GUIDE.md`)](./USER_GUIDE.md) — 자동 오류 스캔, 증상 마법사, 실시간 업데이트, Unpacked 인스톨러 및 무인/방화벽 옵션 안내
+- [패치 노트 (`PATCH_NOTES.md`)](./PATCH_NOTES.md) — 버전별 전체 변경 이력 (SemVer 2.0.0: MAJOR / MINOR / PATCH)
+- [구글 블로거 배포 문서 (`GOOGLE_BLOG_POST.md`)](./GOOGLE_BLOG_POST.md) — 작성 모드 & HTML 편집 모드, 전체 기능 개선 이력 및 추천 태그 포함
+- [깃허브 운영·릴리즈 문서 (`GITHUB_GUIDE.md`)](./GITHUB_GUIDE.md) — `AhBiYout-all/AhBi_BaroFix` 저장소 규칙, CI/CD, `.gitignore` 보안 위생 및 일괄 푸시 안내

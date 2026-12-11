@@ -1,3 +1,18 @@
+# 🛠 AhBi_BaroFix v0.6.2 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.6.2 (Documentation Suite: Blogger, GitHub Guide & SSoT Sync Expansion)
+- **배포일**: 2026년 12월 11일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 구글 블로거 · 깃허브 공식 문서 생성 및 기존 문서 일괄 최신화 (`docs/GOOGLE_BLOG_POST.md`, `docs/GITHUB_GUIDE.md`, `docs/INDEX.md`, `docs/USER_GUIDE.md`)
+- `docs/GOOGLE_BLOG_POST.md`를 신설해 **[작성 모드]** 및 **[HTML 편집 모드]** 양식으로 제목·본문·업데이트·앱 그림·다운로드·버전정보·시스템 요구 사항·제작자 및 공식 채널 안내·전체 업데이트(v0.0.0~v0.6.2 기능 개선 전체 기록)·추천 태그(한/영 18개, 200자 이내)를 구성했습니다.
+- `docs/GITHUB_GUIDE.md`를 신설해 **[작성 모드]** 및 **[HTML 편집 모드]**로 `AhBiYout-all/AhBi_BaroFix` 저장소 규칙, Node 22/24 CI/CD, Windows 단일 인스톨러 릴리즈, `.gitignore` 보안 위생, Unpacked·무인(`/S`)·방화벽 설치 사양을 문서화했습니다.
+- `docs/INDEX.md`, `docs/USER_GUIDE.md`, `scripts/sync_version.js`를 최신 기능과 `v0.6.2` 버전에 맞춰 일괄 동기화했습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.6.1 (PATCH) 노트 (Patch Notes)
 
 ## 📅 패치 개요

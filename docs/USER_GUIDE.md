@@ -1,7 +1,7 @@
-# 📘 AhBi_BaroFix v0.6.1 사용자 가이드 (User Guide)
-**문서 식별자**: `DOC-AHBI-USER-GUIDE-v0.5.0`  
-**기준 버전**: AhBi_BaroFix v0.6.1  
-**저작권**: Copyright © 1998-2026 CISNET & AhBiYout. All Rights Reserved.  
+# 📘 AhBi_BaroFix v0.6.2 사용자 가이드 (User Guide)
+**문서 식별자**: `DOC-AHBI-USER-GUIDE-v0.6.2`  
+**기준 버전**: AhBi_BaroFix v0.6.2  
+**저작권**: Copyright © 1998-2026 AhBiYout. All Rights Reserved. ((주)청운정보시스템 / [cisnet.co.kr](https://www.cisnet.co.kr))  
 
 ---
 
@@ -24,3 +24,14 @@
    - 증상 카테고리를 선택하면 `Windows Fix Wizard` 지식베이스와 연결된 해결 절차, 명령어 미리보기·복사, 내장 원클릭 복구 실행을 바로 수행할 수 있습니다.
 3. **통합 명령 팔레트 (`Ctrl+Shift+P`) & 181개 원클릭 해결 (`ExtraTab`)**:
    - `Ctrl+Shift+P`로 181개 원클릭 복구, 217+개 Fix Wizard 가이드, 셸 도구를 즉시 검색·실행하거나, 전체 뷰에서 10대 카테고리의 항목을 실행하고 하단 터미널에서 결과를 확인할 수 있습니다.
+4. **GitHub Releases 실시간 자동 업데이트**:
+   - 앱 실행 시 [AhBiYout-all/AhBi_BaroFix](https://github.com/AhBiYout-all/AhBi_BaroFix/releases)의 최신 릴리즈를 자동 확인하며, 새 버전이 있으면 **업데이트 버튼 · GitHub 경로 · 현재/최신 버전 비교**를 표시하는 업데이트 알림 팝업창이 자동으로 실행됩니다.
+
+---
+
+## 📦 3. 설치 및 배포 안내 (Unpacked Multi-File · 무인 설치 · 방화벽)
+
+- **폴더 풀림(Unpacked Multi-File) 개별 파일 설치**: 실행 파일과 필수 리소스(`bin\ahbiyout_core.exe`, `Logs`, `Backups`)만 깔끔하게 풀림 설치되며 불필요한 문서나 포터블 파일은 포함되지 않습니다.
+- **기존 설치 감지**: 이미 설치된 버전이 발견되면 **기존 버전 삭제 후 새로 설치 / 덮어쓰기 / 설치 중단** 중 선택해 진행할 수 있습니다.
+- **무인 설치(Silent Install)**: `AhBi_BaroFix-Setup-v0.6.2.exe /S` (또는 `install.bat /S`) 실행 시 확인 창 없이 자동으로 설치됩니다.
+- **방화벽 사전 등록**: 설치 중 Windows 방화벽에 **기본 이름(`AhBi_BaroFix`)**과 **버전 포함 이름(`AhBi_BaroFix v0.6.2`)** 규칙을 조용히 등록하며, 프로그램 제거 시 자동으로 정리됩니다.

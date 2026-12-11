@@ -1,13 +1,21 @@
-name: Build and Publish Windows Installer Release
+name: CI Verify, Build & Publish Windows Installer Release
 
 on:
   push:
+    branches:
+      - main
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publish GitHub Release with Windows Installer (.exe)'
+        required: false
+        default: true
+        type: boolean
 
 concurrency:
-  group: release-${{ github.ref_name }}
+  group: cicd-${{ github.ref_name }}
   cancel-in-progress: true
 
 permissions:
@@ -17,9 +25,12 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
-  build-windows-installer:
-    name: Build & Publish Windows Installer (.exe)
+  ci-verify:
+    name: TypeCheck & Frontend Build Check
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.sync_ver.outputs.VERSION }}
+      version_tag: ${{ steps.sync_ver.outputs.VERSION_TAG }}
 
     steps:
       - name: Checkout Core Repository
@@ -36,7 +47,7 @@ jobs:
       - name: Install Dependencies
         run: npm ci
 
-      - name: Synchronize SemVer Version Consistency
+      - name: Verify SemVer SSoT Sync
         id: sync_ver
         shell: pwsh
         run: |
@@ -46,7 +57,36 @@ jobs:
           $tag = "v$ver"
           "VERSION=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "VERSION_TAG=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          Write-Host "Target Release Version: $tag"
+          Write-Host "Verified App Version: $tag"
+
+      - name: TypeScript Lint Verification
+        run: npm run lint
+
+      - name: Build Production Web Frontend (Vite)
+        run: npm run build
+        env:
+          VITE_PORT: 28080
+
+  build-and-release:
+    name: Build & Publish Windows Installer (.exe)
+    needs: ci-verify
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release != false)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout Core Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js 22 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
 
       - name: Build Production Web Frontend (Vite)
         run: npm run build
@@ -75,7 +115,7 @@ jobs:
         id: verify_installer
         shell: pwsh
         run: |
-          $tag = "${{ steps.sync_ver.outputs.VERSION_TAG }}"
+          $tag = "${{ needs.ci-verify.outputs.version_tag }}"
           $setupFiles = Get-ChildItem -Path "release" -Filter "*Setup*.exe" -File -ErrorAction SilentlyContinue
           if (-not $setupFiles -or $setupFiles.Count -eq 0) {
             Write-Error "No Windows Setup installer (.exe) was generated in release/."
@@ -84,8 +124,10 @@ jobs:
           $primary = $setupFiles | Select-Object -First 1
           $canonicalName = "AhBi_BaroFix-Setup-$tag.exe"
           $canonicalPath = Join-Path "release" $canonicalName
-          if ($primary.FullName -ne (Resolve-Path $canonicalPath -ErrorAction SilentlyContinue)) {
-            Move-Item -Path $primary.FullName -Destination $canonicalPath -Force
+          $fullPrimary = [System.IO.Path]::GetFullPath($primary.FullName)
+          $fullCanonical = [System.IO.Path]::GetFullPath((Join-Path (Get-Location) $canonicalPath))
+          if ($fullPrimary -ne $fullCanonical) {
+            Move-Item -Path $fullPrimary -Destination $fullCanonical -Force
           }
           # Remove any non-installer leftovers so only the Setup installer is attached
           Get-ChildItem -Path "release" -File | Where-Object { $_.Name -ne $canonicalName } | Remove-Item -Force -ErrorAction SilentlyContinue
@@ -110,8 +152,8 @@ jobs:
       - name: Create or Update GitHub Release (Installer Asset Only)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.sync_ver.outputs.VERSION_TAG }}
-          name: AhBi_BaroFix ${{ steps.sync_ver.outputs.VERSION_TAG }}
+          tag_name: ${{ needs.ci-verify.outputs.version_tag }}
+          name: AhBi_BaroFix ${{ needs.ci-verify.outputs.version_tag }}
           body_path: RELEASE_CHANGELOG.md
           draft: false
           prerelease: false

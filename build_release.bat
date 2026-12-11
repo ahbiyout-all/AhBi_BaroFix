@@ -5,7 +5,7 @@ chcp 65001 >nul
 
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
-title AhBi_BaroFix - Automated Release Builder (v0.6.1)
+title AhBi_BaroFix - Automated Release Builder (v0.6.2)
 color 0A
 
 echo =======================================================================
@@ -22,8 +22,8 @@ if %ERRORLEVEL% NEQ 0 (
   exit /b 1
 )
 
-for /f "tokens=*" %%V in ('node -e "try { const fs=require('fs'); const txt=fs.readFileSync('docs/PATCH_NOTES.md','utf8'); const m=txt.match(/v\d+\.\d+\.\d+/i); console.log(m ? m[0] : 'v0.6.1'); } catch(e) { console.log('v0.6.1'); }"') do set "PATCH_VERSION=%%V"
-if not defined PATCH_VERSION set "PATCH_VERSION=v0.6.1"
+for /f "tokens=*" %%V in ('node -e "try { const fs=require('fs'); const txt=fs.readFileSync('docs/PATCH_NOTES.md','utf8'); const m=txt.match(/v\d+\.\d+\.\d+/i); console.log(m ? m[0] : 'v0.6.2'); } catch(e) { console.log('v0.6.2'); }"') do set "PATCH_VERSION=%%V"
+if not defined PATCH_VERSION set "PATCH_VERSION=v0.6.2"
 
 echo [*] Detected Patch Version: !PATCH_VERSION!
 node scripts/sync_version.js !PATCH_VERSION!

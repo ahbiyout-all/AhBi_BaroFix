@@ -1,0 +1,263 @@
+# 📝 AhBi_BaroFix - 구글 블로거(Blogger) 공식 배포 문서 (`v0.6.2`)
+
+> 이 문서는 구글 블로그([https://ahbiyoutvibe.blogspot.com/](https://ahbiyoutvibe.blogspot.com/)) 게시 시 그대로 복사하여 사용할 수 있도록 **[작성 모드 (서식 있는 텍스트)]**와 **[HTML 편집 모드]** 두 가지 형식으로 구성되어 있습니다.  
+> 구성 순서: **제목 → 본문 → 업데이트 → 앱 그림 → 다운로드 → 버전정보 → 시스템 요구 사항 → 제작자 및 공식 채널 안내 → 전체 업데이트 → 추천 태그**
+
+---
+
+## 1️⃣ [작성 모드 (서식 있는 텍스트)]
+
+### 1. 제목
+`[공식 배포] AhBi_BaroFix v0.6.2 - Windows 자동 오류 진단 및 181개 원클릭 시스템 복구 스위트 (WinPE · 멀티부팅 지원)`
+
+---
+
+### 2. 본문
+Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크린(BSOD)**, **Windows Update 실패(`0x800...`)**, **응용프로그램 충돌**, **네트워크·DNS 끊김**, **탐색기·셸 응답 없음** 등 다양한 시스템 장애가 발생합니다.
+
+**AhBi_BaroFix**는 복잡한 복구 명령어나 레지스트리 경로를 일일이 찾지 않아도, **8대 핵심 영역(심층 67개 / 빠른 점검 47개 프로브)**을 병렬로 자동 스캔해 근본 원인을 클러스터로 묶어 분석하고, 검증된 **181개 원클릭 복구 도구**로 즉시 수리할 수 있는 Windows 전용 통합 진단·복구 스위트입니다.
+
+일반 Windows 실시간 환경은 물론, 부팅이 불가능한 PC를 점검하는 **WinPE(Windows PE) 오프라인 환경과 멀티부팅 보조 OS 드라이브**까지 완벽하게 지원하며, 주의가 필요한 작업 전에는 명령 미리보기와 레지스트리 자동 `.reg` 백업을 제공합니다.
+
+---
+
+### 3. 업데이트 (`v0.6.2` 최신 주요 변경 사항)
+- **공식 배포 문서 및 채널 체계 완비 (`v0.6.2`)**: 구글 블로거(`ahbiyoutvibe.blogspot.com`) 및 GitHub 저장소(`AhBiYout-all/AhBi_BaroFix`)용 배포 문서와 SemVer 2.0.0 단일 원천(SSoT) 버전 동기화 범위를 확장했습니다.
+- **GitHub Releases 실시간 자동 업데이트 (`v0.6.1`)**: 앱 실행 시 최신 릴리즈를 자동 감지해 업데이트 버튼, GitHub 경로, 현재/최신 버전 비교, 릴리즈 노트가 포함된 알림 팝업창을 자동으로 실행합니다.
+- **Unpacked Multi-File 인스톨러 & 방화벽 자동 등록 (`v0.6.1`)**: 폴더 풀림 개별 파일 설치 구조로 패키징하고 불필요한 문서·포터블 파일을 제외했으며, 기존 설치 시 삭제/덮어쓰기 선택 안내, 무인 설치(`/S`) 옵션, Windows 방화벽 규칙(기본 이름 `AhBi_BaroFix` + 버전 포함 이름 `AhBi_BaroFix v0.6.2`)의 조용한 사전 등록을 지원합니다.
+- **스캔 사전 점검 & 멀티부팅 드라이브 선택기 (`v0.6.0`)**: 실행 환경·관리자 권한·엔진 상태를 표시하는 사전 점검 스트립, WinPE/멀티부팅 대상 OS 드라이브 선택기, 원클릭 즉시 시작 프리셋 3종, 병렬 진행 실시간 경과 시간 모니터를 제공합니다.
+
+---
+
+### 4. 앱 그림
+> *(Blogger 작성 모드에서 아래 위치에 앱 실행 스크린샷 이미지를 업로드하여 삽입하세요. HTML 편집 모드에서는 자체 SVG 대시보드 프리뷰 카드와 이미지 슬롯이 자동 표시됩니다.)*
+
+- **추천 캡처 구성 1**: 메인 자동 오류 스캔 화면 (사전 점검 스트립 + 8개 영역 선택 + 원클릭 즉시 시작 프리셋)
+- **추천 캡처 구성 2**: BSOD 스톱 코드 분석 및 근본 원인 클러스터 권장 복구 로드맵 화면
+- **추천 캡처 구성 3**: GitHub Releases 실시간 자동 업데이트 알림 팝업창
+
+---
+
+### 5. 다운로드
+- **공식 GitHub Releases 최신 설치 파일 다운로드**:  
+  [https://github.com/AhBiYout-all/AhBi_BaroFix/releases/latest](https://github.com/AhBiYout-all/AhBi_BaroFix/releases/latest)
+- **설치 파일명**: `AhBi_BaroFix-Setup-v0.6.2.exe` *(Windows NSIS Unpacked Multi-File 공식 인스톨러)*
+- **무인(자동) 설치 명령 옵션**:  
+  `AhBi_BaroFix-Setup-v0.6.2.exe /S`
+
+---
+
+### 6. 버전정보
+- **앱 이름**: AhBi_BaroFix
+- **최신 버전**: `v0.6.2` (Semantic Versioning 2.0.0 · PATCH)
+- **배포 형태**: Windows Unpacked Multi-File Setup Installer (`AhBi_BaroFix-Setup-v0.6.2.exe`)
+- **자동 업데이트**: GitHub Releases API 실시간 버전 비교 및 업데이트 알림 지원
+
+---
+
+### 7. 시스템 요구 사항
+- **운영체제(OS)**: Windows 10 / Windows 11 (64-bit) 또는 Windows PE 10/11 복구 환경
+- **실행 권한**: 관리자 권한(Administrator) 필수 (레지스트리·DISM·SFC·서비스·방화벽 제어용)
+- **저장 공간**: 약 250 MB 이상의 여유 디스크 공간 (Unpacked Multi-File 설치 기준)
+- **런타임**: 별도 프레임워크 추가 설치 불필요 (PowerShell / DISM / C++ 네이티브 사이드카 내장)
+- **네트워크**: 오프라인/WinPE 진단·수리 완전 지원 (GitHub 자동 업데이트 및 Fix Wizard 지식베이스 동기화 시 인터넷 연결 권장)
+
+---
+
+### 8. 제작자 및 공식 채널 안내
+- **개발자**: AhBiYout
+- **저작권**: AhBiYout
+- **GitHub 저장소**: [https://github.com/AhBiYout-all/AhBi_BaroFix](https://github.com/AhBiYout-all/AhBi_BaroFix) (개발자 계정: [https://github.com/AhBiYout-all](https://github.com/AhBiYout-all))
+- **공식 구글 블로그**: [https://ahbiyoutvibe.blogspot.com/](https://ahbiyoutvibe.blogspot.com/)
+- **소속**: [https://www.cisnet.co.kr](https://www.cisnet.co.kr)
+- **소속회사**: (주)청운정보시스템
+
+---
+
+### 9. 전체 업데이트 (이전 기록 포함 · 기능 개선 내역)
+- **v0.6.2**: 구글 블로거(`GOOGLE_BLOG_POST.md`) 및 GitHub(`GITHUB_GUIDE.md`) 공식 배포 문서 생성, 문서 인덱스·사용자 가이드(`v0.6.2`) 최신화 및 SemVer 버전 동기화 대상 확장
+- **v0.6.1**: GitHub Releases 실시간 자동 업데이트 알림 팝업(업데이트 버튼·GitHub 경로·버전 비교) 통합, GitHub Actions Windows 전용(Node 22/24) 인스톨러 단일 릴리즈 파이프라인 구축, Unpacked Multi-File 설치 구조 전환, 기존 설치 시 삭제/덮어쓰기 선택 및 `/S` 무인 설치 지원, 방화벽 기본·버전별 앱 규칙 조용한 사전 등록
+- **v0.6.0**: 스캔 전 권한·환경·엔진 사전 점검 스트립 추가, WinPE/멀티부팅 대상 OS 드라이브 선택기 및 볼륨 재탐색 기능 구현, 앱 실행 시 빠른 점검 자동 시작 옵션, 동적 예상 소요 시간 산출, 원클릭 즉시 시작 프리셋 3종, 병렬 진행 영역 실시간 상태 및 경과 시간 모니터 추가
+- **v0.5.0**: 정밀 진단 프로브 67개(빠른 점검 47개) 확장, 제한 동시성 병렬 워커 스캔 및 WinPE 오프라인 OS 자동 분기 구현, 실행 전 명령 미리보기·자동 `.reg` 백업·실패 대처 가이드 및 HTML 인쇄 리포트 추가, 통합 명령 팔레트(`Ctrl+Shift+P`) 고도화
+- **v0.4.0**: 점검 대상 영역 4개→8개 세분화, 한글/터치 입력기(IME) 프로브 추가, 영역 전체 선택/해제 제어 및 스캔 프로필·근본 원인 클러스터 연동 강화
+- **v0.3.0**: 정밀 진단 프로브 60개 확장, 연관 오류 근본 원인 클러스터 상관분석 및 3단계 우선순위 안전 일괄 복구 구현, 이전 스캔 대비 상태 변화 추적(Diff) 및 사용자 스캔 프로필 저장 기능 추가
+- **v0.2.0**: `Windows Fix Wizard` 공개 지식베이스(217+건) 실시간 동기화 및 3계층 오프라인 캐시 구축, 읽기 전용 안전 해결 모달 및 자동 스캔·증상 마법사·전체 검색 뷰 통합 연동
+- **v0.1.0**: Windows 자동 스캔 시 블루스크린(BSOD) BugCheck 스톱 코드 및 Minidump 정밀 분석 추가, BSOD 전용 진단 뷰 및 원클릭 해결 자동 매핑 구현
+- **v0.0.0**: AhBi_BaroFix 초기 클린 릴리즈(상단 헤더 간소화, 51개 프로브 Windows 자동 진단 및 원클릭 복구 스위트 기반 구축)
+
+---
+
+### 10. 추천 태그
+`AhBi_BaroFix,AhBiYout,CISNET,청운정보시스템,윈도우오류수정,블루스크린해결,WindowsRepair,WinPE,BSOD,시스템최적화,원클릭복구,자동진단,Windows11,Windows10,업데이트오류,네트워크복구,PC관리,GitHub`
+
+---
+
+## 2️⃣ [HTML 편집 모드]
+
+> 구글 블로거 글쓰기 화면 상단 좌측의 **연필 아이콘 ➔ HTML 보기**로 전환한 뒤 아래 코드를 전체 복사하여 붙여넣기 하세요.  
+> **제목 입력란**에는 `[공식 배포] AhBi_BaroFix v0.6.2 - Windows 자동 오류 진단 및 181개 원클릭 복구 스위트` 를 입력하세요.
+
+```html
+<div style="font-family:'Pretendard','Malgun Gothic',-apple-system,BlinkMacSystemFont,sans-serif;max-width:860px;margin:0 auto;color:#1e293b;line-height:1.75;font-size:15px;">
+
+  <!-- 1. 제목 배너 -->
+  <div style="background:linear-gradient(135deg,#0f172a 0%,#1e1b4b 55%,#312e81 100%);color:#f8fafc;padding:28px 26px;border-radius:16px;margin-bottom:24px;box-shadow:0 12px 30px rgba(15,23,42,0.18);">
+    <div style="display:inline-block;background:rgba(99,102,241,0.28);border:1px solid rgba(129,140,248,0.45);color:#c7d2fe;font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;letter-spacing:0.6px;margin-bottom:10px;">
+      OFFICIAL RELEASE · v0.6.2
+    </div>
+    <h1 style="margin:0 0 8px 0;font-size:24px;line-height:1.35;color:#ffffff;font-weight:800;">
+      AhBi_BaroFix v0.6.2 — Windows 자동 오류 진단 &amp; 181개 원클릭 복구 스위트
+    </h1>
+    <p style="margin:0;color:#cbd5e1;font-size:14px;">
+      Windows 10/11 실시간 환경과 WinPE · 멀티부팅 오프라인 환경까지 완벽 지원하는 통합 진단 및 자동 복구 도구
+    </p>
+  </div>
+
+  <!-- 2. 본문 -->
+  <h2 style="font-size:19px;color:#0f172a;border-left:4px solid #4f46e5;padding-left:12px;margin:26px 0 12px 0;">
+    1. 프로그램 소개 (Overview)
+  </h2>
+  <p style="margin:0 0 12px 0;">
+    <strong>AhBi_BaroFix</strong>는 Windows 사용 중 빈번하게 발생하는 <strong>블루스크린(BSOD)</strong>, <strong>Windows Update 실패(0x800...)</strong>, <strong>응용프로그램 응답 없음</strong>, <strong>네트워크·DNS 장애</strong>, <strong>탐색기 및 셸 충돌</strong>을 자동으로 정밀 진단하고 <strong>181개 검증된 원클릭 복구 도구</strong>로 즉시 해결해 주는 Windows 전용 시스템 복구 스위트입니다.
+  </p>
+  <p style="margin:0 0 18px 0;">
+    일반 부팅 상태뿐 아니라 <strong>WinPE 응급 복구 환경 및 멀티부팅 보조 OS 드라이브</strong>까지 자동으로 식별해 오프라인 DISM/이벤트 로그 진단을 수행하며, 명령어 미리보기 및 레지스트리 자동 <code>.reg</code> 백업을 통해 안전하게 복구할 수 있습니다.
+  </p>
+
+  <!-- 3. 업데이트 (최신 v0.6.2 하이라이트) -->
+  <h2 style="font-size:19px;color:#0f172a;border-left:4px solid #4f46e5;padding-left:12px;margin:26px 0 12px 0;">
+    2. 최신 업데이트 핵심 요약 (v0.6.2)
+  </h2>
+  <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:18px 20px;margin-bottom:20px;">
+    <ul style="margin:0;padding-left:20px;">
+      <li style="margin-bottom:8px;"><strong>공식 블로그 · GitHub 배포 문서 체계 구축 (v0.6.2)</strong>: 구글 블로그 및 GitHub 릴리즈 문서를 표준화하고 SemVer 2.0.0 자동 버전 동기화 대상을 전체 문서로 확장했습니다.</li>
+      <li style="margin-bottom:8px;"><strong>GitHub Releases 실시간 자동 업데이트 알림 (v0.6.1)</strong>: 새 버전 출시 시 업데이트 버튼·GitHub 경로·현재/최신 버전 비교 정보를 포함한 팝업창이 자동으로 실행됩니다.</li>
+      <li style="margin-bottom:8px;"><strong>Unpacked Multi-File 인스톨러 &amp; 방화벽 사전 등록 (v0.6.1)</strong>: 폴더 풀림 개별 파일 설치를 구현하고, 기존 설치 감지 시 삭제/덮어쓰기 선택 안내, 무인 설치(<code>/S</code>) 옵션, 방화벽 규칙(<code>AhBi_BaroFix</code> 및 <code>AhBi_BaroFix v0.6.2</code>)의 조용한 사전 등록을 지원합니다.</li>
+      <li><strong>사전 점검 스트립 · 멀티부팅 드라이브 선택기 · 실시간 병렬 모니터 (v0.6.0)</strong>: 스캔 전 권한/WinPE/엔진 상태를 즉시 점검하고 원클릭 프리셋 3종과 실시간 경과 타이머를 제공합니다.</li>
+    </ul>
+  </div>
+
+  <!-- 4. 앱 그림 -->
+  <h2 style="font-size:19px;color:#0f172a;border-left:4px solid #4f46e5;padding-left:12px;margin:26px 0 12px 0;">
+    3. 앱 화면 미리보기 (App Preview)
+  </h2>
+  <div style="background:#0f172a;border:1px solid #334155;border-radius:14px;padding:18px;color:#e2e8f0;margin-bottom:20px;">
+    <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1e293b;padding-bottom:10px;margin-bottom:14px;font-size:12px;">
+      <span style="font-weight:800;color:#ffffff;">AhBi_BaroFix v0.6.2 — Auto-Diagnostics &amp; One-Click Fix Suite</span>
+      <span style="background:#10b981;color:#022c22;font-weight:700;padding:2px 8px;border-radius:6px;font-size:11px;">ADMIN READY · WinPE/Live</span>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;font-size:12px;">
+      <div style="background:#1e293b;padding:12px;border-radius:10px;border:1px solid #334155;">
+        <div style="color:#818cf8;font-weight:700;margin-bottom:4px;">01. 8대 영역 병렬 자동 스캔</div>
+        <div style="color:#94a3b8;">업데이트 · 네트워크 · BSOD · 앱 충돌 · 무결성 · 성능 · 주변장치 · 보안 (심층 67개)</div>
+      </div>
+      <div style="background:#1e293b;padding:12px;border-radius:10px;border:1px solid #334155;">
+        <div style="color:#34d399;font-weight:700;margin-bottom:4px;">02. 근본 원인 &amp; 안전 일괄 복구</div>
+        <div style="color:#94a3b8;">연관 오류 클러스터 분석, 3단계 권장 로드맵, .reg 자동 백업 지원</div>
+      </div>
+      <div style="background:#1e293b;padding:12px;border-radius:10px;border:1px solid #334155;">
+        <div style="color:#fbbf24;font-weight:700;margin-bottom:4px;">03. 181개 원클릭 복구 도구</div>
+        <div style="color:#94a3b8;">Fix Wizard 217+ 지식베이스 및 Ctrl+Shift+P 통합 명령 팔레트</div>
+      </div>
+    </div>
+    <p style="margin:12px 0 0 0;font-size:11px;color:#94a3b8;text-align:center;">
+      ※ 블로거 에디터에서 실제 실행 캡처 이미지를 위 카드 아래에 추가 삽입할 수 있습니다.
+    </p>
+  </div>
+
+  <!-- 5. 다운로드 -->
+  <h2 style="font-size:19px;color:#0f172a;border-left:4px solid #4f46e5;padding-left:12px;margin:26px 0 12px 0;">
+    4. 공식 다운로드 (Download)
+  </h2>
+  <div style="background:linear-gradient(135deg,#eef2ff 0%,#f5f3ff 100%);border:1px solid #c7d2fe;border-radius:12px;padding:18px 20px;margin-bottom:20px;text-align:center;">
+    <p style="margin:0 0 12px 0;font-weight:700;color:#1e1b4b;">
+      GitHub 공식 릴리즈에서 최신 Windows 설치 파일만 안전하게 다운로드하세요.
+    </p>
+    <a href="https://github.com/AhBiYout-all/AhBi_BaroFix/releases/latest" target="_blank" rel="noopener noreferrer"
+       style="display:inline-block;background:#4f46e5;color:#ffffff;text-decoration:none;font-weight:800;font-size:14px;padding:12px 24px;border-radius:10px;">
+      AhBi_BaroFix-Setup-v0.6.2.exe 다운로드 (GitHub Releases)
+    </a>
+    <p style="margin:12px 0 0 0;font-size:12px;color:#475569;">
+      무인 자동 설치(Silent Install): <code>AhBi_BaroFix-Setup-v0.6.2.exe /S</code>
+    </p>
+  </div>
+
+  <!-- 6. 버전정보 -->
+  <h2 style="font-size:19px;color:#0f172a;border-left:4px solid #4f46e5;padding-left:12px;margin:26px 0 12px 0;">
+    5. 버전 정보 (Version Info)
+  </h2>
+  <table style="width:100%;border-collapse:collapse;margin-bottom:20px;font-size:14px;">
+    <tbody>
+      <tr style="background:#f8fafc;">
+        <th style="text-align:left;padding:10px 12px;border:1px solid #e2e8f0;width:30%;">앱 이름</th>
+        <td style="padding:10px 12px;border:1px solid #e2e8f0;"><strong>AhBi_BaroFix</strong></td>
+      </tr>
+      <tr>
+        <th style="text-align:left;padding:10px 12px;border:1px solid #e2e8f0;">현재 버전</th>
+        <td style="padding:10px 12px;border:1px solid #e2e8f0;"><strong>v0.6.2</strong> (SemVer 2.0.0)</td>
+      </tr>
+      <tr style="background:#f8fafc;">
+        <th style="text-align:left;padding:10px 12px;border:1px solid #e2e8f0;">패키징 방식</th>
+        <td style="padding:10px 12px;border:1px solid #e2e8f0;">Windows Unpacked Multi-File NSIS Setup Installer</td>
+      </tr>
+      <tr>
+        <th style="text-align:left;padding:10px 12px;border:1px solid #e2e8f0;">방화벽 및 업데이트</th>
+        <td style="padding:10px 12px;border:1px solid #e2e8f0;">설치 시 기본/버전별 방화벽 규칙 자동 등록 · GitHub Releases 실시간 자동 알림</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- 7. 시스템 요구 사항 -->
+  <h2 style="font-size:19px;color:#0f172a;border-left:4px solid #4f46e5;padding-left:12px;margin:26px 0 12px 0;">
+    6. 시스템 요구 사항 (System Requirements)
+  </h2>
+  <ul style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:16px 20px 16px 34px;margin:0 0 20px 0;">
+    <li style="margin-bottom:6px;"><strong>운영체제</strong>: Windows 10 / Windows 11 (x64) 및 WinPE 10/11 오프라인 복구 환경</li>
+    <li style="margin-bottom:6px;"><strong>실행 권한</strong>: 관리자 권한(Administrator) 필수 (UAC 자동 승격 지원)</li>
+    <li style="margin-bottom:6px;"><strong>저장 공간</strong>: 여유 공간 250 MB 이상 (Unpacked 개별 파일 설치)</li>
+    <li><strong>네트워크</strong>: 오프라인 복구 완전 지원 (자동 업데이트·지식베이스 동기화 시 인터넷 연결)</li>
+  </ul>
+
+  <!-- 8. 제작자 및 공식 채널 안내 -->
+  <h2 style="font-size:19px;color:#0f172a;border-left:4px solid #4f46e5;padding-left:12px;margin:26px 0 12px 0;">
+    7. 제작자 및 공식 채널 안내 (Developer &amp; Official Channels)
+  </h2>
+  <div style="background:#f1f5f9;border:1px solid #cbd5e1;border-radius:12px;padding:16px 20px;margin-bottom:22px;">
+    <ul style="margin:0;padding-left:18px;list-style:none;">
+      <li style="margin-bottom:6px;"><strong>개발자</strong>: AhBiYout</li>
+      <li style="margin-bottom:6px;"><strong>저작권</strong>: AhBiYout</li>
+      <li style="margin-bottom:6px;"><strong>GitHub 저장소</strong>: <a href="https://github.com/AhBiYout-all/AhBi_BaroFix" target="_blank" rel="noopener noreferrer" style="color:#4338ca;">https://github.com/AhBiYout-all/AhBi_BaroFix</a> (계정: <a href="https://github.com/AhBiYout-all" target="_blank" rel="noopener noreferrer" style="color:#4338ca;">AhBiYout-all</a>)</li>
+      <li style="margin-bottom:6px;"><strong>공식 구글 블로그</strong>: <a href="https://ahbiyoutvibe.blogspot.com/" target="_blank" rel="noopener noreferrer" style="color:#c2410c;">https://ahbiyoutvibe.blogspot.com/</a></li>
+      <li style="margin-bottom:6px;"><strong>소속</strong>: <a href="https://www.cisnet.co.kr" target="_blank" rel="noopener noreferrer" style="color:#0f172a;">https://www.cisnet.co.kr</a></li>
+      <li><strong>소속회사</strong>: (주)청운정보시스템</li>
+    </ul>
+  </div>
+
+  <!-- 9. 전체 업데이트 (이전 기록 포함 · 기능 개선 내역만 기록) -->
+  <h2 style="font-size:19px;color:#0f172a;border-left:4px solid #4f46e5;padding-left:12px;margin:26px 0 12px 0;">
+    8. 전체 업데이트 내역 (기능 개선 기록)
+  </h2>
+  <div style="border:1px solid #e2e8f0;border-radius:12px;padding:16px 20px;margin-bottom:22px;font-size:14px;">
+    <ul style="margin:0;padding-left:20px;">
+      <li style="margin-bottom:8px;"><strong>v0.6.2</strong> — 구글 블로거·GitHub 공식 배포 문서 추가 및 전체 문서·버전 동기화 범위 확장</li>
+      <li style="margin-bottom:8px;"><strong>v0.6.1</strong> — GitHub Releases 실시간 자동 업데이트 알림 팝업 통합, Windows 전용 CI/CD 단일 인스톨러 릴리즈 자동화, Unpacked Multi-File 설치 구조 전환, 기존 설치 삭제/덮어쓰기 선택 안내, <code>/S</code> 무인 설치 및 기본·버전별 방화벽 규칙 자동 등록 구현</li>
+      <li style="margin-bottom:8px;"><strong>v0.6.0</strong> — 스캔 시작 전 사전 점검 스트립, WinPE/멀티부팅 대상 OS 드라이브 선택기 및 볼륨 재탐색, 앱 실행 시 빠른 점검 자동 시작 옵션, 동적 예상 소요 시간 산출, 원클릭 즉시 시작 프리셋 3종, 병렬 진행 실시간 상태·경과 시간 모니터 추가</li>
+      <li style="margin-bottom:8px;"><strong>v0.5.0</strong> — 정밀 진단 프로브 67개(빠른 점검 47개) 확장, 제한 동시성 병렬 스캔 및 WinPE 오프라인 OS 자동 분기, 실행 전 명령 미리보기·자동 <code>.reg</code> 백업·실패 대처 가이드·HTML 인쇄 리포트 추가, 통합 명령 팔레트(<code>Ctrl+Shift+P</code>) 고도화</li>
+      <li style="margin-bottom:8px;"><strong>v0.4.0</strong> — 점검 영역 4개→8개 세분화, 한글/터치 입력기(IME) 프로브 및 전체 선택/해제 제어·스캔 프로필·근본 원인 클러스터 연동 강화</li>
+      <li style="margin-bottom:8px;"><strong>v0.3.0</strong> — 정밀 진단 프로브 60개 확장, 근본 원인 클러스터 상관분석 및 3단계 안전 일괄 복구, 이전 스캔 대비 상태 변화 추적(Diff) 및 사용자 스캔 프로필 저장 지원</li>
+      <li style="margin-bottom:8px;"><strong>v0.2.0</strong> — Windows Fix Wizard 공개 지식베이스(217+건) 실시간 자동 동기화 및 3계층 오프라인 캐시, 읽기 전용 안전 해결 모달, 자동 스캔·증상 마법사·전체 검색 통합 연동</li>
+      <li style="margin-bottom:8px;"><strong>v0.1.0</strong> — Windows 자동 스캔 시 블루스크린(BSOD) BugCheck 스톱 코드 및 Minidump 정밀 분석과 원클릭 해결 자동 매핑 추가</li>
+      <li><strong>v0.0.0</strong> — AhBi_BaroFix 초기 클린 릴리즈(간소화 헤더, 51개 프로브 자동 진단 및 원클릭 복구 스위트 기반 구축)</li>
+    </ul>
+  </div>
+
+  <!-- 10. 추천 태그 (한글+영문, 20개 이하, 200글자 이내) -->
+  <h2 style="font-size:19px;color:#0f172a;border-left:4px solid #4f46e5;padding-left:12px;margin:26px 0 12px 0;">
+    9. 추천 태그 (Labels)
+  </h2>
+  <p style="background:#f8fafc;border:1px dashed #cbd5e1;padding:12px 14px;border-radius:10px;font-family:monospace;font-size:13px;color:#334155;">
+    AhBi_BaroFix,AhBiYout,CISNET,청운정보시스템,윈도우오류수정,블루스크린해결,WindowsRepair,WinPE,BSOD,시스템최적화,원클릭복구,자동진단,Windows11,Windows10,업데이트오류,네트워크복구,PC관리,GitHub
+  </p>
+
+</div>
+```
