@@ -1,6 +1,6 @@
-# 📘 AhBi_BaroFix v0.6.6 사용자 가이드 (User Guide)
-**문서 식별자**: `DOC-AHBI-USER-GUIDE-v0.6.6`  
-**기준 버전**: AhBi_BaroFix v0.6.6  
+# 📘 AhBi_BaroFix v0.6.7 사용자 가이드 (User Guide)
+**문서 식별자**: `DOC-AHBI-USER-GUIDE-v0.6.7`  
+**기준 버전**: AhBi_BaroFix v0.6.7  
 **저작권**: Copyright © 1998-2026 AhBiYout. All Rights Reserved. ((주)청운정보시스템 / [cisnet.co.kr](https://www.cisnet.co.kr))  
 
 ---
@@ -29,10 +29,10 @@
 
 ---
 
-## 📦 3. 설치, 창 제어 및 배포 안내 (Unpacked Multi-File · Tauri v2 · 무인 설치 · 방화벽)
+## 📦 3. 설치, 포터블, 창 제어 및 배포 안내 (Unpacked Multi-File · Tauri v2 · Portable · 방화벽)
 
 - **상단 우측 창 제어**: Electron 데스크톱 앱과 Tauri v2 데스크톱 앱 모두 상단 우측에서 **최소화 · 최대화/복원 · 닫기**를 바로 사용할 수 있습니다.
-- **듀얼 설치 파일 지원**: 표준 Electron Unpacked Multi-File 설치 파일(`AhBi_BaroFix-Setup-v0.6.6.exe`)과 WebView2 기반 Tauri v2 경량 설치 파일(`AhBi_BaroFix-Tauri-Setup-v0.6.6.exe`) 중 환경에 맞는 버전을 선택해 설치할 수 있습니다.
-- **기존 설치 감지**: 이미 설치된 버전이 발견되면 **기존 버전 삭제 후 새로 설치 / 덮어쓰기 / 설치 중단** 중 선택해 진행할 수 있습니다.
-- **무인 설치(Silent Install)**: `AhBi_BaroFix-Setup-v0.6.6.exe /S` (또는 `AhBi_BaroFix-Tauri-Setup-v0.6.6.exe /S`, `install.bat /S`) 실행 시 확인 창 없이 자동으로 설치됩니다.
-- **방화벽 사전 등록**: 설치 중 Windows 방화벽에 **기본 이름(`AhBi_BaroFix`)**과 **버전 포함 이름(`AhBi_BaroFix v0.6.6`)** 규칙을 조용히 등록하며, 프로그램 제거 시 자동으로 정리됩니다.
+- **설치판 및 포터블(무설치) 지원**: 표준 Electron 설치판(`AhBi_BaroFix-Setup-v0.6.7.exe`) · 포터블(`AhBi_BaroFix-Portable-v0.6.7.exe`)과 WebView2 기반 Tauri v2 설치판(`AhBi_BaroFix-Tauri-Setup-v0.6.7.exe`) · 포터블(`AhBi_BaroFix-Tauri-Portable-v0.6.7.exe`) 중 환경에 맞는 버전을 선택해 실행할 수 있습니다.
+- **기존 설치 감지**: 설치판 실행 시 이미 설치된 버전이 발견되면 **기존 버전 삭제 후 새로 설치 / 덮어쓰기 / 설치 중단** 중 선택해 진행할 수 있습니다.
+- **무인 설치(Silent Install)**: `AhBi_BaroFix-Setup-v0.6.7.exe /S` (또는 `AhBi_BaroFix-Tauri-Setup-v0.6.7.exe /S`, `install.bat /S`) 실행 시 확인 창 없이 자동으로 설치됩니다.
+- **방화벽 사전 등록**: 설치 중 Windows 방화벽에 **기본 이름(`AhBi_BaroFix`)**과 **버전 포함 이름(`AhBi_BaroFix v0.6.7`)** 규칙을 조용히 등록하며, 프로그램 제거 시 자동으로 정리됩니다.

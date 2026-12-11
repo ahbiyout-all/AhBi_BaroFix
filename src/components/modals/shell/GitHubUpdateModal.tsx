@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { SYSTEM_ICONS } from '@/constants';
 import { Language } from '@/types';
+import { systemApi } from '@/services/systemApi';
 import {
   CURRENT_APP_VERSION,
   GitHubReleaseInfo,
@@ -27,6 +28,25 @@ export const GitHubUpdateModal: React.FC<GitHubUpdateModalProps> = ({
   latestVersion,
 }) => {
   const [dontShowAgain, setDontShowAgain] = useState(false);
+  const [isPortableRuntime, setIsPortableRuntime] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let mounted = true;
+    Promise.all([
+      systemApi.getPath('portable-file').catch(() => ''),
+      systemApi.getPath('exe').catch(() => '')
+    ]).then(([portablePath, exePath]) => {
+      if (!mounted) return;
+      const isPort =
+        Boolean(portablePath && portablePath.length > 3) ||
+        /portable/i.test(exePath || '');
+      setIsPortableRuntime(isPort);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -34,15 +54,22 @@ export const GitHubUpdateModal: React.FC<GitHubUpdateModalProps> = ({
   const cleanTag = tag.replace(/^v/i, '');
   const releaseTitle = releaseInfo?.name || `${GITHUB_REPO_CONFIG.appName} v${cleanTag}`;
   const releasePageUrl = releaseInfo?.html_url || GITHUB_REPO_CONFIG.releasesUrl;
-  const installerAssets = (releaseInfo?.assets || []).filter((asset) =>
-    /setup.*\.exe$/i.test(asset.name) || /\.exe$/i.test(asset.name)
+  const releaseAssets = (releaseInfo?.assets || []).filter((asset) =>
+    /\.exe$/i.test(asset.name)
   );
   const isTauriRuntime = typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__ !== undefined;
-  const preferredInstaller = isTauriRuntime
-    ? installerAssets.find((a) => /tauri/i.test(a.name)) || installerAssets[0]
-    : installerAssets.find((a) => !/tauri/i.test(a.name)) || installerAssets[0];
-  const primaryInstaller = preferredInstaller;
-  const updateActionUrl = primaryInstaller?.browser_download_url || releasePageUrl;
+  const preferredAsset = isTauriRuntime
+    ? (isPortableRuntime
+        ? releaseAssets.find((a) => /tauri.*portable/i.test(a.name))
+        : releaseAssets.find((a) => /tauri.*setup/i.test(a.name))) ||
+      releaseAssets.find((a) => /tauri/i.test(a.name)) ||
+      releaseAssets[0]
+    : (isPortableRuntime
+        ? releaseAssets.find((a) => !/tauri/i.test(a.name) && /portable/i.test(a.name))
+        : releaseAssets.find((a) => !/tauri/i.test(a.name) && /setup/i.test(a.name))) ||
+      releaseAssets.find((a) => !/tauri/i.test(a.name)) ||
+      releaseAssets[0];
+  const updateActionUrl = preferredAsset?.browser_download_url || releasePageUrl;
 
   const publishedDate = releaseInfo?.published_at
     ? new Date(releaseInfo.published_at).toLocaleDateString(lang === 'KO' ? 'ko-KR' : 'en-US', {
@@ -172,41 +199,57 @@ export const GitHubUpdateModal: React.FC<GitHubUpdateModalProps> = ({
           </div>
         </div>
 
-        {/* Downloadable Installer Asset */}
-        {installerAssets.length > 0 && (
+        {/* Downloadable Installer & Portable Assets */}
+        {releaseAssets.length > 0 && (
           <div>
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5 mb-2">
               <SYSTEM_ICONS.Bolt className="w-4 h-4 text-emerald-400" />
-              <span>{lang === 'KO' ? '설치 파일 패키지 (Installer)' : 'Installer Package'}</span>
+              <span>{lang === 'KO' ? '설치 및 포터블 패키지 (Setup & Portable)' : 'Installer & Portable Packages'}</span>
             </h3>
 
             <div className="grid grid-cols-1 gap-2">
-              {installerAssets.map((asset, idx) => (
-                <a
-                  key={idx}
-                  href={asset.browser_download_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="p-3 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/5 hover:border-indigo-500/40 flex items-center justify-between transition-all group"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="p-2 rounded-lg bg-indigo-500/10 text-indigo-400 group-hover:bg-indigo-500/20 group-hover:text-indigo-300">
-                      <ArrowDown className="w-4 h-4" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-slate-200 truncate group-hover:text-white" title={asset.name}>
-                        {asset.name}
+              {releaseAssets.map((asset, idx) => {
+                const isPortableAsset = /portable/i.test(asset.name);
+                const isTauriAsset = /tauri/i.test(asset.name);
+                return (
+                  <a
+                    key={idx}
+                    href={asset.browser_download_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="p-3 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/5 hover:border-indigo-500/40 flex items-center justify-between transition-all group"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="p-2 rounded-lg bg-indigo-500/10 text-indigo-400 group-hover:bg-indigo-500/20 group-hover:text-indigo-300">
+                        <ArrowDown className="w-4 h-4" />
                       </div>
-                      <div className="text-[10px] text-slate-400 font-mono">
-                        {formatFileSize(asset.size)}
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-xs font-bold text-slate-200 truncate group-hover:text-white" title={asset.name}>
+                            {asset.name}
+                          </span>
+                          <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                            isPortableAsset
+                              ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                              : 'bg-sky-500/15 text-sky-300 border border-sky-500/30'
+                          }`}>
+                            {isPortableAsset ? (lang === 'KO' ? '포터블' : 'Portable') : (lang === 'KO' ? '설치판' : 'Setup')}
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded text-[9px] font-mono bg-slate-800 text-slate-300 border border-slate-700">
+                            {isTauriAsset ? 'Tauri' : 'Electron'}
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-slate-400 font-mono">
+                          {formatFileSize(asset.size)}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                  <span className="text-[11px] font-bold text-indigo-400 group-hover:text-indigo-300 shrink-0 ml-2">
-                    {lang === 'KO' ? '설치 파일 다운로드' : 'Download Installer'} ➔
-                  </span>
-                </a>
-              ))}
+                    <span className="text-[11px] font-bold text-indigo-400 group-hover:text-indigo-300 shrink-0 ml-2">
+                      {lang === 'KO' ? '다운로드' : 'Download'} ➔
+                    </span>
+                  </a>
+                );
+              })}
             </div>
           </div>
         )}

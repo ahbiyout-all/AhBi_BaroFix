@@ -8,15 +8,15 @@ set "AUTO_MODE=0"
 if /i "%~1"=="/AUTO" set "AUTO_MODE=1"
 if /i "%BUILD_CALLER%"=="MASTER" set "AUTO_MODE=1"
 
-title AhBi_BaroFix - Tauri v2 Builder (v0.6.6)
+title AhBi_BaroFix - Tauri v2 Builder (v0.6.7)
 color 0B
 
 echo =======================================================================
 echo         AhBi_BaroFix - TAURI v2 DESKTOP & NSIS BUILDER
 echo =======================================================================
 
-for /f "tokens=*" %%V in ('node -e "try { const fs=require('fs'); const txt=fs.readFileSync('docs/PATCH_NOTES.md','utf8'); const m=txt.match(/v\d+\.\d+\.\d+/i); console.log(m ? m[0] : 'v0.6.6'); } catch(e) { console.log('v0.6.6'); }"') do set "PATCH_VERSION=%%V"
-if not defined PATCH_VERSION set "PATCH_VERSION=v0.6.6"
+for /f "tokens=*" %%V in ('node -e "try { const fs=require('fs'); const txt=fs.readFileSync('docs/PATCH_NOTES.md','utf8'); const m=txt.match(/v\d+\.\d+\.\d+/i); console.log(m ? m[0] : 'v0.6.7'); } catch(e) { console.log('v0.6.7'); }"') do set "PATCH_VERSION=%%V"
+if not defined PATCH_VERSION set "PATCH_VERSION=v0.6.7"
 echo [*] Target Version: !PATCH_VERSION!
 
 :: Ensure Cargo is on PATH
@@ -68,6 +68,13 @@ if not exist "release" mkdir "release"
 set "TAURI_SETUP_FOUND="
 for %%F in ("src-tauri\target\release\bundle\nsis\*setup*.exe") do (
   set "TAURI_SETUP_FOUND=%%~fF"
+)
+
+if exist "src-tauri\target\release\AhBi_BaroFix.exe" (
+  copy /Y "src-tauri\target\release\AhBi_BaroFix.exe" "release\AhBi_BaroFix-Tauri-Portable-!PATCH_VERSION!.exe" >nul
+  echo [SUCCESS] Tauri Portable Ready: release\AhBi_BaroFix-Tauri-Portable-!PATCH_VERSION!.exe
+) else (
+  echo [WARNING] Single-file Tauri portable binary was not found in src-tauri\target\release\.
 )
 
 if defined TAURI_SETUP_FOUND (

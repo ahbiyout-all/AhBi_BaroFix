@@ -147,7 +147,7 @@ ${sourceExe}
       {/* Left: Version and Title */}
       <div className="flex gap-3 items-center shrink-0">
         <span className={`${theme.isLight ? 'text-slate-800' : 'text-white'} font-black italic tracking-tighter text-xs`}>
-          AhBi_BaroFix v0.6.6
+          AhBi_BaroFix v0.6.7
         </span>
         <span className="hidden xl:inline text-slate-500 text-[10px]">
           © AhBiYout · <span className={theme.isLight ? 'text-indigo-600' : 'text-indigo-400'}>(주)청운정보시스템</span>

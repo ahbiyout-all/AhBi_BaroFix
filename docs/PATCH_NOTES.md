@@ -1,3 +1,18 @@
+# 🛠 AhBi_BaroFix v0.6.7 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.6.7 (Electron & Tauri v2 Portable Single-File EXE Release Support)
+- **배포일**: 2026년 12월 11일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. Electron & Tauri v2 단일 포터블 실행 파일(`Portable.exe`) 생성 및 자동 릴리즈 연동 (`package.json`, `build_tauri.bat`, `build_release.bat`, `release.yml`, `GitHubUpdateModal.tsx`)
+- `package.json`에 `electron:portable`·`electron:all` 스크립트와 관리자 권한(`admin`) 기반 `portable` 타깃(`AhBi_BaroFix-Portable-vX.Y.Z.exe`)을 추가했습니다(기존 Unpacked Multi-File 설치 폴더 내부에는 포터블 파일을 넣지 않고 독립 아티팩트로 분리 생성).
+- `build_tauri.bat`에서 C++ 네이티브 코어와 관리자 매니페스트가 내장된 단일 실행 파일 `src-tauri\target\release\AhBi_BaroFix.exe`를 `AhBi_BaroFix-Tauri-Portable-vX.Y.Z.exe`로 함께 출력하도록 확장했습니다.
+- GitHub Actions(`.github/workflows/release.yml`)와 `build_release.bat`가 **Setup 2종(`AhBi_BaroFix-Setup`, `AhBi_BaroFix-Tauri-Setup`) + Portable 2종(`AhBi_BaroFix-Portable`, `AhBi_BaroFix-Tauri-Portable`)** 총 4개 Windows 실행 파일을 생성·업로드하며, 자동 업데이트 모달이 현재 실행 환경(Electron/Tauri · 설치판/포터블)에 맞는 파일을 우선 추천합니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.6.6 (PATCH) 노트 (Patch Notes)
 
 ## 📅 패치 개요

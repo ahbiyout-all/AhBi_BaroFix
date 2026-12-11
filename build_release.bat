@@ -5,7 +5,7 @@ chcp 65001 >nul
 
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
-title AhBi_BaroFix - Automated Release Builder (v0.6.6)
+title AhBi_BaroFix - Automated Release Builder (v0.6.7)
 color 0A
 
 echo =======================================================================
@@ -22,8 +22,8 @@ if %ERRORLEVEL% NEQ 0 (
   exit /b 1
 )
 
-for /f "tokens=*" %%V in ('node -e "try { const fs=require('fs'); const txt=fs.readFileSync('docs/PATCH_NOTES.md','utf8'); const m=txt.match(/v\d+\.\d+\.\d+/i); console.log(m ? m[0] : 'v0.6.6'); } catch(e) { console.log('v0.6.6'); }"') do set "PATCH_VERSION=%%V"
-if not defined PATCH_VERSION set "PATCH_VERSION=v0.6.6"
+for /f "tokens=*" %%V in ('node -e "try { const fs=require('fs'); const txt=fs.readFileSync('docs/PATCH_NOTES.md','utf8'); const m=txt.match(/v\d+\.\d+\.\d+/i); console.log(m ? m[0] : 'v0.6.7'); } catch(e) { console.log('v0.6.7'); }"') do set "PATCH_VERSION=%%V"
+if not defined PATCH_VERSION set "PATCH_VERSION=v0.6.7"
 
 echo [*] Detected Patch Version: !PATCH_VERSION!
 node scripts/sync_version.js !PATCH_VERSION!
@@ -55,8 +55,8 @@ if %ERRORLEVEL% NEQ 0 (
 )
 
 echo.
-echo [*] Packaging Unpacked Multi-File NSIS Windows Installer ONLY...
-call npx electron-builder --win nsis
+echo [*] Packaging Unpacked Multi-File NSIS Installer and Portable EXE...
+call npx electron-builder --win nsis portable
 if %ERRORLEVEL% NEQ 0 (
   echo [ERROR] electron-builder failed.
   pause
@@ -64,28 +64,37 @@ if %ERRORLEVEL% NEQ 0 (
 )
 
 if not exist "release\installer" mkdir "release\installer"
+if not exist "release\portable" mkdir "release\portable"
 for %%F in (release\AhBi_BaroFix-Setup*.exe) do (
   move /Y "%%F" "release\installer\AhBi_BaroFix-Setup-!PATCH_VERSION!.exe" >nul
+)
+for %%F in (release\AhBi_BaroFix-Portable*.exe) do (
+  move /Y "%%F" "release\portable\AhBi_BaroFix-Portable-!PATCH_VERSION!.exe" >nul
 )
 
 if exist "%USERPROFILE%\.cargo\bin\cargo.exe" set "PATH=%USERPROFILE%\.cargo\bin;!PATH!"
 where cargo >nul 2>&1
 if %ERRORLEVEL% EQU 0 (
   echo.
-  echo [*] Rust/Cargo detected. Building Tauri v2 NSIS Setup Installer...
+  echo [*] Rust/Cargo detected. Building Tauri v2 Setup & Portable EXE...
   call build_tauri.bat /AUTO
   if exist "release\AhBi_BaroFix-Tauri-Setup-!PATCH_VERSION!.exe" (
     move /Y "release\AhBi_BaroFix-Tauri-Setup-!PATCH_VERSION!.exe" "release\installer\AhBi_BaroFix-Tauri-Setup-!PATCH_VERSION!.exe" >nul
   )
+  if exist "release\AhBi_BaroFix-Tauri-Portable-!PATCH_VERSION!.exe" (
+    move /Y "release\AhBi_BaroFix-Tauri-Portable-!PATCH_VERSION!.exe" "release\portable\AhBi_BaroFix-Tauri-Portable-!PATCH_VERSION!.exe" >nul
+  )
 ) else (
-  echo [INFO] Rust/Cargo not detected locally; skipped Tauri NSIS build.
+  echo [INFO] Rust/Cargo not detected locally; skipped Tauri build.
 )
 
 echo.
 echo =======================================================================
-echo  [SUCCESS] Installers Ready in release\installer\:
+echo  [SUCCESS] Release Artifacts Ready:
 echo   - release\installer\AhBi_BaroFix-Setup-!PATCH_VERSION!.exe
+echo   - release\portable\AhBi_BaroFix-Portable-!PATCH_VERSION!.exe
 if exist "release\installer\AhBi_BaroFix-Tauri-Setup-!PATCH_VERSION!.exe" echo   - release\installer\AhBi_BaroFix-Tauri-Setup-!PATCH_VERSION!.exe
+if exist "release\portable\AhBi_BaroFix-Tauri-Portable-!PATCH_VERSION!.exe" echo   - release\portable\AhBi_BaroFix-Tauri-Portable-!PATCH_VERSION!.exe
 echo =======================================================================
 pause
 exit /b 0

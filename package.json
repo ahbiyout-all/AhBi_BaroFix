@@ -1,6 +1,6 @@
 {
   "name": "ahbi-barofix",
-  "version": "0.6.6",
+  "version": "0.6.7",
   "main": "main.js",
   "description": "AhBi_BaroFix - Windows Auto-Diagnostics, System Repair & Precision One-Click Fix Suite",
   "engines": {
@@ -30,6 +30,8 @@
     "electron:dashboard": "electron . --app=dashboard",
     "electron:sharing": "electron . --app=network_accounts",
     "electron:build": "vite build && electron-builder --win nsis",
+    "electron:portable": "vite build && electron-builder --win portable",
+    "electron:all": "vite build && electron-builder --win nsis portable",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build --bundles nsis"
@@ -100,7 +102,8 @@
     ],
     "win": {
       "target": [
-        "nsis"
+        "nsis",
+        "portable"
       ],
       "requestedExecutionLevel": "requireAdministrator",
       "artifactName": "AhBi_BaroFix-Setup-v${version}.${ext}",
@@ -117,6 +120,11 @@
       "uninstallDisplayName": "AhBi_BaroFix",
       "artifactName": "AhBi_BaroFix-Setup-v${version}.${ext}",
       "include": "installer.nsh"
+    },
+    "portable": {
+      "artifactName": "AhBi_BaroFix-Portable-v${version}.${ext}",
+      "requestExecutionLevel": "admin",
+      "unpackDirName": false
     }
   }
 }

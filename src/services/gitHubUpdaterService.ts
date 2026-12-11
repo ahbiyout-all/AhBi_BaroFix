@@ -51,7 +51,7 @@ export const GITHUB_REPO_CONFIG = {
 };
 
 // Current App Version (Matches package.json / SSoT)
-export const CURRENT_APP_VERSION = '0.6.6';
+export const CURRENT_APP_VERSION = '0.6.7';
 
 class GitHubUpdaterService {
   private cacheKey = 'ahbi_barofix_github_update_cache';
@@ -252,6 +252,27 @@ class GitHubUpdaterService {
           name: `AhBi_BaroFix-Setup-v${nextVer}.exe`,
           browser_download_url: `${GITHUB_REPO_CONFIG.releasesUrl}/download/v${nextVer}/AhBi_BaroFix-Setup-v${nextVer}.exe`,
           size: 78500000,
+          content_type: 'application/x-msdownload',
+          download_count: 1
+        },
+        {
+          name: `AhBi_BaroFix-Portable-v${nextVer}.exe`,
+          browser_download_url: `${GITHUB_REPO_CONFIG.releasesUrl}/download/v${nextVer}/AhBi_BaroFix-Portable-v${nextVer}.exe`,
+          size: 76200000,
+          content_type: 'application/x-msdownload',
+          download_count: 1
+        },
+        {
+          name: `AhBi_BaroFix-Tauri-Setup-v${nextVer}.exe`,
+          browser_download_url: `${GITHUB_REPO_CONFIG.releasesUrl}/download/v${nextVer}/AhBi_BaroFix-Tauri-Setup-v${nextVer}.exe`,
+          size: 6800000,
+          content_type: 'application/x-msdownload',
+          download_count: 1
+        },
+        {
+          name: `AhBi_BaroFix-Tauri-Portable-v${nextVer}.exe`,
+          browser_download_url: `${GITHUB_REPO_CONFIG.releasesUrl}/download/v${nextVer}/AhBi_BaroFix-Tauri-Portable-v${nextVer}.exe`,
+          size: 5900000,
           content_type: 'application/x-msdownload',
           download_count: 1
         }

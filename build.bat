@@ -24,14 +24,14 @@ set "PATCH_VERSION="
 where node >nul 2>&1
 if %ERRORLEVEL% NEQ 0 goto FALLBACK_VERSION
 
-for /f "tokens=*" %%V in ('node -e "try { const fs=require('fs'); const txt=fs.readFileSync('docs/PATCH_NOTES.md','utf8'); const m=txt.match(/v\d+\.\d+\.\d+/i); if(m && m.length>0) { console.log(m[0]); } else { console.log('v0.6.6'); } } catch(e) { console.log('v0.6.6'); }"') do set "PATCH_VERSION=%%V"
+for /f "tokens=*" %%V in ('node -e "try { const fs=require('fs'); const txt=fs.readFileSync('docs/PATCH_NOTES.md','utf8'); const m=txt.match(/v\d+\.\d+\.\d+/i); if(m && m.length>0) { console.log(m[0]); } else { console.log('v0.6.7'); } } catch(e) { console.log('v0.6.7'); }"') do set "PATCH_VERSION=%%V"
 goto VERSION_DETECTED
 
 :FALLBACK_VERSION
-set "PATCH_VERSION=v0.6.6"
+set "PATCH_VERSION=v0.6.7"
 
 :VERSION_DETECTED
-if not defined PATCH_VERSION set "PATCH_VERSION=v0.6.6"
+if not defined PATCH_VERSION set "PATCH_VERSION=v0.6.7"
 
 :: Remove leading 'v' for numeric version string
 set "CLEAN_VERSION=!PATCH_VERSION!"
@@ -184,8 +184,8 @@ echo =======================================================================
 echo  [1] Compile Windows Installer Setup (build_installer.bat)
 echo      - Packages AhBi_BaroFix-Setup-!PATCH_VERSION!.exe (Unpacked Multi-File)
 echo.
-echo  [2] Build Tauri v2 Desktop & NSIS Installer (build_tauri.bat)
-echo      - Lightweight Tauri Setup: AhBi_BaroFix-Tauri-Setup-!PATCH_VERSION!.exe
+echo  [2] Build Tauri v2 Desktop & NSIS Installer / Portable (build_tauri.bat)
+echo      - Setup & Portable: AhBi_BaroFix-Tauri-Setup/Portable-!PATCH_VERSION!.exe
 echo.
 echo  [3] Build C++ Native Engine Sidecar (build_cpp.bat)
 echo      - High-privilege administrative backend binary (ahbiyout_core.exe)

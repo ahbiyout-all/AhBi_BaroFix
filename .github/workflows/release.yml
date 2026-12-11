@@ -137,15 +137,15 @@ jobs:
           }
           $global:LASTEXITCODE = 0
 
-      - name: Package Electron Windows NSIS Unpacked Installer
+      - name: Package Electron Windows NSIS Installer & Portable EXE
         shell: cmd
         run: |
           if not exist bin mkdir bin
-          npx electron-builder --win nsis
+          npx electron-builder --win nsis portable
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Package Tauri v2 Desktop & Windows NSIS Installer
+      - name: Package Tauri v2 Desktop (Portable EXE & Windows NSIS Installer)
         shell: pwsh
         run: |
           if (Test-Path "$env:USERPROFILE\.cargo\bin") {
@@ -160,7 +160,7 @@ jobs:
           npx tauri build --bundles nsis
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Verify Dual Windows Installer Outputs (Electron + Tauri)
+      - name: Verify Windows Outputs (Electron & Tauri Setup + Portable)
         id: verify_installer
         shell: pwsh
         run: |
@@ -172,12 +172,21 @@ jobs:
             Write-Error "Electron Windows Setup installer (.exe) was not generated in release/."
             exit 1
           }
-          $electronCanonicalName = "AhBi_BaroFix-Setup-$tag.exe"
-          $electronCanonicalPath = Join-Path "release" $electronCanonicalName
-          $fullElectronSrc = [System.IO.Path]::GetFullPath($electronSetup.FullName)
-          $fullElectronDst = [System.IO.Path]::GetFullPath((Join-Path (Get-Location) $electronCanonicalPath))
-          if ($fullElectronSrc -ne $fullElectronDst) {
-            Move-Item -Path $fullElectronSrc -Destination $fullElectronDst -Force
+          $electronSetupName = "AhBi_BaroFix-Setup-$tag.exe"
+          $electronSetupPath = Join-Path "release" $electronSetupName
+          if ([System.IO.Path]::GetFullPath($electronSetup.FullName) -ne [System.IO.Path]::GetFullPath((Join-Path (Get-Location) $electronSetupPath))) {
+            Move-Item -Path $electronSetup.FullName -Destination $electronSetupPath -Force
+          }
+
+          $electronPortable = Get-ChildItem -Path "release" -Filter "*Portable*.exe" -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike "*Tauri*" } | Select-Object -First 1
+          if (-not $electronPortable) {
+            Write-Error "Electron Windows Portable executable (.exe) was not generated in release/."
+            exit 1
+          }
+          $electronPortableName = "AhBi_BaroFix-Portable-$tag.exe"
+          $electronPortablePath = Join-Path "release" $electronPortableName
+          if ([System.IO.Path]::GetFullPath($electronPortable.FullName) -ne [System.IO.Path]::GetFullPath((Join-Path (Get-Location) $electronPortablePath))) {
+            Move-Item -Path $electronPortable.FullName -Destination $electronPortablePath -Force
           }
 
           $tauriSetup = Get-ChildItem -Path "src-tauri\target\release\bundle\nsis" -Filter "*.exe" -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
@@ -185,16 +194,30 @@ jobs:
             Write-Error "Tauri Windows NSIS Setup installer (.exe) was not generated in src-tauri/target/release/bundle/nsis/."
             exit 1
           }
-          $tauriCanonicalName = "AhBi_BaroFix-Tauri-Setup-$tag.exe"
-          $tauriCanonicalPath = Join-Path "release" $tauriCanonicalName
-          Copy-Item -Path $tauriSetup.FullName -Destination $tauriCanonicalPath -Force
+          $tauriSetupName = "AhBi_BaroFix-Tauri-Setup-$tag.exe"
+          $tauriSetupPath = Join-Path "release" $tauriSetupName
+          Copy-Item -Path $tauriSetup.FullName -Destination $tauriSetupPath -Force
 
-          Get-ChildItem -Path "release" -File | Where-Object { $_.Name -ne $electronCanonicalName -and $_.Name -ne $tauriCanonicalName } | Remove-Item -Force -ErrorAction SilentlyContinue
+          $tauriPortableSrc = "src-tauri\target\release\AhBi_BaroFix.exe"
+          if (!(Test-Path $tauriPortableSrc)) {
+            Write-Error "Tauri single-file Portable executable was not generated at $tauriPortableSrc."
+            exit 1
+          }
+          $tauriPortableName = "AhBi_BaroFix-Tauri-Portable-$tag.exe"
+          $tauriPortablePath = Join-Path "release" $tauriPortableName
+          Copy-Item -Path $tauriPortableSrc -Destination $tauriPortablePath -Force
 
-          Write-Host "Verified Electron Release Installer: $electronCanonicalPath"
-          Write-Host "Verified Tauri Release Installer: $tauriCanonicalPath"
-          "ELECTRON_INSTALLER_PATH=$electronCanonicalPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          "TAURI_INSTALLER_PATH=$tauriCanonicalPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          $allowedNames = @($electronSetupName, $electronPortableName, $tauriSetupName, $tauriPortableName)
+          Get-ChildItem -Path "release" -File | Where-Object { $allowedNames -notcontains $_.Name } | Remove-Item -Force -ErrorAction SilentlyContinue
+
+          Write-Host "Verified Electron Setup: $electronSetupPath"
+          Write-Host "Verified Electron Portable: $electronPortablePath"
+          Write-Host "Verified Tauri Setup: $tauriSetupPath"
+          Write-Host "Verified Tauri Portable: $tauriPortablePath"
+          "ELECTRON_SETUP_PATH=$electronSetupPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "ELECTRON_PORTABLE_PATH=$electronPortablePath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "TAURI_SETUP_PATH=$tauriSetupPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "TAURI_PORTABLE_PATH=$tauriPortablePath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Extract Latest Patch Notes
         shell: pwsh
@@ -211,15 +234,17 @@ jobs:
             }
           "
 
-      - name: Publish GitHub Release (Installer Assets Only)
+      - name: Publish GitHub Release (Setup & Portable Assets)
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = "${{ needs.ci-verify.outputs.version_tag }}"
           $title = "AhBi_BaroFix $tag"
-          $electronAsset = "${{ steps.verify_installer.outputs.ELECTRON_INSTALLER_PATH }}"
-          $tauriAsset = "${{ steps.verify_installer.outputs.TAURI_INSTALLER_PATH }}"
+          $electronSetup = "${{ steps.verify_installer.outputs.ELECTRON_SETUP_PATH }}"
+          $electronPortable = "${{ steps.verify_installer.outputs.ELECTRON_PORTABLE_PATH }}"
+          $tauriSetup = "${{ steps.verify_installer.outputs.TAURI_SETUP_PATH }}"
+          $tauriPortable = "${{ steps.verify_installer.outputs.TAURI_PORTABLE_PATH }}"
           $target = "${{ github.sha }}"
 
           gh release view $tag --repo $env:GITHUB_REPOSITORY *>$null
@@ -229,9 +254,9 @@ jobs:
           if ($releaseFound) {
             gh release edit $tag --repo $env:GITHUB_REPOSITORY --title "$title" --notes-file RELEASE_CHANGELOG.md
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            gh release upload $tag "$electronAsset" "$tauriAsset" --repo $env:GITHUB_REPOSITORY --clobber
+            gh release upload $tag "$electronSetup" "$electronPortable" "$tauriSetup" "$tauriPortable" --repo $env:GITHUB_REPOSITORY --clobber
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } else {
-            gh release create $tag "$electronAsset" "$tauriAsset" --repo $env:GITHUB_REPOSITORY --target "$target" --title "$title" --notes-file RELEASE_CHANGELOG.md
+            gh release create $tag "$electronSetup" "$electronPortable" "$tauriSetup" "$tauriPortable" --repo $env:GITHUB_REPOSITORY --target "$target" --title "$title" --notes-file RELEASE_CHANGELOG.md
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }

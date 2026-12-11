@@ -154,7 +154,7 @@ updateFile('docs/INDEX.md', (content) => {
 
 updateFile('docs/USER_GUIDE.md', (content) => {
   return content.replace(/DOC-AHBI-USER-GUIDE-v\d+\.\d+\.\d+/g, `DOC-AHBI-USER-GUIDE-${vTag}`)
-                .replace(/AhBi_BaroFix(?:-Tauri)?-Setup-v\d+\.\d+\.\d+\.exe/g, (m) => m.replace(/v\d+\.\d+\.\d+/, vTag))
+                .replace(/AhBi_BaroFix(?:-Tauri)?-(?:Setup|Portable)-v\d+\.\d+\.\d+\.exe/g, (m) => m.replace(/v\d+\.\d+\.\d+/, vTag))
                 .replace(/(?:AhBiYout Helper|AhBi_BaroFix) v\d+\.\d+\.\d+/g, `AhBi_BaroFix ${vTag}`);
 });
 
@@ -163,7 +163,7 @@ updateFile('docs/GOOGLE_BLOG_POST.md', (content) => {
     .replace(/(구글 블로거\(Blogger\) 공식 배포 문서 \(`)v\d+\.\d+\.\d+(`\))/g, `$1${vTag}$2`)
     .replace(/(\[공식 배포\] AhBi_BaroFix )v\d+\.\d+\.\d+/g, `$1${vTag}`)
     .replace(/(OFFICIAL RELEASE · )v\d+\.\d+\.\d+/g, `$1${vTag}`)
-    .replace(/AhBi_BaroFix(?:-Tauri)?-Setup-v\d+\.\d+\.\d+\.exe/g, (m) => m.replace(/v\d+\.\d+\.\d+/, vTag))
+    .replace(/AhBi_BaroFix(?:-Tauri)?-(?:Setup|Portable)-v\d+\.\d+\.\d+\.exe/g, (m) => m.replace(/v\d+\.\d+\.\d+/, vTag))
     .replace(/(최신 버전\*\*:\s*`)v\d+\.\d+\.\d+(`)/g, `$1${vTag}$2`)
     .replace(/(현재 버전<\/th>\s*<td[^>]*><strong>)v\d+\.\d+\.\d+(<\/strong>)/g, `$1${vTag}$2`)
     .replace(/(AhBi_BaroFix )v\d+\.\d+\.\d+( — Windows 자동 오류 진단)/g, `$1${vTag}$2`)
@@ -174,7 +174,7 @@ updateFile('docs/GITHUB_GUIDE.md', (content) => {
   return content
     .replace(/(릴리즈 · CI\/CD 운영 문서 \(`)v\d+\.\d+\.\d+(`\))/g, `$1${vTag}$2`)
     .replace(/(AhBi_BaroFix )v\d+\.\d+\.\d+( — GitHub Release)/g, `$1${vTag}$2`)
-    .replace(/AhBi_BaroFix(?:-Tauri)?-Setup-v\d+\.\d+\.\d+\.exe/g, (m) => m.replace(/v\d+\.\d+\.\d+/, vTag))
+    .replace(/AhBi_BaroFix(?:-Tauri)?-(?:Setup|Portable)-v\d+\.\d+\.\d+\.exe/g, (m) => m.replace(/v\d+\.\d+\.\d+/, vTag))
     .replace(/(AhBi_BaroFix )v\d+\.\d+\.\d+([`"])/g, `$1${vTag}$2`);
 });
 
