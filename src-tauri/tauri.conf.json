@@ -1,8 +1,13 @@
 {
+  "$schema": "https://schema.tauri.app/config/2",
   "productName": "AhBi_BaroFix",
-  "version": "0.6.4",
-  "identifier": "com.ahbiyout.helper",
+  "mainBinaryName": "AhBi_BaroFix",
+  "version": "0.6.6",
+  "identifier": "com.ahbiyout.barofix",
   "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:3000",
+    "beforeBuildCommand": "npm run build",
     "frontendDist": "../dist"
   },
   "app": {
@@ -13,13 +18,20 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["nsis"],
     "icon": [
       "../icon.ico"
     ],
     "publisher": "CISNET / AhBiYout",
     "copyright": "Copyright © 1998-2026 AhBiYout. All rights reserved.",
     "shortDescription": "AhBi_BaroFix - Windows Auto-Diagnostics & One-Click Fix Suite",
-    "longDescription": "AhBi_BaroFix Windows Network Sharing, System Repair & Precision Diagnostics Suite - CISNET (http://www.cisnet.co.kr/)"
+    "longDescription": "AhBi_BaroFix Windows Network Sharing, System Repair & Precision Diagnostics Suite - CISNET (https://www.cisnet.co.kr/)",
+    "windows": {
+      "nsis": {
+        "installMode": "perMachine",
+        "installerIcon": "../icon.ico",
+        "installerHooks": "./windows/hooks.nsh"
+      }
+    }
   }
 }

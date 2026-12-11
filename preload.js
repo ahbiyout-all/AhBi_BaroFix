@@ -15,6 +15,12 @@ contextBridge.exposeInMainWorld('electron', {
   cleanupAndQuit: (baseDir) => ipcRenderer.send('cleanup-and-quit', baseDir),
   minimizeApp: () => ipcRenderer.send('app-minimize'),
   maximizeApp: () => ipcRenderer.send('app-toggle-maximize'),
+  isMaximized: () => ipcRenderer.invoke('is-maximized'),
+  onMaximizedChange: (callback) => {
+    const listener = (_event, state) => callback(Boolean(state));
+    ipcRenderer.on('window-maximized-changed', listener);
+    return () => ipcRenderer.removeListener('window-maximized-changed', listener);
+  },
   getNativeDiskInfo: () => ipcRenderer.invoke('get-native-disk-info'),
   runCmd: (cmd) => ipcRenderer.invoke('run-cmd', cmd),
   platform: process.platform

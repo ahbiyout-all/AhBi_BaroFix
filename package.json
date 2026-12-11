@@ -1,6 +1,6 @@
 {
   "name": "ahbi-barofix",
-  "version": "0.6.4",
+  "version": "0.6.6",
   "main": "main.js",
   "description": "AhBi_BaroFix - Windows Auto-Diagnostics, System Repair & Precision One-Click Fix Suite",
   "engines": {
@@ -30,7 +30,9 @@
     "electron:dashboard": "electron . --app=dashboard",
     "electron:sharing": "electron . --app=network_accounts",
     "electron:build": "vite build && electron-builder --win nsis",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build --bundles nsis"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.11.0",

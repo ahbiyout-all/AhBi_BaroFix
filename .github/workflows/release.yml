@@ -137,7 +137,7 @@ jobs:
           }
           $global:LASTEXITCODE = 0
 
-      - name: Package Windows NSIS Unpacked Installer Only
+      - name: Package Electron Windows NSIS Unpacked Installer
         shell: cmd
         run: |
           if not exist bin mkdir bin
@@ -145,27 +145,56 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Verify Single Installer Output
+      - name: Package Tauri v2 Desktop & Windows NSIS Installer
+        shell: pwsh
+        run: |
+          if (Test-Path "$env:USERPROFILE\.cargo\bin") {
+            $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
+          }
+          if (!(Test-Path "src-tauri\bin")) {
+            New-Item -ItemType Directory -Path "src-tauri\bin" -Force | Out-Null
+          }
+          if (Test-Path "bin\ahbiyout_core.exe") {
+            Copy-Item -Path "bin\ahbiyout_core.exe" -Destination "src-tauri\bin\ahbiyout_core.exe" -Force
+          }
+          npx tauri build --bundles nsis
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify Dual Windows Installer Outputs (Electron + Tauri)
         id: verify_installer
         shell: pwsh
         run: |
           $tag = "${{ needs.ci-verify.outputs.version_tag }}"
-          $setupFiles = Get-ChildItem -Path "release" -Filter "*Setup*.exe" -File -ErrorAction SilentlyContinue
-          if (-not $setupFiles -or $setupFiles.Count -eq 0) {
-            Write-Error "No Windows Setup installer (.exe) was generated in release/."
+          if (!(Test-Path "release")) { New-Item -ItemType Directory -Path "release" -Force | Out-Null }
+
+          $electronSetup = Get-ChildItem -Path "release" -Filter "*Setup*.exe" -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike "*Tauri*" } | Select-Object -First 1
+          if (-not $electronSetup) {
+            Write-Error "Electron Windows Setup installer (.exe) was not generated in release/."
             exit 1
           }
-          $primary = $setupFiles | Select-Object -First 1
-          $canonicalName = "AhBi_BaroFix-Setup-$tag.exe"
-          $canonicalPath = Join-Path "release" $canonicalName
-          $fullPrimary = [System.IO.Path]::GetFullPath($primary.FullName)
-          $fullCanonical = [System.IO.Path]::GetFullPath((Join-Path (Get-Location) $canonicalPath))
-          if ($fullPrimary -ne $fullCanonical) {
-            Move-Item -Path $fullPrimary -Destination $fullCanonical -Force
+          $electronCanonicalName = "AhBi_BaroFix-Setup-$tag.exe"
+          $electronCanonicalPath = Join-Path "release" $electronCanonicalName
+          $fullElectronSrc = [System.IO.Path]::GetFullPath($electronSetup.FullName)
+          $fullElectronDst = [System.IO.Path]::GetFullPath((Join-Path (Get-Location) $electronCanonicalPath))
+          if ($fullElectronSrc -ne $fullElectronDst) {
+            Move-Item -Path $fullElectronSrc -Destination $fullElectronDst -Force
           }
-          Get-ChildItem -Path "release" -File | Where-Object { $_.Name -ne $canonicalName } | Remove-Item -Force -ErrorAction SilentlyContinue
-          Write-Host "Verified Release Installer: $canonicalPath"
-          "INSTALLER_PATH=$canonicalPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+          $tauriSetup = Get-ChildItem -Path "src-tauri\target\release\bundle\nsis" -Filter "*.exe" -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $tauriSetup) {
+            Write-Error "Tauri Windows NSIS Setup installer (.exe) was not generated in src-tauri/target/release/bundle/nsis/."
+            exit 1
+          }
+          $tauriCanonicalName = "AhBi_BaroFix-Tauri-Setup-$tag.exe"
+          $tauriCanonicalPath = Join-Path "release" $tauriCanonicalName
+          Copy-Item -Path $tauriSetup.FullName -Destination $tauriCanonicalPath -Force
+
+          Get-ChildItem -Path "release" -File | Where-Object { $_.Name -ne $electronCanonicalName -and $_.Name -ne $tauriCanonicalName } | Remove-Item -Force -ErrorAction SilentlyContinue
+
+          Write-Host "Verified Electron Release Installer: $electronCanonicalPath"
+          Write-Host "Verified Tauri Release Installer: $tauriCanonicalPath"
+          "ELECTRON_INSTALLER_PATH=$electronCanonicalPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "TAURI_INSTALLER_PATH=$tauriCanonicalPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Extract Latest Patch Notes
         shell: pwsh
@@ -182,14 +211,15 @@ jobs:
             }
           "
 
-      - name: Publish GitHub Release (Installer Asset Only)
+      - name: Publish GitHub Release (Installer Assets Only)
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = "${{ needs.ci-verify.outputs.version_tag }}"
           $title = "AhBi_BaroFix $tag"
-          $asset = "${{ steps.verify_installer.outputs.INSTALLER_PATH }}"
+          $electronAsset = "${{ steps.verify_installer.outputs.ELECTRON_INSTALLER_PATH }}"
+          $tauriAsset = "${{ steps.verify_installer.outputs.TAURI_INSTALLER_PATH }}"
           $target = "${{ github.sha }}"
 
           gh release view $tag --repo $env:GITHUB_REPOSITORY *>$null
@@ -199,9 +229,9 @@ jobs:
           if ($releaseFound) {
             gh release edit $tag --repo $env:GITHUB_REPOSITORY --title "$title" --notes-file RELEASE_CHANGELOG.md
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            gh release upload $tag "$asset" --repo $env:GITHUB_REPOSITORY --clobber
+            gh release upload $tag "$electronAsset" "$tauriAsset" --repo $env:GITHUB_REPOSITORY --clobber
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } else {
-            gh release create $tag "$asset" --repo $env:GITHUB_REPOSITORY --target "$target" --title "$title" --notes-file RELEASE_CHANGELOG.md
+            gh release create $tag "$electronAsset" "$tauriAsset" --repo $env:GITHUB_REPOSITORY --target "$target" --title "$title" --notes-file RELEASE_CHANGELOG.md
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }

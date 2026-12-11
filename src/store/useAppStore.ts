@@ -59,9 +59,6 @@ interface AppState {
   setIsAdmin: (isAdmin: boolean | null) => void;
   isRamAccelerated: boolean;
   setIsRamAccelerated: (isRamAccelerated: boolean) => void;
-  // Navigation Style: 'engineer' (Win32 Classic Menu & Tree) vs 'standard' (Card View)
-  navigationStyle: 'engineer' | 'standard';
-  setNavigationStyle: (style: 'engineer' | 'standard') => void;
   // Accessibility: Favorites, Per-Card Execution Status, Recent Fixes & Live Banner
   favoriteFixIds: string[];
   toggleFavoriteFix: (fixId: string) => void;
@@ -219,11 +216,6 @@ export const useAppStore = create<AppState>((set) => ({
   setIsAdmin: (isAdmin) => set({ isAdmin }),
   isRamAccelerated: false,
   setIsRamAccelerated: (isRamAccelerated) => set({ isRamAccelerated }),
-  navigationStyle: (safeStorage.getItem('ahbiyout_nav_style') as any) || 'engineer',
-  setNavigationStyle: (navigationStyle) => {
-    safeStorage.setItem('ahbiyout_nav_style', navigationStyle);
-    set({ navigationStyle });
-  },
   favoriteFixIds: getInitialStringList('ahbiyout_favorite_fixes'),
   toggleFavoriteFix: (fixId) => set((state) => {
     const exists = state.favoriteFixIds.includes(fixId);

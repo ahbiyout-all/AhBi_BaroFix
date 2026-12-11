@@ -108,8 +108,10 @@ fn setup_webview2_for_winpe() {
         }
     }
 
-    // 5. Tauri 프로세스에 환경 변수 설정 (WebView2가 이 경로를 참조하게 됨)
-    env::set_var("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", extract_dir);
+    // 5. Tauri 프로세스에 환경 변수 설정 (실제 추출된 런타임이 존재할 때만 실행 파일 폴더 지정)
+    if Path::new(extract_dir).join("msedgewebview2.exe").exists() {
+        env::set_var("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", extract_dir);
+    }
     env::set_var("WEBVIEW2_USER_DATA_FOLDER", "X:\\Temp\\TauriData");
 }
 

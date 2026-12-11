@@ -169,45 +169,6 @@ const ExtraTab: React.FC<MiscTabProps> = ({
     return () => window.removeEventListener('keydown', handleKeyShortcut);
   }, [handleSelectFeatureTab]);
 
-  React.useEffect(() => {
-    const handleCategorySelect = (e: CustomEvent<{ category?: string; search?: string }>) => {
-      const cat = e.detail?.category;
-      const q = e.detail?.search;
-      handleSelectFeatureTab('catalog');
-      if (cat) {
-        setSelectedCategory(cat);
-        if (cat === 'ALL') {
-          setExpandedCategories({
-            REPAIR: true,
-            NETWORK: true,
-            POWER: true,
-            CLEAN: true,
-            SYSTEM: true,
-            THEMES: true,
-            UPDATES: true,
-            SHARING: true,
-            ACCOUNTS: true,
-            DISK: true
-          });
-        } else {
-          setExpandedCategories(prev => ({ ...prev, [cat]: true }));
-        }
-      }
-      if (q !== undefined) {
-        setSearchQuery(q);
-      }
-      const mainScroll = document.getElementById('main-scroll-container');
-      if (mainScroll) {
-        mainScroll.scrollTo({ top: 0, behavior: 'smooth' });
-      }
-    };
-
-    window.addEventListener('select-extra-category' as any, handleCategorySelect);
-    return () => {
-      window.removeEventListener('select-extra-category' as any, handleCategorySelect);
-    };
-  }, [handleSelectFeatureTab]);
-
   const handleFixPrintSpooler = () => {
     const cmd = `
       Stop-Service -Name Spooler -Force -ErrorAction SilentlyContinue

@@ -20,7 +20,6 @@ import { MicroAppErrorBoundary } from '@/components/MicroAppErrorBoundary';
 import { kernelBus } from '@/services/kernelBus';
 import { gitHubUpdaterService } from '@/services/gitHubUpdaterService';
 import { EngineerMenuBar } from '@/components/EngineerMenuBar';
-import EngineerTreeView from '@/components/EngineerTreeView';
 import AccessibleStatusBanner from '@/components/AccessibleStatusBanner';
 
 // Lazy Loaded One-Click Misc Fixes Module & Command Terminal
@@ -44,8 +43,7 @@ const App: React.FC = () => {
     uiScale, setUiScale,
     isStandalone,
     isAdmin, setIsAdmin,
-    setIsRamAccelerated,
-    navigationStyle
+    setIsRamAccelerated
   } = useAppStore();
 
   const { 
@@ -427,12 +425,7 @@ ${exePath}
         </div>
       )}
 
-      <main className={`flex-1 flex flex-col lg:flex-row overflow-hidden relative ${isStandalone ? 'standalone-main' : ''}`}>
-        {navigationStyle === 'engineer' && !isStandalone && (
-          <div className="shrink-0 h-full hidden lg:block border-r border-slate-800/80 transition-all duration-300">
-            <EngineerTreeView lang={lang} createRestorePoint={createRestorePoint} addLog={addLog} />
-          </div>
-        )}
+      <main className={`flex-1 flex flex-col overflow-hidden relative ${isStandalone ? 'standalone-main' : ''}`}>
         <div id="main-scroll-container" className={`flex-1 overflow-y-auto ${isStandalone ? 'p-2 lg:p-4' : 'p-4 lg:p-8'} custom-scrollbar bg-gradient-to-b ${theme.bgFrom} to-transparent relative overflow-x-hidden`}>
           {/* Subtle Grid Background for Content */}
           <div className="absolute inset-0 opacity-[0.02] pointer-events-none bg-[linear-gradient(to_right,#80808012_1px,transparent_1px),linear-gradient(to_bottom,#80808012_1px,transparent_1px)] bg-[size:40px_40px]" />

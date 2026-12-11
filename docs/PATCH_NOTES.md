@@ -1,3 +1,35 @@
+# 🛠 AhBi_BaroFix v0.6.6 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.6.6 (Electron Top-Right Window Controls & Tauri v2 NSIS Build Support)
+- **배포일**: 2026년 12월 11일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. Electron 앱 상단 우측 창 제어 버튼(최소화·최대화/복원·닫기) 복구 (`main.js`, `preload.js`, `types.ts`, `EngineerMenuBar.tsx`)
+- `titleBarStyle: 'hidden'` 환경에서 상단 우측에 **최소화(`Minus`) · 최대화/이전 크기로 복원(`Square`/`Copy`) · 닫기(`X`)** 버튼을 추가하고, 헤더 빈 영역 드래그 이동(`.drag`) 및 더블클릭 최대화 전환을 지원했습니다.
+- Electron 메인 프로세스의 `maximize`/`unmaximize` 상태 변경 이벤트와 `isMaximized` IPC를 연결해 창 상태 아이콘이 실시간 동기화되도록 개선했습니다.
+
+### 2. Tauri v2 데스크톱 빌드 · Windows NSIS 인스톨러 · CI/CD 듀얼 릴리즈 연동 (`src-tauri/*`, `build_tauri.bat`, `release.yml`, `GitHubUpdateModal.tsx`, `sync_version.js`)
+- `src-tauri/tauri.conf.json`, `Cargo.toml`, `build.rs`(관리자 매니페스트 임베드), `capabilities/default.json`(Tauri v2 창·대화상자·로그 권한), `windows/hooks.nsh`(설치/제거 시 기본·버전별 방화벽 규칙 자동 등록·정리)를 완비하고 WinPE WebView2 환경 변수 검증을 보강했습니다.
+- `build_tauri.bat` 및 GitHub Actions(`.github/workflows/release.yml`)가 Electron Setup(`AhBi_BaroFix-Setup-vX.Y.Z.exe`)과 Tauri Setup(`AhBi_BaroFix-Tauri-Setup-vX.Y.Z.exe`) 두 설치 파일을 모두 생성·업로드하며, 자동 업데이트 모달이 현재 실행 환경(Tauri/Electron)에 맞는 설치 파일을 우선 선택하도록 개선했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.6.5 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.6.5 (Legacy Left Slider Menu Removal & Clean Layout Alignment)
+- **배포일**: 2026년 12월 11일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 구 메뉴 왼쪽 슬라이더 트리(`EngineerTreeView`) 및 전환 토글 완전 제거 (`App.tsx`, `EngineerMenuBar.tsx`, `useAppStore.ts`, `ExtraTab.tsx`)
+- 구 메뉴 구조에 남아 있던 왼쪽 슬라이더 메뉴(`EngineerTreeView`) 컴포넌트와 메인 레이아웃 좌측 사이드바 렌더링을 완전히 제거했습니다.
+- 상단 메뉴 바(`EngineerMenuBar.tsx`)의 구식 `트리 보기 / 기본 보기` 전환 버튼과 `useAppStore`의 미사용 `navigationStyle` 상태, `ExtraTab.tsx`의 구 트리 연동 이벤트 리스너를 함께 정리해 깔끔한 단일 메인 레이아웃으로 일원화했습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.6.4 (PATCH) 노트 (Patch Notes)
 
 ## 📅 패치 개요

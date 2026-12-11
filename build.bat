@@ -24,14 +24,14 @@ set "PATCH_VERSION="
 where node >nul 2>&1
 if %ERRORLEVEL% NEQ 0 goto FALLBACK_VERSION
 
-for /f "tokens=*" %%V in ('node -e "try { const fs=require('fs'); const txt=fs.readFileSync('docs/PATCH_NOTES.md','utf8'); const m=txt.match(/v\d+\.\d+\.\d+/i); if(m && m.length>0) { console.log(m[0]); } else { console.log('v0.6.4'); } } catch(e) { console.log('v0.6.4'); }"') do set "PATCH_VERSION=%%V"
+for /f "tokens=*" %%V in ('node -e "try { const fs=require('fs'); const txt=fs.readFileSync('docs/PATCH_NOTES.md','utf8'); const m=txt.match(/v\d+\.\d+\.\d+/i); if(m && m.length>0) { console.log(m[0]); } else { console.log('v0.6.6'); } } catch(e) { console.log('v0.6.6'); }"') do set "PATCH_VERSION=%%V"
 goto VERSION_DETECTED
 
 :FALLBACK_VERSION
-set "PATCH_VERSION=v0.6.4"
+set "PATCH_VERSION=v0.6.6"
 
 :VERSION_DETECTED
-if not defined PATCH_VERSION set "PATCH_VERSION=v0.6.4"
+if not defined PATCH_VERSION set "PATCH_VERSION=v0.6.6"
 
 :: Remove leading 'v' for numeric version string
 set "CLEAN_VERSION=!PATCH_VERSION!"
@@ -130,7 +130,7 @@ if exist "ahbiyout_core.exe" copy /Y ahbiyout_core.exe bin\ahbiyout_core.exe >nu
 
 if not exist "src-tauri" goto NODE_STEPS
 if not exist "src-tauri\bin" mkdir src-tauri\bin
-if exist "ahbiyout_core.exe" copy /Y ahbiyout_core.exe src-tauri\bin\ahbiyout_core_x86_64-pc-windows-msvc.exe >nul
+if exist "ahbiyout_core.exe" copy /Y ahbiyout_core.exe src-tauri\bin\ahbiyout_core.exe >nul
 if exist "ahbiyout_core.exe" echo [INFO] Distributed Tauri Target Sidecar.
 goto NODE_STEPS
 
@@ -184,8 +184,8 @@ echo =======================================================================
 echo  [1] Compile Windows Installer Setup (build_installer.bat)
 echo      - Packages AhBi_BaroFix-Setup-!PATCH_VERSION!.exe (Unpacked Multi-File)
 echo.
-echo  [2] Build Standalone All-in-One Suite (build_tauri_modules.bat)
-echo      - Single Standalone Executable: AhBiYout_AllInOne.exe
+echo  [2] Build Tauri v2 Desktop & NSIS Installer (build_tauri.bat)
+echo      - Lightweight Tauri Setup: AhBi_BaroFix-Tauri-Setup-!PATCH_VERSION!.exe
 echo.
 echo  [3] Build C++ Native Engine Sidecar (build_cpp.bat)
 echo      - High-privilege administrative backend binary (ahbiyout_core.exe)
@@ -319,7 +319,7 @@ goto MENU
 :RUN_TAURI_STANDALONE
 echo.
 echo =======================================================================
-echo     LAUNCHING STANDALONE MASTER SUITE (AhBiYout_AllInOne.exe)
+echo     BUILDING TAURI v2 DESKTOP & NSIS INSTALLER (build_tauri.bat)
 echo =======================================================================
 set "USE_CARGO=0"
 if exist "%USERPROFILE%\.cargo\bin\cargo.exe" set "PATH=%USERPROFILE%\.cargo\bin;!PATH!"
@@ -336,27 +336,19 @@ if exist "C:\Users\%USERNAME%\.cargo\bin\cargo.exe" set "USE_CARGO=1"
 
 if "!USE_CARGO!"=="1" goto RUN_STANDALONE_TAURI
 
-:RUN_STANDALONE_ELECTRON
-echo [INFO] Rust/Cargo not detected in PATH.
-echo [INFO] Running standard Node.js / Electron standalone master suite builder...
-set "BUILD_CALLER=MASTER"
-call build_modules.bat
-set "BUILD_CALLER="
+echo [ERROR] Rust/Cargo was not found in PATH. Please install Rust via https://rustup.rs/.
 goto STANDALONE_FINISHED
 
 :RUN_STANDALONE_TAURI
-echo [INFO] Rust/Cargo detected. Running ultra-lightweight Tauri module builder...
+echo [INFO] Rust/Cargo detected. Running Tauri v2 builder (build_tauri.bat)...
 set "BUILD_CALLER=MASTER"
-call build_tauri_modules.bat
+call build_tauri.bat /AUTO
 set "BUILD_CALLER="
-if %ERRORLEVEL% EQU 0 goto STANDALONE_FINISHED
-echo [WARNING] Tauri build reported issues. Falling back to Electron module builder...
-goto RUN_STANDALONE_ELECTRON
 
 :STANDALONE_FINISHED
 echo.
 echo =======================================================================
-echo [SUCCESS] Standalone AhBiYout_AllInOne.exe build routine finished.
+echo [SUCCESS] Tauri v2 build routine finished.
 echo =======================================================================
 echo.
 echo Press any key to return to the Main Menu...

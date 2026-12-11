@@ -139,6 +139,8 @@ declare global {
       // Added missing minimizeApp and maximizeApp to fix TypeScript errors in App.tsx
       minimizeApp: () => void;
       maximizeApp: () => void;
+      isMaximized?: () => Promise<boolean>;
+      onMaximizedChange?: (callback: (isMaximized: boolean) => void) => () => void;
       getNativeDiskInfo: () => Promise<{ success: boolean; data?: any; error?: string }>;
       runCmd: (cmd: string) => Promise<{ success: boolean; output?: string; error?: string }>;
       platform: string;

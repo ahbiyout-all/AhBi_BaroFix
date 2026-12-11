@@ -77,18 +77,23 @@ async fn run_powershell(script: String) -> CommandResult {
 
 #[command]
 async fn run_cpp_sidecar(action: String, payload_json: String) -> CommandResult {
-    let exe_paths = [
-        "ahbiyout_core.exe",
-        "./ahbiyout_core.exe",
-        "bin/ahbiyout_core.exe",
-        "resources/ahbiyout_core.exe",
-    ];
+    let mut candidate_paths: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(exe_path) = std::env::current_exe() {
+        if let Some(exe_dir) = exe_path.parent() {
+            candidate_paths.push(exe_dir.join("ahbiyout_core.exe"));
+            candidate_paths.push(exe_dir.join("bin").join("ahbiyout_core.exe"));
+            candidate_paths.push(exe_dir.join("resources").join("ahbiyout_core.exe"));
+        }
+    }
+    candidate_paths.push(std::path::PathBuf::from("ahbiyout_core.exe"));
+    candidate_paths.push(std::path::PathBuf::from("./ahbiyout_core.exe"));
+    candidate_paths.push(std::path::PathBuf::from("bin/ahbiyout_core.exe"));
+    candidate_paths.push(std::path::PathBuf::from("resources/ahbiyout_core.exe"));
 
     let mut found_path: Option<std::path::PathBuf> = None;
-    for path in exe_paths.iter() {
-        let p = std::path::PathBuf::from(path);
+    for p in candidate_paths.iter() {
         if p.exists() {
-            found_path = Some(p);
+            found_path = Some(p.clone());
             break;
         }
     }
@@ -261,15 +266,15 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![run_powershell, run_cpp_sidecar, get_path, save_file, check_is_admin, restart_as_admin, quit_app])
         .setup(|app| {
             let args: Vec<String> = std::env::args().collect();
-            let mut tab = "dashboard";
+            let mut tab = "extra";
             let mut is_standalone = false;
-            
+
             // Auto-detect modular standalone launch via executable name
             let exe_name = std::env::current_exe()
                 .ok()
                 .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()))
                 .unwrap_or_default();
-                
+
             if exe_name.contains("dashboard") {
                 tab = "dashboard";
                 is_standalone = true;
@@ -277,7 +282,7 @@ pub fn run() {
                 tab = "network_accounts";
                 is_standalone = true;
             }
-            
+
             // Auto-detect modular standalone launch via command-line arguments
             for arg in &args {
                 if arg.starts_with("--tab=") {
@@ -294,13 +299,13 @@ pub fn run() {
                     }
                 }
             }
-            
+
             let title = if tab == "network_accounts" {
                 "AhBi_BaroFix - 네트워크 & 공유"
             } else {
                 "AhBi_BaroFix"
             };
-            
+
             let init_script = if is_standalone {
                 format!(
                     "window.__TAURI_STANDALONE_MODE__ = 'standalone'; window.__TAURI_STANDALONE_TAB__ = '{}';",
@@ -309,19 +314,23 @@ pub fn run() {
             } else {
                 "".to_string()
             };
-            
+
             let mut win_builder = tauri::WebviewWindowBuilder::new(
                 app,
                 "main",
                 tauri::WebviewUrl::App("index.html".into())
             )
             .title(title)
-            .inner_size(1280.0, 900.0);
-            
+            .inner_size(1280.0, 860.0)
+            .min_inner_size(900.0, 620.0)
+            .resizable(true)
+            .decorations(true)
+            .center();
+
             if !init_script.is_empty() {
                 win_builder = win_builder.initialization_script(&init_script);
             }
-            
+
             let _window = win_builder.build()?;
             Ok(())
         })

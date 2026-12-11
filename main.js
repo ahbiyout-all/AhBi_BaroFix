@@ -243,6 +243,17 @@ function createWindow() {
     win.maximize();
   }
 
+  win.on('maximize', () => {
+    if (win && !win.isDestroyed()) {
+      win.webContents.send('window-maximized-changed', true);
+    }
+  });
+  win.on('unmaximize', () => {
+    if (win && !win.isDestroyed()) {
+      win.webContents.send('window-maximized-changed', false);
+    }
+  });
+
   if (isDev) {
     const net = require('net');
     const devPort = parseInt(process.env.VITE_PORT || process.env.PORT || '28080', 10);
@@ -478,6 +489,7 @@ ipcMain.on('app-toggle-maximize', () => {
     else win.maximize();
   }
 });
+ipcMain.handle('is-maximized', () => Boolean(win && !win.isDestroyed() && win.isMaximized()));
 
 ipcMain.handle('get-path', async (event, name) => {
   if (name === 'portable-file') return process.env.PORTABLE_EXECUTABLE_FILE || null;

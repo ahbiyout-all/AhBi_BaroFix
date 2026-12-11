@@ -5,7 +5,7 @@ chcp 65001 >nul
 
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
-title AhBi_BaroFix - Automated Release Builder (v0.6.4)
+title AhBi_BaroFix - Automated Release Builder (v0.6.6)
 color 0A
 
 echo =======================================================================
@@ -22,8 +22,8 @@ if %ERRORLEVEL% NEQ 0 (
   exit /b 1
 )
 
-for /f "tokens=*" %%V in ('node -e "try { const fs=require('fs'); const txt=fs.readFileSync('docs/PATCH_NOTES.md','utf8'); const m=txt.match(/v\d+\.\d+\.\d+/i); console.log(m ? m[0] : 'v0.6.4'); } catch(e) { console.log('v0.6.4'); }"') do set "PATCH_VERSION=%%V"
-if not defined PATCH_VERSION set "PATCH_VERSION=v0.6.4"
+for /f "tokens=*" %%V in ('node -e "try { const fs=require('fs'); const txt=fs.readFileSync('docs/PATCH_NOTES.md','utf8'); const m=txt.match(/v\d+\.\d+\.\d+/i); console.log(m ? m[0] : 'v0.6.6'); } catch(e) { console.log('v0.6.6'); }"') do set "PATCH_VERSION=%%V"
+if not defined PATCH_VERSION set "PATCH_VERSION=v0.6.6"
 
 echo [*] Detected Patch Version: !PATCH_VERSION!
 node scripts/sync_version.js !PATCH_VERSION!
@@ -64,13 +64,28 @@ if %ERRORLEVEL% NEQ 0 (
 )
 
 if not exist "release\installer" mkdir "release\installer"
-for %%F in (release\*Setup*.exe) do (
+for %%F in (release\AhBi_BaroFix-Setup*.exe) do (
   move /Y "%%F" "release\installer\AhBi_BaroFix-Setup-!PATCH_VERSION!.exe" >nul
+)
+
+if exist "%USERPROFILE%\.cargo\bin\cargo.exe" set "PATH=%USERPROFILE%\.cargo\bin;!PATH!"
+where cargo >nul 2>&1
+if %ERRORLEVEL% EQU 0 (
+  echo.
+  echo [*] Rust/Cargo detected. Building Tauri v2 NSIS Setup Installer...
+  call build_tauri.bat /AUTO
+  if exist "release\AhBi_BaroFix-Tauri-Setup-!PATCH_VERSION!.exe" (
+    move /Y "release\AhBi_BaroFix-Tauri-Setup-!PATCH_VERSION!.exe" "release\installer\AhBi_BaroFix-Tauri-Setup-!PATCH_VERSION!.exe" >nul
+  )
+) else (
+  echo [INFO] Rust/Cargo not detected locally; skipped Tauri NSIS build.
 )
 
 echo.
 echo =======================================================================
-echo  [SUCCESS] Single Installer Ready: release\installer\AhBi_BaroFix-Setup-!PATCH_VERSION!.exe
+echo  [SUCCESS] Installers Ready in release\installer\:
+echo   - release\installer\AhBi_BaroFix-Setup-!PATCH_VERSION!.exe
+if exist "release\installer\AhBi_BaroFix-Tauri-Setup-!PATCH_VERSION!.exe" echo   - release\installer\AhBi_BaroFix-Tauri-Setup-!PATCH_VERSION!.exe
 echo =======================================================================
 pause
 exit /b 0

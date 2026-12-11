@@ -1,13 +1,17 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { useModalStore } from '@/store/useModalStore';
 import { useAppStore } from '@/store/useAppStore';
+import { systemApi } from '@/services/systemApi';
 import { THEMES } from '@/constants';
 import {
-  Layers,
   Sun,
   Moon,
   ZoomIn,
-  ZoomOut
+  ZoomOut,
+  Minus,
+  Square,
+  Copy,
+  X
 } from 'lucide-react';
 
 interface EngineerMenuBarProps {
@@ -18,16 +22,42 @@ interface EngineerMenuBarProps {
   onQuit?: () => void;
 }
 
-export const EngineerMenuBar: React.FC<EngineerMenuBarProps> = ({ lang }) => {
+export const EngineerMenuBar: React.FC<EngineerMenuBarProps> = ({ lang, onQuit }) => {
   const { minimizedModals, restoreModal } = useModalStore();
   const {
-    navigationStyle,
-    setNavigationStyle,
     themeId,
     setThemeId,
     uiScale,
     setUiScale
   } = useAppStore();
+
+  const isElectron = typeof window !== 'undefined' && Boolean(window.electron);
+  const [isWindowMaximized, setIsWindowMaximized] = useState(false);
+
+  useEffect(() => {
+    if (!isElectron) return;
+    let mounted = true;
+    window.electron?.isMaximized?.().then((val) => {
+      if (mounted) setIsWindowMaximized(Boolean(val));
+    }).catch(() => {});
+
+    const unsubscribe = window.electron?.onMaximizedChange?.((val) => {
+      if (mounted) setIsWindowMaximized(Boolean(val));
+    });
+
+    return () => {
+      mounted = false;
+      if (typeof unsubscribe === 'function') unsubscribe();
+    };
+  }, [isElectron]);
+
+  const handleCloseWindow = () => {
+    if (onQuit) {
+      onQuit();
+    } else {
+      void systemApi.quitApp();
+    }
+  };
 
   const isLight = Boolean(THEMES[themeId]?.isLight);
   const isKo = lang === 'KO';
@@ -35,9 +65,18 @@ export const EngineerMenuBar: React.FC<EngineerMenuBarProps> = ({ lang }) => {
     ? 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
     : 'border-slate-700 bg-slate-900/80 text-slate-200 hover:bg-slate-800';
 
+  const windowBtnClass = isLight
+    ? 'text-slate-600 hover:bg-slate-200/80 hover:text-slate-900'
+    : 'text-slate-300 hover:bg-white/10 hover:text-white';
+
   return (
     <header
-      className={`w-full border-b px-4 py-2 flex items-center justify-between gap-8 text-xs shrink-0 select-none z-50 transition-colors ${
+      onDoubleClick={(e) => {
+        if (isElectron && e.target === e.currentTarget) {
+          void systemApi.maximizeApp();
+        }
+      }}
+      className={`w-full border-b pl-4 ${isElectron ? 'pr-2 drag' : 'pr-4'} py-1.5 flex items-center justify-between gap-4 text-xs shrink-0 select-none z-50 transition-colors ${
         isLight
           ? 'bg-slate-50/95 border-slate-200 text-slate-800'
           : 'bg-slate-950/95 border-slate-800/80 text-slate-200'
@@ -52,8 +91,8 @@ export const EngineerMenuBar: React.FC<EngineerMenuBarProps> = ({ lang }) => {
         AhBi_BaroFix
       </span>
 
-      {/* Right: Window & View Controls Only */}
-      <div className="flex items-center gap-2 shrink-0">
+      {/* Right: View Controls & Electron Caption Buttons */}
+      <div className="flex items-center gap-2 shrink-0 no-drag">
         {/* UI Scale / Text Zoom Controls */}
         <div
           className={`hidden sm:flex items-center border rounded-lg overflow-hidden ${
@@ -130,24 +169,54 @@ export const EngineerMenuBar: React.FC<EngineerMenuBarProps> = ({ lang }) => {
           </button>
         )}
 
-        {/* Navigation Style Toggle (Tree Sidebar vs Standard View) */}
-        <button
-          type="button"
-          onClick={() => setNavigationStyle(navigationStyle === 'engineer' ? 'standard' : 'engineer')}
-          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 transition-colors border whitespace-nowrap shrink-0 cursor-pointer ${
-            navigationStyle === 'engineer'
-              ? isLight
-                ? 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
-                : 'bg-emerald-950/80 border-emerald-500/50 text-emerald-300 hover:bg-emerald-900/80'
-              : menuControlClass
-          }`}
-          title={isKo ? '왼쪽 트리 탐색기 표시 전환' : 'Toggle Left Tree Sidebar'}
-        >
-          <Layers className={`w-3.5 h-3.5 ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`} />
-          <span className="hidden md:inline">
-            {navigationStyle === 'engineer' ? (isKo ? '트리 보기' : 'Tree View') : (isKo ? '기본 보기' : 'Clean View')}
-          </span>
-        </button>
+        {/* Electron Native Window Controls (Minimize / Maximize / Close) */}
+        {isElectron && (
+          <div
+            className={`flex items-center gap-0.5 pl-2 ml-1 border-l ${
+              isLight ? 'border-slate-300' : 'border-slate-800'
+            }`}
+            role="group"
+            aria-label={isKo ? '창 제어' : 'Window Controls'}
+          >
+            <button
+              type="button"
+              onClick={() => void systemApi.minimizeApp()}
+              aria-label={isKo ? '최소화' : 'Minimize'}
+              title={isKo ? '최소화' : 'Minimize'}
+              className={`w-8 h-7 rounded-md flex items-center justify-center transition-colors cursor-pointer ${windowBtnClass}`}
+            >
+              <Minus className="w-3.5 h-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void systemApi.maximizeApp()}
+              aria-label={isWindowMaximized ? (isKo ? '이전 크기로 복원' : 'Restore') : (isKo ? '최대화' : 'Maximize')}
+              title={isWindowMaximized ? (isKo ? '이전 크기로 복원' : 'Restore') : (isKo ? '최대화' : 'Maximize')}
+              className={`w-8 h-7 rounded-md flex items-center justify-center transition-colors cursor-pointer ${windowBtnClass}`}
+            >
+              {isWindowMaximized ? (
+                <Copy className="w-3 h-3" />
+              ) : (
+                <Square className="w-3 h-3" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleCloseWindow}
+              aria-label={isKo ? '앱 닫기' : 'Close'}
+              title={isKo ? '닫기' : 'Close'}
+              className={`w-8 h-7 rounded-md flex items-center justify-center transition-colors cursor-pointer ${
+                isLight
+                  ? 'text-slate-700 hover:bg-rose-600 hover:text-white'
+                  : 'text-slate-300 hover:bg-rose-600 hover:text-white'
+              }`}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
       </div>
     </header>
   );

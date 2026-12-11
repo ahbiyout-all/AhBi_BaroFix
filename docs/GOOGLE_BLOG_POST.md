@@ -1,4 +1,4 @@
-# 📝 AhBi_BaroFix - 구글 블로거(Blogger) 공식 배포 문서 (`v0.6.4`)
+# 📝 AhBi_BaroFix - 구글 블로거(Blogger) 공식 배포 문서 (`v0.6.6`)
 
 > 이 문서는 구글 블로그([https://ahbiyoutvibe.blogspot.com/](https://ahbiyoutvibe.blogspot.com/)) 게시 시 그대로 복사하여 사용할 수 있도록 **[작성 모드 (서식 있는 텍스트)]**와 **[HTML 편집 모드]** 두 가지 형식으로 구성되어 있습니다.  
 > 구성 순서: **제목 → 본문 → 업데이트 → 앱 그림 → 다운로드 → 버전정보 → 시스템 요구 사항 → 제작자 및 공식 채널 안내 → 전체 업데이트 → 추천 태그**
@@ -8,7 +8,7 @@
 ## 1️⃣ [작성 모드 (서식 있는 텍스트)]
 
 ### 1. 제목
-`[공식 배포] AhBi_BaroFix v0.6.4 - Windows 자동 오류 진단 및 181개 원클릭 시스템 복구 스위트 (WinPE · 멀티부팅 지원)`
+`[공식 배포] AhBi_BaroFix v0.6.6 - Windows 자동 오류 진단 및 181개 원클릭 시스템 복구 스위트 (WinPE · 멀티부팅 지원)`
 
 ---
 
@@ -21,11 +21,11 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 
 ---
 
-### 3. 업데이트 (`v0.6.2` 최신 주요 변경 사항)
-- **공식 배포 문서 및 채널 체계 완비 (`v0.6.2`)**: 구글 블로거(`ahbiyoutvibe.blogspot.com`) 및 GitHub 저장소(`AhBiYout-all/AhBi_BaroFix`)용 배포 문서와 SemVer 2.0.0 단일 원천(SSoT) 버전 동기화 범위를 확장했습니다.
-- **GitHub Releases 실시간 자동 업데이트 (`v0.6.1`)**: 앱 실행 시 최신 릴리즈를 자동 감지해 업데이트 버튼, GitHub 경로, 현재/최신 버전 비교, 릴리즈 노트가 포함된 알림 팝업창을 자동으로 실행합니다.
-- **Unpacked Multi-File 인스톨러 & 방화벽 자동 등록 (`v0.6.1`)**: 폴더 풀림 개별 파일 설치 구조로 패키징하고 불필요한 문서·포터블 파일을 제외했으며, 기존 설치 시 삭제/덮어쓰기 선택 안내, 무인 설치(`/S`) 옵션, Windows 방화벽 규칙(기본 이름 `AhBi_BaroFix` + 버전 포함 이름 `AhBi_BaroFix v0.6.2`)의 조용한 사전 등록을 지원합니다.
-- **스캔 사전 점검 & 멀티부팅 드라이브 선택기 (`v0.6.0`)**: 실행 환경·관리자 권한·엔진 상태를 표시하는 사전 점검 스트립, WinPE/멀티부팅 대상 OS 드라이브 선택기, 원클릭 즉시 시작 프리셋 3종, 병렬 진행 실시간 경과 시간 모니터를 제공합니다.
+### 3. 업데이트 (`v0.6.6` 최신 주요 변경 사항)
+- **Electron 창 닫기/최소화/최대화 버튼 복구 & Tauri v2 버전 생성 (`v0.6.6`)**: Electron 프레임리스 상단 우측에 최소화·최대화/복원·닫기 제어 버튼을 추가하고, 초경량 **Tauri v2 데스크톱 및 NSIS 인스톨러(`AhBi_BaroFix-Tauri-Setup-v0.6.6.exe`)** 빌드·릴리즈 파이프라인을 함께 구축했습니다.
+- **구 메뉴 왼쪽 슬라이더 제거 및 UI 정돈 (`v0.6.5`)**: 구식 좌측 슬라이더 트리와 전환 토글을 제거해 단일 메인 진단·복구 화면으로 통합했습니다.
+- **GitHub Releases 실시간 자동 업데이트 (`v0.6.1`~`v0.6.6`)**: 앱 실행 시 최신 릴리즈를 자동 감지해 실행 환경(Electron/Tauri)에 맞는 설치 파일과 버전 비교·릴리즈 노트가 포함된 알림 팝업창을 자동으로 실행합니다.
+- **Unpacked Multi-File 인스톨러 & 방화벽 자동 등록 (`v0.6.1`~`v0.6.6`)**: 기존 설치 시 삭제/덮어쓰기 선택 안내, 무인 설치(`/S`) 옵션, Windows 방화벽 규칙(기본 이름 `AhBi_BaroFix` + 버전 포함 이름 `AhBi_BaroFix v0.6.6`)의 조용한 사전 등록을 지원합니다.
 
 ---
 
@@ -41,17 +41,19 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 ### 5. 다운로드
 - **공식 GitHub Releases 최신 설치 파일 다운로드**:  
   [https://github.com/AhBiYout-all/AhBi_BaroFix/releases/latest](https://github.com/AhBiYout-all/AhBi_BaroFix/releases/latest)
-- **설치 파일명**: `AhBi_BaroFix-Setup-v0.6.4.exe` *(Windows NSIS Unpacked Multi-File 공식 인스톨러)*
+- **설치 파일명**:
+  - Electron 표준판: `AhBi_BaroFix-Setup-v0.6.6.exe` *(Windows NSIS Unpacked Multi-File 인스톨러)*
+  - Tauri v2 경량판: `AhBi_BaroFix-Tauri-Setup-v0.6.6.exe` *(WebView2 기반 초경량 NSIS 인스톨러)*
 - **무인(자동) 설치 명령 옵션**:  
-  `AhBi_BaroFix-Setup-v0.6.4.exe /S`
+  `AhBi_BaroFix-Setup-v0.6.6.exe /S` 또는 `AhBi_BaroFix-Tauri-Setup-v0.6.6.exe /S`
 
 ---
 
 ### 6. 버전정보
 - **앱 이름**: AhBi_BaroFix
-- **최신 버전**: `v0.6.4` (Semantic Versioning 2.0.0 · PATCH)
-- **배포 형태**: Windows Unpacked Multi-File Setup Installer (`AhBi_BaroFix-Setup-v0.6.4.exe`)
-- **자동 업데이트**: GitHub Releases API 실시간 버전 비교 및 업데이트 알림 지원
+- **최신 버전**: `v0.6.6` (Semantic Versioning 2.0.0 · PATCH)
+- **배포 형태**: Windows NSIS Setup Installers (`AhBi_BaroFix-Setup-v0.6.6.exe` / `AhBi_BaroFix-Tauri-Setup-v0.6.6.exe`)
+- **자동 업데이트**: GitHub Releases API 실시간 버전 비교 및 환경별 설치 파일 자동 우선 선택 지원
 
 ---
 
@@ -75,6 +77,8 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 ---
 
 ### 9. 전체 업데이트 (이전 기록 포함 · 기능 개선 내역)
+- **v0.6.6**: Electron 앱 상단 우측 최소화·최대화/복원·닫기 창 제어 버튼 복구, Tauri v2 데스크톱 런타임 및 Windows NSIS 인스톨러(`AhBi_BaroFix-Tauri-Setup-v0.6.6.exe`) 빌드·릴리즈 파이프라인 추가
+- **v0.6.5**: 구 메뉴 왼쪽 슬라이더 트리 메뉴 및 상단 전환 토글 완전 제거, 단일 메인 작업 영역으로 UI 레이아웃 정돈
 - **v0.6.4**: GitHub Actions 릴리즈 상태 확인 안정화 및 NSIS 인스톨러 매크로(`customInit`) 컴파일 무결성 강화
 - **v0.6.3**: GitHub Actions Node.js 24 네이티브 액션 전환(`checkout@v5`, `setup-node@v5`) 및 `main` 푸시 시 미게시 버전 자동 인스톨러 릴리즈 트리거 연동
 - **v0.6.2**: 구글 블로거(`GOOGLE_BLOG_POST.md`) 및 GitHub(`GITHUB_GUIDE.md`) 공식 배포 문서 생성, 문서 인덱스·사용자 가이드(`v0.6.2`) 최신화 및 SemVer 버전 동기화 대상 확장
@@ -97,7 +101,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 ## 2️⃣ [HTML 편집 모드]
 
 > 구글 블로거 글쓰기 화면 상단 좌측의 **연필 아이콘 ➔ HTML 보기**로 전환한 뒤 아래 코드를 전체 복사하여 붙여넣기 하세요.  
-> **제목 입력란**에는 `[공식 배포] AhBi_BaroFix v0.6.4 - Windows 자동 오류 진단 및 181개 원클릭 복구 스위트` 를 입력하세요.
+> **제목 입력란**에는 `[공식 배포] AhBi_BaroFix v0.6.6 - Windows 자동 오류 진단 및 181개 원클릭 복구 스위트` 를 입력하세요.
 
 ```html
 <div style="font-family:'Pretendard','Malgun Gothic',-apple-system,BlinkMacSystemFont,sans-serif;max-width:860px;margin:0 auto;color:#1e293b;line-height:1.75;font-size:15px;">
@@ -105,10 +109,10 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   <!-- 1. 제목 배너 -->
   <div style="background:linear-gradient(135deg,#0f172a 0%,#1e1b4b 55%,#312e81 100%);color:#f8fafc;padding:28px 26px;border-radius:16px;margin-bottom:24px;box-shadow:0 12px 30px rgba(15,23,42,0.18);">
     <div style="display:inline-block;background:rgba(99,102,241,0.28);border:1px solid rgba(129,140,248,0.45);color:#c7d2fe;font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;letter-spacing:0.6px;margin-bottom:10px;">
-      OFFICIAL RELEASE · v0.6.4
+      OFFICIAL RELEASE · v0.6.6
     </div>
     <h1 style="margin:0 0 8px 0;font-size:24px;line-height:1.35;color:#ffffff;font-weight:800;">
-      AhBi_BaroFix v0.6.4 — Windows 자동 오류 진단 &amp; 181개 원클릭 복구 스위트
+      AhBi_BaroFix v0.6.6 — Windows 자동 오류 진단 &amp; 181개 원클릭 복구 스위트
     </h1>
     <p style="margin:0;color:#cbd5e1;font-size:14px;">
       Windows 10/11 실시간 환경과 WinPE · 멀티부팅 오프라인 환경까지 완벽 지원하는 통합 진단 및 자동 복구 도구
@@ -126,16 +130,16 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
     일반 부팅 상태뿐 아니라 <strong>WinPE 응급 복구 환경 및 멀티부팅 보조 OS 드라이브</strong>까지 자동으로 식별해 오프라인 DISM/이벤트 로그 진단을 수행하며, 명령어 미리보기 및 레지스트리 자동 <code>.reg</code> 백업을 통해 안전하게 복구할 수 있습니다.
   </p>
 
-  <!-- 3. 업데이트 (최신 v0.6.2 하이라이트) -->
+  <!-- 3. 업데이트 (최신 v0.6.6 하이라이트) -->
   <h2 style="font-size:19px;color:#0f172a;border-left:4px solid #4f46e5;padding-left:12px;margin:26px 0 12px 0;">
-    2. 최신 업데이트 핵심 요약 (v0.6.2)
+    2. 최신 업데이트 핵심 요약 (v0.6.6)
   </h2>
   <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:18px 20px;margin-bottom:20px;">
     <ul style="margin:0;padding-left:20px;">
-      <li style="margin-bottom:8px;"><strong>공식 블로그 · GitHub 배포 문서 체계 구축 (v0.6.2)</strong>: 구글 블로그 및 GitHub 릴리즈 문서를 표준화하고 SemVer 2.0.0 자동 버전 동기화 대상을 전체 문서로 확장했습니다.</li>
-      <li style="margin-bottom:8px;"><strong>GitHub Releases 실시간 자동 업데이트 알림 (v0.6.1)</strong>: 새 버전 출시 시 업데이트 버튼·GitHub 경로·현재/최신 버전 비교 정보를 포함한 팝업창이 자동으로 실행됩니다.</li>
-      <li style="margin-bottom:8px;"><strong>Unpacked Multi-File 인스톨러 &amp; 방화벽 사전 등록 (v0.6.1)</strong>: 폴더 풀림 개별 파일 설치를 구현하고, 기존 설치 감지 시 삭제/덮어쓰기 선택 안내, 무인 설치(<code>/S</code>) 옵션, 방화벽 규칙(<code>AhBi_BaroFix</code> 및 <code>AhBi_BaroFix v0.6.2</code>)의 조용한 사전 등록을 지원합니다.</li>
-      <li><strong>사전 점검 스트립 · 멀티부팅 드라이브 선택기 · 실시간 병렬 모니터 (v0.6.0)</strong>: 스캔 전 권한/WinPE/엔진 상태를 즉시 점검하고 원클릭 프리셋 3종과 실시간 경과 타이머를 제공합니다.</li>
+      <li style="margin-bottom:8px;"><strong>Electron 창 제어 버튼 복구 &amp; Tauri v2 버전 추가 (v0.6.6)</strong>: 상단 우측 최소화·최대화/복원·닫기 버튼을 추가하고, 초경량 Tauri v2 Windows NSIS 인스톨러(<code>AhBi_BaroFix-Tauri-Setup-v0.6.6.exe</code>) 배포를 함께 지원합니다.</li>
+      <li style="margin-bottom:8px;"><strong>단일 메인 작업 화면 정돈 (v0.6.5)</strong>: 구 메뉴 좌측 슬라이더 트리와 전환 토글을 제거해 깔끔한 작업 흐름을 제공합니다.</li>
+      <li style="margin-bottom:8px;"><strong>GitHub Releases 실시간 자동 업데이트 알림 (v0.6.1~v0.6.6)</strong>: 새 버전 출시 시 현재 런타임(Electron/Tauri)에 맞는 설치 파일과 버전 비교 정보를 포함한 팝업창이 자동으로 실행됩니다.</li>
+      <li><strong>Unpacked Multi-File 인스톨러 &amp; 방화벽 사전 등록 (v0.6.1~v0.6.6)</strong>: 기존 설치 감지 시 삭제/덮어쓰기 선택 안내, 무인 설치(<code>/S</code>) 옵션, 방화벽 규칙(<code>AhBi_BaroFix</code> 및 <code>AhBi_BaroFix v0.6.6</code>)의 조용한 사전 등록을 지원합니다.</li>
     </ul>
   </div>
 
@@ -145,7 +149,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   </h2>
   <div style="background:#0f172a;border:1px solid #334155;border-radius:14px;padding:18px;color:#e2e8f0;margin-bottom:20px;">
     <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1e293b;padding-bottom:10px;margin-bottom:14px;font-size:12px;">
-      <span style="font-weight:800;color:#ffffff;">AhBi_BaroFix v0.6.4 — Auto-Diagnostics &amp; One-Click Fix Suite</span>
+      <span style="font-weight:800;color:#ffffff;">AhBi_BaroFix v0.6.6 — Auto-Diagnostics &amp; One-Click Fix Suite</span>
       <span style="background:#10b981;color:#022c22;font-weight:700;padding:2px 8px;border-radius:6px;font-size:11px;">ADMIN READY · WinPE/Live</span>
     </div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;font-size:12px;">
@@ -177,10 +181,10 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
     </p>
     <a href="https://github.com/AhBiYout-all/AhBi_BaroFix/releases/latest" target="_blank" rel="noopener noreferrer"
        style="display:inline-block;background:#4f46e5;color:#ffffff;text-decoration:none;font-weight:800;font-size:14px;padding:12px 24px;border-radius:10px;">
-      AhBi_BaroFix-Setup-v0.6.4.exe 다운로드 (GitHub Releases)
+      AhBi_BaroFix-Setup-v0.6.6.exe / Tauri-Setup 다운로드 (GitHub Releases)
     </a>
     <p style="margin:12px 0 0 0;font-size:12px;color:#475569;">
-      무인 자동 설치(Silent Install): <code>AhBi_BaroFix-Setup-v0.6.4.exe /S</code>
+      무인 자동 설치(Silent Install): <code>AhBi_BaroFix-Setup-v0.6.6.exe /S</code> · <code>AhBi_BaroFix-Tauri-Setup-v0.6.6.exe /S</code>
     </p>
   </div>
 
@@ -196,7 +200,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
       </tr>
       <tr>
         <th style="text-align:left;padding:10px 12px;border:1px solid #e2e8f0;">현재 버전</th>
-        <td style="padding:10px 12px;border:1px solid #e2e8f0;"><strong>v0.6.4</strong> (SemVer 2.0.0)</td>
+        <td style="padding:10px 12px;border:1px solid #e2e8f0;"><strong>v0.6.6</strong> (SemVer 2.0.0)</td>
       </tr>
       <tr style="background:#f8fafc;">
         <th style="text-align:left;padding:10px 12px;border:1px solid #e2e8f0;">패키징 방식</th>
@@ -241,6 +245,8 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   </h2>
   <div style="border:1px solid #e2e8f0;border-radius:12px;padding:16px 20px;margin-bottom:22px;font-size:14px;">
     <ul style="margin:0;padding-left:20px;">
+      <li style="margin-bottom:8px;"><strong>v0.6.6</strong> — Electron 앱 상단 우측 최소화·최대화/복원·닫기 창 제어 버튼 복구, Tauri v2 데스크톱 런타임 및 Windows NSIS 인스톨러(<code>AhBi_BaroFix-Tauri-Setup-v0.6.6.exe</code>) 빌드·릴리즈 파이프라인 추가</li>
+      <li style="margin-bottom:8px;"><strong>v0.6.5</strong> — 구 메뉴 왼쪽 슬라이더 트리 메뉴 및 상단 전환 토글 완전 제거, 단일 메인 작업 영역으로 UI 레이아웃 정돈</li>
       <li style="margin-bottom:8px;"><strong>v0.6.4</strong> — GitHub Actions 릴리즈 상태 확인 안정화 및 NSIS 인스톨러 매크로(<code>customInit</code>) 컴파일 무결성 강화</li>
       <li style="margin-bottom:8px;"><strong>v0.6.3</strong> — GitHub Actions Node.js 24 네이티브 액션 전환(<code>checkout@v5</code>, <code>setup-node@v5</code>) 및 <code>main</code> 푸시 시 미게시 버전 자동 인스톨러 릴리즈 트리거 연동</li>
       <li style="margin-bottom:8px;"><strong>v0.6.2</strong> — 구글 블로거·GitHub 공식 배포 문서 추가 및 전체 문서·버전 동기화 범위 확장</li>

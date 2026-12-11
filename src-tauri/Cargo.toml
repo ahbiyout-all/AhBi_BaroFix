@@ -1,10 +1,10 @@
 [package]
-name = "AhBiYout-Helper"
-version = "1.1.0"
-description = "AhBiYout Helper System Management Tool"
+name = "ahbi_barofix"
+version = "0.6.6"
+description = "AhBi_BaroFix - Windows Auto-Diagnostics, System Repair & Precision One-Click Fix Suite"
 authors = ["AhBiYout"]
 license = ""
-repository = ""
+repository = "https://github.com/AhBiYout-all/AhBi_BaroFix"
 edition = "2021"
 rust-version = "1.77.2"
 build = "build.rs"
@@ -34,4 +34,3 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
-

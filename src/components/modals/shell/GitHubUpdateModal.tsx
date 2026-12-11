@@ -37,7 +37,11 @@ export const GitHubUpdateModal: React.FC<GitHubUpdateModalProps> = ({
   const installerAssets = (releaseInfo?.assets || []).filter((asset) =>
     /setup.*\.exe$/i.test(asset.name) || /\.exe$/i.test(asset.name)
   );
-  const primaryInstaller = installerAssets[0];
+  const isTauriRuntime = typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__ !== undefined;
+  const preferredInstaller = isTauriRuntime
+    ? installerAssets.find((a) => /tauri/i.test(a.name)) || installerAssets[0]
+    : installerAssets.find((a) => !/tauri/i.test(a.name)) || installerAssets[0];
+  const primaryInstaller = preferredInstaller;
   const updateActionUrl = primaryInstaller?.browser_download_url || releasePageUrl;
 
   const publishedDate = releaseInfo?.published_at
