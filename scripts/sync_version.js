@@ -1,14 +1,16 @@
 /**
- * AhBiYout Helper - Single Source of Truth (SSoT) Version Synchronizer
+ * AhBi_BaroFix - Single Source of Truth (SSoT) Version Synchronizer
  * Rules: SemVer 2.0.0 (MAJOR.MINOR.PATCH)
  * Synchronizes version across all project files:
  * 1. docs/PATCH_NOTES.md
  * 2. package.json
- * 3. public/config.json
+ * 3. public/config.json & public/module-manifest.json
  * 4. src/components/Footer.tsx
  * 5. src/services/gitHubUpdaterService.ts
- * 6. installer.nsh
- * 7. build.bat, build_release.bat, github_sync.bat, github_release.bat
+ * 6. installer.nsh & install.bat (including versioned firewall rule name)
+ * 7. src-tauri/tauri.conf.json
+ * 8. build.bat, build_release.bat, github_sync.bat, github_release.bat
+ * 9. README.md, docs/INDEX.md, docs/USER_GUIDE.md
  */
 
 const fs = require('fs');
@@ -17,27 +19,24 @@ const path = require('path');
 const rootDir = path.resolve(__dirname, '..');
 
 function getTargetVersion() {
-  // If passed as CLI arg: node scripts/sync_version.js 18.20.0
   const cliVer = process.argv[2];
   if (cliVer) {
     return cliVer.replace(/^v/i, '');
   }
 
-  // Else read from package.json
   try {
     const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
     return pkg.version;
   } catch (e) {
-    return '18.27.2';
+    return '0.6.1';
   }
 }
 
 const version = getTargetVersion();
 const vTag = `v${version}`;
-const fourPartVersion = `${version}.0`;
 
 console.log(`=======================================================`);
-console.log(`[*] AhBiYout SSoT Version Synchronizer -> Target: ${vTag}`);
+console.log(`[*] AhBi_BaroFix SSoT Version Synchronizer -> ${vTag}`);
 console.log(`=======================================================`);
 
 let updatedCount = 0;
@@ -64,9 +63,15 @@ updateFile('package.json', (content) => {
   return content.replace(/"version":\s*"[^"]+"/, `"version": "${version}"`);
 });
 
-// 2. public/config.json
+// 2. public/config.json & public/module-manifest.json
 updateFile('public/config.json', (content) => {
   return content.replace(/"version":\s*"[^"]+"/, `"version": "${version}"`);
+});
+
+updateFile('public/module-manifest.json', (content) => {
+  let res = content.replace(/"coreVersion":\s*"[^"]+"/, `"coreVersion": "${version}"`);
+  res = res.replace(/"version":\s*"[^"]+"/g, `"version": "${version}"`);
+  return res;
 });
 
 // 3. src/services/gitHubUpdaterService.ts
@@ -79,32 +84,35 @@ updateFile('src/components/Footer.tsx', (content) => {
   return content.replace(/(?:AhBiYout Helper|AhBi_BaroFix) v\d+\.\d+\.\d+/g, `AhBi_BaroFix ${vTag}`);
 });
 
-// 5. installer.nsh
+// 5. installer.nsh & install.bat (syncs version tag and firewall versioned rule name)
 updateFile('installer.nsh', (content) => {
   return content.replace(/v\d+\.\d+\.\d+/g, vTag);
 });
 
-// 5b. src-tauri/tauri.conf.json
+updateFile('install.bat', (content) => {
+  return content
+    .replace(/set "APP_VERSION=\d+\.\d+\.\d+"/g, `set "APP_VERSION=${version}"`)
+    .replace(/v\d+\.\d+\.\d+/g, vTag);
+});
+
+// 6. src-tauri/tauri.conf.json
 updateFile('src-tauri/tauri.conf.json', (content) => {
   return content.replace(/"version":\s*"[^"]+"/, `"version": "${version}"`);
 });
 
-// 5c. public/module-manifest.json
-updateFile('public/module-manifest.json', (content) => {
-  let res = content.replace(/"coreVersion":\s*"[^"]+"/, `"coreVersion": "${version}"`);
-  res = res.replace(/"version":\s*"[^"]+"/g, `"version": "${version}"`);
-  return res;
-});
-
-// 6. Batch files default fallback versions
+// 7. Batch build & local sync scripts
 const batFiles = ['build.bat', 'build_release.bat', 'github_sync.bat', 'github_release.bat'];
-batFiles.forEach(file => {
+batFiles.forEach((file) => {
   updateFile(file, (content) => {
     return content.replace(/v\d+\.\d+\.\d+/g, vTag);
   });
 });
 
-// 7. Core Documentation Header Versions
+// 8. Core Documentation Header Versions
+updateFile('README.md', (content) => {
+  return content.replace(/# 🛠️ AhBi_BaroFix \(v\d+\.\d+\.\d+\)/g, `# 🛠️ AhBi_BaroFix (${vTag})`);
+});
+
 updateFile('docs/INDEX.md', (content) => {
   return content.replace(/DOC-AHBI-INDEX-v\d+\.\d+\.\d+/g, `DOC-AHBI-INDEX-${vTag}`)
                 .replace(/(?:AhBiYout Helper|AhBi_BaroFix) v\d+\.\d+\.\d+/g, `AhBi_BaroFix ${vTag}`);

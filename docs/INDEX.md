@@ -1,6 +1,6 @@
 # 📂 AhBi_BaroFix - 문서 인덱스 (Documentation Index)
-**문서 식별자**: `DOC-AHBI-INDEX-v0.6.0`  
-**기준 버전**: AhBi_BaroFix v0.6.0 (SemVer 2.0.0)  
+**문서 식별자**: `DOC-AHBI-INDEX-v0.6.1`  
+**기준 버전**: AhBi_BaroFix v0.6.1 (SemVer 2.0.0)  
 **최종 갱신일**: 2026년 12월 10일  
 **저작권**: Copyright © 1998-2026 CISNET & AhBiYout. All Rights Reserved.  
 

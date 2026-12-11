@@ -205,28 +205,6 @@ const App: React.FC = () => {
 
         addLog(PathManager.getLocalizedPathDesc(lang), 'info');
 
-        // Check for GitHub Releases updates in background (if enabled)
-        if (gitHubUpdaterService.isAutoCheckEnabled()) {
-          setTimeout(async () => {
-            try {
-              const updateRes = await gitHubUpdaterService.checkForUpdates(false);
-              if (updateRes.hasUpdate && !updateRes.isDismissed && updateRes.releaseInfo) {
-                openModal('GITHUB_UPDATE', {
-                  releaseInfo: updateRes.releaseInfo,
-                  currentVersion: updateRes.currentVersion,
-                  latestVersion: updateRes.latestVersion
-                });
-                addLog(lang === 'KO'
-                  ? `[업데이트] 새 릴리즈 발견: AhBi_BaroFix v${updateRes.latestVersion} (GitHub Releases)`
-                  : `[UPDATE] New release found: AhBi_BaroFix v${updateRes.latestVersion} (GitHub Releases)`,
-                  'info'
-                );
-              }
-            } catch (e) {
-              // Background update check silent failure
-            }
-          }, 3500);
-        }
         // Initialize Windows Fix Wizard Knowledge Base (offline cache + background sync)
         import('@/store/useKnowledgeStore')
           .then(({ useKnowledgeStore }) => useKnowledgeStore.getState().initializeKnowledge())

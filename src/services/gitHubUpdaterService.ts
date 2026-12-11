@@ -1,6 +1,7 @@
 /**
  * GitHub Releases Live Auto-Updater Service
- * Repository: AhBiYout/AhBiYout-all
+ * Developer: AhBiYout (GitHub: AhBiYout-all)
+ * Repository: https://github.com/AhBiYout-all/AhBi_BaroFix
  * Fetches latest release metadata, performs SemVer diffing, and manages update notifications.
  */
 
@@ -37,23 +38,28 @@ export interface UpdateCheckResult {
 }
 
 export const GITHUB_REPO_CONFIG = {
-  owner: 'ahbiyout-all',
-  repo: 'AhBiYout-Helper',
-  apiUrl: 'https://api.github.com/repos/ahbiyout-all/AhBiYout-Helper/releases/latest',
-  releasesUrl: 'https://github.com/ahbiyout-all/AhBiYout-Helper/releases',
-  repoUrl: 'https://github.com/ahbiyout-all/AhBiYout-Helper',
+  appName: 'AhBi_BaroFix',
+  developer: 'AhBiYout',
+  owner: 'AhBiYout-all',
+  repo: 'AhBi_BaroFix',
+  apiUrl: 'https://api.github.com/repos/AhBiYout-all/AhBi_BaroFix/releases/latest',
+  releasesUrl: 'https://github.com/AhBiYout-all/AhBi_BaroFix/releases',
+  repoUrl: 'https://github.com/AhBiYout-all/AhBi_BaroFix',
+  blogUrl: 'https://ahbiyoutvibe.blogspot.com/',
+  companyUrl: 'https://www.cisnet.co.kr',
+  companyName: '(주)청운정보시스템',
 };
 
 // Current App Version (Matches package.json / SSoT)
-export const CURRENT_APP_VERSION = '0.6.0';
+export const CURRENT_APP_VERSION = '0.6.1';
 
 class GitHubUpdaterService {
-  private cacheKey = 'ahbiyout_github_update_cache';
-  private dismissedKey = 'ahbiyout_dismissed_update_version';
-  private autoCheckKey = 'ahbiyout_auto_update_check_enabled';
+  private cacheKey = 'ahbi_barofix_github_update_cache';
+  private dismissedKey = 'ahbi_barofix_dismissed_update_version';
+  private autoCheckKey = 'ahbi_barofix_auto_update_check_enabled';
 
   /**
-   * Parse SemVer string "v18.20.0" -> [18, 20, 0]
+   * Parse SemVer string "v0.6.1" -> [0, 6, 1]
    */
   private parseSemVer(ver: string): number[] {
     const clean = ver.trim().replace(/^v/i, '');
@@ -170,18 +176,16 @@ class GitHubUpdaterService {
 
       const response = await fetch(GITHUB_REPO_CONFIG.apiUrl, {
         headers: {
-          'Accept': 'application/vnd.github.v3+json',
-          'User-Agent': 'AhBiYout-Helper-Updater'
+          'Accept': 'application/vnd.github.v3+json'
         },
         signal: controller.signal
-      }).catch(err => {
+      }).catch(() => {
         return null;
       });
 
       clearTimeout(timeoutId);
 
       if (!response || !response.ok) {
-        // Fallback info if rate-limited or offline
         return {
           hasUpdate: false,
           currentVersion: currentVer,
@@ -226,44 +230,30 @@ class GitHubUpdaterService {
   }
 
   /**
-   * Generates simulated update info for testing & UI demonstration
+   * Generates simulated update info for testing & UI demonstration (Installer-only release policy)
    */
   public getSimulatedReleaseInfo(): GitHubReleaseInfo {
     const [maj, min, pat] = this.parseSemVer(CURRENT_APP_VERSION);
-    const nextVer = `${maj}.${min + 1}.0`;
+    const nextVer = `${maj}.${min}.${pat + 1}`;
     return {
       tag_name: `v${nextVer}`,
-      name: `AhBiYout Helper v${nextVer} (Major Performance & Feature Suite)`,
-      body: `## 🚀 AhBiYout Helper v${nextVer} 신규 릴리즈 안내\n\n### 🔍 주요 변경 사항\n- ⚡ **실시간 성능 대시보드 및 메모리 가속 최적화 엔진 업그레이드**\n- 🛡️ **보안 하드닝 및 취약 포트 차단 필터 고도화**\n- 🛠️ **Windows Update 정책 및 드라이버 제어 무결성 강화**\n- 💾 **WinPE 및 일반 윈도우 환경 자동 감지 정확도 100% 달성**`,
+      name: `AhBi_BaroFix v${nextVer}`,
+      body: `## AhBi_BaroFix v${nextVer} 신규 릴리즈 안내\n\n### 주요 변경 사항\n- GitHub Releases 기반 실시간 자동 업데이트 알림 및 설치 파일 원클릭 다운로드\n- Unpacked Multi-File 설치 구조 및 방화벽 기본·버전별 규칙 자동 등록 지원\n- WinPE 및 멀티부팅 환경 자동 오류 진단 및 원클릭 복구 안정성 강화`,
       published_at: new Date().toISOString(),
-      html_url: GITHUB_REPO_CONFIG.releasesUrl,
+      html_url: `${GITHUB_REPO_CONFIG.releasesUrl}/tag/v${nextVer}`,
       author: {
-        login: 'AhBiYout',
-        avatar_url: 'https://github.com/AhBiYout.png',
-        html_url: 'https://github.com/AhBiYout'
+        login: GITHUB_REPO_CONFIG.owner,
+        avatar_url: `https://github.com/${GITHUB_REPO_CONFIG.owner}.png`,
+        html_url: `https://github.com/${GITHUB_REPO_CONFIG.owner}`
       },
       prerelease: false,
       assets: [
         {
-          name: `AhBiYout-Helper-Setup-v${nextVer}.exe`,
-          browser_download_url: `${GITHUB_REPO_CONFIG.releasesUrl}/download/v${nextVer}/AhBiYout-Helper-Setup.exe`,
+          name: `AhBi_BaroFix-Setup-v${nextVer}.exe`,
+          browser_download_url: `${GITHUB_REPO_CONFIG.releasesUrl}/download/v${nextVer}/AhBi_BaroFix-Setup-v${nextVer}.exe`,
           size: 78500000,
           content_type: 'application/x-msdownload',
-          download_count: 128
-        },
-        {
-          name: `AhBiYout-Helper-Portable-v${nextVer}.exe`,
-          browser_download_url: `${GITHUB_REPO_CONFIG.releasesUrl}/download/v${nextVer}/AhBiYout-Helper-Portable.exe`,
-          size: 75200000,
-          content_type: 'application/x-msdownload',
-          download_count: 342
-        },
-        {
-          name: `ahbiyout_core.exe`,
-          browser_download_url: `${GITHUB_REPO_CONFIG.releasesUrl}/download/v${nextVer}/ahbiyout_core.exe`,
-          size: 2400000,
-          content_type: 'application/x-msdownload',
-          download_count: 512
+          download_count: 1
         }
       ]
     };

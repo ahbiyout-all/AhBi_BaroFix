@@ -24,14 +24,14 @@ set "PATCH_VERSION="
 where node >nul 2>&1
 if %ERRORLEVEL% NEQ 0 goto FALLBACK_VERSION
 
-for /f "tokens=*" %%V in ('node -e "try { const fs=require('fs'); const txt=fs.readFileSync('docs/PATCH_NOTES.md','utf8'); const m=txt.match(/v\d+\.\d+\.\d+/i); if(m && m.length>0) { console.log(m[0]); } else { console.log('v0.6.0'); } } catch(e) { console.log('v0.6.0'); }"') do set "PATCH_VERSION=%%V"
+for /f "tokens=*" %%V in ('node -e "try { const fs=require('fs'); const txt=fs.readFileSync('docs/PATCH_NOTES.md','utf8'); const m=txt.match(/v\d+\.\d+\.\d+/i); if(m && m.length>0) { console.log(m[0]); } else { console.log('v0.6.1'); } } catch(e) { console.log('v0.6.1'); }"') do set "PATCH_VERSION=%%V"
 goto VERSION_DETECTED
 
 :FALLBACK_VERSION
-set "PATCH_VERSION=v0.6.0"
+set "PATCH_VERSION=v0.6.1"
 
 :VERSION_DETECTED
-if not defined PATCH_VERSION set "PATCH_VERSION=v0.6.0"
+if not defined PATCH_VERSION set "PATCH_VERSION=v0.6.1"
 
 :: Remove leading 'v' for numeric version string
 set "CLEAN_VERSION=!PATCH_VERSION!"
@@ -182,7 +182,7 @@ echo =======================================================================
 echo              AHBIYOUT HELPER - EXECUTABLE BUILD GENERATOR
 echo =======================================================================
 echo  [1] Compile Windows Installer Setup (build_installer.bat)
-echo      - Packages AhBiYout-Helper-Setup-!PATCH_VERSION!.exe with All-in-One suite
+echo      - Packages AhBi_BaroFix-Setup-!PATCH_VERSION!.exe (Unpacked Multi-File)
 echo.
 echo  [2] Build Standalone All-in-One Suite (build_tauri_modules.bat)
 echo      - Single Standalone Executable: AhBiYout_AllInOne.exe
@@ -282,29 +282,15 @@ if not exist "release\modules" mkdir "release\modules"
 if not exist "release\bin" mkdir "release\bin"
 if not exist "release\web" mkdir "release\web"
 
-:: 1. Move Setup Installer directly into release\installer\AhBiYout-Helper-Setup-!PATCH_VERSION!.exe
-if exist "release\AhBiYout-Helper-Setup.exe" (
-    move /Y "release\AhBiYout-Helper-Setup.exe" "release\installer\AhBiYout-Helper-Setup-!PATCH_VERSION!.exe" >nul
-) else if exist "release\AhBiYout-Helper-Setup-!CLEAN_VERSION!.exe" (
-    move /Y "release\AhBiYout-Helper-Setup-!CLEAN_VERSION!.exe" "release\installer\AhBiYout-Helper-Setup-!PATCH_VERSION!.exe" >nul
+:: 1. Move Setup Installer directly into release\installer\AhBi_BaroFix-Setup-!PATCH_VERSION!.exe
+if exist "release\AhBi_BaroFix-Setup-!PATCH_VERSION!.exe" (
+    move /Y "release\AhBi_BaroFix-Setup-!PATCH_VERSION!.exe" "release\installer\AhBi_BaroFix-Setup-!PATCH_VERSION!.exe" >nul
+) else if exist "release\AhBi_BaroFix-Setup.exe" (
+    move /Y "release\AhBi_BaroFix-Setup.exe" "release\installer\AhBi_BaroFix-Setup-!PATCH_VERSION!.exe" >nul
 )
-if exist "release\installer\AhBiYout-Helper-Setup.exe" del /F /Q "release\installer\AhBiYout-Helper-Setup.exe" >nul 2>&1
-if exist "release\installer\AhBiYout-Helper-Setup-!PATCH_VERSION!.exe" echo [OK] Generated single setup: release\installer\AhBiYout-Helper-Setup-!PATCH_VERSION!.exe
+if exist "release\installer\AhBi_BaroFix-Setup-!PATCH_VERSION!.exe" echo [OK] Generated single setup: release\installer\AhBi_BaroFix-Setup-!PATCH_VERSION!.exe
 
-:: 2. Move Portable Package directly into release\installer\AhBiYout-Helper-Portable-!PATCH_VERSION!.exe
-if exist "release\AhBiYout-Helper-Portable.exe" (
-    move /Y "release\AhBiYout-Helper-Portable.exe" "release\installer\AhBiYout-Helper-Portable-!PATCH_VERSION!.exe" >nul
-) else if exist "release\AhBiYout-Helper-Portable-!CLEAN_VERSION!.exe" (
-    move /Y "release\AhBiYout-Helper-Portable-!CLEAN_VERSION!.exe" "release\installer\AhBiYout-Helper-Portable-!PATCH_VERSION!.exe" >nul
-)
-if exist "release\installer\AhBiYout-Helper-Portable.exe" del /F /Q "release\installer\AhBiYout-Helper-Portable.exe" >nul 2>&1
-if exist "release\installer\AhBiYout-Helper.exe" del /F /Q "release\installer\AhBiYout-Helper.exe" >nul 2>&1
-if exist "release\installer\AhBiYoutHelper.exe" del /F /Q "release\installer\AhBiYoutHelper.exe" >nul 2>&1
-if exist "release\installer\AhBiYoutHelper-!PATCH_VERSION!.exe" del /F /Q "release\installer\AhBiYoutHelper-!PATCH_VERSION!.exe" >nul 2>&1
-if exist "release\installer\AhBiYout-Helper-!PATCH_VERSION!.exe" del /F /Q "release\installer\AhBiYout-Helper-!PATCH_VERSION!.exe" >nul 2>&1
-if exist "release\installer\AhBiYout-Helper-Portable-!PATCH_VERSION!.exe" echo [OK] Generated single portable: release\installer\AhBiYout-Helper-Portable-!PATCH_VERSION!.exe
-
-:: 3. Clean up loose binaries and win-unpacked folder
+:: 2. Clean up loose binaries and win-unpacked folder
 for %%F in (release\*.exe) do (
     del /F /Q "%%F" >nul 2>&1
 )

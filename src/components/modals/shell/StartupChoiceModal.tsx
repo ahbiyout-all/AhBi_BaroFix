@@ -1,5 +1,6 @@
 
 import { systemApi } from '@/services/systemApi';
+import { CURRENT_APP_VERSION } from '@/services/gitHubUpdaterService';
 import React, { useState, useEffect, useRef } from 'react';
 import { safeStorage } from '@/utils/safeStorage';
 import { SYSTEM_ICONS, I18N } from '@/constants';
@@ -240,25 +241,25 @@ const StartupChoiceModal: React.FC<StartupChoiceModalProps> = ({ isOpen, lang, o
       }
 
       $appName = "AhBi_BaroFix";
-      $registryPath = "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\AhBiYoutHelperPro";
+      $appVersion = "${CURRENT_APP_VERSION}";
+      $versionedName = "$appName v$appVersion";
+      $registryPath = "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\AhBi_BaroFix";
       
-      # 1. Create target directory structure
-      $modulesDir = Join-Path -Path $installPath -ChildPath "modules";
+      # 1. Create unpacked runtime directories (no portable/docs)
       $binDir = Join-Path -Path $installPath -ChildPath "bin";
       $logsDir = Join-Path -Path $installPath -ChildPath "Logs";
       $backupsDir = Join-Path -Path $installPath -ChildPath "Backups";
 
-      $dirs = @($installPath, $modulesDir, $binDir, $logsDir, $backupsDir);
+      $dirs = @($installPath, $binDir, $logsDir, $backupsDir);
       foreach ($d in $dirs) {
         if (!(Test-Path -Path $d)) { 
           New-Item -ItemType Directory -Path $d -Force -ErrorAction SilentlyContinue | Out-Null 
         }
       }
       
-      # 2. Copy source directory contents if source and target are distinct
+      # 2. Copy unpacked application files excluding docs/portable
       if ((Test-Path -Path $sourceDir) -and ($sourceDir.ToLower().TrimEnd('\\') -ne $installPath.ToLower().TrimEnd('\\'))) {
-        Write-Output "Installing separated micro-app modules and main shell from $sourceDir to $installPath...";
-        Get-ChildItem -Path $sourceDir -ErrorAction SilentlyContinue | ForEach-Object {
+        Get-ChildItem -Path $sourceDir -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin @('README.md', 'docs', 'modules') } | ForEach-Object {
           $targetItem = Join-Path -Path $installPath -ChildPath $_.Name;
           try {
             Copy-Item -Path $_.FullName -Destination $targetItem -Recurse -Force -ErrorAction SilentlyContinue
@@ -267,7 +268,7 @@ const StartupChoiceModal: React.FC<StartupChoiceModalProps> = ({ isOpen, lang, o
       }
 
       # 3. Ensure target main EXE exists in $installPath
-      $targetMainExe = Join-Path -Path $installPath -ChildPath "AhBiYoutHelper.exe";
+      $targetMainExe = Join-Path -Path $installPath -ChildPath "AhBi_BaroFix.exe";
       if (!(Test-Path -Path $targetMainExe)) {
          if (Test-Path -Path $exeSource) {
             try {
@@ -276,27 +277,7 @@ const StartupChoiceModal: React.FC<StartupChoiceModalProps> = ({ isOpen, lang, o
          }
       }
 
-      # 4. Guarantee placement of AhBiYout_AllInOne.exe inside \modules\
-      $mTarget = Join-Path -Path $modulesDir -ChildPath "AhBiYout_AllInOne.exe";
-      $mInRoot = Join-Path -Path $installPath -ChildPath "AhBiYout_AllInOne.exe";
-      $mInSource = Join-Path -Path $sourceDir -ChildPath "AhBiYout_AllInOne.exe";
-      $mInSourceMod = Join-Path -Path (Join-Path -Path $sourceDir -ChildPath "modules") -ChildPath "AhBiYout_AllInOne.exe";
-      $mInSourceRel = Join-Path -Path (Join-Path -Path $sourceDir -ChildPath "release\modules") -ChildPath "AhBiYout_AllInOne.exe";
-
-      if (Test-Path -Path $mInSourceMod) {
-        Copy-Item -Path $mInSourceMod -Destination $mTarget -Force -ErrorAction SilentlyContinue
-      } elseif (Test-Path -Path $mInSourceRel) {
-        Copy-Item -Path $mInSourceRel -Destination $mTarget -Force -ErrorAction SilentlyContinue
-      } elseif (Test-Path -Path $mInRoot) {
-        Move-Item -Path $mInRoot -Destination $mTarget -Force -ErrorAction SilentlyContinue
-      } elseif (Test-Path -Path $mInSource) {
-        Copy-Item -Path $mInSource -Destination $mTarget -Force -ErrorAction SilentlyContinue
-      } elseif (Test-Path -Path $targetMainExe) {
-        Copy-Item -Path $targetMainExe -Destination $mTarget -Force -ErrorAction SilentlyContinue
-      }
-      Write-Output "Master suite module verified: modules\AhBiYout_AllInOne.exe";
-
-      # 5. Organize native C++ core sidecar into \\bin\\
+      # 4. Organize native C++ core sidecar into \\bin\\
       $coreTarget = Join-Path -Path $binDir -ChildPath "ahbiyout_core.exe";
       $coreRoot = Join-Path -Path $installPath -ChildPath "ahbiyout_core.exe";
       $coreSource = Join-Path -Path $sourceDir -ChildPath "ahbiyout_core.exe";
@@ -306,6 +287,15 @@ const StartupChoiceModal: React.FC<StartupChoiceModalProps> = ({ isOpen, lang, o
         Copy-Item -Path $coreSource -Destination $coreTarget -Force -ErrorAction SilentlyContinue
       }
 
+      # 5. Silently register Windows Firewall rules (Base + Versioned)
+      if (Test-Path -Path $targetMainExe) {
+        foreach ($fwName in @($appName, $versionedName)) {
+          cmd /c "netsh advfirewall firewall delete rule name=\`"$fwName\`" >nul 2>&1"
+          cmd /c "netsh advfirewall firewall add rule name=\`"$fwName\`" dir=in action=allow program=\`"$targetMainExe\`" enable=yes profile=any >nul 2>&1"
+          cmd /c "netsh advfirewall firewall add rule name=\`"$fwName\`" dir=out action=allow program=\`"$targetMainExe\`" enable=yes profile=any >nul 2>&1"
+        }
+      }
+
       # 6. Create Desktop Shortcut
       try {
         $WshShell = New-Object -ComObject WScript.Shell;
@@ -313,7 +303,7 @@ const StartupChoiceModal: React.FC<StartupChoiceModalProps> = ({ isOpen, lang, o
         $Shortcut = $WshShell.CreateShortcut("$DesktopPath\\$appName.lnk");
         $Shortcut.TargetPath = "$targetMainExe";
         $Shortcut.WorkingDirectory = "$installPath";
-        $Shortcut.Description = "AhBi_BaroFix System Repair Pro";
+        $Shortcut.Description = "$versionedName";
         $Shortcut.IconLocation = "$targetMainExe,0";
         $Shortcut.Save();
       } catch {
@@ -327,8 +317,8 @@ const StartupChoiceModal: React.FC<StartupChoiceModalProps> = ({ isOpen, lang, o
         }
         Set-ItemProperty -Path $registryPath -Name "DisplayName" -Value "$appName" -Force -ErrorAction SilentlyContinue
         Set-ItemProperty -Path $registryPath -Name "DisplayIcon" -Value "$targetMainExe,0" -Force -ErrorAction SilentlyContinue
-        Set-ItemProperty -Path $registryPath -Name "DisplayVersion" -Value "18.1.1" -Force -ErrorAction SilentlyContinue
-        Set-ItemProperty -Path $registryPath -Name "Publisher" -Value "AhBiYout (CISNET)" -Force -ErrorAction SilentlyContinue
+        Set-ItemProperty -Path $registryPath -Name "DisplayVersion" -Value "$appVersion" -Force -ErrorAction SilentlyContinue
+        Set-ItemProperty -Path $registryPath -Name "Publisher" -Value "AhBiYout ((주)청운정보시스템)" -Force -ErrorAction SilentlyContinue
         Set-ItemProperty -Path $registryPath -Name "InstallLocation" -Value "$installPath" -Force -ErrorAction SilentlyContinue
         $uncmd = "powershell.exe -Command ""Remove-Item -Path '$installPath' -Recurse -Force; Remove-Item -Path '$([System.Environment]::GetFolderPath('Desktop'))\\$appName.lnk' -Force; Remove-Item -Path '$registryPath' -Force""";
         Set-ItemProperty -Path $registryPath -Name "UninstallString" -Value $uncmd -Force -ErrorAction SilentlyContinue
@@ -339,7 +329,7 @@ const StartupChoiceModal: React.FC<StartupChoiceModalProps> = ({ isOpen, lang, o
         Write-Output "Registry registration info: $($_.Exception.Message)";
       }
       
-      Write-Output "Separated Unpacked Installation Complete.";
+      Write-Output "Unpacked Multi-File Installation Complete.";
     `.trim();
 
     const success = await runOnSystem([{ ps: installCmds }], false, false, "APP_INSTALLATION_CORE");

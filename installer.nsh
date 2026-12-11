@@ -1,87 +1,152 @@
-; AhBiYout Helper - Custom NSIS Installation Script (v0.6.0)
-; Configures installer details, directory architecture (modules, bin, Logs, Backups), and desktop shortcuts
+; AhBi_BaroFix - Custom NSIS Installation Script (v0.6.1)
+; Unpacked Multi-File Deployment | Existing Install Detection | Silent (/S) Support | Dual Firewall Registration
+
+!include "LogicLib.nsh"
+
+!define APP_BASE_NAME "AhBi_BaroFix"
+!define APP_VERSION_TAG "v0.6.1"
+!define APP_VERSIONED_NAME "AhBi_BaroFix v0.6.1"
 
 !macro customHeader
-  ; Force NSIS installer to show detailed file extraction and folder creation
   ShowInstDetails show
   ShowUnInstDetails show
 !macroend
 
+!macro customInit
+  ; Detect previous installation via Uninstall registry or default target executable
+  StrCpy $R1 ""
+  ReadRegStr $R1 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${UNINSTALL_APP_KEY}" "UninstallString"
+  ${If} $R1 == ""
+    ReadRegStr $R1 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${UNINSTALL_APP_KEY}" "UninstallString"
+  ${EndIf}
+  ${If} $R1 == ""
+    ReadRegStr $R1 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\AhBiYoutHelperPro" "UninstallString"
+  ${EndIf}
+
+  ${If} $R1 != ""
+  ${OrIf} ${FileExists} "$INSTDIR\AhBi_BaroFix.exe"
+  ${OrIf} ${FileExists} "$INSTDIR\AhBiYout-Helper.exe"
+    ${If} ${Silent}
+      ; Silent (/S) mode: automatically proceed without prompt
+      ${If} $R1 != ""
+        DetailPrint "Silent mode: upgrading over existing installation..."
+      ${EndIf}
+    ${Else}
+      MessageBox MB_YESNOCANCEL|MB_ICONQUESTION \
+        "이미 ${APP_BASE_NAME} (또는 이전 버전)이 설치되어 있습니다.$\n$\n[예(Yes)] 기존 버전을 먼저 삭제 후 새로 설치$\n[아니오(No)] 기존 경로에 덮어쓰기 설치$\n[취소(Cancel)] 설치 중단" \
+        IDYES _ahbi_uninstall_existing IDNO _ahbi_overwrite_existing
+      Abort
+
+    _ahbi_uninstall_existing:
+      ${If} $R1 != ""
+        ExecWait '$R1 /S _?=$INSTDIR'
+      ${EndIf}
+      RMDir /r "$INSTDIR\resources"
+      Delete "$INSTDIR\AhBi_BaroFix.exe"
+      Delete "$INSTDIR\AhBiYout-Helper.exe"
+      Delete "$INSTDIR\AhBiYoutHelper.exe"
+
+    _ahbi_overwrite_existing:
+    ${EndIf}
+  ${EndIf}
+!macroend
+
 !macro customInstall
   DetailPrint "============================================================"
-  DetailPrint "  AHBIYOUT HELPER - SYSTEM INSTALLATION & MODULE EXTRACTION"
+  DetailPrint "  ${APP_VERSIONED_NAME} - UNPACKED MULTI-FILE INSTALLATION"
   DetailPrint "============================================================"
   DetailPrint "Target Installation Folder: $INSTDIR"
-  
-  ; 1. Create directory architecture
-  DetailPrint "[1/5] Creating directory architecture..."
-  CreateDirectory "$INSTDIR\modules"
-  DetailPrint "  -> Created Folder: $INSTDIR\modules"
+
+  ; 1. Create runtime directories (no portable copies or extra documentation)
+  DetailPrint "[1/4] Creating unpacked runtime directory structure..."
   CreateDirectory "$INSTDIR\bin"
-  DetailPrint "  -> Created Folder: $INSTDIR\bin"
   CreateDirectory "$INSTDIR\Logs"
-  DetailPrint "  -> Created Folder: $INSTDIR\Logs"
   CreateDirectory "$INSTDIR\Backups"
-  DetailPrint "  -> Created Folder: $INSTDIR\Backups"
-  
-  ; 2. Ensure main binary exists under both naming conventions (AhBiYoutHelper.exe and AhBiYout-Helper.exe)
-  DetailPrint "[2/5] Verifying Main Control Process..."
-  IfFileExists "$INSTDIR\AhBiYout-Helper.exe" 0 +3
-    IfFileExists "$INSTDIR\AhBiYoutHelper.exe" +2 0
-      CopyFiles /SILENT "$INSTDIR\AhBiYout-Helper.exe" "$INSTDIR\AhBiYoutHelper.exe"
-      
-  IfFileExists "$INSTDIR\AhBiYoutHelper.exe" 0 +3
-    IfFileExists "$INSTDIR\AhBiYout-Helper.exe" +2 0
-      CopyFiles /SILENT "$INSTDIR\AhBiYoutHelper.exe" "$INSTDIR\AhBiYout-Helper.exe"
 
-  ; Determine source executable path
-  StrCpy $0 "$INSTDIR\AhBiYoutHelper.exe"
-  IfFileExists $0 have_source 0
-  StrCpy $0 "$INSTDIR\AhBiYout-Helper.exe"
-  IfFileExists $0 have_source 0
+  ; Remove legacy portable/doc leftovers if upgrading over older version
+  RMDir /r "$INSTDIR\modules"
+  Delete "$INSTDIR\README.md"
+  Delete "$INSTDIR\docs\*.*"
+  RMDir "$INSTDIR\docs"
+
+  ; 2. Verify Main Unpacked Executable
+  DetailPrint "[2/4] Verifying Unpacked Main Executable..."
   StrCpy $0 "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+  IfFileExists "$0" _ahbi_have_exe 0
+  StrCpy $0 "$INSTDIR\AhBi_BaroFix.exe"
+_ahbi_have_exe:
+  DetailPrint "  -> Main Executable: $0"
 
-have_source:
-  DetailPrint "  -> Main Source Binary: $0"
-
-  ; 3. Extract / deploy AhBiYout_AllInOne.exe standalone master suite into modules folder
-  DetailPrint "[3/5] Deploying AhBiYout_AllInOne.exe into modules..."
-  
-  IfFileExists "$INSTDIR\modules\AhBiYout_AllInOne.exe" +2 0
-    CopyFiles /SILENT $0 "$INSTDIR\modules\AhBiYout_AllInOne.exe"
-  DetailPrint "  -> Module (All-in-One): $INSTDIR\modules\AhBiYout_AllInOne.exe"
-
-  ; 4. Deploy C++ Native Sidecar Core into bin folder
-  DetailPrint "[4/5] Linking Native C++ Core Sidecar..."
+  ; Relocate native C++ core sidecar into bin\ if extracted at root
   IfFileExists "$INSTDIR\ahbiyout_core.exe" 0 +3
     CopyFiles /SILENT "$INSTDIR\ahbiyout_core.exe" "$INSTDIR\bin\ahbiyout_core.exe"
     Delete "$INSTDIR\ahbiyout_core.exe"
-    
-  DetailPrint "  -> Core Binary: $INSTDIR\bin\ahbiyout_core.exe"
 
-  ; 5. Create Desktop and Start Menu Shortcuts
-  DetailPrint "[5/5] Creating Desktop & Start Menu Shortcuts..."
-  CreateShortCut "$DESKTOP\AhBiYout Helper.lnk" "$0" "" "$0" 0
-  DetailPrint "  -> Desktop Shortcut Created: $DESKTOP\AhBiYout Helper.lnk"
+  ; 3. Silently register Windows Firewall rules for Base Name & Versioned Name
+  DetailPrint "[3/4] Registering Windows Firewall rules silently..."
+  nsExec::ExecToStack 'netsh advfirewall firewall delete rule name="${APP_BASE_NAME}"'
+  Pop $R9
+  Pop $R8
+  nsExec::ExecToStack 'netsh advfirewall firewall delete rule name="${APP_VERSIONED_NAME}"'
+  Pop $R9
+  Pop $R8
 
-  ; Start Menu folder with main app and All-in-One suite
-  CreateDirectory "$SMPROGRAMS\AhBiYout Helper"
-  CreateShortCut "$SMPROGRAMS\AhBiYout Helper\AhBiYout Helper.lnk" "$0"
-  CreateShortCut "$SMPROGRAMS\AhBiYout Helper\AhBiYout All-in-One Suite.lnk" "$INSTDIR\modules\AhBiYout_AllInOne.exe"
-  DetailPrint "  -> Start Menu Shortcuts Configured"
+  ; Base App Name rules (Inbound + Outbound)
+  nsExec::ExecToStack 'netsh advfirewall firewall add rule name="${APP_BASE_NAME}" dir=in action=allow program="$0" enable=yes profile=any'
+  Pop $R9
+  Pop $R8
+  nsExec::ExecToStack 'netsh advfirewall firewall add rule name="${APP_BASE_NAME}" dir=out action=allow program="$0" enable=yes profile=any'
+  Pop $R9
+  Pop $R8
+
+  ; Versioned App Name rules (Inbound + Outbound)
+  nsExec::ExecToStack 'netsh advfirewall firewall add rule name="${APP_VERSIONED_NAME}" dir=in action=allow program="$0" enable=yes profile=any'
+  Pop $R9
+  Pop $R8
+  nsExec::ExecToStack 'netsh advfirewall firewall add rule name="${APP_VERSIONED_NAME}" dir=out action=allow program="$0" enable=yes profile=any'
+  Pop $R9
+  Pop $R8
+
+  IfFileExists "$INSTDIR\bin\ahbiyout_core.exe" 0 _ahbi_skip_core_fw
+    nsExec::ExecToStack 'netsh advfirewall firewall delete rule name="${APP_BASE_NAME} Core"'
+    Pop $R9
+    Pop $R8
+    nsExec::ExecToStack 'netsh advfirewall firewall add rule name="${APP_BASE_NAME} Core" dir=out action=allow program="$INSTDIR\bin\ahbiyout_core.exe" enable=yes profile=any'
+    Pop $R9
+    Pop $R8
+_ahbi_skip_core_fw:
+  DetailPrint "  -> Firewall rules registered: ${APP_BASE_NAME} & ${APP_VERSIONED_NAME}"
+
+  ; 4. Create Desktop and Start Menu Shortcuts
+  DetailPrint "[4/4] Creating Desktop & Start Menu Shortcuts..."
+  CreateShortCut "$DESKTOP\${APP_BASE_NAME}.lnk" "$0" "" "$0" 0
+  CreateDirectory "$SMPROGRAMS\${APP_BASE_NAME}"
+  CreateShortCut "$SMPROGRAMS\${APP_BASE_NAME}\${APP_BASE_NAME}.lnk" "$0" "" "$0" 0
 
   DetailPrint "============================================================"
-  DetailPrint "  [SUCCESS] All files and modules installed to $INSTDIR"
+  DetailPrint "  [SUCCESS] ${APP_VERSIONED_NAME} installed cleanly."
   DetailPrint "============================================================"
 !macroend
 
 !macro customUnInstall
-  DetailPrint "Removing AhBiYout Helper Shortcuts and Modules..."
+  DetailPrint "Cleaning up ${APP_BASE_NAME} Firewall Rules, Shortcuts, and Runtime Data..."
+  nsExec::ExecToStack 'netsh advfirewall firewall delete rule name="${APP_BASE_NAME}"'
+  Pop $R9
+  Pop $R8
+  nsExec::ExecToStack 'netsh advfirewall firewall delete rule name="${APP_VERSIONED_NAME}"'
+  Pop $R9
+  Pop $R8
+  nsExec::ExecToStack 'netsh advfirewall firewall delete rule name="${APP_BASE_NAME} Core"'
+  Pop $R9
+  Pop $R8
+
+  Delete "$DESKTOP\${APP_BASE_NAME}.lnk"
   Delete "$DESKTOP\AhBiYout Helper.lnk"
+  RMDir /r "$SMPROGRAMS\${APP_BASE_NAME}"
   RMDir /r "$SMPROGRAMS\AhBiYout Helper"
-  RMDir /r "$INSTDIR\modules"
   RMDir /r "$INSTDIR\bin"
   RMDir /r "$INSTDIR\Logs"
   RMDir /r "$INSTDIR\Backups"
-  DetailPrint "Cleanup completed."
+  RMDir /r "$INSTDIR\modules"
+  DetailPrint "Uninstall cleanup completed."
 !macroend

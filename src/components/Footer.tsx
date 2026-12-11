@@ -147,10 +147,10 @@ ${sourceExe}
       {/* Left: Version and Title */}
       <div className="flex gap-3 items-center shrink-0">
         <span className={`${theme.isLight ? 'text-slate-800' : 'text-white'} font-black italic tracking-tighter text-xs`}>
-          AhBi_BaroFix v0.6.0
+          AhBi_BaroFix v0.6.1
         </span>
         <span className="hidden xl:inline text-slate-500 text-[10px]">
-          © CISNET & <span className={theme.isLight ? 'text-indigo-600' : 'text-indigo-400'}>Dev. AhBiYout</span>
+          © AhBiYout · <span className={theme.isLight ? 'text-indigo-600' : 'text-indigo-400'}>(주)청운정보시스템</span>
         </span>
       </div>
 
@@ -250,7 +250,7 @@ ${sourceExe}
       <div className="flex items-center gap-2 sm:gap-3 shrink-0 justify-end">
         {/* Company Website Link */}
         <a 
-          href="http://www.cisnet.co.kr/" 
+          href="https://www.cisnet.co.kr" 
           target="_blank" 
           rel="noopener noreferrer" 
           className={`px-2 py-0.5 rounded border transition-all text-[10px] font-bold flex items-center gap-1 no-drag ${
@@ -258,10 +258,10 @@ ${sourceExe}
               ? 'bg-slate-100 border-slate-300 text-slate-700 hover:bg-slate-200' 
               : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10 hover:text-white'
           }`}
-          title={lang === 'KO' ? '회사 홈페이지 (CISNET)' : 'Company Website'}
+          title={lang === 'KO' ? '(주)청운정보시스템 (https://www.cisnet.co.kr)' : 'CISNET (https://www.cisnet.co.kr)'}
         >
           <span>CISNET</span>
-          <span className="text-[9px] opacity-60 hidden sm:inline">홈페이지</span>
+          <span className="text-[9px] opacity-60 hidden sm:inline">(주)청운정보시스템</span>
         </a>
 
         {/* Google Blog Link */}
@@ -274,7 +274,7 @@ ${sourceExe}
               ? 'bg-orange-50 border-orange-200 text-orange-700 hover:bg-orange-100' 
               : 'bg-orange-500/10 border-orange-500/20 text-orange-400 hover:bg-orange-500/20'
           }`}
-          title={lang === 'KO' ? '구글 블로그 (AhBiYout)' : 'Google Blog'}
+          title={lang === 'KO' ? '공식 구글 블로그 (AhBiYout)' : 'Official Google Blog (AhBiYout)'}
         >
           <span>Blog</span>
           <span className="text-[9px] opacity-60 hidden sm:inline">블로그</span>
@@ -282,7 +282,7 @@ ${sourceExe}
 
         {/* GitHub Repository Link */}
         <a 
-          href="https://github.com/ahbiyout-all/AhBiYout-Helper" 
+          href="https://github.com/AhBiYout-all/AhBi_BaroFix" 
           target="_blank" 
           rel="noopener noreferrer" 
           className={`px-2 py-0.5 rounded border transition-all text-[10px] font-bold flex items-center gap-1 no-drag ${
@@ -290,7 +290,7 @@ ${sourceExe}
               ? 'bg-slate-100 border-slate-300 text-slate-800 hover:bg-slate-200' 
               : 'bg-indigo-500/10 border-indigo-500/20 text-indigo-300 hover:bg-indigo-500/20 hover:text-white'
           }`}
-          title="GitHub: ahbiyout-all/AhBiYout-Helper"
+          title="GitHub: AhBiYout-all/AhBi_BaroFix"
         >
           <span>GitHub</span>
           <span className="text-[9px] opacity-60 hidden sm:inline">저장소</span>

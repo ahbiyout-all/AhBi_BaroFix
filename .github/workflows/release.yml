@@ -1,4 +1,4 @@
-name: Build and Publish GitHub Release
+name: Build and Publish Windows Installer Release
 
 on:
   push:
@@ -13,73 +13,87 @@ concurrency:
 permissions:
   contents: write
 
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
 jobs:
-  build-and-release:
-    name: Build & Publish Release Assets
+  build-windows-installer:
+    name: Build & Publish Windows Installer (.exe)
     runs-on: windows-latest
 
     steps:
-      - name: Checkout Repository
+      - name: Checkout Core Repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Set up Node.js
+      - name: Set up Node.js 22 LTS
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: '22'
           cache: 'npm'
 
-      - name: Install Node Dependencies
+      - name: Install Dependencies
         run: npm ci
 
-      - name: Synchronize Version Consistency
+      - name: Synchronize SemVer Version Consistency
         id: sync_ver
+        shell: pwsh
         run: |
           node scripts/sync_version.js
-          node -e "
-            const p = require('./package.json');
-            const tag = 'v' + p.version;
-            console.log('VERSION_TAG=' + tag);
-            const fs = require('fs');
-            fs.appendFileSync(process.env.GITHUB_OUTPUT, 'VERSION_TAG=' + tag + '\n');
-          "
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          $ver = $pkg.version
+          $tag = "v$ver"
+          "VERSION=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "VERSION_TAG=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Target Release Version: $tag"
 
-      - name: Build Web Frontend (Vite)
+      - name: Build Production Web Frontend (Vite)
         run: npm run build
         env:
           VITE_PORT: 28080
 
-      - name: Compress Web Dist Assets
-        shell: pwsh
-        run: |
-          Compress-Archive -Path dist\* -DestinationPath "dist/AhBiYout-Helper-WebAssets-${{ steps.sync_ver.outputs.VERSION_TAG }}.zip" -Force
-
-      - name: Setup Developer Command Prompt & Compile Native C++ Sidecar
+      - name: Setup Developer Command Prompt
         uses: ilammy/msvc-dev-cmd@v1
 
-      - name: Compile C++ Sidecar Binary (ahbiyout_core.exe)
+      - name: Compile C++ Native Sidecar (ahbiyout_core.exe)
         shell: cmd
         continue-on-error: true
         run: |
           if not exist bin mkdir bin
-          if not exist release mkdir release
           cl.exe /O2 /EHsc /Fe:bin\ahbiyout_core.exe src/services/ahbiyout-core.cpp src/native/AhBiTimerOpt.cpp src/native/AhBiShareAcl.cpp src/native/AhBiHiveMount.cpp src/native/AhBiDiskRaw.cpp src/native/AhBiVssLite.cpp src/native/AhBiNetFast.cpp src/native/AhBiAccountSam.cpp src/native/AhBiBcdBoot.cpp src/native/AhBiMemPurge.cpp src/native/AhBiFileUnlock.cpp src/native/AhBiCpuTopology.cpp src/native/AhBiScmOpt.cpp src/native/AhBiEvtClean.cpp src/native/AhBiAudioOpt.cpp src/native/AhBiSysRestore.cpp src/native/AhBiGpuOpt.cpp src/native/AhBiAutoRun.cpp Advapi32.lib Netapi32.lib User32.lib Shell32.lib Winmm.lib Avrt.lib Ole32.lib Ws2_32.lib Iphlpapi.lib Shlwapi.lib Psapi.lib Powrprof.lib Dxgi.lib Version.lib
-          if exist bin\ahbiyout_core.exe copy /Y bin\ahbiyout_core.exe release\ahbiyout_core.exe
-          if exist bin\ahbiyout_core.exe if not exist release\bin mkdir release\bin
-          if exist bin\ahbiyout_core.exe copy /Y bin\ahbiyout_core.exe release\bin\ahbiyout_core.exe
 
-      - name: Package Windows Executables with electron-builder
+      - name: Package Windows NSIS Unpacked Installer Only
+        shell: cmd
         run: |
-          if not exist modules mkdir modules
           if not exist bin mkdir bin
-          npx electron-builder --win
+          npx electron-builder --win nsis
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract Patch Notes for Release
-        id: release_notes
-        shell: bash
+      - name: Verify Single Installer Output
+        id: verify_installer
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.sync_ver.outputs.VERSION_TAG }}"
+          $setupFiles = Get-ChildItem -Path "release" -Filter "*Setup*.exe" -File -ErrorAction SilentlyContinue
+          if (-not $setupFiles -or $setupFiles.Count -eq 0) {
+            Write-Error "No Windows Setup installer (.exe) was generated in release/."
+            exit 1
+          }
+          $primary = $setupFiles | Select-Object -First 1
+          $canonicalName = "AhBi_BaroFix-Setup-$tag.exe"
+          $canonicalPath = Join-Path "release" $canonicalName
+          if ($primary.FullName -ne (Resolve-Path $canonicalPath -ErrorAction SilentlyContinue)) {
+            Move-Item -Path $primary.FullName -Destination $canonicalPath -Force
+          }
+          # Remove any non-installer leftovers so only the Setup installer is attached
+          Get-ChildItem -Path "release" -File | Where-Object { $_.Name -ne $canonicalName } | Remove-Item -Force -ErrorAction SilentlyContinue
+          Write-Host "Verified Release Installer: $canonicalPath"
+          "INSTALLER_PATH=$canonicalPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Extract Latest Patch Notes
+        shell: pwsh
         run: |
           node -e "
             const fs = require('fs');
@@ -89,32 +103,19 @@ jobs:
               const latest = sections[1] ? '# ' + sections[1] : txt.slice(0, 2000);
               fs.writeFileSync('RELEASE_CHANGELOG.md', latest.trim());
             } catch (e) {
-              fs.writeFileSync('RELEASE_CHANGELOG.md', 'AhBiYout Helper Release ' + process.env.GITHUB_REF_NAME);
+              fs.writeFileSync('RELEASE_CHANGELOG.md', 'AhBi_BaroFix Release ' + (process.env.GITHUB_REF_NAME || ''));
             }
           "
 
-      - name: Create or Update GitHub Release and Upload All Assets (.exe included)
+      - name: Create or Update GitHub Release (Installer Asset Only)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.sync_ver.outputs.VERSION_TAG }}
-          name: AhBiYout Helper ${{ steps.sync_ver.outputs.VERSION_TAG }}
+          name: AhBi_BaroFix ${{ steps.sync_ver.outputs.VERSION_TAG }}
           body_path: RELEASE_CHANGELOG.md
           draft: false
           prerelease: false
           files: |
-            dist/*.zip
-            release/*.exe
-            release/**/*.exe
-            bin/*.exe
-            public/config.json
-            README.md
-            docs/PATCH_NOTES.md
+            ${{ steps.verify_installer.outputs.INSTALLER_PATH }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Upload Build Artifacts Backup
-        uses: actions/upload-artifact@v4
-        with:
-          name: ahbiyout-helper-build-dist
-          path: dist/
-          retention-days: 14

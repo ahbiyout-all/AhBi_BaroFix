@@ -1,3 +1,23 @@
+# 🛠 AhBi_BaroFix v0.6.1 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.6.1 (GitHub CI/CD, Unpacked Multi-File Installer & Auto-Updater Alignment)
+- **배포일**: 2026년 12월 11일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. GitHub 저장소 위생 · 자동 푸시 스크립트 · CI/CD 워크플로 정비 (`.gitignore`, `release.yml`, `github_sync.bat`)
+- 개발자 `AhBiYout` / GitHub 계정 `AhBiYout-all` 및 앱 이름 기본 저장소(`AhBiYout-all/AhBi_BaroFix`) 체계로 일괄 통일하고 공식 채널(`https://ahbiyoutvibe.blogspot.com/`, `(주)청운정보시스템` `https://www.cisnet.co.kr`)을 반영했습니다.
+- `.gitignore`에서 로컬 전용 푸시·스테이징 스크립트(`github_sync.bat`, `github_release.bat`, `prepare_github_core.bat`, `scripts/export_github_core.js`)와 빌드 산출물, 개인정보/비밀키 파일이 업로드되지 않도록 엄격히 차단했습니다.
+- GitHub Actions(`.github/workflows/release.yml`)에서 미지원 모바일(APK/iOS) 타깃을 제거하고 Node.js 22 LTS + Node.js 24 액션 런타임 전환을 적용했으며, 릴리즈 자산으로 Windows 설치 파일(`AhBi_BaroFix-Setup-vX.Y.Z.exe`)만 생성·업로드하도록 정비했습니다.
+
+### 2. GitHub Releases 실시간 자동 업데이트 모달 및 Unpacked Multi-File 인스톨러 고도화 (`gitHubUpdaterService.ts`, `GitHubUpdateModal.tsx`, `package.json`, `installer.nsh`, `install.bat`)
+- 앱 실행 시 중복 업데이트 확인을 제거하고 새 릴리즈 감지 시 업데이트 실행 버튼·GitHub 경로·현재/최신 버전 비교 정보를 표시하는 알림 팝업이 깔끔하게 동작하도록 정비했습니다.
+- 인스톨러 패키징을 ASAR 단일 파일 대신 폴더 풀림(`"asar": false`, Unpacked Multi-File) 개별 파일 설치 구조로 전환하고 불필요한 문서·포터블 파일 포함을 제거했습니다.
+- 설치 시 기존 설치 여부를 감지해 삭제 후 재설치/덮어쓰기/취소를 선택하도록 안내하며, 무인 설치(`/S`) 옵션 및 Windows 방화벽 규칙(기본 앱 이름 `AhBi_BaroFix` 및 버전 포함 앱 이름 `AhBi_BaroFix v0.6.1`)의 조용한 사전 등록·제거를 구현했습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.6.0 (MINOR) 노트 (Patch Notes)
 
 ## 📅 패치 개요

@@ -1,9 +1,13 @@
 import React, { useState } from 'react';
 import { SYSTEM_ICONS } from '@/constants';
 import { Language } from '@/types';
-import { GitHubReleaseInfo, GITHUB_REPO_CONFIG, gitHubUpdaterService } from '@/services/gitHubUpdaterService';
-import { useAppStore } from '@/store/useAppStore';
-import { HelpCircle, ArrowDown } from 'lucide-react';
+import {
+  CURRENT_APP_VERSION,
+  GitHubReleaseInfo,
+  GITHUB_REPO_CONFIG,
+  gitHubUpdaterService
+} from '@/services/gitHubUpdaterService';
+import { HelpCircle, ArrowDown, ExternalLink } from 'lucide-react';
 
 interface GitHubUpdateModalProps {
   isOpen: boolean;
@@ -19,18 +23,24 @@ export const GitHubUpdateModal: React.FC<GitHubUpdateModalProps> = ({
   onClose,
   lang,
   releaseInfo,
-  currentVersion = '18.24.0',
+  currentVersion = CURRENT_APP_VERSION,
   latestVersion,
 }) => {
-  const { themeId } = useAppStore();
   const [dontShowAgain, setDontShowAgain] = useState(false);
 
   if (!isOpen) return null;
 
-  const tag = releaseInfo?.tag_name || latestVersion || 'v18.24.0';
+  const tag = releaseInfo?.tag_name || latestVersion || `v${CURRENT_APP_VERSION}`;
   const cleanTag = tag.replace(/^v/i, '');
-  const releaseTitle = releaseInfo?.name || `AhBi_BaroFix v${cleanTag}`;
-  const publishedDate = releaseInfo?.published_at 
+  const releaseTitle = releaseInfo?.name || `${GITHUB_REPO_CONFIG.appName} v${cleanTag}`;
+  const releasePageUrl = releaseInfo?.html_url || GITHUB_REPO_CONFIG.releasesUrl;
+  const installerAssets = (releaseInfo?.assets || []).filter((asset) =>
+    /setup.*\.exe$/i.test(asset.name) || /\.exe$/i.test(asset.name)
+  );
+  const primaryInstaller = installerAssets[0];
+  const updateActionUrl = primaryInstaller?.browser_download_url || releasePageUrl;
+
+  const publishedDate = releaseInfo?.published_at
     ? new Date(releaseInfo.published_at).toLocaleDateString(lang === 'KO' ? 'ko-KR' : 'en-US', {
         year: 'numeric',
         month: 'long',
@@ -43,12 +53,6 @@ export const GitHubUpdateModal: React.FC<GitHubUpdateModalProps> = ({
       gitHubUpdaterService.dismissVersion(releaseInfo.tag_name);
     }
     onClose();
-  };
-
-  const handleOpenReleaseUrl = () => {
-    const url = releaseInfo?.html_url || GITHUB_REPO_CONFIG.releasesUrl;
-    window.open(url, '_blank', 'noopener,noreferrer');
-    handleClose();
   };
 
   const formatFileSize = (bytes: number): string => {
@@ -66,12 +70,12 @@ export const GitHubUpdateModal: React.FC<GitHubUpdateModalProps> = ({
             <SYSTEM_ICONS.Refresh className="w-6 h-6 animate-pulse text-indigo-300" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
                 {lang === 'KO' ? '새 업데이트 발견' : 'NEW UPDATE AVAILABLE'}
               </span>
               <span className="text-xs text-slate-400 font-mono">
-                GitHub: {GITHUB_REPO_CONFIG.owner}/{GITHUB_REPO_CONFIG.repo}
+                {GITHUB_REPO_CONFIG.owner}/{GITHUB_REPO_CONFIG.repo}
               </span>
             </div>
             <h2 className="text-xl font-bold text-white mt-1 flex items-center gap-2">
@@ -80,34 +84,61 @@ export const GitHubUpdateModal: React.FC<GitHubUpdateModalProps> = ({
           </div>
         </div>
 
-        <button 
+        <button
+          type="button"
           onClick={handleClose}
+          aria-label={lang === 'KO' ? '닫기' : 'Close'}
           className="p-1.5 rounded-xl hover:bg-white/10 text-slate-400 hover:text-white transition-colors cursor-pointer"
         >
           <SYSTEM_ICONS.Close className="w-5 h-5" />
         </button>
       </div>
 
-      {/* Version Comparison Bar */}
-      <div className="px-6 py-3 bg-black/40 border-b border-white/5 flex items-center justify-between text-xs font-mono">
-        <div className="flex items-center gap-4">
-          <div className="flex items-center gap-1.5">
-            <span className="text-slate-400">{lang === 'KO' ? '현재 설치 버전:' : 'Current Version:'}</span>
-            <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-bold border border-slate-700">
-              v{currentVersion}
-            </span>
+      {/* Version Comparison & GitHub Path Bar */}
+      <div className="px-6 py-3 bg-black/40 border-b border-white/5 space-y-2 text-xs font-mono">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-4">
+            <div className="flex items-center gap-1.5">
+              <span className="text-slate-400">{lang === 'KO' ? '현재 버전:' : 'Current Version:'}</span>
+              <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-bold border border-slate-700">
+                v{currentVersion}
+              </span>
+            </div>
+            <span className="text-slate-500">➔</span>
+            <div className="flex items-center gap-1.5">
+              <span className="text-indigo-400 font-semibold">{lang === 'KO' ? '최신 릴리즈:' : 'Latest Release:'}</span>
+              <span className="px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 font-extrabold border border-indigo-500/40">
+                v{cleanTag}
+              </span>
+            </div>
           </div>
-          <span className="text-slate-500">➔</span>
-          <div className="flex items-center gap-1.5">
-            <span className="text-indigo-400 font-semibold">{lang === 'KO' ? '최신 릴리즈:' : 'Latest Release:'}</span>
-            <span className="px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 font-extrabold border border-indigo-500/40 animate-pulse">
-              v{cleanTag}
-            </span>
+
+          <div className="text-slate-400 text-[11px]">
+            {lang === 'KO' ? '게시일:' : 'Published:'} {publishedDate}
           </div>
         </div>
 
-        <div className="text-slate-400 text-[11px]">
-          {lang === 'KO' ? '게시일: ' : 'Published: '} {publishedDate}
+        <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400 bg-white/[0.02] px-3 py-1.5 rounded-lg border border-white/5">
+          <span className="truncate">
+            {lang === 'KO' ? 'GitHub 경로:' : 'GitHub Path:'}{' '}
+            <a
+              href={releasePageUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-indigo-300 hover:text-indigo-200 underline"
+            >
+              {GITHUB_REPO_CONFIG.repoUrl}
+            </a>
+          </span>
+          <a
+            href={releasePageUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 text-indigo-400 hover:text-indigo-300 shrink-0"
+          >
+            <span>Releases</span>
+            <ExternalLink className="w-3 h-3" />
+          </a>
         </div>
       </div>
 
@@ -116,7 +147,7 @@ export const GitHubUpdateModal: React.FC<GitHubUpdateModalProps> = ({
         <div>
           <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5 mb-2">
             <HelpCircle className="w-4 h-4 text-indigo-400" />
-            <span>{lang === 'KO' ? '패치 & 릴리즈 변경 사항 (Release Notes)' : 'Release Notes & Changelog'}</span>
+            <span>{lang === 'KO' ? '릴리즈 변경 사항 (Release Notes)' : 'Release Notes & Changelog'}</span>
           </h3>
 
           <div className="p-4 rounded-2xl bg-slate-900/60 border border-white/5 text-sm text-slate-300 font-sans leading-relaxed whitespace-pre-wrap max-h-60 overflow-y-auto custom-scrollbar">
@@ -128,25 +159,25 @@ export const GitHubUpdateModal: React.FC<GitHubUpdateModalProps> = ({
                   {lang === 'KO' ? '주요 업데이트 내역:' : 'Key Update Highlights:'}
                 </p>
                 <ul className="list-disc list-inside space-y-1 text-slate-300">
-                  <li>{lang === 'KO' ? 'GitHub Releases 기반 실시간 자동 업데이트 및 버전 연동 지원' : 'GitHub Releases real-time auto-update system & version sync'}</li>
-                  <li>{lang === 'KO' ? 'WinPE 및 일반 윈도우 환경 최적화 및 빌드 파이프라인 무결성 강화' : 'WinPE & Active Windows environment optimization'}</li>
-                  <li>{lang === 'KO' ? '불필요한 배포 파일 정밀 필터링 및 클린 저장소 유지' : 'Precise repository cleanup & optimized .gitignore rules'}</li>
+                  <li>{lang === 'KO' ? 'GitHub Releases 기반 실시간 자동 업데이트 및 버전 동기화' : 'GitHub Releases real-time auto-update & version sync'}</li>
+                  <li>{lang === 'KO' ? 'Unpacked Multi-File 설치 및 무인 설치(/S) 지원 강화' : 'Unpacked Multi-File & unattended (/S) installer enhancements'}</li>
+                  <li>{lang === 'KO' ? '방화벽 기본 및 버전별 앱 규칙 자동 등록 지원' : 'Automatic base and versioned Windows Firewall rule registration'}</li>
                 </ul>
               </div>
             )}
           </div>
         </div>
 
-        {/* Downloadable Assets */}
-        {releaseInfo?.assets && releaseInfo.assets.length > 0 && (
+        {/* Downloadable Installer Asset */}
+        {installerAssets.length > 0 && (
           <div>
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5 mb-2">
               <SYSTEM_ICONS.Bolt className="w-4 h-4 text-emerald-400" />
-              <span>{lang === 'KO' ? '다운로드 가능 패키지 (Download Assets)' : 'Available Packages (Assets)'}</span>
+              <span>{lang === 'KO' ? '설치 파일 패키지 (Installer)' : 'Installer Package'}</span>
             </h3>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {releaseInfo.assets.map((asset, idx) => (
+            <div className="grid grid-cols-1 gap-2">
+              {installerAssets.map((asset, idx) => (
                 <a
                   key={idx}
                   href={asset.browser_download_url}
@@ -168,7 +199,7 @@ export const GitHubUpdateModal: React.FC<GitHubUpdateModalProps> = ({
                     </div>
                   </div>
                   <span className="text-[11px] font-bold text-indigo-400 group-hover:text-indigo-300 shrink-0 ml-2">
-                    {lang === 'KO' ? '다운로드' : 'Download'} ➔
+                    {lang === 'KO' ? '설치 파일 다운로드' : 'Download Installer'} ➔
                   </span>
                 </a>
               ))}
@@ -180,23 +211,23 @@ export const GitHubUpdateModal: React.FC<GitHubUpdateModalProps> = ({
       {/* Footer Actions */}
       <div className="p-4 sm:p-6 border-t border-white/10 bg-black/40 flex flex-col gap-3">
         {/* Official Channels Banner */}
-        <div className="flex flex-wrap items-center justify-between text-[11px] text-slate-400 border-b border-white/5 pb-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400 border-b border-white/5 pb-3">
           <div className="flex items-center gap-2">
-            <span className="text-slate-400">{lang === 'KO' ? '개발자:' : 'Dev:'}</span>
-            <span className="font-bold text-indigo-300">AhBiYout</span>
+            <span className="text-slate-400">{lang === 'KO' ? '개발자 / 저작권:' : 'Developer / Copyright:'}</span>
+            <span className="font-bold text-indigo-300">{GITHUB_REPO_CONFIG.developer}</span>
             <span className="opacity-40">|</span>
-            <span className="text-slate-400">CISNET</span>
+            <span className="text-slate-300">{GITHUB_REPO_CONFIG.companyName}</span>
           </div>
           <div className="flex items-center gap-3 font-semibold">
-            <a href="https://ahbiyoutvibe.blogspot.com/" target="_blank" rel="noopener noreferrer" className="text-orange-400 hover:text-orange-300 hover:underline">
+            <a href={GITHUB_REPO_CONFIG.blogUrl} target="_blank" rel="noopener noreferrer" className="text-orange-400 hover:text-orange-300 hover:underline">
               {lang === 'KO' ? '공식 구글 블로그' : 'Google Blog'}
             </a>
             <span className="opacity-40">|</span>
-            <a href="https://www.cisnet.co.kr" target="_blank" rel="noopener noreferrer" className="text-slate-300 hover:text-white hover:underline">
+            <a href={GITHUB_REPO_CONFIG.companyUrl} target="_blank" rel="noopener noreferrer" className="text-slate-300 hover:text-white hover:underline">
               CISNET
             </a>
             <span className="opacity-40">|</span>
-            <a href="https://github.com/AhBiYout-all/AhBiYout-Helper" target="_blank" rel="noopener noreferrer" className="text-indigo-400 hover:text-indigo-300 hover:underline">
+            <a href={GITHUB_REPO_CONFIG.repoUrl} target="_blank" rel="noopener noreferrer" className="text-indigo-400 hover:text-indigo-300 hover:underline">
               GitHub
             </a>
           </div>
@@ -204,8 +235,8 @@ export const GitHubUpdateModal: React.FC<GitHubUpdateModalProps> = ({
 
         <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-1">
           <label className="flex items-center gap-2 text-xs text-slate-400 cursor-pointer select-none">
-            <input 
-              type="checkbox" 
+            <input
+              type="checkbox"
               checked={dontShowAgain}
               onChange={(e) => setDontShowAgain(e.target.checked)}
               className="rounded border-slate-700 bg-slate-800 text-indigo-600 focus:ring-indigo-500"
@@ -215,19 +246,23 @@ export const GitHubUpdateModal: React.FC<GitHubUpdateModalProps> = ({
 
           <div className="flex items-center gap-3 w-full sm:w-auto">
             <button
+              type="button"
               onClick={handleClose}
-              className="flex-1 sm:flex-none px-4 py-2 rounded-xl text-xs font-bold text-slate-300 hover:text-white bg-white/5 hover:bg-white/10 transition-colors"
+              className="flex-1 sm:flex-none px-4 py-2 rounded-xl text-xs font-bold text-slate-300 hover:text-white bg-white/5 hover:bg-white/10 transition-colors cursor-pointer"
             >
               {lang === 'KO' ? '나중에 하기' : 'Remind Later'}
             </button>
-            
-            <button
-              onClick={handleOpenReleaseUrl}
+
+            <a
+              href={updateActionUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={handleClose}
               className="flex-1 sm:flex-none px-5 py-2 rounded-xl text-xs font-bold text-white bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 transition-all shadow-lg shadow-indigo-600/30 active:scale-95 flex items-center justify-center gap-2 cursor-pointer"
             >
               <SYSTEM_ICONS.Refresh className="w-4 h-4" />
-              <span>{lang === 'KO' ? 'GitHub 릴리즈 페이지 이동' : 'Open GitHub Release'}</span>
-            </button>
+              <span>{lang === 'KO' ? '업데이트 실행 (GitHub)' : 'Update Now (GitHub)'}</span>
+            </a>
           </div>
         </div>
       </div>

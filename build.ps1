@@ -105,7 +105,7 @@ try {
         Write-Host "  [1] Launch Local Vite Web Server (with Simulated C++ response)" -ForegroundColor Gray
         Write-Host "  [2] Build and Launch Dedicated Electron Standalone" -ForegroundColor Gray
         Write-Host "  [3] Build and Execute Tauri application Desktop Core" -ForegroundColor Gray
-        Write-Host "  [4] Compile Windows Installer Setup (Create AhBiYout-Helper-Setup.exe)" -ForegroundColor Gray
+        Write-Host "  [4] Compile Windows Installer Setup (Create AhBi_BaroFix-Setup.exe)" -ForegroundColor Gray
         Write-Host "  [5] Done / Exit Build Suite" -ForegroundColor Gray
         Write-Host "  [6] Build and Run All Targets (1 to 4 All Once)" -ForegroundColor Gray
         Write-Host "  [7] Build Ultra-Lightweight Standalone Tauri Modules (z-Size Opt)" -ForegroundColor Gray
@@ -149,7 +149,7 @@ try {
                 Write-Host "=======================================================================" -ForegroundColor Green
                 Write-Host "[SUCCESS] Windows Installer Setup package compiled successfully!" -ForegroundColor Green
                 Write-Host "[INFO] Destination output catalog: release\" -ForegroundColor White
-                Write-Host "[INFO] Setup Executable: release\AhBiYout-Helper-Setup.exe" -ForegroundColor White
+                Write-Host "[INFO] Setup Executable: release\AhBi_BaroFix-Setup-v0.6.1.exe" -ForegroundColor White
                 Write-Host "=======================================================================" -ForegroundColor Green
                 Read-Host "Press Enter to return to menu..."
             }
@@ -185,7 +185,7 @@ try {
                     Write-Host "=======================================================================" -ForegroundColor Green
                     Write-Host "[SUCCESS] Windows Installer Setup package compiled successfully!" -ForegroundColor Green
                     Write-Host "[INFO] Destination output catalog: release\" -ForegroundColor White
-                    Write-Host "[INFO] Setup Executable: release\AhBiYout-Helper-Setup.exe" -ForegroundColor White
+                    Write-Host "[INFO] Setup Executable: release\AhBi_BaroFix-Setup-v0.6.1.exe" -ForegroundColor White
                     Write-Host "=======================================================================" -ForegroundColor Green
                 } catch {
                     Write-Host "[ERROR] Installer Build Subtask failed during sequence: $_" -ForegroundColor Red

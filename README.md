@@ -1,4 +1,4 @@
-# 🛠️ AhBi_BaroFix (v0.6.0)
+# 🛠️ AhBi_BaroFix (v0.6.1)
 
 **AhBi_BaroFix**는 Windows 10/11 및 WinPE 오프라인 환경에서 발생하는 시스템 오류, 블루스크린(BSOD), 업데이트 실패, 네트워크 장애를 자동 진단하고 **181개 검증된 원클릭 복구 도구**로 즉시 해결하는 경량 통합 복구 스위트입니다.
 
@@ -25,10 +25,11 @@
 
 ## 🌐 공식 채널 (Official Channels)
 
-- **개발자**: AhBiYout (CISNET)
-- **GitHub**: [https://github.com/AhBiYout-all/AhBiYout-Helper](https://github.com/AhBiYout-all/AhBiYout-Helper)
-- **블로그**: [https://ahbiyoutvibe.blogspot.com/](https://ahbiyoutvibe.blogspot.com/)
-- **소속**: [https://www.cisnet.co.kr](https://www.cisnet.co.kr)
+- **개발자**: AhBiYout
+- **저작권**: AhBiYout
+- **소속회사**: (주)청운정보시스템 ([https://www.cisnet.co.kr](https://www.cisnet.co.kr))
+- **GitHub**: [https://github.com/AhBiYout-all/AhBi_BaroFix](https://github.com/AhBiYout-all/AhBi_BaroFix)
+- **공식 구글 블로그**: [https://ahbiyoutvibe.blogspot.com/](https://ahbiyoutvibe.blogspot.com/)
 
 ---
-© 1998-2026 CISNET & AhBiYout. All Rights Reserved.
+Copyright © 1998-2026 AhBiYout. All Rights Reserved.

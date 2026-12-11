@@ -1,16 +1,20 @@
 {
-  "name": "ahbiyout-helper",
-  "version": "0.6.0",
+  "name": "ahbi-barofix",
+  "version": "0.6.1",
   "main": "main.js",
-  "description": "AhBiYout Sharing Helper - Windows Network & System Management Suite",
+  "description": "AhBi_BaroFix - Windows Auto-Diagnostics, System Repair & Precision One-Click Fix Suite",
   "engines": {
     "node": ">=22.12.0"
   },
   "author": {
-    "name": "AhBiYout (CISNET)",
-    "url": "https://github.com/AhBiYout-all/AhBiYout-Helper"
+    "name": "AhBiYout ((주)청운정보시스템 / CISNET)",
+    "url": "https://github.com/AhBiYout-all"
   },
-  "homepage": "https://github.com/AhBiYout-all/AhBiYout-Helper",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/AhBiYout-all/AhBi_BaroFix.git"
+  },
+  "homepage": "https://github.com/AhBiYout-all/AhBi_BaroFix",
   "scripts": {
     "dev": "vite --port 3000 --host 0.0.0.0",
     "dev:dashboard": "vite",
@@ -25,10 +29,7 @@
     "electron:dev": "electron .",
     "electron:dashboard": "electron . --app=dashboard",
     "electron:sharing": "electron . --app=network_accounts",
-    "electron:build": "vite build && electron-builder --win",
-    "build:allinone": "vite build && electron-builder --config build-config-allinone.json",
-    "build:modules": "npm run build:allinone",
-    "build:standalone": "npm run build:allinone",
+    "electron:build": "vite build && electron-builder --win nsis",
     "tauri": "tauri"
   },
   "dependencies": {
@@ -55,12 +56,11 @@
     "vite-plugin-javascript-obfuscator": "^3.1.0"
   },
   "build": {
-    "appId": "com.ahbiyout.helper",
-    "productName": "AhBiYout-Helper",
-    "copyright": "Copyright © 1998-2026 CISNET & AhBiYout. All rights reserved.",
+    "appId": "com.ahbiyout.barofix",
+    "productName": "AhBi_BaroFix",
+    "copyright": "Copyright © 1998-2026 AhBiYout. All rights reserved.",
     "compression": "maximum",
-    "asar": true,
-    "asarUnpack": [],
+    "asar": false,
     "files": [
       "dist/**/*",
       "main.js",
@@ -68,6 +68,15 @@
       "package.json",
       "icon.ico",
       "public/config.json",
+      "!docs/**/*",
+      "!README.md",
+      "!AGENTS.md",
+      "!*.bat",
+      "!*.ps1",
+      "!*.nsh",
+      "!scripts/**/*",
+      "!src/**/*",
+      "!src-tauri/**/*",
       "!**/node_modules/*/{test,__tests__,tests,powered-test,example,examples,doc,docs,benchmark,benchmarks,demo}",
       "!**/node_modules/*.d.ts",
       "!**/node_modules/.bin",
@@ -80,30 +89,21 @@
     },
     "extraFiles": [
       {
-        "from": "modules",
-        "to": "modules",
-        "filter": [
-          "**/*"
-        ]
-      },
-      {
         "from": "bin",
         "to": "bin",
         "filter": [
-          "**/*"
+          "ahbiyout_core.exe"
         ]
       }
     ],
     "win": {
       "target": [
-        "nsis",
-        "portable",
-        "dir"
+        "nsis"
       ],
       "requestedExecutionLevel": "requireAdministrator",
-      "artifactName": "AhBiYout-Helper.${ext}",
+      "artifactName": "AhBi_BaroFix-Setup-v${version}.${ext}",
       "icon": "icon.ico",
-      "legalTrademarks": "AhBiYout Helper™ CISNET. All rights reserved."
+      "legalTrademarks": "AhBi_BaroFix™ AhBiYout ((주)청운정보시스템). All rights reserved."
     },
     "nsis": {
       "oneClick": false,
@@ -111,13 +111,10 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": "always",
       "createStartMenuShortcut": true,
-      "shortcutName": "AhBiYout Helper",
-      "artifactName": "AhBiYout-Helper-Setup.${ext}",
+      "shortcutName": "AhBi_BaroFix",
+      "uninstallDisplayName": "AhBi_BaroFix",
+      "artifactName": "AhBi_BaroFix-Setup-v${version}.${ext}",
       "include": "installer.nsh"
-    },
-    "portable": {
-      "artifactName": "AhBiYout-Helper-Portable.${ext}",
-      "requestExecutionLevel": "admin"
     }
   }
 }

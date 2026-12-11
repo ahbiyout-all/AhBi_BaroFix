@@ -1,175 +1,143 @@
 @echo off
 chcp 65001 >nul
-:: AHBIYOUT HELPER - AUTOMATED SYSTEM INSTALLER SCRIPT
-:: Description: Deploys the main shell and all 6 separated micro-app modules to the target directory.
+:: AhBi_BaroFix - Unpacked Multi-File Windows Installer Script (v0.6.1)
+:: Supports interactive Delete/Overwrite prompt, silent unattended install (/S),
+:: and silent Windows Firewall registration (base name + versioned app name).
 
 cd /d "%~dp0"
 setlocal enabledelayedexpansion
+title AhBi_BaroFix v0.6.1 - System Installer
 
-title AhBiYout Helper - System Installer
-color 0B
+set "SILENT_MODE=0"
+for %%A in (%*) do (
+    if /I "%%~A"=="/S" set "SILENT_MODE=1"
+    if /I "%%~A"=="--silent" set "SILENT_MODE=1"
+    if /I "%%~A"=="-Silent" set "SILENT_MODE=1"
+)
 
-echo =======================================================================
-echo          AHBIYOUT HELPER - SYSTEM INSTALLATION WIZARD
-echo =======================================================================
-echo [*] Local Time: %date% %time%
-echo.
+set "APP_NAME=AhBi_BaroFix"
+set "APP_VERSION=0.6.1"
+set "APP_VERSIONED_NAME=AhBi_BaroFix v0.6.1"
+set "TARGET_PATH=C:\Program Files\AhBi_BaroFix"
+set "INSTALL_ACTION=OVERWRITE"
 
-set "DEFAULT_INSTALL_PATH=C:\Program Files\AhBiYoutHelper"
-set "TARGET_PATH=%DEFAULT_INSTALL_PATH%"
+:: Existing installation check
+if exist "%TARGET_PATH%\AhBi_BaroFix.exe" (
+    if "!SILENT_MODE!"=="1" (
+        set "INSTALL_ACTION=OVERWRITE"
+    ) else (
+        echo =======================================================================
+        echo [!] Existing installation detected at: "%TARGET_PATH%"
+        echo =======================================================================
+        echo  [D] Delete existing installation first and install fresh
+        echo  [O] Overwrite existing files (Default)
+        echo  [C] Cancel installation
+        set /p USER_ACTION="Select option [D/O/C]: "
+        if /I "!USER_ACTION!"=="C" exit /b 0
+        if /I "!USER_ACTION!"=="D" set "INSTALL_ACTION=CLEAN"
+    )
+)
 
-echo [!] Target Installation Directory:
-echo     "%TARGET_PATH%"
-echo.
-echo =======================================================================
-echo          [INSTALLATION MANIFEST - FILES AND MODULES]
-echo =======================================================================
-echo [*] The following structure and files will be deployed:
-echo.
-echo     Target: %TARGET_PATH%\
-echo     ├── AhBiYoutHelper.exe (Main Shell Controller)
-echo     ├── \modules\ (Standalone Master Suite)
-echo     │   └── AhBiYout_AllInOne.exe (★ All-in-One Master Suite)
-echo     ├── \bin\
-echo     │   └── ahbiyout_core.exe (Native C++ Core)
-echo     ├── \Logs\ (System Operation Logs)
-echo     ├── \Backups\ (Registry and BCD Backups)
-echo     ├── Desktop Shortcut: %%USERPROFILE%%\Desktop\AhBiYout Helper.lnk
-echo     └── Registry: HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\AhBiYoutHelperPro
-echo.
-echo =======================================================================
-
-echo [*] Starting automated deployment via PowerShell...
-echo.
+if "!SILENT_MODE!"=="0" (
+    echo =======================================================================
+    echo          %APP_VERSIONED_NAME% - UNPACKED SYSTEM INSTALLER
+    echo =======================================================================
+    echo [*] Target Directory : "%TARGET_PATH%"
+    echo [*] Install Mode     : Unpacked Multi-File (No portable / extra docs)
+    echo [*] Firewall Rules   : "%APP_NAME%" ^& "%APP_VERSIONED_NAME%"
+    echo.
+)
 
 powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "& {
-    $installPath = '%TARGET_PATH%';
-    $sourceDir = '%~dp0';
-    $appName = 'AhBiYout Helper';
-    $registryPath = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\AhBiYoutHelperPro';
+    $ErrorActionPreference = 'Stop'
+    $installPath = '%TARGET_PATH%'
+    $sourceDir = '%~dp0'
+    $appName = '%APP_NAME%'
+    $appVersion = '%APP_VERSION%'
+    $versionedName = '%APP_VERSIONED_NAME%'
+    $action = '%INSTALL_ACTION%'
+    $silent = ('%SILENT_MODE%' -eq '1')
+    $registryPath = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\AhBi_BaroFix'
 
-    Write-Host '[1/6] Creating Target Directories at:' -ForegroundColor Cyan;
-    Write-Host '      ' $installPath -ForegroundColor Yellow;
+    if ($action -eq 'CLEAN' -and (Test-Path $installPath)) {
+        if (-not $silent) { Write-Host '[*] Removing previous installation...' -ForegroundColor Yellow }
+        Remove-Item -Path $installPath -Recurse -Force -ErrorAction SilentlyContinue
+    }
 
-    $modulesDir = Join-Path -Path $installPath -ChildPath 'modules';
-    $binDir = Join-Path -Path $installPath -ChildPath 'bin';
-    $logsDir = Join-Path -Path $installPath -ChildPath 'Logs';
-    $backupsDir = Join-Path -Path $installPath -ChildPath 'Backups';
+    $binDir = Join-Path $installPath 'bin'
+    $logsDir = Join-Path $installPath 'Logs'
+    $backupsDir = Join-Path $installPath 'Backups'
+    foreach ($d in @($installPath, $binDir, $logsDir, $backupsDir)) {
+        if (!(Test-Path $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
+    }
 
-    $dirs = @($installPath, $modulesDir, $binDir, $logsDir, $backupsDir);
-    foreach ($d in $dirs) {
-        if (!(Test-Path -Path $d)) {
-            New-Item -ItemType Directory -Path $d -Force | Out-Null
-            Write-Host '  [+] Created:' $d -ForegroundColor Green
-        } else {
-            Write-Host '  [*] Exists:' $d -ForegroundColor DarkGray
+    $unpackedSources = @(
+        (Join-Path $sourceDir 'release\win-unpacked'),
+        (Join-Path $sourceDir 'win-unpacked')
+    )
+    $unpackedDir = $unpackedSources | Where-Object { Test-Path (Join-Path $_ 'AhBi_BaroFix.exe') } | Select-Object -First 1
+
+    if ($unpackedDir) {
+        Get-ChildItem -Path $unpackedDir | Where-Object { $_.Name -notin @('README.md', 'docs', 'modules') } | ForEach-Object {
+            Copy-Item -Path $_.FullName -Destination (Join-Path $installPath $_.Name) -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
 
-    Write-Host '`n[2/6] Deploying Main Shell Process...' -ForegroundColor Cyan;
-    $mainExe = Join-Path -Path $installPath -ChildPath 'AhBiYoutHelper.exe';
-    $sourceExe = '';
+    $mainExe = Join-Path $installPath 'AhBi_BaroFix.exe'
     $possibleSources = @(
-        (Join-Path $sourceDir 'AhBiYoutHelper.exe'),
-        (Join-Path $sourceDir 'AhBiYout-Helper.exe'),
-        (Join-Path $sourceDir 'release\AhBiYoutHelper.exe'),
-        (Join-Path $sourceDir 'release\AhBiYout-Helper.exe'),
-        (Join-Path $sourceDir 'release\win-unpacked\AhBiYout-Helper.exe'),
-        (Join-Path $sourceDir 'release\win-unpacked\AhBiYoutHelper.exe')
-    );
-    foreach ($s in $possibleSources) {
-        if (Test-Path $s) { $sourceExe = $s; break; }
-    }
-
-    if ($sourceExe -ne '') {
+        (Join-Path $sourceDir 'AhBi_BaroFix.exe'),
+        (Join-Path $sourceDir 'release\win-unpacked\AhBi_BaroFix.exe'),
+        (Join-Path $sourceDir 'release\AhBi_BaroFix.exe')
+    )
+    $sourceExe = $possibleSources | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if ($sourceExe -and !(Test-Path $mainExe)) {
         Copy-Item -Path $sourceExe -Destination $mainExe -Force
-        Copy-Item -Path $sourceExe -Destination (Join-Path $installPath 'AhBiYout-Helper.exe') -Force
-        Write-Host '  [+] Deployed Main Shell:' $mainExe -ForegroundColor Green
-    } else {
-        Write-Host '  [!] Main source exe not found in release, generating bootstrap binary...' -ForegroundColor Yellow
-        [System.IO.File]::WriteAllText($mainExe, "AHBIYOUT_HELPER_CORE_BOOTSTRAP")
     }
 
-    Write-Host '`n[3/6] Deploying Standalone Master Suite (AhBiYout_AllInOne.exe)...' -ForegroundColor Cyan;
-    $allInOneDest = Join-Path -Path $modulesDir -ChildPath 'AhBiYout_AllInOne.exe';
-    $srcModule = Join-Path -Path (Join-Path $sourceDir 'modules') -ChildPath 'AhBiYout_AllInOne.exe';
-    $srcReleaseModule = Join-Path -Path (Join-Path $sourceDir 'release\modules') -ChildPath 'AhBiYout_AllInOne.exe';
-    $srcReleaseRoot = Join-Path -Path (Join-Path $sourceDir 'release') -ChildPath 'AhBiYout_AllInOne.exe';
-
-    if (Test-Path $srcModule) {
-        Copy-Item -Path $srcModule -Destination $allInOneDest -Force
-        Write-Host '  [+] Copied Standalone Master Suite:' $allInOneDest -ForegroundColor Green
-    } elseif (Test-Path $srcReleaseModule) {
-        Copy-Item -Path $srcReleaseModule -Destination $allInOneDest -Force
-        Write-Host '  [+] Copied Standalone Master Suite:' $allInOneDest -ForegroundColor Green
-    } elseif (Test-Path $srcReleaseRoot) {
-        Copy-Item -Path $srcReleaseRoot -Destination $allInOneDest -Force
-        Write-Host '  [+] Copied Standalone Master Suite:' $allInOneDest -ForegroundColor Green
-    } elseif ($sourceExe -ne '') {
-        Copy-Item -Path $sourceExe -Destination $allInOneDest -Force
-        Write-Host '  [+] Initialized Master Suite Binary:' $allInOneDest -ForegroundColor Green
-    } else {
-        [System.IO.File]::WriteAllText($allInOneDest, "AHBIYOUT_ALLINONE_BOOTSTRAP")
-        Write-Host '  [+] Created Master Suite Binary:' $allInOneDest -ForegroundColor Green
-    }
-
-    Write-Host '`n[4/6] Linking Native C++ Core Sidecar...' -ForegroundColor Cyan;
-    $coreExe = Join-Path -Path $binDir -ChildPath 'ahbiyout_core.exe';
-    $possibleCoreSources = @(
-        (Join-Path $sourceDir 'ahbiyout_core.exe'),
+    $coreDest = Join-Path $binDir 'ahbiyout_core.exe'
+    $coreSrc = @(
         (Join-Path $sourceDir 'bin\ahbiyout_core.exe'),
-        (Join-Path $sourceDir 'release\bin\ahbiyout_core.exe')
-    );
-    $coreFound = $false;
-    foreach ($cs in $possibleCoreSources) {
-        if (Test-Path $cs) {
-            Copy-Item -Path $cs -Destination $coreExe -Force
-            $coreFound = $true;
-            Write-Host '  [+] Deployed Native Sidecar:' $coreExe -ForegroundColor Green
-            break;
+        (Join-Path $sourceDir 'ahbiyout_core.exe')
+    ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if ($coreSrc) {
+        Copy-Item -Path $coreSrc -Destination $coreDest -Force
+    }
+
+    # Silent Windows Firewall Rule Registration (Base Name + Versioned Name)
+    if (Test-Path $mainExe) {
+        foreach ($ruleName in @($appName, $versionedName)) {
+            cmd /c netsh advfirewall firewall delete rule name=""$ruleName"" >nul 2>&1
+            cmd /c netsh advfirewall firewall add rule name=""$ruleName"" dir=in action=allow program=""$mainExe"" enable=yes profile=any >nul 2>&1
+            cmd /c netsh advfirewall firewall add rule name=""$ruleName"" dir=out action=allow program=""$mainExe"" enable=yes profile=any >nul 2>&1
         }
     }
-    if (-not $coreFound) {
-        [System.IO.File]::WriteAllText($coreExe, "AHBIYOUT_NATIVE_CORE_SIDECAR")
-        Write-Host '  [+] Initialized Native Sidecar:' $coreExe -ForegroundColor Green
-    }
 
-    Write-Host '`n[5/6] Creating Desktop Shortcut...' -ForegroundColor Cyan;
+    # Desktop Shortcut
     try {
-        $WshShell = New-Object -ComObject WScript.Shell;
-        $DesktopPath = [System.Environment]::GetFolderPath('Desktop');
-        $Shortcut = $WshShell.CreateShortcut("""$DesktopPath\$appName.lnk""");
-        $Shortcut.TargetPath = """$mainExe""";
-        $Shortcut.WorkingDirectory = """$installPath""";
-        $Shortcut.Description = 'AhBiYout Helper';
-        $Shortcut.Save();
-        Write-Host '  [+] Desktop Link:' """$DesktopPath\$appName.lnk""" -ForegroundColor Green
-    } catch {
-        Write-Host '  [!] Shortcut Info:' $_.Exception.Message -ForegroundColor Yellow
-    }
+        $WshShell = New-Object -ComObject WScript.Shell
+        $DesktopPath = [System.Environment]::GetFolderPath('Desktop')
+        $Shortcut = $WshShell.CreateShortcut((Join-Path $DesktopPath ($appName + '.lnk')))
+        $Shortcut.TargetPath = $mainExe
+        $Shortcut.WorkingDirectory = $installPath
+        $Shortcut.Description = $versionedName
+        $Shortcut.Save()
+    } catch {}
 
-    Write-Host '`n[6/6] Registering in Windows Add/Remove Programs (Registry)...' -ForegroundColor Cyan;
-    try {
-        if (!(Test-Path -Path $registryPath)) {
-            New-Item -Path $registryPath -Force | Out-Null
-        }
-        Set-ItemProperty -Path $registryPath -Name 'DisplayName' -Value $appName -Force
-        Set-ItemProperty -Path $registryPath -Name 'DisplayVersion' -Value '18.19.4' -Force
-        Set-ItemProperty -Path $registryPath -Name 'Publisher' -Value 'AhBiYout (CISNET)' -Force
-        Set-ItemProperty -Path $registryPath -Name 'InstallLocation' -Value $installPath -Force
-        Write-Host '  [+] Registry Key configured successfully.' -ForegroundColor Green
-    } catch {
-        Write-Host '  [!] Registry Note:' $_.Exception.Message -ForegroundColor Yellow
-    }
+    # Uninstall Registry
+    if (!(Test-Path $registryPath)) { New-Item -Path $registryPath -Force | Out-Null }
+    Set-ItemProperty -Path $registryPath -Name 'DisplayName' -Value $appName -Force
+    Set-ItemProperty -Path $registryPath -Name 'DisplayVersion' -Value $appVersion -Force
+    Set-ItemProperty -Path $registryPath -Name 'Publisher' -Value 'AhBiYout ((주)청운정보시스템)' -Force
+    Set-ItemProperty -Path $registryPath -Name 'InstallLocation' -Value $installPath -Force
 
-    Write-Host '`n=======================================================================' -ForegroundColor Green;
-    Write-Host '             [SUCCESS] INSTALLATION COMPLETED SUCCESSFULLY' -ForegroundColor Green;
-    Write-Host '=======================================================================' -ForegroundColor Green;
-    Write-Host 'Target Location: ' $installPath -ForegroundColor White;
+    if (-not $silent) {
+        Write-Host '[SUCCESS] Unpacked installation and firewall registration completed.' -ForegroundColor Green
+    }
 }"
 
-echo.
-echo =======================================================================
-echo [*] Installation finished.
-echo =======================================================================
-pause
+if "!SILENT_MODE!"=="0" (
+    echo.
+    echo [*] Installation completed.
+    pause
+)
+exit /b 0

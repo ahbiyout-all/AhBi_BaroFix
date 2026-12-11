@@ -1,6 +1,6 @@
-# 📘 AhBi_BaroFix v0.6.0 사용자 가이드 (User Guide)
+# 📘 AhBi_BaroFix v0.6.1 사용자 가이드 (User Guide)
 **문서 식별자**: `DOC-AHBI-USER-GUIDE-v0.5.0`  
-**기준 버전**: AhBi_BaroFix v0.6.0  
+**기준 버전**: AhBi_BaroFix v0.6.1  
 **저작권**: Copyright © 1998-2026 CISNET & AhBiYout. All Rights Reserved.  
 
 ---
