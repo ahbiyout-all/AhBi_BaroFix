@@ -1,12 +1,12 @@
 @echo off
 chcp 65001 >nul
-:: AhBi_BaroFix - Unpacked Multi-File Windows Installer Script (v0.6.7)
+:: AhBi_BaroFix - Unpacked Multi-File Windows Installer Script (v0.6.8)
 :: Supports interactive Delete/Overwrite prompt, silent unattended install (/S),
 :: and silent Windows Firewall registration (base name + versioned app name).
 
 cd /d "%~dp0"
 setlocal enabledelayedexpansion
-title AhBi_BaroFix v0.6.7 - System Installer
+title AhBi_BaroFix v0.6.8 - System Installer
 
 set "SILENT_MODE=0"
 for %%A in (%*) do (
@@ -16,8 +16,8 @@ for %%A in (%*) do (
 )
 
 set "APP_NAME=AhBi_BaroFix"
-set "APP_VERSION=0.6.7"
-set "APP_VERSIONED_NAME=AhBi_BaroFix v0.6.7"
+set "APP_VERSION=0.6.8"
+set "APP_VERSIONED_NAME=AhBi_BaroFix v0.6.8"
 set "TARGET_PATH=C:\Program Files\AhBi_BaroFix"
 set "INSTALL_ACTION=OVERWRITE"
 

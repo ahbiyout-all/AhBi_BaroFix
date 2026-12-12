@@ -1,3 +1,17 @@
+# 🛠 AhBi_BaroFix v0.6.8 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.6.8 (Fix Tauri TaskDialogIndirect Entry Point Error on Windows)
+- **배포일**: 2026년 12월 12일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. Tauri v2 실행 시 `TaskDialogIndirect` 시작 지점 오류 해결 (`src-tauri/admin.manifest`)
+- 관리자 권한(`requireAdministrator`) 사용자 지정 매니페스트 적용 시 누락되어 있던 `Microsoft.Windows.Common-Controls` (`version="6.0.0.0"`) 어셈블리 의존성 선언을 추가해 `comctl32.dll` v6가 정상 로드되도록 수정했습니다.
+- `AhBi_BaroFix-Tauri-Portable` 및 `AhBi_BaroFix-Tauri-Setup` 실행 파일의 시작 시 발생하던 `프로시저 시작 지점 TaskDialogIndirect을(를) 찾을 수 없습니다` 오류를 해소하고, 고해상도 디스플레이를 위한 `PerMonitorV2` DPI 인식 설정을 함께 반영했습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.6.7 (PATCH) 노트 (Patch Notes)
 
 ## 📅 패치 개요

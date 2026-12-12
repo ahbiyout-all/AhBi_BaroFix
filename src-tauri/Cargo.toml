@@ -1,6 +1,6 @@
 [package]
 name = "ahbi_barofix"
-version = "0.6.7"
+version = "0.6.8"
 description = "AhBi_BaroFix - Windows Auto-Diagnostics, System Repair & Precision One-Click Fix Suite"
 authors = ["AhBiYout"]
 license = ""

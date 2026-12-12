@@ -170,3 +170,4 @@ test.js
 # 11. AI Studio & Platform Metadata
 # -----------------------------------------------------------------------
 .aistudio/
+public/assets/aistudio/
