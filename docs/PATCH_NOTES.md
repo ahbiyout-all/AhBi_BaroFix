@@ -1,3 +1,21 @@
+# 🛠 AhBi_BaroFix v0.7.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.7.0 (Guided Auto-Reboot & Post-Reboot Automated Continuation System)
+- **배포일**: 2026년 12월 12일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 재부팅 필요 오류 자동 감지 · 사용자 안내 모달 · 카운트다운 자동 재부팅 (`RebootGuidanceModal.tsx`, `rebootResumeService.ts`)
+- 자동 오류 스캔, 증상별 마법사, 전체 원클릭 해결 목록에서 시스템 재부팅이 필요한 복구 항목(`netReset`, `dism`, `sfc`, `deletePendingXml`, `disableSmb1`, `resetSecPol` 등)이 적용되면 전용 **재부팅 및 자동 복귀 안내 창**이 즉시 실행됩니다.
+- 완료된 복구 내역, 재부팅 후 이어서 실행할 대기 작업 및 자동 재검증 계획을 한눈에 안내하며, 15초 자동 재부팅 카운트다운(일시정지·15초 연장·지금 바로 재부팅·나중에 재부팅·웹 미리보기 시뮬레이션 전환)을 지원합니다.
+
+### 2. Windows 1회성 자동 복귀 실행 및 재부팅 후 이어서 작업 완료 (`main.js`, `lib.rs`, `App.tsx`, `AutoDiagnosticsPanel.tsx`, `ExtraTab.tsx`)
+- 재부팅 직전 작업 세션(적용 완료 내역, 보류된 후속 복구 큐, 자동 스캔 대상 드라이브 및 직전 건강도 기준선)을 `%LOCALAPPDATA%\AhBiYout\reboot_resume.json`과 로컬 저장소에 이중 기록하고, Windows 작업 스케줄러(`AhBiBaroFixPostRebootResume` 최고 권한) 또는 `RunOnce` 레지스트리에 `--resume-after-reboot` 1회성 자동 실행을 등록합니다.
+- 일괄 복구 중 `deletePendingXml` 실행 후 `DISM`/`SFC` 작업이 남은 경우 안전하게 체크포인트로 중단하여 재부팅 후 잠금이 해제된 상태에서 후속 복구 및 전후 비교 검증 스캔(`before → after`)을 자동으로 완료하며, 복귀 즉시 시작 작업 등록을 깔끔하게 제거합니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.6.10 (PATCH) 노트 (Patch Notes)
 
 ## 📅 패치 개요

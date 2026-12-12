@@ -12,6 +12,7 @@ import { ModalErrorBoundary } from './ModalErrorBoundary';
 const HelpDetailModal = React.lazy(() => import('./shell/HelpDetailModal'));
 const GitHubUpdateModal = React.lazy(() => import('./shell/GitHubUpdateModal'));
 const WizardGuideModal = React.lazy(() => import('./shell/WizardGuideModal'));
+const RebootGuidanceModal = React.lazy(() => import('./shell/RebootGuidanceModal'));
 
 interface ModalRendererProps {
   runSystemAction: RunSystemAction;
@@ -117,6 +118,23 @@ const ModalRenderer: React.FC<ModalRendererProps> = ({ addLog }) => {
                   issue={modalData?.issue || null}
                   relatedIssues={modalData?.relatedIssues || []}
                   onExecuteBuiltinFix={modalData?.onExecuteBuiltinFix}
+                />
+              </ModalWrapper>
+            )}
+            {activeModal === 'REBOOT_GUIDANCE' && (
+              <ModalWrapper
+                isOpen={true}
+                onClose={closeModal}
+                type="center"
+                maxWidth="max-w-2xl"
+                preventCloseOnOutsideClick={true}
+              >
+                <RebootGuidanceModal
+                  isOpen={true}
+                  onClose={closeModal}
+                  lang={lang}
+                  session={modalData?.session || null}
+                  onCancelReboot={modalData?.onCancelReboot}
                 />
               </ModalWrapper>
             )}

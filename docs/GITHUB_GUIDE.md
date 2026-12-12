@@ -1,4 +1,4 @@
-# 🐙 AhBi_BaroFix - GitHub 저장소 · 릴리즈 · CI/CD 운영 문서 (`v0.6.10`)
+# 🐙 AhBi_BaroFix - GitHub 저장소 · 릴리즈 · CI/CD 운영 문서 (`v0.7.0`)
 
 > 이 문서는 GitHub 저장소(`https://github.com/AhBiYout-all/AhBi_BaroFix`) 및 GitHub Releases 본문·위키에 바로 활용할 수 있도록 **[작성 모드 (서식 있는 텍스트 / Markdown)]**와 **[HTML 편집 모드]**를 함께 제공합니다.
 
@@ -47,7 +47,7 @@ GitHub 저장소에는 **실제 빌드에 필요한 핵심 소스코드, 공식 
 - **폴더 풀림(Unpacked Multi-File) 개별 파일 설치**: `"asar": false` 설정으로 실행 리소스를 개별 파일로 풀림 설치하며, 설치 폴더 내부에는 불필요한 문서(`docs/**`, `README.md`) 및 포터블 파일을 포함하지 않습니다. Tauri v2 버전은 `build_tauri.bat` 또는 `npx tauri build --bundles nsis`로 별도 경량 인스톨러와 포터블 EXE를 생성합니다.
 - **기존 설치 감지 분기**: 설치 시 레지스트리 및 설치 폴더를 검사해 기존 버전이 있으면 **[예: 기존 버전 삭제 후 새로 설치] / [아니오: 덮어쓰기] / [취소]**를 선택할 수 있습니다.
 - **무인 설치 지원**: `/S` 플래그 실행 시 모든 확인 대화 상자를 생략하고 자동으로 업그레이드 및 설치를 완료합니다.
-- **방화벽 규칙 조용한 사전 등록**: 설치 중 콘솔 창 노출 없이 `netsh advfirewall firewall`로 **기본 앱 이름(`AhBi_BaroFix`)**과 **버전 포함 이름(`AhBi_BaroFix v0.6.10`)** 양쪽의 인바운드·아웃바운드 허용 규칙을 자동 등록하며, 제거 시 깔끔히 삭제합니다.
+- **방화벽 규칙 조용한 사전 등록**: 설치 중 콘솔 창 노출 없이 `netsh advfirewall firewall`로 **기본 앱 이름(`AhBi_BaroFix`)**과 **버전 포함 이름(`AhBi_BaroFix v0.7.0`)** 양쪽의 인바운드·아웃바운드 허용 규칙을 자동 등록하며, 제거 시 깔끔히 삭제합니다.
 
 ---
 
@@ -64,7 +64,7 @@ GitHub 저장소에는 **실제 빌드에 필요한 핵심 소스코드, 공식 
 ```html
 <section style="font-family:'Pretendard','Segoe UI',sans-serif;max-width:860px;margin:0 auto;color:#1e293b;line-height:1.7;">
   <div style="background:#0f172a;color:#f8fafc;padding:24px;border-radius:14px;margin-bottom:20px;">
-    <h1 style="margin:0 0 6px 0;font-size:22px;color:#ffffff;">AhBi_BaroFix v0.6.10 — GitHub Release &amp; CI/CD Guide</h1>
+    <h1 style="margin:0 0 6px 0;font-size:22px;color:#ffffff;">AhBi_BaroFix v0.7.0 — GitHub Release &amp; CI/CD Guide</h1>
     <p style="margin:0;color:#94a3b8;font-size:13px;">
       Developer: <strong>AhBiYout</strong> (GitHub: <strong>AhBiYout-all</strong>) · Affiliation: <strong>(주)청운정보시스템 (CISNET)</strong>
     </p>
@@ -82,8 +82,8 @@ GitHub 저장소에는 **실제 빌드에 필요한 핵심 소스코드, 공식 
   <ul>
     <li><strong>Node Runtime</strong>: Node.js 22 LTS + <code>FORCE_JAVASCRIPT_ACTIONS_TO_NODE24=true</code> (Node.js 20 EOL compliant).</li>
     <li><strong>Target Platform</strong>: Windows x64 PC &amp; WinPE only (no APK/iOS targets).</li>
-    <li><strong>Release Assets</strong>: Windows Setup &amp; Portable EXEs (<code>AhBi_BaroFix-Setup-v0.6.10.exe</code>, <code>AhBi_BaroFix-Portable-v0.6.10.exe</code>, <code>AhBi_BaroFix-Tauri-Setup-v0.6.10.exe</code>, <code>AhBi_BaroFix-Tauri-Portable-v0.6.10.exe</code>).</li>
-    <li><strong>Installer &amp; Portable Mode</strong>: Unpacked Multi-File NSIS (<code>asar: false</code>), Tauri v2 NSIS, standalone single-file Portable EXEs, existing install Delete/Overwrite prompt, silent <code>/S</code> switch, and quiet Windows Firewall rules for both <code>AhBi_BaroFix</code> and <code>AhBi_BaroFix v0.6.10</code>.</li>
+    <li><strong>Release Assets</strong>: Windows Setup &amp; Portable EXEs (<code>AhBi_BaroFix-Setup-v0.7.0.exe</code>, <code>AhBi_BaroFix-Portable-v0.7.0.exe</code>, <code>AhBi_BaroFix-Tauri-Setup-v0.7.0.exe</code>, <code>AhBi_BaroFix-Tauri-Portable-v0.7.0.exe</code>).</li>
+    <li><strong>Installer &amp; Portable Mode</strong>: Unpacked Multi-File NSIS (<code>asar: false</code>), Tauri v2 NSIS, standalone single-file Portable EXEs, existing install Delete/Overwrite prompt, silent <code>/S</code> switch, and quiet Windows Firewall rules for both <code>AhBi_BaroFix</code> and <code>AhBi_BaroFix v0.7.0</code>.</li>
   </ul>
 
   <h2 style="font-size:18px;border-bottom:2px solid #e2e8f0;padding-bottom:6px;">3. Auto-Updater &amp; Clean Sync Rules</h2>

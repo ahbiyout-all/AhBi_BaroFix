@@ -315,8 +315,11 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
       return 'Set-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\FileSystem" -Name "LongPathsEnabled" -Value 1 -Type DWord';
     case 'repair-restart-explorer':
       return 'taskkill /f /im explorer.exe; start explorer.exe';
-    case 'system-reboot':
-      return 'shutdown /r /t 0';
+    case 'system-reboot': {
+      const rawDelay = typeof safePayload.delaySec === 'number' ? Math.floor(safePayload.delaySec) : 0;
+      const delay = Math.max(0, Math.min(300, rawDelay));
+      return `shutdown /r /t ${delay} /f`;
+    }
     case 'app-installation':
       return payload.cmd;
     case 'open-log-folder':

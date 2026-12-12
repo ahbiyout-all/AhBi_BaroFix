@@ -4,8 +4,8 @@
 IDI_APPICON ICON "../../icon.ico"
 
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION     0,6,10,0
-PRODUCTVERSION  0,6,10,0
+FILEVERSION     0,7,0,0
+PRODUCTVERSION  0,7,0,0
 FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
 FILEFLAGS       0x0L
 FILEOS          VOS_NT_WINDOWS32
@@ -18,26 +18,26 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "CISNET (https://www.cisnet.co.kr/)\0"
             VALUE "FileDescription",  "AhBi_BaroFix C++ Native High-Privilege Sidecar Engine\0"
-            VALUE "FileVersion",      "0.6.10.0\0"
+            VALUE "FileVersion",      "0.7.0.0\0"
             VALUE "InternalName",     "ahbiyout_core\0"
             VALUE "LegalCopyright",   "Copyright (C) 1998-2026 AhBiYout. All rights reserved.\0"
             VALUE "LegalTrademarks",  "AhBi_BaroFix(TM) AhBiYout. All rights reserved.\0"
             VALUE "OriginalFilename", "ahbiyout_core.exe\0"
             VALUE "ProductName",      "AhBi_BaroFix\0"
-            VALUE "ProductVersion",   "0.6.10\0"
+            VALUE "ProductVersion",   "0.7.0\0"
             VALUE "Comments",         "Windows Auto-Diagnostics, System Repair & Precision Diagnostics Suite (Dev: AhBiYout, Blog: https://ahbiyoutvibe.blogspot.com/)\0"
         END
         BLOCK "040904B0" // English (US) Unicode
         BEGIN
             VALUE "CompanyName",      "CISNET (https://www.cisnet.co.kr/)\0"
             VALUE "FileDescription",  "AhBi_BaroFix C++ Native High-Privilege Sidecar Engine\0"
-            VALUE "FileVersion",      "0.6.10.0\0"
+            VALUE "FileVersion",      "0.7.0.0\0"
             VALUE "InternalName",     "ahbiyout_core\0"
             VALUE "LegalCopyright",   "Copyright (C) 1998-2026 AhBiYout. All rights reserved.\0"
             VALUE "LegalTrademarks",  "AhBi_BaroFix(TM) AhBiYout. All rights reserved.\0"
             VALUE "OriginalFilename", "ahbiyout_core.exe\0"
             VALUE "ProductName",      "AhBi_BaroFix\0"
-            VALUE "ProductVersion",   "0.6.10\0"
+            VALUE "ProductVersion",   "0.7.0\0"
             VALUE "Comments",         "Windows Auto-Diagnostics, System Repair & Precision Diagnostics Suite (Dev: AhBiYout, Blog: https://ahbiyoutvibe.blogspot.com/)\0"
         END
     END

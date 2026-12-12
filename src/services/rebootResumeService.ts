@@ -1,0 +1,404 @@
+import { safeStorage } from '@/utils/safeStorage';
+import { ALL_SCAN_DOMAIN_IDS, ScanDepth, ScanDomainId, ScanIssue, ScanSeverity } from '@/services/windowsAutoScanner';
+import { HELP_DATA, HELP_DATA_EN } from '@/constants/helpData';
+import { systemApi } from '@/services/systemApi';
+import { escapePsString } from '@/services/powerShellCommands';
+
+export const REBOOT_RESUME_STORAGE_KEY = 'ahbi_barofix_reboot_resume_v1';
+export const REBOOT_RESUME_TASK_NAME = 'AhBiBaroFixPostRebootResume';
+export const REBOOT_RESUME_RUNONCE_NAME = 'AhBi_BaroFix_Resume';
+
+export type ResumeFeatureTab = 'auto_scan' | 'wizard' | 'catalog' | 'favorites';
+export type RebootResumeSource = 'auto_scan' | 'catalog' | 'wizard' | 'favorites' | 'manual';
+export type RebootResumeStatus = 'pending_reboot' | 'rebooting' | 'resumed' | 'completed' | 'cancelled';
+
+export interface SerializedResumeIssue {
+  id: string;
+  domain: ScanDomainId;
+  severity: ScanSeverity;
+  titleKo: string;
+  titleEn: string;
+  recommendedFixKey: string;
+  needsReboot: boolean;
+  safeToBatch: boolean;
+  estimatedSec: number;
+  evidenceKo?: string;
+  evidenceEn?: string;
+  impactKo?: string;
+  impactEn?: string;
+}
+
+export interface CompletedRebootFixItem {
+  fixKey: string;
+  titleKo: string;
+  titleEn: string;
+  succeeded: boolean;
+  needsReboot: boolean;
+  finishedAt: string;
+}
+
+export interface RebootResumeSession {
+  sessionId: string;
+  createdAt: string;
+  source: RebootResumeSource;
+  featureTab: ResumeFeatureTab;
+  targetDrive: string;
+  scanDepth: ScanDepth;
+  selectedDomains: ScanDomainId[];
+  beforeCount: number;
+  beforeScore: number;
+  appliedBeforeRebootCount: number;
+  failedBeforeRebootCount: number;
+  completedFixes: CompletedRebootFixItem[];
+  remainingIssues: SerializedResumeIssue[];
+  shouldVerifyRescan: boolean;
+  autoLaunchEnabled: boolean;
+  autoRebootDelaySec: number;
+  status: RebootResumeStatus;
+  resumedAt?: string;
+  completedAt?: string;
+  resumedAppliedCount?: number;
+  resumedFailedCount?: number;
+}
+
+/**
+ * Curated set of built-in remediation keys that require a Windows reboot
+ * to finalize registry/servicing/stack changes.
+ */
+export const REBOOT_REQUIRED_FIX_KEYS = new Set<string>([
+  'resetNetwork',
+  'netReset',
+  'resetTCPGlobal',
+  'sfc',
+  'dism',
+  'masterRepair',
+  'deletePendingXml',
+  'clearPagefileOnShutdown',
+  'disableSmb1',
+  'resetSecPol',
+  'disableUac',
+  'disableVbs',
+  'disableFirstLogonAnimation',
+  'disableHibernation',
+  'fastStartup',
+  'skipLockScreen',
+  'enableVerboseStatus',
+  'defenderScan',
+  'gpedit',
+  'resetNgc',
+  'resetGPO'
+]);
+
+const REBOOT_OUTPUT_PATTERN =
+  /restart the computer|reboot required|system must be restarted|you must restart|changes will take effect after.*restart|다시 시작해야|재부팅이 필요|재부팅 후|3010/i;
+
+export const doesFixRequireReboot = (fixKey?: string, commandOutput?: string): boolean => {
+  if (fixKey && REBOOT_REQUIRED_FIX_KEYS.has(fixKey)) {
+    return true;
+  }
+  if (commandOutput && REBOOT_OUTPUT_PATTERN.test(commandOutput)) {
+    return true;
+  }
+  return false;
+};
+
+export const isServicingFixKey = (fixKey?: string): boolean => {
+  return fixKey === 'dism' || fixKey === 'sfc' || fixKey === 'masterRepair';
+};
+
+export const isLockClearingPreRebootKey = (fixKey?: string): boolean => {
+  return fixKey === 'deletePendingXml' || fixKey === 'resetSecPol' || fixKey === 'disableVbs';
+};
+
+export const serializeScanIssue = (issue: ScanIssue): SerializedResumeIssue => ({
+  id: issue.id,
+  domain: issue.domain,
+  severity: issue.severity,
+  titleKo: issue.titleKo,
+  titleEn: issue.titleEn,
+  recommendedFixKey: issue.recommendedFixKey,
+  needsReboot: Boolean(issue.needsReboot),
+  safeToBatch: Boolean(issue.safeToBatch),
+  estimatedSec: issue.estimatedSec || 5,
+  evidenceKo: issue.evidenceKo,
+  evidenceEn: issue.evidenceEn,
+  impactKo: issue.impactKo,
+  impactEn: issue.impactEn
+});
+
+export const getFixDisplayTitles = (fixKey: string): { titleKo: string; titleEn: string } => ({
+  titleKo: HELP_DATA[fixKey]?.title || fixKey,
+  titleEn: HELP_DATA_EN[fixKey]?.title || HELP_DATA[fixKey]?.title || fixKey
+});
+
+export const isDesktopWindowsBridge = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  return Boolean(window.electron || (window as any).__TAURI_INTERNALS__);
+};
+
+export const isLaunchedWithResumeArg = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('resumeReboot') === '1') {
+      return true;
+    }
+    if ((window as any).__TAURI_RESUME_REBOOT__ === true) {
+      return true;
+    }
+  } catch {
+    // ignore URL parse errors
+  }
+  return false;
+};
+
+export const createRebootResumeSession = (params: {
+  source: RebootResumeSource;
+  featureTab: ResumeFeatureTab;
+  targetDrive?: string;
+  scanDepth?: ScanDepth;
+  selectedDomains?: ScanDomainId[];
+  beforeCount?: number;
+  beforeScore?: number;
+  appliedBeforeRebootCount?: number;
+  failedBeforeRebootCount?: number;
+  completedFixes: CompletedRebootFixItem[];
+  remainingIssues?: SerializedResumeIssue[];
+  shouldVerifyRescan?: boolean;
+  autoLaunchEnabled?: boolean;
+  autoRebootDelaySec?: number;
+}): RebootResumeSession => ({
+  sessionId: `reboot_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+  createdAt: new Date().toISOString(),
+  source: params.source,
+  featureTab: params.featureTab,
+  targetDrive: (params.targetDrive || 'C').replace(/[^A-Za-z]/g, '').toUpperCase() || 'C',
+  scanDepth: params.scanDepth || 'deep',
+  selectedDomains: params.selectedDomains && params.selectedDomains.length > 0
+    ? [...params.selectedDomains]
+    : [...ALL_SCAN_DOMAIN_IDS],
+  beforeCount: params.beforeCount ?? 0,
+  beforeScore: params.beforeScore ?? 100,
+  appliedBeforeRebootCount: params.appliedBeforeRebootCount ?? params.completedFixes.filter((f) => f.succeeded).length,
+  failedBeforeRebootCount: params.failedBeforeRebootCount ?? params.completedFixes.filter((f) => !f.succeeded).length,
+  completedFixes: params.completedFixes,
+  remainingIssues: params.remainingIssues || [],
+  shouldVerifyRescan: Boolean(params.shouldVerifyRescan),
+  autoLaunchEnabled: params.autoLaunchEnabled ?? true,
+  autoRebootDelaySec: params.autoRebootDelaySec ?? 15,
+  status: 'pending_reboot'
+});
+
+export const readLocalResumeSession = (): RebootResumeSession | null => {
+  try {
+    const raw = safeStorage.getItem(REBOOT_RESUME_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as RebootResumeSession;
+    if (!parsed || typeof parsed !== 'object' || !parsed.sessionId) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+};
+
+export const saveLocalResumeSession = (session: RebootResumeSession | null): void => {
+  if (!session) {
+    safeStorage.removeItem(REBOOT_RESUME_STORAGE_KEY);
+    return;
+  }
+  safeStorage.setItem(REBOOT_RESUME_STORAGE_KEY, JSON.stringify(session));
+};
+
+export const persistResumeSessionToDisk = async (session: RebootResumeSession): Promise<void> => {
+  saveLocalResumeSession(session);
+  if (!isDesktopWindowsBridge()) return;
+
+  try {
+    const jsonBase64 = btoa(unescape(encodeURIComponent(JSON.stringify(session))));
+    const ps = `
+      $ErrorActionPreference = 'SilentlyContinue'
+      $dir = Join-Path $env:LOCALAPPDATA 'AhBiYout'
+      if (!(Test-Path $dir)) { New-Item -Path $dir -ItemType Directory -Force | Out-Null }
+      $file = Join-Path $dir 'reboot_resume.json'
+      $bytes = [Convert]::FromBase64String('${jsonBase64}')
+      [System.IO.File]::WriteAllBytes($file, $bytes)
+    `.trim();
+    await systemApi.runPowerShell(ps, 'RebootResume:SaveDisk');
+  } catch {
+    // non-fatal; localStorage copy remains intact
+  }
+};
+
+export const clearDiskResumeSession = async (): Promise<void> => {
+  saveLocalResumeSession(null);
+  if (!isDesktopWindowsBridge()) return;
+
+  try {
+    const ps = `
+      $file = Join-Path $env:LOCALAPPDATA 'AhBiYout\\reboot_resume.json'
+      if (Test-Path $file) { Remove-Item -Path $file -Force -ErrorAction SilentlyContinue }
+    `.trim();
+    await systemApi.runPowerShell(ps, 'RebootResume:ClearDisk');
+  } catch {
+    // ignore cleanup failure
+  }
+};
+
+export const readDiskResumeSession = async (): Promise<RebootResumeSession | null> => {
+  const local = readLocalResumeSession();
+  if (local) return local;
+  if (!isDesktopWindowsBridge()) return null;
+
+  try {
+    const ps = `
+      $file = Join-Path $env:LOCALAPPDATA 'AhBiYout\\reboot_resume.json'
+      if (Test-Path $file) {
+        [System.IO.File]::ReadAllText($file, [System.Text.Encoding]::UTF8)
+      }
+    `.trim();
+    const res = await systemApi.runPowerShell(ps, 'RebootResume:ReadDisk');
+    if (res.success && res.output && res.output.trim().startsWith('{')) {
+      const parsed = JSON.parse(res.output.trim()) as RebootResumeSession;
+      if (parsed && parsed.sessionId) {
+        saveLocalResumeSession(parsed);
+        return parsed;
+      }
+    }
+  } catch {
+    // ignore read failure
+  }
+  return null;
+};
+
+export const resolveAppExecutablePath = async (): Promise<string> => {
+  if (!isDesktopWindowsBridge()) return '';
+  try {
+    const portable = await systemApi.getPath('portable-file').catch(() => '');
+    if (portable && portable.trim().length > 3 && /\.exe$/i.test(portable.trim())) {
+      return portable.trim();
+    }
+    const exe = await systemApi.getPath('exe').catch(() => '');
+    if (exe && exe.trim().length > 3) {
+      return exe.trim();
+    }
+  } catch {
+    // ignore
+  }
+  return '';
+};
+
+export const registerPostRebootAutoLaunch = async (): Promise<{
+  success: boolean;
+  method: 'scheduled_task' | 'run_once' | 'web_preview' | 'failed';
+  exePath?: string;
+  error?: string;
+}> => {
+  if (!isDesktopWindowsBridge()) {
+    return { success: true, method: 'web_preview' };
+  }
+
+  const exePath = await resolveAppExecutablePath();
+  if (!exePath) {
+    return {
+      success: false,
+      method: 'failed',
+      error: 'Executable path could not be resolved for auto-launch registration.'
+    };
+  }
+
+  const safeExe = escapePsString(exePath);
+  const ps = `
+    $ErrorActionPreference = 'Stop'
+    $exe = "${safeExe}"
+    $args = "--resume-after-reboot"
+    $taskName = "${REBOOT_RESUME_TASK_NAME}"
+    try {
+      Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+      $action = New-ScheduledTaskAction -Execute $exe -Argument $args
+      $userId = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+      $trigger = New-ScheduledTaskTrigger -AtLogOn -User $userId
+      $principal = New-ScheduledTaskPrincipal -UserId $userId -LogonType Interactive -RunLevel Highest
+      $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+      Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+      Write-Output "REGISTERED:ScheduledTask"
+    } catch {
+      try {
+        $runOncePath = "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce"
+        if (!(Test-Path $runOncePath)) { New-Item -Path $runOncePath -Force | Out-Null }
+        Set-ItemProperty -Path $runOncePath -Name "${REBOOT_RESUME_RUNONCE_NAME}" -Value ('"' + $exe + '" ' + $args) -Force
+        Write-Output "REGISTERED:RunOnce"
+      } catch {
+        Write-Output ("::ERROR::" + $_.Exception.Message)
+      }
+    }
+  `.trim();
+
+  const res = await systemApi.runPowerShell(ps, 'RebootResume:RegisterAutoLaunch');
+  if (res.success && res.output?.includes('REGISTERED:ScheduledTask')) {
+    return { success: true, method: 'scheduled_task', exePath };
+  }
+  if (res.success && res.output?.includes('REGISTERED:RunOnce')) {
+    return { success: true, method: 'run_once', exePath };
+  }
+  return {
+    success: false,
+    method: 'failed',
+    exePath,
+    error: res.error || res.output || 'Failed to register post-reboot auto-launch.'
+  };
+};
+
+export const unregisterPostRebootAutoLaunch = async (): Promise<void> => {
+  if (!isDesktopWindowsBridge()) return;
+  try {
+    const ps = `
+      $ErrorActionPreference = 'SilentlyContinue'
+      Unregister-ScheduledTask -TaskName "${REBOOT_RESUME_TASK_NAME}" -Confirm:$false -ErrorAction SilentlyContinue
+      $runOncePath = "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce"
+      if (Test-Path $runOncePath) {
+        Remove-ItemProperty -Path $runOncePath -Name "${REBOOT_RESUME_RUNONCE_NAME}" -Force -ErrorAction SilentlyContinue
+      }
+    `.trim();
+    await systemApi.runPowerShell(ps, 'RebootResume:UnregisterAutoLaunch');
+  } catch {
+    // non-fatal
+  }
+};
+
+export const detectAndConsumeRebootResumeSession = async (): Promise<RebootResumeSession | null> => {
+  const session = await readDiskResumeSession();
+  const launchedWithResumeArg = isLaunchedWithResumeArg();
+
+  if (!session) {
+    if (launchedWithResumeArg) {
+      await unregisterPostRebootAutoLaunch();
+    }
+    return null;
+  }
+
+  // Only auto-resume if OS reboot was actually initiated or CLI resume arg is present
+  const shouldResume = session.status === 'rebooting' || launchedWithResumeArg;
+  if (!shouldResume) {
+    return null;
+  }
+
+  // Immediately disarm one-shot boot hooks so the next normal boot won't loop
+  await unregisterPostRebootAutoLaunch();
+
+  const resumedSession: RebootResumeSession = {
+    ...session,
+    status: 'resumed',
+    resumedAt: new Date().toISOString()
+  };
+
+  await persistResumeSessionToDisk(resumedSession);
+  return resumedSession;
+};
+
+export const triggerSystemOsReboot = async (delaySec = 2): Promise<{ success: boolean; error?: string }> => {
+  if (!isDesktopWindowsBridge()) {
+    return { success: true };
+  }
+  const safeDelay = Math.max(0, Math.min(300, Math.floor(delaySec)));
+  return await systemApi.executeSystemAction('system-reboot', { delaySec: safeDelay });
+};

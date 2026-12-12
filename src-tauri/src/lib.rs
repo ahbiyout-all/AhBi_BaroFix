@@ -283,9 +283,13 @@ pub fn run() {
                 is_standalone = true;
             }
 
-            // Auto-detect modular standalone launch via command-line arguments
+            let mut is_resume_reboot = false;
+
+            // Auto-detect modular standalone launch & post-reboot resume via command-line arguments
             for arg in &args {
-                if arg.starts_with("--tab=") {
+                if arg == "--resume-after-reboot" {
+                    is_resume_reboot = true;
+                } else if arg.starts_with("--tab=") {
                     tab = arg.trim_start_matches("--tab=");
                     is_standalone = true;
                 } else if arg.starts_with("--app=") {
@@ -306,14 +310,17 @@ pub fn run() {
                 "AhBi_BaroFix"
             };
 
-            let init_script = if is_standalone {
-                format!(
+            let mut init_parts: Vec<String> = Vec::new();
+            if is_standalone {
+                init_parts.push(format!(
                     "window.__TAURI_STANDALONE_MODE__ = 'standalone'; window.__TAURI_STANDALONE_TAB__ = '{}';",
                     tab
-                )
-            } else {
-                "".to_string()
-            };
+                ));
+            }
+            if is_resume_reboot {
+                init_parts.push("window.__TAURI_RESUME_REBOOT__ = true;".to_string());
+            }
+            let init_script = init_parts.join(" ");
 
             let mut win_builder = tauri::WebviewWindowBuilder::new(
                 app,

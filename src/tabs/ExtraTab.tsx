@@ -11,15 +11,29 @@ import { useKnowledgeStore } from '@/store/useKnowledgeStore';
 import { useModalStore } from '@/store/useModalStore';
 import { searchWizardIssues } from '@/services/wizardKnowledgeService';
 import { FIX_COMMAND_CATALOG } from '@/services/fixCommandCatalog';
-import { Columns2, Columns3, Star, History, Globe, HelpCircle, Contrast, ScanSearch, Compass, Wrench, BookOpen, RefreshCw, Play } from 'lucide-react';
+import { Columns2, Columns3, Star, History, Globe, HelpCircle, Contrast, ScanSearch, Compass, Wrench, BookOpen, RefreshCw, Play, RotateCcw, CheckCircle2, Loader2, X } from 'lucide-react';
+import {
+  RebootResumeSource,
+  clearDiskResumeSession,
+  createRebootResumeSession,
+  doesFixRequireReboot,
+  getFixDisplayTitles,
+  persistResumeSessionToDisk
+} from '@/services/rebootResumeService';
 
 type ExtraFeatureTab = 'auto_scan' | 'wizard' | 'catalog' | 'favorites';
 type CatalogSourceFilter = 'all' | 'builtin' | 'wizard';
+
+export interface ExecuteFixOptions {
+  skipAutoRebootPrompt?: boolean;
+  sourceOverride?: RebootResumeSource;
+}
 
 interface MiscTabProps {
   lang: 'KO' | 'EN';
   runSystemAction: RunSystemAction;
   createRestorePoint?: (silent?: boolean) => Promise<boolean>;
+  onRebootRequired?: () => void;
   isExecuting?: boolean;
   isHelpMode?: boolean;
   onShowHelp?: (key: string, overrideTitle?: string, overrideDesc?: string) => void;
@@ -78,6 +92,7 @@ const ExtraTab: React.FC<MiscTabProps> = ({
   lang, 
   runSystemAction: rawRunSystemAction,
   createRestorePoint,
+  onRebootRequired,
   isExecuting, 
   isHelpMode, 
   onShowHelp 
@@ -93,7 +108,13 @@ const ExtraTab: React.FC<MiscTabProps> = ({
     recentFixIds,
     fixStatusMap,
     setFixStatus,
-    setStatusBanner
+    setStatusBanner,
+    targetDrive,
+    activeResumeSession,
+    setActiveResumeSession,
+    setPendingRebootNotice,
+    postRebootContinueRequest,
+    setPostRebootContinueRequest
   } = useAppStore();
   const {
     issues: wizardIssues,
@@ -133,6 +154,41 @@ const ExtraTab: React.FC<MiscTabProps> = ({
     setFeatureTab(tab);
     safeStorage.setItem('ahbiyout_extra_feature_tab', tab);
   }, []);
+
+  React.useEffect(() => {
+    if (!postRebootContinueRequest) return;
+    handleSelectFeatureTab(postRebootContinueRequest.featureTab || 'auto_scan');
+    if (
+      postRebootContinueRequest.source !== 'auto_scan' &&
+      !postRebootContinueRequest.shouldVerifyRescan &&
+      postRebootContinueRequest.remainingIssues.length === 0
+    ) {
+      const completed = {
+        ...postRebootContinueRequest,
+        status: 'completed' as const,
+        completedAt: new Date().toISOString()
+      };
+      setActiveResumeSession(completed);
+      setPostRebootContinueRequest(null);
+      void persistResumeSessionToDisk(completed);
+      setStatusBanner({
+        id: `resume-done-${Date.now()}`,
+        title: lang === 'KO' ? '재부팅 후 작업 복귀 완료' : 'Post-Reboot Resume Completed',
+        message: lang === 'KO'
+          ? '재부팅 전에 적용한 수정 사항이 시스템에 반영되었습니다.'
+          : 'Pre-reboot fixes have now been finalized after Windows restart.',
+        type: 'success',
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      });
+    }
+  }, [
+    postRebootContinueRequest,
+    handleSelectFeatureTab,
+    setActiveResumeSession,
+    setPostRebootContinueRequest,
+    setStatusBanner,
+    lang
+  ]);
   const [searchQuery, setSearchQuery] = React.useState('');
   const [selectedCategory, setSelectedCategory] = React.useState<string>('ALL');
   const [catalogSourceFilter, setCatalogSourceFilter] = React.useState<CatalogSourceFilter>('all');
@@ -1849,7 +1905,7 @@ const ExtraTab: React.FC<MiscTabProps> = ({
 
   const currentHelpData = lang === 'KO' ? HELP_DATA : HELP_DATA_EN;
 
-  const executeHandler = async (key: string): Promise<boolean> => {
+  const executeHandler = async (key: string, options?: ExecuteFixOptions): Promise<boolean> => {
     if (actionLockRef.current) return false;
     const handler = handlers[key];
     if (!handler) return false;
@@ -1877,19 +1933,51 @@ const ExtraTab: React.FC<MiscTabProps> = ({
       const endTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
       const hasResultObj = res && typeof res === 'object' && 'success' in res;
       const succeeded = hasResultObj ? Boolean(res.success) : true;
+      const resOutput = hasResultObj && typeof res.output === 'string' ? res.output : undefined;
 
       if (succeeded) {
+        const needsReboot = doesFixRequireReboot(key, resOutput);
         setFixStatus(key, { status: 'success', timestamp: endTime });
         setStatusBanner({
           id: `${key}-${Date.now()}`,
           fixKey: key,
           title: itemTitle,
-          message: lang === 'KO'
-            ? '작업이 정상적으로 완료되었습니다. 문제가 지속되면 기술 가이드를 확인하세요.'
-            : 'Completed successfully. Open Guide if you need follow-up steps.',
-          type: 'success',
-          timestamp: endTime
+          message: needsReboot
+            ? (lang === 'KO'
+                ? '작업이 완료되었습니다. 변경 사항을 완전히 반영하려면 시스템 재부팅이 필요합니다.'
+                : 'Completed successfully. System reboot is required to finalize changes.')
+            : (lang === 'KO'
+                ? '작업이 정상적으로 완료되었습니다. 문제가 지속되면 기술 가이드를 확인하세요.'
+                : 'Completed successfully. Open Guide if you need follow-up steps.'),
+          type: needsReboot ? 'warning' : 'success',
+          timestamp: endTime,
+          needsReboot
         });
+
+        if (needsReboot && !options?.skipAutoRebootPrompt) {
+          const titles = getFixDisplayTitles(key);
+          const source: RebootResumeSource = options?.sourceOverride || featureTab;
+          const session = createRebootResumeSession({
+            source,
+            featureTab,
+            targetDrive,
+            completedFixes: [
+              {
+                fixKey: key,
+                titleKo: titles.titleKo,
+                titleEn: titles.titleEn,
+                succeeded: true,
+                needsReboot: true,
+                finishedAt: new Date().toISOString()
+              }
+            ],
+            shouldVerifyRescan: false
+          });
+          void persistResumeSessionToDisk(session);
+          setPendingRebootNotice(session);
+          if (onRebootRequired) onRebootRequired();
+          openModal('REBOOT_GUIDANCE', { session });
+        }
         return true;
       } else {
         const errMsg = res?.error || (lang === 'KO' ? '권한 부족 또는 시스템 정책으로 인해 실패했습니다.' : 'Action failed due to permissions or policy.');
@@ -2192,6 +2280,81 @@ const ExtraTab: React.FC<MiscTabProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Post-Reboot Continuation Status Card */}
+      {activeResumeSession && (activeResumeSession.status === 'resumed' || activeResumeSession.status === 'completed') && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`px-4 py-3.5 rounded-2xl border flex flex-wrap items-center justify-between gap-3 ${
+            activeResumeSession.status === 'resumed'
+              ? isLight
+                ? 'bg-indigo-50 border-indigo-300 text-indigo-950'
+                : 'bg-indigo-950/35 border-indigo-500/35 text-indigo-100'
+              : isLight
+              ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+              : 'bg-emerald-950/35 border-emerald-500/35 text-emerald-100'
+          }`}
+        >
+          <div className="flex items-start gap-3 min-w-0 flex-1">
+            {activeResumeSession.status === 'resumed' ? (
+              <Loader2 className="w-4 h-4 animate-spin text-indigo-500 shrink-0 mt-0.5" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+            )}
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex flex-wrap items-center gap-x-2 text-xs font-bold">
+                <span className="inline-flex items-center gap-1.5">
+                  <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {activeResumeSession.status === 'resumed'
+                      ? (lang === 'KO' ? '재부팅 후 자동 복귀 · 이어서 작업 진행 중' : 'Resumed After Reboot · Continuing Workflow')
+                      : (lang === 'KO' ? '재부팅 후 이어서 작업 및 검증 완료' : 'Post-Reboot Continuation Complete')}
+                  </span>
+                </span>
+                <span className={`font-mono tabular-nums font-normal ${isLight ? 'text-slate-600' : 'text-slate-300'}`}>
+                  · {lang === 'KO'
+                    ? `사전 적용 ${activeResumeSession.appliedBeforeRebootCount}건${
+                        (activeResumeSession.resumedAppliedCount || 0) > 0
+                          ? ` + 후속 적용 ${activeResumeSession.resumedAppliedCount}건`
+                          : ''
+                      }`
+                    : `Pre-reboot ${activeResumeSession.appliedBeforeRebootCount}${
+                        (activeResumeSession.resumedAppliedCount || 0) > 0
+                          ? ` + Resumed ${activeResumeSession.resumedAppliedCount}`
+                          : ''
+                      }`}
+                </span>
+              </div>
+              {activeResumeSession.completedFixes.length > 0 && (
+                <p className={`text-[11px] truncate ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                  {lang === 'KO' ? '재부팅 전 반영 항목: ' : 'Finalized fixes: '}
+                  {activeResumeSession.completedFixes
+                    .map((f) => (lang === 'KO' ? f.titleKo : f.titleEn))
+                    .join(', ')}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveResumeSession(null);
+              void clearDiskResumeSession();
+            }}
+            aria-label={lang === 'KO' ? '안내 닫기' : 'Dismiss'}
+            className={`inline-flex items-center gap-1 px-2.5 py-1 min-h-[30px] rounded-lg border text-xs font-semibold cursor-pointer transition-colors shrink-0 ${
+              isLight
+                ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
+            }`}
+          >
+            <X className="w-3.5 h-3.5" />
+            <span>{lang === 'KO' ? '닫기' : 'Dismiss'}</span>
+          </button>
+        </div>
+      )}
 
       {/* Tab 1: Automated 4-Domain Windows Diagnostics & Self-Healing Panel (mounted to preserve scan/rescan state) */}
       <div

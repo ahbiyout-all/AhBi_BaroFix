@@ -1916,7 +1916,8 @@ export const systemApi = {
       action !== 'set-nic-power-optimize' &&
       action !== 'set-fast-startup' &&
       action !== 'set-hibernate' &&
-      action !== 'set-wol-optimize'
+      action !== 'set-wol-optimize' &&
+      action !== 'system-reboot'
     ) {
       try {
         const res = await systemApi.runNativeCpp(action, payload);

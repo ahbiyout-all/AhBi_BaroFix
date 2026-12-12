@@ -51,6 +51,16 @@ import {
   matchWizardIssuesForDiagnosticEvent,
   matchWizardIssuesForScanIssue
 } from '@/services/wizardKnowledgeService';
+import {
+  CompletedRebootFixItem,
+  RebootResumeSession,
+  createRebootResumeSession,
+  doesFixRequireReboot,
+  isLockClearingPreRebootKey,
+  isServicingFixKey,
+  persistResumeSessionToDisk,
+  serializeScanIssue
+} from '@/services/rebootResumeService';
 import { Language } from '@/types';
 import {
   ScanSearch,
@@ -91,7 +101,10 @@ interface AutoDiagnosticsPanelProps {
   lang: Language;
   isLight?: boolean;
   isExecuting?: boolean;
-  onExecuteFix: (fixKey: string) => Promise<boolean>;
+  onExecuteFix: (
+    fixKey: string,
+    options?: { skipAutoRebootPrompt?: boolean; sourceOverride?: 'auto_scan' }
+  ) => Promise<boolean>;
   onCreateRestorePoint?: (silent?: boolean) => Promise<boolean>;
   onShowHelp?: (key: string, title?: string, desc?: string) => void;
 }
@@ -139,7 +152,12 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     detectedDrives,
     setDetectedDrives,
     autoScanOnLaunch,
-    setAutoScanOnLaunch
+    setAutoScanOnLaunch,
+    activeResumeSession,
+    setActiveResumeSession,
+    setPendingRebootNotice,
+    postRebootContinueRequest,
+    setPostRebootContinueRequest
   } = useAppStore();
   const wizardIssues = useKnowledgeStore((s) => s.issues);
   const openModal = useModalStore((s) => s.openModal);
@@ -248,6 +266,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
   const onExecuteFixRef = useRef(onExecuteFix);
   onExecuteFixRef.current = onExecuteFix;
   const initialAutoScanArmedRef = useRef<boolean>(autoScanOnLaunch);
+  const handledResumeSessionIdRef = useRef<string | null>(null);
 
   const isBusy = phase === 'scanning' || phase === 'applying' || phase === 'verifying' || rescanningDomainId !== null;
 
@@ -473,6 +492,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
 
   useEffect(() => {
     if (!initialAutoScanArmedRef.current || !autoScanOnLaunch || hasAutoScannedThisSession) return;
+    if (postRebootContinueRequest || activeResumeSession?.status === 'resumed') return;
     if (runtimeCtx.isLive && !isBootstrapReady) return;
     if (isBusy || isExecuting || report) return;
     hasAutoScannedThisSession = true;
@@ -482,7 +502,189 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
       profileId: 'preset-quick-triage',
       isAutoLaunch: true
     });
-  }, [autoScanOnLaunch, isBootstrapReady, runtimeCtx.isLive, isBusy, isExecuting, report]);
+  }, [autoScanOnLaunch, isBootstrapReady, runtimeCtx.isLive, isBusy, isExecuting, report, postRebootContinueRequest, activeResumeSession]);
+
+  // Automatic Post-Reboot Continuation: executes queued remaining fixes & verification rescan
+  useEffect(() => {
+    if (!postRebootContinueRequest) return;
+    if (
+      postRebootContinueRequest.source !== 'auto_scan' &&
+      !postRebootContinueRequest.shouldVerifyRescan &&
+      postRebootContinueRequest.remainingIssues.length === 0
+    ) {
+      return;
+    }
+    if (handledResumeSessionIdRef.current === postRebootContinueRequest.sessionId) return;
+    if (runtimeCtx.isLive && !isBootstrapReady) return;
+
+    const session = postRebootContinueRequest;
+    handledResumeSessionIdRef.current = session.sessionId;
+    setPostRebootContinueRequest(null);
+
+    const runPostRebootContinuation = async () => {
+      hasAutoScannedThisSession = true;
+      const effectiveDepth = session.scanDepth || 'deep';
+      const effectiveDomains =
+        session.selectedDomains && session.selectedDomains.length > 0
+          ? [...session.selectedDomains]
+          : [...ALL_SCAN_DOMAIN_IDS];
+      const effectiveDrive = session.targetDrive || targetDrive;
+
+      setScanDepth(effectiveDepth);
+      setSelectedDomains(effectiveDomains);
+      if (effectiveDrive) {
+        setTargetDrive(effectiveDrive);
+      }
+
+      session.completedFixes
+        .filter((f) => f.succeeded)
+        .forEach((f) => resolvedPreviewKeysRef.current.add(f.fixKey));
+
+      let resumedAppliedCount = 0;
+      let resumedFailedCount = 0;
+
+      if (session.remainingIssues.length > 0) {
+        setPhase('applying');
+        const nextStates: Record<string, IssueApplyState> = {};
+        session.remainingIssues.forEach((iss) => {
+          nextStates[iss.id] = 'pending';
+        });
+        setIssueStates((prev) => ({ ...prev, ...nextStates }));
+
+        for (let idx = 0; idx < session.remainingIssues.length; idx++) {
+          const rem = session.remainingIssues[idx];
+          setApplyProgress({
+            currentIndex: idx + 1,
+            totalCount: session.remainingIssues.length,
+            currentTitle: isKo ? rem.titleKo : rem.titleEn
+          });
+          setIssueStates((prev) => ({ ...prev, [rem.id]: 'applying' }));
+
+          const ok = await onExecuteFixRef.current(rem.recommendedFixKey, {
+            skipAutoRebootPrompt: true,
+            sourceOverride: 'auto_scan'
+          });
+          if (ok) {
+            resumedAppliedCount++;
+            resolvedPreviewKeysRef.current.add(rem.recommendedFixKey);
+            setIssueStates((prev) => ({ ...prev, [rem.id]: 'applied' }));
+          } else {
+            resumedFailedCount++;
+            setIssueStates((prev) => ({ ...prev, [rem.id]: 'failed' }));
+            setFailedReasons((prev) => ({
+              ...prev,
+              [rem.id]: getFailureGuidanceReason(false)
+            }));
+          }
+        }
+        setApplyProgress(null);
+      }
+
+      if (session.shouldVerifyRescan) {
+        setScanningDomainsOrder(effectiveDomains);
+        setScanProgress({
+          percent: 0,
+          currentDomain: effectiveDomains[0] || null,
+          activeDomains: [],
+          domainStates: Object.fromEntries(effectiveDomains.map((d) => [d, 'pending'])),
+          completedCount: 0,
+          totalCount: effectiveDomains.length
+        });
+        setStreamingDomains([]);
+        setPhase('verifying');
+
+        setStatusBanner({
+          id: `autoscan-resume-verify-${Date.now()}`,
+          title: isKo ? '재부팅 후 이어서 검증 스캔 진행 중' : 'Running Post-Reboot Verification Scan',
+          message: isKo
+            ? `재부팅 전후 복구 사항이 Windows에 정상 반영되었는지 ${effectiveDomains.length}개 영역을 점검합니다...`
+            : `Verifying post-reboot remediation across ${effectiveDomains.length} domains...`,
+          type: 'running',
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+        });
+
+        const verifiedReport = await runWindowsAutoScan(
+          effectiveDomains,
+          (prog) => setScanProgress(prog),
+          undefined,
+          resolvedPreviewKeysRef.current,
+          effectiveDepth,
+          (_domRes, partial) => setStreamingDomains(partial),
+          effectiveDrive
+        );
+
+        const completedSession: RebootResumeSession = {
+          ...session,
+          status: 'completed',
+          completedAt: new Date().toISOString(),
+          resumedAppliedCount,
+          resumedFailedCount
+        };
+        setActiveResumeSession(completedSession);
+        await persistResumeSessionToDisk(completedSession);
+
+        if (verifiedReport) {
+          const afterActiveIssues = verifiedReport.issues.filter((i) => !ignoredIssueIds.includes(i.id));
+          const afterCount = afterActiveIssues.length;
+          const resolvedCount = Math.max(0, session.beforeCount - afterCount);
+          const nextHistory = appendScanHistory(verifiedReport);
+          setReport(verifiedReport);
+          setScanHistory(nextHistory);
+          const prevBaseline = nextHistory.find((h) => h.id !== verifiedReport.id) || null;
+          if (prevBaseline) {
+            setComparisonBaselineId(prevBaseline.id);
+          }
+          setSelectedIssueIds(afterActiveIssues.filter((i) => i.safeToBatch).map((i) => i.id));
+          setVerifySummary({
+            beforeCount: session.beforeCount,
+            afterCount,
+            beforeScore: session.beforeScore,
+            afterScore: verifiedReport.overallHealthScore,
+            appliedCount: session.appliedBeforeRebootCount + resumedAppliedCount,
+            failedCount: session.failedBeforeRebootCount + resumedFailedCount,
+            resolvedCount
+          });
+          setPhase('verified');
+
+          setStatusBanner({
+            id: `autoscan-resume-done-${Date.now()}`,
+            title: isKo ? '재부팅 후 이어서 작업 및 검증 완료' : 'Post-Reboot Resume & Verification Complete',
+            message: isKo
+              ? `재부팅 전 ${session.beforeCount}건 → 복귀 검증 후 ${afterCount}건 (${resolvedCount}건 해소 · 건강도 ${session.beforeScore}→${verifiedReport.overallHealthScore})`
+              : `Before reboot: ${session.beforeCount} → Verified: ${afterCount} (${resolvedCount} resolved · Score ${session.beforeScore}→${verifiedReport.overallHealthScore})`,
+            type: afterCount === 0 ? 'success' : 'warning',
+            timestamp: verifiedReport.timestamp
+          });
+        } else {
+          setPhase('idle');
+        }
+      } else {
+        const completedSession: RebootResumeSession = {
+          ...session,
+          status: 'completed',
+          completedAt: new Date().toISOString(),
+          resumedAppliedCount,
+          resumedFailedCount
+        };
+        setActiveResumeSession(completedSession);
+        await persistResumeSessionToDisk(completedSession);
+        setPhase('idle');
+      }
+    };
+
+    void runPostRebootContinuation();
+  }, [
+    postRebootContinueRequest,
+    isBootstrapReady,
+    runtimeCtx.isLive,
+    targetDrive,
+    ignoredIssueIds,
+    isKo,
+    setTargetDrive,
+    setPostRebootContinueRequest,
+    setActiveResumeSession,
+    setStatusBanner
+  ]);
 
   const handleRescanSingleDomain = async (domainId: ScanDomainId) => {
     if (!report || isBusy) return;
@@ -726,7 +928,10 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     });
 
     await runRegistryBackupIfRequested([issue], shouldBackupRegistry);
-    const ok = await onExecuteFixRef.current(issue.recommendedFixKey);
+    const ok = await onExecuteFixRef.current(issue.recommendedFixKey, {
+      skipAutoRebootPrompt: true,
+      sourceOverride: 'auto_scan'
+    });
     if (ok) {
       resolvedPreviewKeysRef.current.add(issue.recommendedFixKey);
     } else {
@@ -736,6 +941,36 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
       }));
     }
     setIssueStates((prev) => ({ ...prev, [issue.id]: ok ? 'applied' : 'failed' }));
+
+    const requiresReboot = ok && (issue.needsReboot || doesFixRequireReboot(issue.recommendedFixKey));
+    if (requiresReboot) {
+      const session = createRebootResumeSession({
+        source: 'auto_scan',
+        featureTab: 'auto_scan',
+        targetDrive: report?.targetDrive || targetDrive,
+        scanDepth: report?.scanDepth || scanDepth,
+        selectedDomains: report?.selectedDomains || selectedDomains,
+        beforeCount: activeReportIssues.length,
+        beforeScore: report?.overallHealthScore ?? 100,
+        appliedBeforeRebootCount: 1,
+        failedBeforeRebootCount: 0,
+        completedFixes: [
+          {
+            fixKey: issue.recommendedFixKey,
+            titleKo: issue.titleKo,
+            titleEn: issue.titleEn,
+            succeeded: true,
+            needsReboot: true,
+            finishedAt: new Date().toISOString()
+          }
+        ],
+        remainingIssues: [],
+        shouldVerifyRescan: true
+      });
+      await persistResumeSessionToDisk(session);
+      setPendingRebootNotice(session);
+      openModal('REBOOT_GUIDANCE', { session });
+    }
   };
 
   const applySingleIssue = async (issue: ScanIssue) => {
@@ -756,18 +991,28 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
       return;
     }
 
+    // Order fixes safely: non-reboot first; within reboot fixes, pre-reboot lock clearers before DISM/SFC
+    const orderedIssues = [...issuesToApply].sort((a, b) => {
+      const aReboot = a.needsReboot || doesFixRequireReboot(a.recommendedFixKey) ? 1 : 0;
+      const bReboot = b.needsReboot || doesFixRequireReboot(b.recommendedFixKey) ? 1 : 0;
+      if (aReboot !== bReboot) return aReboot - bReboot;
+      const aLock = isLockClearingPreRebootKey(a.recommendedFixKey) ? 0 : isServicingFixKey(a.recommendedFixKey) ? 2 : 1;
+      const bLock = isLockClearingPreRebootKey(b.recommendedFixKey) ? 0 : isServicingFixKey(b.recommendedFixKey) ? 2 : 1;
+      return aLock - bLock;
+    });
+
     const beforeCount = activeReportIssues.length;
     const beforeScore = report.overallHealthScore;
     setPhase('applying');
     setVerifySummary(null);
 
     const initialStates: Record<string, IssueApplyState> = {};
-    issuesToApply.forEach((i) => {
+    orderedIssues.forEach((i) => {
       initialStates[i.id] = 'pending';
     });
     setIssueStates(initialStates);
 
-    await runRegistryBackupIfRequested(issuesToApply, shouldBackupRegistry);
+    await runRegistryBackupIfRequested(orderedIssues, shouldBackupRegistry);
 
     if (createRestoreBeforeApply && onCreateRestorePoint) {
       setRestorePointState('creating');
@@ -788,20 +1033,48 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
 
     let appliedCount = 0;
     let failedCount = 0;
+    const completedFixes: CompletedRebootFixItem[] = [];
+    let pausedRemainingIssues: ScanIssue[] = [];
 
-    for (let idx = 0; idx < issuesToApply.length; idx++) {
-      const issue = issuesToApply[idx];
+    for (let idx = 0; idx < orderedIssues.length; idx++) {
+      const issue = orderedIssues[idx];
+      const issueNeedsReboot = issue.needsReboot || doesFixRequireReboot(issue.recommendedFixKey);
       setApplyProgress({
         currentIndex: idx + 1,
-        totalCount: issuesToApply.length,
+        totalCount: orderedIssues.length,
         currentTitle: isKo ? issue.titleKo : issue.titleEn
       });
       setIssueStates((prev) => ({ ...prev, [issue.id]: 'applying' }));
-      const ok = await onExecuteFixRef.current(issue.recommendedFixKey);
+
+      const ok = await onExecuteFixRef.current(issue.recommendedFixKey, {
+        skipAutoRebootPrompt: true,
+        sourceOverride: 'auto_scan'
+      });
+
+      completedFixes.push({
+        fixKey: issue.recommendedFixKey,
+        titleKo: issue.titleKo,
+        titleEn: issue.titleEn,
+        succeeded: ok,
+        needsReboot: issueNeedsReboot,
+        finishedAt: new Date().toISOString()
+      });
+
       if (ok) {
         appliedCount++;
         resolvedPreviewKeysRef.current.add(issue.recommendedFixKey);
         setIssueStates((prev) => ({ ...prev, [issue.id]: 'applied' }));
+
+        // If a pending-lock clearer just finished and DISM/SFC remains queued,
+        // checkpoint here so Windows clears boot locks cleanly before continuing after reboot.
+        const remainingTail = orderedIssues.slice(idx + 1);
+        if (
+          isLockClearingPreRebootKey(issue.recommendedFixKey) &&
+          remainingTail.some((rem) => isServicingFixKey(rem.recommendedFixKey))
+        ) {
+          pausedRemainingIssues = remainingTail;
+          break;
+        }
       } else {
         failedCount++;
         setIssueStates((prev) => ({ ...prev, [issue.id]: 'failed' }));
@@ -813,6 +1086,44 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     }
 
     setApplyProgress(null);
+
+    const hasAppliedRebootFix = completedFixes.some((f) => f.succeeded && f.needsReboot);
+    if (hasAppliedRebootFix || pausedRemainingIssues.length > 0) {
+      const session = createRebootResumeSession({
+        source: 'auto_scan',
+        featureTab: 'auto_scan',
+        targetDrive: report.targetDrive || targetDrive,
+        scanDepth: report.scanDepth,
+        selectedDomains: report.selectedDomains,
+        beforeCount,
+        beforeScore,
+        appliedBeforeRebootCount: appliedCount,
+        failedBeforeRebootCount: failedCount,
+        completedFixes,
+        remainingIssues: pausedRemainingIssues.map(serializeScanIssue),
+        shouldVerifyRescan: true
+      });
+      await persistResumeSessionToDisk(session);
+      setPendingRebootNotice(session);
+      setPhase('diagnosed');
+      setStatusBanner({
+        id: `autoscan-reboot-needed-${Date.now()}`,
+        title: isKo ? '재부팅 후 이어서 작업 및 검증 필요' : 'Reboot Required Before Verification',
+        message: pausedRemainingIssues.length > 0
+          ? (isKo
+              ? `${appliedCount}건 적용 후 대기 중인 ${pausedRemainingIssues.length}건과 검증 스캔을 재부팅 후 자동으로 이어서 실행합니다.`
+              : `Applied ${appliedCount} fix(es). ${pausedRemainingIssues.length} queued fix(es) and verification will auto-resume after reboot.`)
+          : (isKo
+              ? `${appliedCount}건 적용 완료 · 변경 반영을 위해 재부팅 후 자동 재검증을 실행합니다.`
+              : `Applied ${appliedCount} fix(es) · Reboot to finalize changes and auto-verify.`),
+        type: 'warning',
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+        needsReboot: true
+      });
+      openModal('REBOOT_GUIDANCE', { session });
+      return;
+    }
+
     setScanningDomainsOrder([...report.selectedDomains]);
     setScanProgress({
       percent: 0,

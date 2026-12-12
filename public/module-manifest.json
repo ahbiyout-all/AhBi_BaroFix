@@ -1,13 +1,13 @@
 {
   "manifestVersion": "1.0",
   "generatedAt": "2026-12-12T00:00:00Z",
-  "coreVersion": "0.6.10",
+  "coreVersion": "0.7.0",
   "modules": [
     {
       "id": "allinone",
       "executable": "AhBi_BaroFix.exe",
       "bundlePath": "/",
-      "version": "0.6.10",
+      "version": "0.7.0",
       "name": {
         "KO": "자동 오류 스캔 및 원클릭 복구",
         "EN": "Auto-Diagnostics & One-Click Fixes Suite"

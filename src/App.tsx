@@ -21,6 +21,8 @@ import { kernelBus } from '@/services/kernelBus';
 import { gitHubUpdaterService } from '@/services/gitHubUpdaterService';
 import { EngineerMenuBar } from '@/components/EngineerMenuBar';
 import AccessibleStatusBanner from '@/components/AccessibleStatusBanner';
+import { detectAndConsumeRebootResumeSession } from '@/services/rebootResumeService';
+import { RotateCcw, Loader2 } from 'lucide-react';
 
 // Lazy Loaded One-Click Misc Fixes Module & Command Terminal
 const ExtraTab = React.lazy(() => import('@/tabs/ExtraTab'));
@@ -43,7 +45,12 @@ const App: React.FC = () => {
     uiScale, setUiScale,
     isStandalone,
     isAdmin, setIsAdmin,
-    setIsRamAccelerated
+    setIsRamAccelerated,
+    setStatusBanner,
+    setActiveResumeSession,
+    setPendingRebootNotice,
+    setPostRebootContinueRequest,
+    simulatedRebootOverlay
   } = useAppStore();
 
   const { 
@@ -206,6 +213,47 @@ const App: React.FC = () => {
         import('@/store/useKnowledgeStore')
           .then(({ useKnowledgeStore }) => useKnowledgeStore.getState().initializeKnowledge())
           .catch(() => {});
+
+        // Detect and consume one-shot post-reboot resume state
+        const resumedSession = await detectAndConsumeRebootResumeSession();
+        if (resumedSession) {
+          if (typeof window !== 'undefined' && window.location.search.includes('resumeReboot=1')) {
+            try {
+              const urlObj = new URL(window.location.href);
+              urlObj.searchParams.delete('resumeReboot');
+              window.history.replaceState({}, '', urlObj.toString());
+            } catch {
+              // ignore URL cleanup error
+            }
+          }
+          setActiveResumeSession(resumedSession);
+          setPostRebootContinueRequest(resumedSession);
+          setPendingRebootNotice(null);
+          setShowRebootToast(false);
+          addLog(
+            lang === 'KO'
+              ? `[재부팅 복귀] 중단된 작업 세션을 복원했습니다 (사전 적용 ${resumedSession.completedFixes.length}건 · 대기 작업 ${resumedSession.remainingIssues.length}건)`
+              : `[POST-REBOOT RESUME] Restored session (Completed ${resumedSession.completedFixes.length} · Queued ${resumedSession.remainingIssues.length})`,
+            'success'
+          );
+          setStatusBanner({
+            id: `post-reboot-resume-${Date.now()}`,
+            title: lang === 'KO' ? '재부팅 후 자동 복귀됨' : 'Resumed Automatically After Reboot',
+            message: resumedSession.remainingIssues.length > 0
+              ? (lang === 'KO'
+                  ? `대기 중이던 후속 복구 ${resumedSession.remainingIssues.length}건과 자동 검증 스캔을 이어서 실행합니다.`
+                  : `Continuing ${resumedSession.remainingIssues.length} queued fix(es) and verification rescan...`)
+              : resumedSession.shouldVerifyRescan
+              ? (lang === 'KO'
+                  ? '적용한 수정 사항을 확인하기 위해 자동 검증 스캔을 시작합니다.'
+                  : 'Starting post-reboot verification scan...')
+              : (lang === 'KO'
+                  ? '재부팅 전 작업 상태가 정상 복원되었습니다.'
+                  : 'Pre-reboot session restored cleanly.'),
+            type: 'running',
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+          });
+        }
       } catch (err) {
         console.error("Failed to initialize paths:", err);
         addLog(lang === 'KO' ? `경로 초기화 실패: ${err instanceof Error ? err.message : String(err)}` : `Path initialization failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
@@ -215,6 +263,21 @@ const App: React.FC = () => {
     };
     initPaths();
   }, [lang, addLog]);
+
+  // Web Preview simulated reboot transition -> reloads page with ?resumeReboot=1 to verify full resume cycle
+  useEffect(() => {
+    if (!simulatedRebootOverlay.active) return;
+    const timer = window.setTimeout(() => {
+      try {
+        const urlObj = new URL(window.location.href);
+        urlObj.searchParams.set('resumeReboot', '1');
+        window.location.href = urlObj.toString();
+      } catch {
+        window.location.reload();
+      }
+    }, 1800);
+    return () => window.clearTimeout(timer);
+  }, [simulatedRebootOverlay.active]);
 
   // UI Scale Style
   const scaleFactor = (uiScale || 100) / 100;
@@ -445,6 +508,7 @@ ${exePath}
                     lang={lang}
                     runSystemAction={runSystemAction}
                     createRestorePoint={createRestorePoint}
+                    onRebootRequired={() => setShowRebootToast(true)}
                     isExecuting={isExecuting}
                     isHelpMode={isHelpMode}
                     onShowHelp={handleShowHelp}
@@ -496,6 +560,32 @@ ${exePath}
       
       <TooltipManager isEnabled={isTooltipEnabled} />
       
+      {simulatedRebootOverlay.active && (
+        <div
+          role="status"
+          aria-live="assertive"
+          className="fixed inset-0 z-[10000] bg-slate-950/95 backdrop-blur-md flex items-center justify-center p-6 text-center"
+        >
+          <div className="max-w-md w-full bg-slate-900 border border-amber-500/35 rounded-2xl p-8 space-y-4">
+            <div className="w-12 h-12 rounded-xl bg-amber-500/15 border border-amber-500/35 text-amber-300 flex items-center justify-center mx-auto">
+              <RotateCcw className="w-6 h-6 animate-spin" />
+            </div>
+            <h2 className="text-base font-bold text-white">
+              {lang === 'KO' ? '시스템 재부팅 및 자동 복귀 시뮬레이션 중...' : 'Simulating OS Reboot & Auto-Resume...'}
+            </h2>
+            <p className="text-xs text-slate-400 leading-relaxed">
+              {lang === 'KO'
+                ? '잠시 후 앱이 자동으로 다시 로드되며 예약된 후속 복구 및 재검증 작업을 이어서 실행합니다.'
+                : 'Reloading app shortly to execute queued fixes and verification rescan.'}
+            </p>
+            <div className="inline-flex items-center gap-2 text-xs font-mono text-amber-300">
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              <span>{lang === 'KO' ? '세션 복원 준비 중...' : 'Preparing resume session...'}</span>
+            </div>
+          </div>
+        </div>
+      )}
+
       <ModalRenderer 
         runSystemAction={runSystemAction} 
         runOnSystem={runOnSystem}

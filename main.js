@@ -82,6 +82,8 @@ function getStartupQueryParams() {
     } else if (arg.startsWith('--tab=')) {
       query.tab = arg.split('=')[1];
       query.mode = 'standalone';
+    } else if (arg === '--resume-after-reboot') {
+      query.resumeReboot = '1';
     }
   }
 
@@ -1537,6 +1539,13 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
         command = payload.ps;
       }
       break;
+
+    case 'system-reboot': {
+      const rawDelay = payload && typeof payload.delaySec === 'number' ? Math.floor(payload.delaySec) : 0;
+      const delay = Math.max(0, Math.min(300, rawDelay));
+      command = `shutdown /r /t ${delay} /f`;
+      break;
+    }
 
     default:
       if (payload && payload.cmd) {

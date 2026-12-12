@@ -3,7 +3,8 @@ import { create } from 'zustand';
 export type ModalType =
   | 'HELP_DETAIL'
   | 'GITHUB_UPDATE'
-  | 'WIZARD_GUIDE';
+  | 'WIZARD_GUIDE'
+  | 'REBOOT_GUIDANCE';
 
 interface ModalState {
   activeModal: ModalType | null;

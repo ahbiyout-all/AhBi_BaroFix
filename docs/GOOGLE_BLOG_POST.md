@@ -1,4 +1,4 @@
-# 📝 AhBi_BaroFix - 구글 블로거(Blogger) 공식 배포 문서 (`v0.6.10`)
+# 📝 AhBi_BaroFix - 구글 블로거(Blogger) 공식 배포 문서 (`v0.7.0`)
 
 > 이 문서는 구글 블로그([https://ahbiyoutvibe.blogspot.com/](https://ahbiyoutvibe.blogspot.com/)) 게시 시 그대로 복사하여 사용할 수 있도록 **[작성 모드 (서식 있는 텍스트)]**와 **[HTML 편집 모드]** 두 가지 형식으로 구성되어 있습니다.  
 > 구성 순서: **제목 → 본문 → 업데이트 → 앱 그림 → 다운로드 → 버전정보 → 시스템 요구 사항 → 제작자 및 공식 채널 안내 → 전체 업데이트 → 추천 태그**
@@ -8,7 +8,7 @@
 ## 1️⃣ [작성 모드 (서식 있는 텍스트)]
 
 ### 1. 제목
-`[공식 배포] AhBi_BaroFix v0.6.10 - Windows 자동 오류 진단 및 181개 원클릭 시스템 복구 스위트 (WinPE · 멀티부팅 지원)`
+`[공식 배포] AhBi_BaroFix v0.7.0 - Windows 자동 오류 진단 및 181개 원클릭 시스템 복구 스위트 (WinPE · 멀티부팅 지원)`
 
 ---
 
@@ -21,11 +21,11 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 
 ---
 
-### 3. 업데이트 (`v0.6.10` 최신 주요 변경 사항)
+### 3. 업데이트 (`v0.7.0` 최신 주요 변경 사항)
 - **미사용 레거시 코드·문서 정리 및 로컬 빌드/설치 스크립트 검증 완료 (`v0.6.10`)**: 도달하지 않던 구형 모달·오버레이·레거시 모듈 분기 코드를 제거하고, `build.bat`·`build.ps1`·`build_release.bat`·`build_tauri.bat`·`build_web.bat`·`install.bat`의 경로/사이드카/방화벽/버전 동기화 결함을 전면 정비해 검증했습니다.
 - **자동 진단 헤더 세로 압착 수정 & 전체 레이아웃 정리 (`v0.6.9`)**: 자동 스캔 패널 상단 제목·설명과 툴바(스캔 깊이·기록·내보내기)를 2단 구조로 정돈해 한글 텍스트 압착을 해소하고, 메인 여백 및 탭·푸터 줄바꿈 균형을 최적화했습니다.
 - **Tauri `TaskDialogIndirect` 시작 오류 해결 (`v0.6.8`)**: Windows Common Controls v6 매니페스트 및 PerMonitorV2 DPI 인식 설정을 추가했습니다.
-- **Electron & Tauri 포터블(Portable) 무설치 실행 파일 추가 (`v0.6.7`)**: 설치 없이 USB/WinPE에서 바로 실행할 수 있는 **Electron 포터블(`AhBi_BaroFix-Portable-v0.6.10.exe`)**과 **Tauri v2 초경량 포터블(`AhBi_BaroFix-Tauri-Portable-v0.6.10.exe`)** 생성 및 GitHub Releases 자동 배포를 지원합니다.
+- **Electron & Tauri 포터블(Portable) 무설치 실행 파일 추가 (`v0.6.7`)**: 설치 없이 USB/WinPE에서 바로 실행할 수 있는 **Electron 포터블(`AhBi_BaroFix-Portable-v0.7.0.exe`)**과 **Tauri v2 초경량 포터블(`AhBi_BaroFix-Tauri-Portable-v0.7.0.exe`)** 생성 및 GitHub Releases 자동 배포를 지원합니다.
 - **Electron 창 닫기/최소화/최대화 버튼 복구 & Tauri v2 버전 생성 (`v0.6.6`)**: Electron 프레임리스 상단 우측에 최소화·최대화/복원·닫기 제어 버튼을 추가하고 Tauri v2 NSIS 설치 파일을 함께 구축했습니다.
 - **구 메뉴 왼쪽 슬라이더 제거 및 UI 정돈 (`v0.6.5`)**: 구식 좌측 슬라이더 트리와 전환 토글을 제거해 단일 메인 진단·복구 화면으로 통합했습니다.
 
@@ -44,18 +44,18 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 - **공식 GitHub Releases 최신 설치 · 포터블 파일 다운로드**:  
   [https://github.com/AhBiYout-all/AhBi_BaroFix/releases/latest](https://github.com/AhBiYout-all/AhBi_BaroFix/releases/latest)
 - **배포 파일명 (설치판 & 포터블)**:
-  - Electron 설치판: `AhBi_BaroFix-Setup-v0.6.10.exe` *(Windows NSIS Unpacked Multi-File 인스톨러)*
-  - Electron 포터블: `AhBi_BaroFix-Portable-v0.6.10.exe` *(무설치 단일 실행 파일)*
-  - Tauri v2 설치판: `AhBi_BaroFix-Tauri-Setup-v0.6.10.exe` *(WebView2 기반 초경량 NSIS 인스톨러)*
-  - Tauri v2 포터블: `AhBi_BaroFix-Tauri-Portable-v0.6.10.exe` *(WebView2 기반 초경량 단일 실행 파일)*
+  - Electron 설치판: `AhBi_BaroFix-Setup-v0.7.0.exe` *(Windows NSIS Unpacked Multi-File 인스톨러)*
+  - Electron 포터블: `AhBi_BaroFix-Portable-v0.7.0.exe` *(무설치 단일 실행 파일)*
+  - Tauri v2 설치판: `AhBi_BaroFix-Tauri-Setup-v0.7.0.exe` *(WebView2 기반 초경량 NSIS 인스톨러)*
+  - Tauri v2 포터블: `AhBi_BaroFix-Tauri-Portable-v0.7.0.exe` *(WebView2 기반 초경량 단일 실행 파일)*
 - **무인(자동) 설치 명령 옵션**:  
-  `AhBi_BaroFix-Setup-v0.6.10.exe /S` 또는 `AhBi_BaroFix-Tauri-Setup-v0.6.10.exe /S`
+  `AhBi_BaroFix-Setup-v0.7.0.exe /S` 또는 `AhBi_BaroFix-Tauri-Setup-v0.7.0.exe /S`
 
 ---
 
 ### 6. 버전정보
 - **앱 이름**: AhBi_BaroFix
-- **최신 버전**: `v0.6.10` (Semantic Versioning 2.0.0 · PATCH)
+- **최신 버전**: `v0.7.0` (Semantic Versioning 2.0.0 · PATCH)
 - **배포 형태**: Windows NSIS Setup 2종 + Single-File Portable 2종 (Electron / Tauri v2)
 - **자동 업데이트**: GitHub Releases API 실시간 버전 비교 및 환경별(설치판/포터블) 자동 우선 선택 지원
 
@@ -109,7 +109,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 ## 2️⃣ [HTML 편집 모드]
 
 > 구글 블로거 글쓰기 화면 상단 좌측의 **연필 아이콘 ➔ HTML 보기**로 전환한 뒤 아래 코드를 전체 복사하여 붙여넣기 하세요.  
-> **제목 입력란**에는 `[공식 배포] AhBi_BaroFix v0.6.10 - Windows 자동 오류 진단 및 181개 원클릭 복구 스위트` 를 입력하세요.
+> **제목 입력란**에는 `[공식 배포] AhBi_BaroFix v0.7.0 - Windows 자동 오류 진단 및 181개 원클릭 복구 스위트` 를 입력하세요.
 
 ```html
 <div style="font-family:'Pretendard','Malgun Gothic',-apple-system,BlinkMacSystemFont,sans-serif;max-width:860px;margin:0 auto;color:#1e293b;line-height:1.75;font-size:15px;">
@@ -117,10 +117,10 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   <!-- 1. 제목 배너 -->
   <div style="background:linear-gradient(135deg,#0f172a 0%,#1e1b4b 55%,#312e81 100%);color:#f8fafc;padding:28px 26px;border-radius:16px;margin-bottom:24px;box-shadow:0 12px 30px rgba(15,23,42,0.18);">
     <div style="display:inline-block;background:rgba(99,102,241,0.28);border:1px solid rgba(129,140,248,0.45);color:#c7d2fe;font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;letter-spacing:0.6px;margin-bottom:10px;">
-      OFFICIAL RELEASE · v0.6.10
+      OFFICIAL RELEASE · v0.7.0
     </div>
     <h1 style="margin:0 0 8px 0;font-size:24px;line-height:1.35;color:#ffffff;font-weight:800;">
-      AhBi_BaroFix v0.6.10 — Windows 자동 오류 진단 &amp; 181개 원클릭 복구 스위트
+      AhBi_BaroFix v0.7.0 — Windows 자동 오류 진단 &amp; 181개 원클릭 복구 스위트
     </h1>
     <p style="margin:0;color:#cbd5e1;font-size:14px;">
       Windows 10/11 실시간 환경과 WinPE · 멀티부팅 오프라인 환경까지 완벽 지원하는 통합 진단 및 자동 복구 도구
@@ -140,14 +140,14 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 
   <!-- 3. 업데이트 (최신 v0.6.10 하이라이트) -->
   <h2 style="font-size:19px;color:#0f172a;border-left:4px solid #4f46e5;padding-left:12px;margin:26px 0 12px 0;">
-    2. 최신 업데이트 핵심 요약 (v0.6.10)
+    2. 최신 업데이트 핵심 요약 (v0.7.0)
   </h2>
   <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:18px 20px;margin-bottom:20px;">
     <ul style="margin:0;padding-left:20px;">
       <li style="margin-bottom:8px;"><strong>미사용 코드·문서 정리 &amp; 로컬 자동 스크립트 검증 (v0.6.10)</strong>: 불필요한 구형 모달·오버레이 및 레거시 분기 코드를 정리하고, Windows 빌드/설치 배치·PowerShell 스크립트(`build.bat`, `build.ps1`, `build_release.bat`, `install.bat`)의 경로·버전 동기화 오류를 수정·검증했습니다.</li>
       <li style="margin-bottom:8px;"><strong>자동 진단 헤더 압착 해결 &amp; 레이아웃 정리 (v0.6.9)</strong>: 상단 제목·요약과 보조 툴바를 2단으로 분리하고 전체 작업 공간 여백·줄바꿈 균형을 최적화해 가독성을 높였습니다.</li>
-      <li style="margin-bottom:8px;"><strong>Electron &amp; Tauri 포터블(Portable) 무설치 실행 파일 추가 (v0.6.7~v0.6.8)</strong>: <code>AhBi_BaroFix-Portable-v0.6.10.exe</code> 및 <code>AhBi_BaroFix-Tauri-Portable-v0.6.10.exe</code> 단일 실행 파일을 함께 빌드·배포하며, Common Controls v6 매니페스트로 실행 안정성을 확보했습니다.</li>
-      <li style="margin-bottom:8px;"><strong>Electron 창 제어 버튼 복구 &amp; Tauri v2 버전 추가 (v0.6.6)</strong>: 상단 우측 최소화·최대화/복원·닫기 버튼을 추가하고 초경량 Tauri v2 Windows NSIS 인스톨러(<code>AhBi_BaroFix-Tauri-Setup-v0.6.10.exe</code>) 배포를 함께 지원합니다.</li>
+      <li style="margin-bottom:8px;"><strong>Electron &amp; Tauri 포터블(Portable) 무설치 실행 파일 추가 (v0.6.7~v0.6.8)</strong>: <code>AhBi_BaroFix-Portable-v0.7.0.exe</code> 및 <code>AhBi_BaroFix-Tauri-Portable-v0.7.0.exe</code> 단일 실행 파일을 함께 빌드·배포하며, Common Controls v6 매니페스트로 실행 안정성을 확보했습니다.</li>
+      <li style="margin-bottom:8px;"><strong>Electron 창 제어 버튼 복구 &amp; Tauri v2 버전 추가 (v0.6.6)</strong>: 상단 우측 최소화·최대화/복원·닫기 버튼을 추가하고 초경량 Tauri v2 Windows NSIS 인스톨러(<code>AhBi_BaroFix-Tauri-Setup-v0.7.0.exe</code>) 배포를 함께 지원합니다.</li>
       <li><strong>단일 메인 작업 화면 정돈 &amp; 자동 업데이트 (v0.6.1~v0.6.5)</strong>: 좌측 슬라이더 메뉴 제거, GitHub Releases 실시간 자동 업데이트 알림, 무인 설치(<code>/S</code>) 및 방화벽 사전 등록을 지원합니다.</li>
     </ul>
   </div>
@@ -158,7 +158,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   </h2>
   <div style="background:#0f172a;border:1px solid #334155;border-radius:14px;padding:18px;color:#e2e8f0;margin-bottom:20px;">
     <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1e293b;padding-bottom:10px;margin-bottom:14px;font-size:12px;">
-      <span style="font-weight:800;color:#ffffff;">AhBi_BaroFix v0.6.10 — Auto-Diagnostics &amp; One-Click Fix Suite</span>
+      <span style="font-weight:800;color:#ffffff;">AhBi_BaroFix v0.7.0 — Auto-Diagnostics &amp; One-Click Fix Suite</span>
       <span style="background:#10b981;color:#022c22;font-weight:700;padding:2px 8px;border-radius:6px;font-size:11px;">ADMIN READY · WinPE/Live</span>
     </div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;font-size:12px;">
@@ -193,8 +193,8 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
       AhBi_BaroFix Setup &amp; Portable 다운로드 (GitHub Releases)
     </a>
     <p style="margin:12px 0 0 0;font-size:12px;color:#475569;">
-      설치판: <code>AhBi_BaroFix-Setup-v0.6.10.exe</code> · <code>AhBi_BaroFix-Tauri-Setup-v0.6.10.exe</code> (무인 설치 <code>/S</code>)<br/>
-      포터블: <code>AhBi_BaroFix-Portable-v0.6.10.exe</code> · <code>AhBi_BaroFix-Tauri-Portable-v0.6.10.exe</code>
+      설치판: <code>AhBi_BaroFix-Setup-v0.7.0.exe</code> · <code>AhBi_BaroFix-Tauri-Setup-v0.7.0.exe</code> (무인 설치 <code>/S</code>)<br/>
+      포터블: <code>AhBi_BaroFix-Portable-v0.7.0.exe</code> · <code>AhBi_BaroFix-Tauri-Portable-v0.7.0.exe</code>
     </p>
   </div>
 
@@ -210,7 +210,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
       </tr>
       <tr>
         <th style="text-align:left;padding:10px 12px;border:1px solid #e2e8f0;">현재 버전</th>
-        <td style="padding:10px 12px;border:1px solid #e2e8f0;"><strong>v0.6.10</strong> (SemVer 2.0.0)</td>
+        <td style="padding:10px 12px;border:1px solid #e2e8f0;"><strong>v0.7.0</strong> (SemVer 2.0.0)</td>
       </tr>
       <tr style="background:#f8fafc;">
         <th style="text-align:left;padding:10px 12px;border:1px solid #e2e8f0;">패키징 방식</th>

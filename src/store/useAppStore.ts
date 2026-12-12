@@ -8,6 +8,7 @@ import {
   StatusBannerItem
 } from '@/types';
 import { safeStorage } from '@/utils/safeStorage';
+import type { RebootResumeSession } from '@/services/rebootResumeService';
 
 export interface WinpeDriveInfo {
   drive: string;
@@ -68,6 +69,15 @@ interface AppState {
   statusBanner: StatusBannerItem | null;
   setStatusBanner: (banner: StatusBannerItem | null) => void;
   dismissStatusBanner: () => void;
+  // Post-reboot continuation & guidance state
+  activeResumeSession: RebootResumeSession | null;
+  setActiveResumeSession: (session: RebootResumeSession | null) => void;
+  pendingRebootNotice: RebootResumeSession | null;
+  setPendingRebootNotice: (session: RebootResumeSession | null) => void;
+  postRebootContinueRequest: RebootResumeSession | null;
+  setPostRebootContinueRequest: (session: RebootResumeSession | null) => void;
+  simulatedRebootOverlay: { active: boolean; session: RebootResumeSession | null };
+  setSimulatedRebootOverlay: (overlay: { active: boolean; session: RebootResumeSession | null }) => void;
 }
 
 const getInitialTabData = () => {
@@ -239,4 +249,12 @@ export const useAppStore = create<AppState>((set) => ({
   statusBanner: null,
   setStatusBanner: (statusBanner) => set({ statusBanner }),
   dismissStatusBanner: () => set({ statusBanner: null }),
+  activeResumeSession: null,
+  setActiveResumeSession: (activeResumeSession) => set({ activeResumeSession }),
+  pendingRebootNotice: null,
+  setPendingRebootNotice: (pendingRebootNotice) => set({ pendingRebootNotice }),
+  postRebootContinueRequest: null,
+  setPostRebootContinueRequest: (postRebootContinueRequest) => set({ postRebootContinueRequest }),
+  simulatedRebootOverlay: { active: false, session: null },
+  setSimulatedRebootOverlay: (simulatedRebootOverlay) => set({ simulatedRebootOverlay }),
 }));
