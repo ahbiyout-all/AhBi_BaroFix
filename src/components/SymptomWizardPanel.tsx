@@ -123,24 +123,24 @@ export const SymptomWizardPanel: React.FC<SymptomWizardPanelProps> = ({
       className={`rounded-2xl border transition-colors ${surfaceBg}`}
     >
       {/* Header Row */}
-      <div className="px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="px-5 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <button
           type="button"
           onClick={() => setIsOpen((prev) => !prev)}
           aria-expanded={isOpen}
           aria-controls="symptom-wizard-body"
-          className="flex items-center gap-3 text-left min-h-[40px] rounded-lg pr-2 transition-opacity hover:opacity-90 cursor-pointer"
+          className="flex items-start sm:items-center gap-3 text-left min-w-0 flex-1 min-h-[40px] rounded-lg pr-2 transition-opacity hover:opacity-90 cursor-pointer"
         >
           <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
             isLight ? 'bg-indigo-600 text-white' : 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/30'
           }`}>
             <Compass className="w-5 h-5" />
           </div>
-          <div>
-            <h2 className={`text-sm sm:text-base font-bold tracking-tight ${isLight ? 'text-slate-900' : 'text-white'}`}>
+          <div className="min-w-0 flex-1">
+            <h2 className={`text-sm sm:text-base font-bold tracking-tight break-keep ${isLight ? 'text-slate-900' : 'text-white'}`}>
               {isKo ? '증상 질문 마법사 · 3단계 빠른 해결 찾기' : 'Symptom Triage Wizard · 3-Step Quick Fix'}
             </h2>
-            <p className={`text-xs mt-0.5 ${mutedText}`}>
+            <p className={`text-xs mt-0.5 leading-relaxed break-keep ${mutedText}`}>
               {isKo
                 ? '170여 개 기능을 직접 찾지 않아도 겪고 있는 증상을 고르면 적합한 해결책을 순서대로 추천합니다.'
                 : 'Answer 3 quick questions about your Windows issue to get tailored one-click fixes.'}

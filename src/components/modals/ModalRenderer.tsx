@@ -5,13 +5,10 @@ import { RunSystemAction, LogEntry } from '@/types';
 import { CURRENT_APP_VERSION } from '@/services/gitHubUpdaterService';
 import ModalWrapper from './ModalWrapper';
 import LazyFallback from '@/components/LazyFallback';
-import { ModalMinimizedDock } from './ModalMinimizedDock';
 import { QuickModalLauncher } from './QuickModalLauncher';
 import { ModalErrorBoundary } from './ModalErrorBoundary';
 
 // Lazy loaded shell & help modals
-const StartupChoiceModal = React.lazy(() => import('./shell/StartupChoiceModal'));
-const LicenseAgreementModal = React.lazy(() => import('./shell/LicenseAgreementModal'));
 const HelpDetailModal = React.lazy(() => import('./shell/HelpDetailModal'));
 const GitHubUpdateModal = React.lazy(() => import('./shell/GitHubUpdateModal'));
 const WizardGuideModal = React.lazy(() => import('./shell/WizardGuideModal'));
@@ -25,24 +22,9 @@ interface ModalRendererProps {
   hasPowerShell: boolean | null;
 }
 
-const ModalRenderer: React.FC<ModalRendererProps> = ({ 
-  runSystemAction, 
-  runOnSystem,
-  addLog,
-  logs, 
-  editionId, 
-  hasPowerShell 
-}) => {
-  const { 
-    activeModal, 
-    closeModal, 
-    modalData, 
-    minimizedModals, 
-    modalDataMap, 
-    minimizeModal, 
-    closeSpecificModal 
-  } = useModalStore();
-  const { lang, targetDrive } = useAppStore();
+const ModalRenderer: React.FC<ModalRendererProps> = ({ addLog }) => {
+  const { activeModal, closeModal, modalData } = useModalStore();
+  const { lang } = useAppStore();
   const [isQuickLauncherOpen, setIsQuickLauncherOpen] = useState(false);
 
   useEffect(() => {
@@ -50,7 +32,7 @@ const ModalRenderer: React.FC<ModalRendererProps> = ({
       // Ctrl+Shift+P or Cmd+Shift+P to toggle Quick Modal Launcher
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'p') {
         e.preventDefault();
-        setIsQuickLauncherOpen(prev => !prev);
+        setIsQuickLauncherOpen((prev) => !prev);
       }
     };
 
@@ -66,127 +48,79 @@ const ModalRenderer: React.FC<ModalRendererProps> = ({
     };
   }, []);
 
+  const prevModalRef = useRef<ModalType | null>(null);
   useEffect(() => {
     if (activeModal) {
       addLog(`[MODAL] OPENED: ${activeModal}`, 'info');
-    }
-  }, [activeModal, addLog]);
-
-  const prevModalRef = useRef<ModalType | null>(null);
-  useEffect(() => {
-    if (prevModalRef.current && !activeModal && !minimizedModals.includes(prevModalRef.current)) {
-       addLog(`[MODAL] CLOSED: ${prevModalRef.current}`, 'info');
+    } else if (prevModalRef.current) {
+      addLog(`[MODAL] CLOSED: ${prevModalRef.current}`, 'info');
     }
     prevModalRef.current = activeModal;
-  }, [activeModal, minimizedModals, addLog]);
-
-  const getWrappedRunOnSystem = (type: ModalType) => {
-    return async (cmds: any[], silence?: boolean, needsReboot?: boolean, description?: string, isHighRisk?: boolean) => {
-      const modalPrefix = `[MODAL:${type}] `;
-      const desc = description ? `${modalPrefix}${description}` : undefined;
-      return runOnSystem(cmds, silence, needsReboot, desc, isHighRisk);
-    };
-  };
-
-  // List of modal types that support minimization
-  const minimizableModalTypes: ModalType[] = [];
-
-  // Collect all modals that should be currently mounted
-  const modalsToRender: { type: ModalType; isMinimized: boolean }[] = [];
-  if (activeModal) {
-    modalsToRender.push({ type: activeModal, isMinimized: false });
-  }
-  minimizedModals.forEach((m) => {
-    if (activeModal !== m) {
-      modalsToRender.push({ type: m, isMinimized: true });
-    }
-  });
+  }, [activeModal, addLog]);
 
   return (
     <>
-      {/* Minimized Modals Floating Dock */}
-      <ModalMinimizedDock lang={lang} />
-
-      {/* Global Quick Modal Launcher (Spotlight / Run dialog) */}
-      <QuickModalLauncher 
-        isOpen={isQuickLauncherOpen} 
-        onClose={() => setIsQuickLauncherOpen(false)} 
-        lang={lang} 
+      <QuickModalLauncher
+        isOpen={isQuickLauncherOpen}
+        onClose={() => setIsQuickLauncherOpen(false)}
+        lang={lang}
       />
 
-      {modalsToRender.length > 0 && (
-        <Suspense fallback={<div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/60 backdrop-blur-md animate-in fade-in"><LazyFallback isModal={true} message={lang === 'KO' ? '기능 위저드 모듈 로딩 중...' : 'Loading Modal Module...'} /></div>}>
-          {modalsToRender.map(({ type, isMinimized }) => {
-            const data = modalDataMap[type] || (type === activeModal ? modalData : null);
-            const handleClose = () => closeSpecificModal(type);
-            const handleMinimize = minimizableModalTypes.includes(type) ? () => minimizeModal(type) : undefined;
-            
-            const wrappedRunOnSystem = getWrappedRunOnSystem(type);
-
-            return (
-              <ModalErrorBoundary key={type} modalName={type} onClose={handleClose} lang={lang}>
-            {type === 'STARTUP_CHOICE' && (
-              <ModalWrapper isOpen={true} onClose={handleClose} onMinimize={handleMinimize} isMinimized={isMinimized} type="center" maxWidth="max-w-md">
-                <StartupChoiceModal 
-                  isOpen={true} 
-                  onChoice={(mode) => {
-                    if (data?.onSelect) data.onSelect(mode);
-                    handleClose();
-                  }} 
-                  lang={lang} 
-                  runOnSystem={wrappedRunOnSystem}
-                  addLog={addLog}
-                />
-              </ModalWrapper>
-            )}
-            {type === 'LICENSE_AGREEMENT' && (
-              <ModalWrapper isOpen={true} onClose={handleClose} onMinimize={handleMinimize} isMinimized={isMinimized} type="center" maxWidth="max-w-md">
-                <LicenseAgreementModal 
+      {activeModal && (
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/60 backdrop-blur-md animate-in fade-in">
+              <LazyFallback
+                isModal={true}
+                message={lang === 'KO' ? '기능 위저드 모듈 로딩 중...' : 'Loading Modal Module...'}
+              />
+            </div>
+          }
+        >
+          <ModalErrorBoundary key={activeModal} modalName={activeModal} onClose={closeModal} lang={lang}>
+            {activeModal === 'HELP_DETAIL' && (
+              <ModalWrapper isOpen={true} onClose={closeModal} type="center">
+                <HelpDetailModal
                   isOpen={true}
+                  onClose={closeModal}
+                  helpKey={
+                    modalData?.helpKey ||
+                    (modalData?.topicKey === 'extra' || modalData?.topicKey === 'repair'
+                      ? 'masterRepair'
+                      : modalData?.topicKey) ||
+                    ''
+                  }
                   lang={lang}
-                  onClose={handleClose}
+                  overrideTitle={modalData?.overrideTitle}
+                  overrideDesc={modalData?.overrideDesc}
                 />
               </ModalWrapper>
             )}
-            {type === 'HELP_DETAIL' && (
-              <ModalWrapper isOpen={true} onClose={handleClose} onMinimize={handleMinimize} isMinimized={isMinimized} type="center">
-                <HelpDetailModal 
+            {activeModal === 'GITHUB_UPDATE' && (
+              <ModalWrapper isOpen={true} onClose={closeModal} type="center" maxWidth="max-w-2xl">
+                <GitHubUpdateModal
                   isOpen={true}
-                  onClose={handleClose}
-                  helpKey={data?.helpKey || (data?.topicKey === 'extra' || data?.topicKey === 'repair' ? 'masterRepair' : data?.topicKey) || ''}
+                  onClose={closeModal}
                   lang={lang}
-                  overrideTitle={data?.overrideTitle}
-                  overrideDesc={data?.overrideDesc}
+                  releaseInfo={modalData?.releaseInfo}
+                  currentVersion={modalData?.currentVersion || CURRENT_APP_VERSION}
+                  latestVersion={modalData?.latestVersion || CURRENT_APP_VERSION}
                 />
               </ModalWrapper>
             )}
-            {type === 'GITHUB_UPDATE' && (
-              <ModalWrapper isOpen={true} onClose={handleClose} onMinimize={handleMinimize} isMinimized={isMinimized} type="center" maxWidth="max-w-2xl">
-                <GitHubUpdateModal 
-                  isOpen={true}
-                  onClose={handleClose}
-                  lang={lang}
-                  releaseInfo={data?.releaseInfo}
-                  currentVersion={data?.currentVersion || CURRENT_APP_VERSION}
-                  latestVersion={data?.latestVersion || CURRENT_APP_VERSION}
-                />
-              </ModalWrapper>
-            )}
-            {type === 'WIZARD_GUIDE' && (
-              <ModalWrapper isOpen={true} onClose={handleClose} onMinimize={handleMinimize} isMinimized={isMinimized} type="center" maxWidth="max-w-3xl">
+            {activeModal === 'WIZARD_GUIDE' && (
+              <ModalWrapper isOpen={true} onClose={closeModal} type="center" maxWidth="max-w-3xl">
                 <WizardGuideModal
                   isOpen={true}
-                  onClose={handleClose}
+                  onClose={closeModal}
                   lang={lang}
-                  issue={data?.issue || null}
-                  relatedIssues={data?.relatedIssues || []}
-                  onExecuteBuiltinFix={data?.onExecuteBuiltinFix}
+                  issue={modalData?.issue || null}
+                  relatedIssues={modalData?.relatedIssues || []}
+                  onExecuteBuiltinFix={modalData?.onExecuteBuiltinFix}
                 />
               </ModalWrapper>
             )}
           </ModalErrorBoundary>
-        );
-          })}
         </Suspense>
       )}
     </>

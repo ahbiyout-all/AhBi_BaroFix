@@ -74,8 +74,7 @@ function getTempPath() {
 
 function getStartupQueryParams() {
   const query = {};
-  
-  // 1. Check command line arguments
+
   for (const arg of process.argv) {
     if (arg.startsWith('--app=') || arg.startsWith('--module=')) {
       query.app = arg.split('=')[1];
@@ -86,57 +85,13 @@ function getStartupQueryParams() {
     }
   }
 
-  // 2. Check environment variable
   if (!query.app && process.env.AHBIYOUT_MODULE) {
     query.app = process.env.AHBIYOUT_MODULE;
     query.mode = 'standalone';
   }
 
-  // 3. Check executable file name
-  if (!query.app) {
-    let exeName = '';
-    try {
-      exeName = path.basename(process.env.PORTABLE_EXECUTABLE_FILE || app.getPath('exe') || '').toLowerCase();
-    } catch (e) {}
-    
-    if (exeName.includes('allinone') || exeName.includes('all_in_one') || exeName.includes('suite')) {
-      query.app = 'allinone';
-      query.tab = 'dashboard';
-      query.mode = 'suite';
-    } else if (exeName.includes('dashboard')) {
-      query.app = 'dashboard';
-      query.tab = 'dashboard';
-      query.mode = 'standalone';
-    } else if (exeName.includes('sharing') || exeName.includes('network')) {
-      query.app = 'network_accounts';
-      query.tab = 'network_accounts';
-      query.mode = 'standalone';
-    } else if (exeName.includes('cleaner') || exeName.includes('disk')) {
-      query.app = 'disk';
-      query.tab = 'disk';
-      query.mode = 'standalone';
-    } else if (exeName.includes('performance')) {
-      query.app = 'performance';
-      query.tab = 'performance';
-      query.mode = 'standalone';
-    } else if (exeName.includes('repair')) {
-      query.app = 'repair';
-      query.tab = 'repair';
-      query.mode = 'standalone';
-    } else if (exeName.includes('themes')) {
-      query.app = 'themes';
-      query.tab = 'themes';
-      query.mode = 'standalone';
-    }
-  }
-
   if (query.app && !query.tab) {
-    if (query.app === 'dashboard') query.tab = 'dashboard';
-    else if (query.app === 'network_accounts' || query.app === 'sharing') query.tab = 'network_accounts';
-    else if (query.app === 'disk' || query.app === 'disk_cleaner') query.tab = 'disk';
-    else if (query.app === 'repair' || query.app === 'repair_os') query.tab = 'repair';
-    else if (query.app === 'performance') query.tab = 'performance';
-    else if (query.app === 'themes') query.tab = 'themes';
+    query.tab = 'extra';
   }
 
   return query;
@@ -144,7 +99,7 @@ function getStartupQueryParams() {
 
 function getModuleWindowSettings(query) {
   const defaultSettings = {
-    title: 'AhBi_BaroFix - Offline Edition',
+    title: 'AhBi_BaroFix',
     width: 1250,
     height: 900
   };
@@ -174,21 +129,6 @@ function getModuleWindowSettings(query) {
     console.warn('Failed to read config.json for window settings:', e);
   }
 
-  if (query.app === 'allinone') {
-    return { title: 'AhBi_BaroFix - 올인원 통합 마스터 스위트 (All-in-One)', width: 1280, height: 820 };
-  } else if (query.app === 'dashboard') {
-    return { title: 'AhBi_BaroFix Dashboard - 대시보드', width: 1100, height: 720 };
-  } else if (query.app === 'network_accounts' || query.app === 'sharing') {
-    return { title: 'AhBi_BaroFix Sharing - 네트워크 & 계정 공유', width: 1100, height: 720 };
-  } else if (query.app === 'performance') {
-    return { title: 'AhBi_BaroFix Performance - 성능 & 게이밍 튜닝', width: 1100, height: 720 };
-  } else if (query.app === 'disk' || query.app === 'disk_cleaner') {
-    return { title: 'AhBi_BaroFix Storage - 저장공간 & 디스크 파지', width: 1100, height: 720 };
-  } else if (query.app === 'repair' || query.app === 'repair_os') {
-    return { title: 'AhBi_BaroFix Repair - OS 무결성 & 부팅 복구', width: 1100, height: 720 };
-  } else if (query.app === 'themes') {
-    return { title: 'AhBi_BaroFix Themes - 비주얼 테마 & 스타일', width: 1100, height: 720 };
-  }
   return defaultSettings;
 }
 

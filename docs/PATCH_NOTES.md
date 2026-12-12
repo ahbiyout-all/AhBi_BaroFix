@@ -1,3 +1,41 @@
+# 🛠 AhBi_BaroFix v0.6.10 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.6.10 (Dead Code & Docs Cleanup + Local Build Script Hardening & Verification)
+- **배포일**: 2026년 12월 12일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 미사용 레거시 코드·모달·문서 참조 정리 (`src/`, `main.js`, `package.json`, `public/`, `docs/`)
+- 미사용 풀카드 스피너 오버레이(`SyncOverlay.tsx`), 도달 불가능한 최소화 도크(`ModalMinimizedDock.tsx`), 구형 레거시 모달(`StartupChoiceModal.tsx`, `LicenseAgreementModal.tsx`) 및 관련 미사용 타입·번역·npm 스크립트·Electron 다중 모듈 분기 코드를 제거했습니다.
+- `public/config.json`, `public/module-manifest.json`, `src/services/ahbiyout_core.rc`, `docs/GITHUB_GUIDE.md`에 남아 있던 구형 모듈(`AhBiYout_AllInOne.exe` 등) 및 오래된 버전 문자열을 현재 구조(`AhBi_BaroFix`)에 맞게 정리했습니다.
+
+### 2. 로컬 자동 빌드 · 설치 스크립트 정비 및 정적 검증 (`build.bat`, `build.ps1`, `build_release.bat`, `build_web.bat`, `install.bat`, `scripts/`)
+- `build.bat`에서 존재하지 않던 배치 파일 호출(`build_installer.bat`, `build_cpp.bat`, `build_all.bat`)과 구형 스테이징 경로를 제거하고 실제 동작하는 `build_release.bat /AUTO`, `build_tauri.bat /AUTO`, `build_web.bat /AUTO`, C++ 네이티브 컴파일, 통합 검증 루틴으로 재구성했습니다.
+- `build.ps1`의 구버전(`v0.6.1`) 하드코딩, 미존재 스크립트(`build_tauri_modules.ps1`) 호출, 잘못된 Tauri 사이드카 경로(`ahbiyout_core_x86_64-pc-windows-msvc.exe` → `src-tauri\bin\ahbiyout_core.exe`)를 수정하고 `package.json` 기반 동적 버전 감지로 전환했습니다.
+- `build_release.bat` 및 `build_web.bat`에 `/AUTO` 비대화형 지원과 종료 코드 검증을 추가하고, `install.bat`의 방화벽 등록 `netsh` 호출을 안전한 네이티브 PowerShell 호출로 개선했습니다.
+- `scripts/sync_version.js`가 `ahbiyout_core.rc`와 문서 HTML 태그까지 일괄 동기화하되, `GOOGLE_BLOG_POST.md`의 이전 업데이트 히스토리 버전명은 훼손하지 않도록 보완하고 전체 로컬 스크립트 구문·경로·인라인 Node 검증을 완료했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.6.9 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.6.9 (Fix Auto-Diagnostics Header Layout Compression & Desktop Spacing Cleanup)
+- **배포일**: 2026년 12월 12일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 자동 진단 상단 헤더 텍스트 세로 찌그러짐 현상 해결 (`AutoDiagnosticsPanel.tsx`)
+- 데스크톱(`xl`) 뷰포트에서 우측 버튼 묶음(`shrink-0`)과 좌측 제목 영역이 한 줄을 공유하며 제목·설명이 2~3글자씩 세로로 찌그러지던 Flexbox 레이아웃 결함을 수정했습니다.
+- 상단 영역을 **제목·요약 + 기본 스캔 버튼 행**과 **스캔 깊이(빠른 점검/심층)·스캔 기록·내보내기(복사/MD/JSON/HTML) 보조 툴바 행**으로 명확히 분리하고 `flex-1 min-w-0` 및 `break-keep`를 적용해 한글 가독성을 확보했습니다.
+
+### 2. 전체 작업 영역 레이아웃 및 여백 균형 정리 (`App.tsx`, `ExtraTab.tsx`, `SymptomWizardPanel.tsx`, `Footer.tsx`)
+- 사전 점검·대상 드라이브 선택 바, 원클릭 즉시 시작 프리셋 바, 증상 질문 마법사 헤더, 상단 기능 탭 바에 유연한 줄바꿈(`flex-wrap`)과 `min-w-0`를 보강해 확대(`120%`) 환경에서도 요소 겹침이나 텍스트 압착이 발생하지 않도록 정리했습니다.
+- 메인 스크롤 컨테이너와 하단 터미널 사이의 과도한 상하 여백(`space-y-12` → `space-y-6`)을 축소하고, 하단 푸터가 좁은 창에서도 자연스럽게 감싸지도록(`min-h-11 flex-wrap`) 개선했습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.6.8 (PATCH) 노트 (Patch Notes)
 
 ## 📅 패치 개요

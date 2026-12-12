@@ -1,19 +1,3 @@
-
-export enum ServiceStatus {
-  ACTIVE = '활성화',
-  INACTIVE = '비활성화',
-  PENDING = '확인중'
-}
-
-export enum WindowsEdition {
-  HOME = 'Home',
-  PRO = 'Pro',
-  ENTERPRISE = 'Enterprise',
-  EDUCATION = 'Education',
-  WORKSTATION = 'Pro for Workstations',
-  LTSC = 'LTSC'
-}
-
 export type Language = 'KO' | 'EN';
 
 export interface EnvironmentFilter {
@@ -37,47 +21,6 @@ export interface ThemeConfig {
   isLight?: boolean;
 }
 
-export type AppCategory = 'CORE' | 'CONSUMER' | 'AI_NEW' | 'UTILITY';
-
-export interface AppMetadata {
-  name: string;
-  category: AppCategory;
-  friendlyNames: { ko: string; en: string };
-  restoreCmd: string;
-  installCmd: string;
-  removeCmd: string;
-}
-
-export interface NetworkService {
-  id: string;
-  name: string;
-  description: string;
-  required: '필수' | '권장' | '선택';
-  status: ServiceStatus;
-  group: '핵심' | '탐색' | '지원' | '시스템';
-}
-
-export interface SystemConfig {
-  guestLogon: boolean;
-  smbClientSigning: boolean;
-  smbServerSigning: boolean;
-}
-
-export interface LocalUser {
-  Name: string;
-  Enabled: boolean;
-  Description: string;
-}
-
-export interface ExecutionLog {
-  id: string;
-  command: string;
-  output: string;
-  error?: string;
-  success: boolean;
-  timestamp: Date;
-}
-
 export type TabId = 'extra';
 
 export interface LogEntry {
@@ -90,21 +33,6 @@ export type SystemCommand = string | { ps: string; cmd: string };
 
 export type RunOnSystem = (cmds: SystemCommand[], silence?: boolean, needsReboot?: boolean, description?: string, isHighRisk?: boolean) => Promise<boolean>;
 export type RunSystemAction = (action: string, payload?: any, description?: string, silence?: boolean, isHighRisk?: boolean) => Promise<{ success: boolean; output?: string; error?: string }>;
-
-export interface SystemState {
-  isPending: boolean;
-  lastError?: string;
-  edition?: string;
-}
-
-export interface RestorePointItem {
-  sequenceNumber: number;
-  description: string;
-  creationTime: string; // "yyyy-MM-dd HH:mm:ss" or ISO string
-  restorePointType: number | string;
-  eventType?: number;
-  isAuto?: boolean;
-}
 
 export interface FixExecutionStatus {
   status: 'idle' | 'running' | 'success' | 'error';
@@ -136,7 +64,6 @@ declare global {
       runCppSidecar: (action: string, payload?: any) => Promise<{ success: boolean; output?: string; error?: string }>;
       checkIsAdmin?: () => Promise<boolean>;
       restartAsAdmin: () => Promise<{ success: boolean; error?: string }>;
-      // Added missing minimizeApp and maximizeApp to fix TypeScript errors in App.tsx
       minimizeApp: () => void;
       maximizeApp: () => void;
       isMaximized?: () => Promise<boolean>;

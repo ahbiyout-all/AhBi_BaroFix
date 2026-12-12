@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import { useModalStore } from '@/store/useModalStore';
 import { useAppStore } from '@/store/useAppStore';
 import { systemApi } from '@/services/systemApi';
 import { THEMES } from '@/constants';
@@ -23,7 +22,6 @@ interface EngineerMenuBarProps {
 }
 
 export const EngineerMenuBar: React.FC<EngineerMenuBarProps> = ({ lang, onQuit }) => {
-  const { minimizedModals, restoreModal } = useModalStore();
   const {
     themeId,
     setThemeId,
@@ -152,22 +150,6 @@ export const EngineerMenuBar: React.FC<EngineerMenuBarProps> = ({ lang, onQuit }
             {isLight ? (isKo ? '라이트' : 'Light') : (isKo ? '다크' : 'Dark')}
           </span>
         </button>
-
-        {/* Minimized Background Tasks Button (only when active) */}
-        {minimizedModals && minimizedModals.length > 0 && (
-          <button
-            type="button"
-            onClick={() => {
-              if (minimizedModals.length > 0) {
-                restoreModal(minimizedModals[0]);
-              }
-            }}
-            className="px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 transition-colors border bg-emerald-950/80 border-emerald-500/50 text-emerald-300 hover:bg-emerald-900/80 cursor-pointer whitespace-nowrap shrink-0"
-            title={isKo ? '클릭하여 백그라운드 창 복원' : 'Click to restore background task'}
-          >
-            <span>{isKo ? `백그라운드 (${minimizedModals.length})` : `Tasks (${minimizedModals.length})`}</span>
-          </button>
-        )}
 
         {/* Electron Native Window Controls (Minimize / Maximize / Close) */}
         {isElectron && (

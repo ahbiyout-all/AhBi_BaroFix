@@ -2101,14 +2101,14 @@ const ExtraTab: React.FC<MiscTabProps> = ({
     <div className="space-y-5">
       {/* Feature Tabs Navigation + Persistent Quick Accessibility Controls */}
       <div
-        className={`p-2.5 rounded-2xl border flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 ${
+        className={`p-2.5 rounded-2xl border flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 ${
           isLight ? 'bg-white border-slate-200' : 'bg-slate-900/80 border-white/10'
         }`}
       >
         <div
           role="tablist"
           aria-label={lang === 'KO' ? '기능별 작업 탭' : 'Feature Tabs'}
-          className="flex items-center gap-1.5 overflow-x-auto pb-0.5 xl:pb-0"
+          className="flex flex-wrap items-center gap-1.5 min-w-0 flex-1"
         >
           {featureTabs.map((tab) => {
             const isSelected = featureTab === tab.id;
@@ -2146,7 +2146,7 @@ const ExtraTab: React.FC<MiscTabProps> = ({
         </div>
 
         {/* Always-accessible Language / Guide / Contrast Controls */}
-        <div className="flex items-center gap-1.5 flex-wrap justify-end shrink-0">
+        <div className="flex items-center gap-1.5 flex-wrap justify-end">
           <button
             type="button"
             onClick={() => setLang(lang === 'KO' ? 'EN' : 'KO')}
@@ -2513,7 +2513,7 @@ const ExtraTab: React.FC<MiscTabProps> = ({
           {catalogSourceFilter !== 'builtin' && (visibleWizardEntries.length > 0 || catalogSourceFilter === 'wizard') && (
             <section
               aria-label={lang === 'KO' ? '수집된 오류 해결 가이드' : 'Collected Troubleshooting Guides'}
-              className={`${isLight ? 'bg-white border-slate-200' : 'bg-slate-900/55 border-white/10'} border rounded-2xl p-6 sm:p-8 space-y-5 transition-colors`}
+              className={`${isLight ? 'bg-white border-slate-200' : 'bg-slate-900/55 border-white/10'} border rounded-2xl p-5 sm:p-6 space-y-5 transition-colors`}
             >
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
@@ -2676,7 +2676,7 @@ const ExtraTab: React.FC<MiscTabProps> = ({
           {catalogSourceFilter !== 'wizard' && (
           <section
             id="fixes-catalog-section"
-            className={`${isLight ? 'bg-white border-slate-200' : 'bg-slate-900/55 border-white/10'} border rounded-2xl p-6 sm:p-8 space-y-8 transition-colors`}
+            className={`${isLight ? 'bg-white border-slate-200' : 'bg-slate-900/55 border-white/10'} border rounded-2xl p-5 sm:p-6 space-y-6 transition-colors`}
           >
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3">

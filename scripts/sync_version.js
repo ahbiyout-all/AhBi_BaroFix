@@ -2,15 +2,15 @@
  * AhBi_BaroFix - Single Source of Truth (SSoT) Version Synchronizer
  * Rules: SemVer 2.0.0 (MAJOR.MINOR.PATCH)
  * Synchronizes version across all project files:
- * 1. docs/PATCH_NOTES.md
- * 2. package.json
+ * 1. docs/PATCH_NOTES.md (source header)
+ * 2. package.json & package-lock.json
  * 3. public/config.json & public/module-manifest.json
- * 4. src/components/Footer.tsx
- * 5. src/services/gitHubUpdaterService.ts
+ * 4. src/components/Footer.tsx & src/services/gitHubUpdaterService.ts
+ * 5. src/services/ahbiyout_core.rc
  * 6. installer.nsh & install.bat (including versioned firewall rule name)
- * 7. src-tauri/tauri.conf.json
- * 8. build.bat, build_release.bat, github_sync.bat, github_release.bat
- * 9. README.md, docs/INDEX.md, docs/USER_GUIDE.md
+ * 7. src-tauri/tauri.conf.json, Cargo.toml & windows/hooks.nsh
+ * 8. build.bat, build_release.bat, build_tauri.bat, and optional local push scripts
+ * 9. README.md, docs/INDEX.md, docs/USER_GUIDE.md, docs/GOOGLE_BLOG_POST.md, docs/GITHUB_GUIDE.md
  */
 
 const fs = require('fs');
@@ -28,12 +28,13 @@ function getTargetVersion() {
     const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
     return pkg.version;
   } catch (e) {
-    return '0.6.1';
+    return '0.6.10';
   }
 }
 
 const version = getTargetVersion();
 const vTag = `v${version}`;
+const commaVersion = `${version.split('.').slice(0, 3).join(',')},0`;
 
 console.log(`=======================================================`);
 console.log(`[*] AhBi_BaroFix SSoT Version Synchronizer -> ${vTag}`);
@@ -94,9 +95,17 @@ updateFile('public/module-manifest.json', (content) => {
   return res;
 });
 
-// 3. src/services/gitHubUpdaterService.ts
+// 3. src/services/gitHubUpdaterService.ts & ahbiyout_core.rc
 updateFile('src/services/gitHubUpdaterService.ts', (content) => {
   return content.replace(/export const CURRENT_APP_VERSION = '[^']+';/, `export const CURRENT_APP_VERSION = '${version}';`);
+});
+
+updateFile('src/services/ahbiyout_core.rc', (content) => {
+  return content
+    .replace(/FILEVERSION\s+\d+,\d+,\d+,\d+/g, `FILEVERSION     ${commaVersion}`)
+    .replace(/PRODUCTVERSION\s+\d+,\d+,\d+,\d+/g, `PRODUCTVERSION  ${commaVersion}`)
+    .replace(/(VALUE "FileVersion",\s*")[^"]+(")/g, `$1${version}.0\\0$2`)
+    .replace(/(VALUE "ProductVersion",\s*")[^"]+(")/g, `$1${version}\\0$2`);
 });
 
 // 4. src/components/Footer.tsx
@@ -148,26 +157,49 @@ updateFile('README.md', (content) => {
 });
 
 updateFile('docs/INDEX.md', (content) => {
-  return content.replace(/DOC-AHBI-INDEX-v\d+\.\d+\.\d+/g, `DOC-AHBI-INDEX-${vTag}`)
-                .replace(/(?:AhBiYout Helper|AhBi_BaroFix) v\d+\.\d+\.\d+/g, `AhBi_BaroFix ${vTag}`);
+  return content
+    .replace(/DOC-AHBI-INDEX-v\d+\.\d+\.\d+/g, `DOC-AHBI-INDEX-${vTag}`)
+    .replace(/(?:AhBiYout Helper|AhBi_BaroFix) v\d+\.\d+\.\d+/g, `AhBi_BaroFix ${vTag}`);
 });
 
 updateFile('docs/USER_GUIDE.md', (content) => {
-  return content.replace(/DOC-AHBI-USER-GUIDE-v\d+\.\d+\.\d+/g, `DOC-AHBI-USER-GUIDE-${vTag}`)
-                .replace(/AhBi_BaroFix(?:-Tauri)?-(?:Setup|Portable)-v\d+\.\d+\.\d+\.exe/g, (m) => m.replace(/v\d+\.\d+\.\d+/, vTag))
-                .replace(/(?:AhBiYout Helper|AhBi_BaroFix) v\d+\.\d+\.\d+/g, `AhBi_BaroFix ${vTag}`);
+  return content
+    .replace(/DOC-AHBI-USER-GUIDE-v\d+\.\d+\.\d+/g, `DOC-AHBI-USER-GUIDE-${vTag}`)
+    .replace(/AhBi_BaroFix(?:-Tauri)?-(?:Setup|Portable)-v\d+\.\d+\.\d+\.exe/g, (m) => m.replace(/v\d+\.\d+\.\d+/, vTag))
+    .replace(/(?:AhBiYout Helper|AhBi_BaroFix) v\d+\.\d+\.\d+/g, `AhBi_BaroFix ${vTag}`);
 });
 
 updateFile('docs/GOOGLE_BLOG_POST.md', (content) => {
-  return content
+  const splitSection = (text, marker, fn) => {
+    const idx = text.indexOf(marker);
+    if (idx === -1) return fn(text);
+    return fn(text.slice(0, idx)) + text.slice(idx);
+  };
+
+  let res = content
     .replace(/(구글 블로거\(Blogger\) 공식 배포 문서 \(`)v\d+\.\d+\.\d+(`\))/g, `$1${vTag}$2`)
     .replace(/(\[공식 배포\] AhBi_BaroFix )v\d+\.\d+\.\d+/g, `$1${vTag}`)
+    .replace(/(### 3\. 업데이트 \(`)v\d+\.\d+\.\d+(`)/g, `$1${vTag}$2`)
     .replace(/(OFFICIAL RELEASE · )v\d+\.\d+\.\d+/g, `$1${vTag}`)
-    .replace(/AhBi_BaroFix(?:-Tauri)?-(?:Setup|Portable)-v\d+\.\d+\.\d+\.exe/g, (m) => m.replace(/v\d+\.\d+\.\d+/, vTag))
     .replace(/(최신 버전\*\*:\s*`)v\d+\.\d+\.\d+(`)/g, `$1${vTag}$2`)
     .replace(/(현재 버전<\/th>\s*<td[^>]*><strong>)v\d+\.\d+\.\d+(<\/strong>)/g, `$1${vTag}$2`)
+    .replace(/(최신 업데이트 핵심 요약 \()v\d+\.\d+\.\d+(\))/g, `$1${vTag}$2`)
     .replace(/(AhBi_BaroFix )v\d+\.\d+\.\d+( — Windows 자동 오류 진단)/g, `$1${vTag}$2`)
     .replace(/(AhBi_BaroFix )v\d+\.\d+\.\d+( — Auto-Diagnostics)/g, `$1${vTag}$2`);
+
+  // Replace .exe filenames outside historical changelog blocks (Section 9 in Markdown, Section 8 in HTML)
+  const mdHtmlSplit = res.indexOf('## 2️⃣ [HTML 편집 모드]');
+  const replaceExe = (seg) =>
+    seg.replace(/AhBi_BaroFix(?:-Tauri)?-(?:Setup|Portable)-v\d+\.\d+\.\d+\.exe/g, (m) => m.replace(/v\d+\.\d+\.\d+/, vTag));
+
+  if (mdHtmlSplit !== -1) {
+    const mdPart = splitSection(res.slice(0, mdHtmlSplit), '### 9. 전체 업데이트', replaceExe);
+    const htmlPart = splitSection(res.slice(mdHtmlSplit), '<!-- 9. 전체 업데이트', replaceExe);
+    res = mdPart + htmlPart;
+  } else {
+    res = replaceExe(res);
+  }
+  return res;
 });
 
 updateFile('docs/GITHUB_GUIDE.md', (content) => {
@@ -175,7 +207,7 @@ updateFile('docs/GITHUB_GUIDE.md', (content) => {
     .replace(/(릴리즈 · CI\/CD 운영 문서 \(`)v\d+\.\d+\.\d+(`\))/g, `$1${vTag}$2`)
     .replace(/(AhBi_BaroFix )v\d+\.\d+\.\d+( — GitHub Release)/g, `$1${vTag}$2`)
     .replace(/AhBi_BaroFix(?:-Tauri)?-(?:Setup|Portable)-v\d+\.\d+\.\d+\.exe/g, (m) => m.replace(/v\d+\.\d+\.\d+/, vTag))
-    .replace(/(AhBi_BaroFix )v\d+\.\d+\.\d+([`"])/g, `$1${vTag}$2`);
+    .replace(/(AhBi_BaroFix )v\d+\.\d+\.\d+([`"<])/g, `$1${vTag}$2`);
 });
 
 console.log(`=======================================================`);

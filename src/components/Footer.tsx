@@ -143,11 +143,11 @@ ${sourceExe}
   };
 
   return (
-    <footer className={`h-11 ${theme.isLight ? 'bg-white' : 'bg-black'} border-t ${theme.border} px-4 sm:px-6 flex items-center justify-between text-[10px] text-slate-500 font-mono tracking-wider uppercase font-black relative z-40`}>
+    <footer className={`min-h-11 py-1.5 ${theme.isLight ? 'bg-white' : 'bg-black'} border-t ${theme.border} px-4 sm:px-6 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-500 font-mono tracking-wider uppercase font-black relative z-40`}>
       {/* Left: Version and Title */}
       <div className="flex gap-3 items-center shrink-0">
         <span className={`${theme.isLight ? 'text-slate-800' : 'text-white'} font-black italic tracking-tighter text-xs`}>
-          AhBi_BaroFix v0.6.8
+          AhBi_BaroFix v0.6.10
         </span>
         <span className="hidden xl:inline text-slate-500 text-[10px]">
           © AhBiYout · <span className={theme.isLight ? 'text-indigo-600' : 'text-indigo-400'}>(주)청운정보시스템</span>

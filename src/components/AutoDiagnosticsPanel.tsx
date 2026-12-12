@@ -959,122 +959,158 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
       className={`rounded-2xl border transition-colors ${surfaceBg}`}
     >
       {/* Top Control Header */}
-      <div className="px-5 py-4 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-        <div className="flex items-start gap-3">
-          <div
-            className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-              isLight ? 'bg-emerald-600 text-white' : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-            }`}
-          >
-            <ScanSearch className="w-5 h-5" />
-          </div>
-          <div>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              <h2 className={`text-base font-bold tracking-tight ${isLight ? 'text-slate-900' : 'text-white'}`}>
-                {isKo ? '윈도우 자동 오류 스캔 및 정밀 해결' : 'Windows Auto-Diagnostics & Verified Resolver'}
-              </h2>
-              {report ? (
-                <span className={`text-xs font-mono tabular-nums ${mutedText}`}>
-                  ·{' '}
-                  {report.isWinPE
-                    ? (isKo ? `WinPE 오프라인 (${report.targetDrive || 'C:'})` : `WinPE Offline (${report.targetDrive || 'C:'})`)
-                    : report.isOfflineTarget
-                    ? (isKo ? `멀티부팅 오프라인 (${report.targetDrive || 'C:'})` : `Multi-Boot Offline (${report.targetDrive || 'C:'})`)
-                    : report.isLiveRuntime
-                    ? (isKo ? `실시간 Windows (${report.targetDrive || 'C:'})` : `Live Windows (${report.targetDrive || 'C:'})`)
-                    : (isKo ? '미리보기 진단' : 'Preview Simulation')}
-                </span>
-              ) : runtimeCtx.isLive && runtimeCtx.isOfflineTarget ? (
-                <span className={`text-xs font-mono tabular-nums ${isLight ? 'text-amber-700' : 'text-amber-300'}`}>
-                  ·{' '}
-                  {runtimeCtx.isWinPE
-                    ? (isKo ? `WinPE 오프라인 대상 (${runtimeCtx.targetDrive})` : `WinPE Target (${runtimeCtx.targetDrive})`)
-                    : (isKo ? `보조 OS 오프라인 대상 (${runtimeCtx.targetDrive})` : `Offline OS Target (${runtimeCtx.targetDrive})`)}
-                </span>
-              ) : null}
+      <div className="px-5 py-4 space-y-3.5">
+        {/* Title Row + Primary Scan Trigger */}
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3.5">
+          <div className="flex items-start gap-3 flex-1 min-w-0">
+            <div
+              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
+                isLight ? 'bg-emerald-600 text-white' : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+              }`}
+            >
+              <ScanSearch className="w-5 h-5" />
             </div>
-            <p className={`text-xs mt-0.5 leading-relaxed ${mutedText}`}>
-              {isKo
-                ? `업데이트·네트워크·BSOD·앱 충돌·무결성·성능·주변장치·보안 8개 영역 심층 ${probeCounts.deep}항목(빠름 ${probeCounts.quick}항목)을 병렬 분석해 근본 원인별 복구 순서를 제안합니다.`
-                : `Runs ${probeCounts.deep} deep (${probeCounts.quick} quick) parallel probes across 8 Windows domains with root-cause repair roadmaps and offline WinPE support.`}
-            </p>
+            <div className="flex-1 min-w-0">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <h2 className={`text-base font-bold tracking-tight break-keep ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                  {isKo ? '윈도우 자동 오류 스캔 및 정밀 해결' : 'Windows Auto-Diagnostics & Verified Resolver'}
+                </h2>
+                {report ? (
+                  <span className={`text-xs font-mono tabular-nums whitespace-nowrap ${mutedText}`}>
+                    ·{' '}
+                    {report.isWinPE
+                      ? (isKo ? `WinPE 오프라인 (${report.targetDrive || 'C:'})` : `WinPE Offline (${report.targetDrive || 'C:'})`)
+                      : report.isOfflineTarget
+                      ? (isKo ? `멀티부팅 오프라인 (${report.targetDrive || 'C:'})` : `Multi-Boot Offline (${report.targetDrive || 'C:'})`)
+                      : report.isLiveRuntime
+                      ? (isKo ? `실시간 Windows (${report.targetDrive || 'C:'})` : `Live Windows (${report.targetDrive || 'C:'})`)
+                      : (isKo ? '미리보기 진단' : 'Preview Simulation')}
+                  </span>
+                ) : runtimeCtx.isLive && runtimeCtx.isOfflineTarget ? (
+                  <span className={`text-xs font-mono tabular-nums whitespace-nowrap ${isLight ? 'text-amber-700' : 'text-amber-300'}`}>
+                    ·{' '}
+                    {runtimeCtx.isWinPE
+                      ? (isKo ? `WinPE 오프라인 대상 (${runtimeCtx.targetDrive})` : `WinPE Target (${runtimeCtx.targetDrive})`)
+                      : (isKo ? `보조 OS 오프라인 대상 (${runtimeCtx.targetDrive})` : `Offline OS Target (${runtimeCtx.targetDrive})`)}
+                  </span>
+                ) : null}
+              </div>
+              <p className={`text-xs mt-1 leading-relaxed break-keep ${mutedText}`}>
+                {isKo
+                  ? `업데이트·네트워크·BSOD·앱 충돌·무결성·성능·주변장치·보안 8개 영역 심층 ${probeCounts.deep}항목(빠름 ${probeCounts.quick}항목)을 병렬 분석해 근본 원인별 복구 순서를 제안합니다.`
+                  : `Runs ${probeCounts.deep} deep (${probeCounts.quick} quick) parallel probes across 8 Windows domains with root-cause repair roadmaps and offline WinPE support.`}
+              </p>
+            </div>
+          </div>
+
+          <div className="shrink-0 self-start sm:self-center">
+            {phase === 'scanning' ? (
+              <button
+                type="button"
+                onClick={handleCancelScan}
+                className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] rounded-xl border border-rose-500/40 bg-rose-500/15 text-rose-400 hover:bg-rose-500/25 text-xs font-bold whitespace-nowrap cursor-pointer transition-colors"
+              >
+                <Square className="w-3.5 h-3.5" />
+                <span>{isKo ? '스캔 중지' : 'Stop Scan'}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={selectedDomains.length === 0 || isBusy || isExecuting}
+                onClick={() => void handleStartScan()}
+                className="inline-flex items-center gap-2 px-4 py-2 min-h-[40px] rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {phase === 'verifying' ? <Loader2 className="w-4 h-4 animate-spin" /> : <ScanSearch className="w-4 h-4" />}
+                <span>
+                  {report
+                    ? (isKo ? '윈도우 다시 스캔' : 'Re-Scan Windows')
+                    : (isKo ? '윈도우 자동 스캔 시작' : 'Start Windows Auto-Scan')}
+                </span>
+              </button>
+            )}
           </div>
         </div>
 
-        {/* Depth Selector + History + Exports + Primary Scan Trigger */}
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <div
-            role="group"
-            aria-label={isKo ? '스캔 깊이 선택' : 'Scan Depth'}
-            className={`flex items-center p-0.5 rounded-xl border ${
-              isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-950/60 border-white/15'
-            }`}
-          >
-            <button
-              type="button"
-              disabled={isBusy}
-              aria-pressed={scanDepth === 'quick'}
-              onClick={() => {
-                setScanDepth('quick');
-                setActiveProfileId('custom');
-              }}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[36px] rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50 ${
-                scanDepth === 'quick'
-                  ? 'bg-indigo-600 text-white'
-                  : isLight
-                  ? 'text-slate-700 hover:bg-slate-200/70'
-                  : 'text-slate-300 hover:bg-white/5'
+        {/* Secondary Toolbar: Depth Selector + History + Exports */}
+        <div
+          className={`pt-3 border-t flex flex-wrap items-center justify-between gap-2 ${
+            isLight ? 'border-slate-200/80' : 'border-white/10'
+          }`}
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              role="group"
+              aria-label={isKo ? '스캔 깊이 선택' : 'Scan Depth'}
+              className={`flex items-center p-0.5 rounded-xl border ${
+                isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-950/60 border-white/15'
               }`}
             >
-              <Zap className="w-3.5 h-3.5" />
-              <span>{isKo ? '빠른 점검' : 'Quick Scan'}</span>
-            </button>
-            <button
-              type="button"
-              disabled={isBusy}
-              aria-pressed={scanDepth === 'deep'}
-              onClick={() => {
-                setScanDepth('deep');
-                setActiveProfileId('custom');
-              }}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[36px] rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50 ${
-                scanDepth === 'deep'
-                  ? 'bg-indigo-600 text-white'
-                  : isLight
-                  ? 'text-slate-700 hover:bg-slate-200/70'
-                  : 'text-slate-300 hover:bg-white/5'
-              }`}
-            >
-              <Microscope className="w-3.5 h-3.5" />
-              <span>{isKo ? '정밀 심층 스캔' : 'Deep Audit'}</span>
-            </button>
+              <button
+                type="button"
+                disabled={isBusy}
+                aria-pressed={scanDepth === 'quick'}
+                onClick={() => {
+                  setScanDepth('quick');
+                  setActiveProfileId('custom');
+                }}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[34px] rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50 ${
+                  scanDepth === 'quick'
+                    ? 'bg-indigo-600 text-white'
+                    : isLight
+                    ? 'text-slate-700 hover:bg-slate-200/70'
+                    : 'text-slate-300 hover:bg-white/5'
+                }`}
+              >
+                <Zap className="w-3.5 h-3.5" />
+                <span>{isKo ? '빠른 점검' : 'Quick Scan'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={isBusy}
+                aria-pressed={scanDepth === 'deep'}
+                onClick={() => {
+                  setScanDepth('deep');
+                  setActiveProfileId('custom');
+                }}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[34px] rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50 ${
+                  scanDepth === 'deep'
+                    ? 'bg-indigo-600 text-white'
+                    : isLight
+                    ? 'text-slate-700 hover:bg-slate-200/70'
+                    : 'text-slate-300 hover:bg-white/5'
+                }`}
+              >
+                <Microscope className="w-3.5 h-3.5" />
+                <span>{isKo ? '정밀 심층 스캔' : 'Deep Audit'}</span>
+              </button>
+            </div>
+
+            {scanHistory.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowHistory((prev) => !prev)}
+                aria-expanded={showHistory}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-xl border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                  showHistory
+                    ? 'bg-indigo-600 border-indigo-500 text-white'
+                    : isLight
+                    ? 'bg-slate-50 border-slate-300 text-slate-800 hover:bg-slate-100'
+                    : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
+                }`}
+              >
+                <History className="w-3.5 h-3.5" />
+                <span>{isKo ? '스캔 기록' : 'History'}</span>
+                <span className="font-mono tabular-nums opacity-80">({scanHistory.length})</span>
+              </button>
+            )}
           </div>
 
-          {scanHistory.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setShowHistory((prev) => !prev)}
-              aria-expanded={showHistory}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-                showHistory
-                  ? 'bg-indigo-600 border-indigo-500 text-white'
-                  : isLight
-                  ? 'bg-slate-50 border-slate-300 text-slate-800 hover:bg-slate-100'
-                  : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
-              }`}
-            >
-              <History className="w-3.5 h-3.5" />
-              <span>{isKo ? '스캔 기록' : 'History'}</span>
-              <span className="font-mono tabular-nums opacity-80">({scanHistory.length})</span>
-            </button>
-          )}
-
           {report && phase !== 'scanning' && (
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 onClick={handleCopySummary}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-2 min-h-[40px] rounded-xl border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[38px] rounded-xl border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
                   isLight
                     ? 'bg-slate-50 border-slate-300 text-slate-800 hover:bg-slate-100'
                     : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
@@ -1086,7 +1122,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
               <button
                 type="button"
                 onClick={handleExportMarkdown}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-2 min-h-[40px] rounded-xl border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[38px] rounded-xl border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
                   isLight
                     ? 'bg-slate-50 border-slate-300 text-slate-800 hover:bg-slate-100'
                     : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
@@ -1098,7 +1134,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
               <button
                 type="button"
                 onClick={handleExportJson}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-2 min-h-[40px] rounded-xl border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[38px] rounded-xl border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
                   isLight
                     ? 'bg-slate-50 border-slate-300 text-slate-800 hover:bg-slate-100'
                     : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
@@ -1110,7 +1146,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
               <button
                 type="button"
                 onClick={handleExportHtml}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-2 min-h-[40px] rounded-xl border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[38px] rounded-xl border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
                   isLight
                     ? 'bg-slate-50 border-slate-300 text-slate-800 hover:bg-slate-100'
                     : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
@@ -1121,31 +1157,6 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
               </button>
             </div>
           )}
-
-          {phase === 'scanning' ? (
-            <button
-              type="button"
-              onClick={handleCancelScan}
-              className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] rounded-xl border border-rose-500/40 bg-rose-500/15 text-rose-400 hover:bg-rose-500/25 text-xs font-bold whitespace-nowrap cursor-pointer transition-colors"
-            >
-              <Square className="w-3.5 h-3.5" />
-              <span>{isKo ? '스캔 중지' : 'Stop Scan'}</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={selectedDomains.length === 0 || isBusy || isExecuting}
-              onClick={() => void handleStartScan()}
-              className="inline-flex items-center gap-2 px-4 py-2 min-h-[40px] rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {phase === 'verifying' ? <Loader2 className="w-4 h-4 animate-spin" /> : <ScanSearch className="w-4 h-4" />}
-              <span>
-                {report
-                  ? (isKo ? '윈도우 다시 스캔' : 'Re-Scan Windows')
-                  : (isKo ? '윈도우 자동 스캔 시작' : 'Start Windows Auto-Scan')}
-              </span>
-            </button>
-          )}
         </div>
       </div>
 
@@ -1153,12 +1164,12 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
         {/* Inline Pre-Flight Readiness & Target Windows Drive Selector */}
         <div
           aria-label={isKo ? '사전 점검 및 대상 드라이브 설정' : 'Pre-flight Readiness & Target Drive'}
-          className={`px-3.5 py-2.5 rounded-xl border flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs ${
+          className={`px-3.5 py-2.5 rounded-xl border flex flex-col xl:flex-row xl:items-center justify-between gap-3 text-xs ${
             isLight ? 'bg-slate-50/90 border-slate-200 text-slate-800' : 'bg-slate-950/60 border-white/10 text-slate-200'
           }`}
         >
           {/* Readiness Status Readout Strip (zero pills, icon + text + · separators) */}
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 min-w-0">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 min-w-0 flex-1">
             <span className="inline-flex items-center gap-1.5 font-semibold">
               {runtimeCtx.isOfflineTarget ? (
                 <HardDrive className={`w-3.5 h-3.5 shrink-0 ${isLight ? 'text-amber-600' : 'text-amber-400'}`} />
@@ -1222,7 +1233,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
           </div>
 
           {/* Target OS Drive Selector + Re-detect + Startup Auto-Scan Opt-In */}
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 xl:justify-end">
             <div className="inline-flex items-center gap-1.5">
               <label
                 htmlFor="autoscan-target-drive"
@@ -1315,7 +1326,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
             isLight ? 'border-slate-200' : 'border-white/10'
           }`}
         >
-          <div className="flex items-center gap-2 text-xs font-mono tabular-nums">
+          <div className="flex items-center gap-2 text-xs font-mono tabular-nums min-w-0 flex-1">
             <Clock className={`w-3.5 h-3.5 shrink-0 ${isLight ? 'text-indigo-600' : 'text-indigo-400'}`} />
             {selectedDomains.length === 0 ? (
               <span className={mutedText}>
@@ -1330,7 +1341,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 xl:justify-end">
             <span className={`text-[11px] font-semibold mr-0.5 ${mutedText}`}>
               {isKo ? '원클릭 즉시 시작:' : 'Instant Launch:'}
             </span>
@@ -1600,7 +1611,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
         {/* 8-Domain Scope Checkboxes */}
         <div className="space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className={`text-xs font-semibold ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+            <span className={`text-xs font-semibold min-w-0 flex-1 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
               {isKo ? '점검 대상 영역 선택' : 'Select Scan Scope'}
               <span className={`ml-2 font-normal ${mutedText}`}>
                 · {scanDepth === 'deep'
@@ -1612,7 +1623,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
                       : `Quick (${probeCounts.quick} probes): Update, Gateway, BSOD, App crashes, Disk, Fast Startup, Peripherals & Security`)}
               </span>
             </span>
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2.5 shrink-0">
               <span className={`text-xs font-mono tabular-nums ${mutedText}`}>
                 {isKo ? `${selectedDomains.length} / ${SCAN_DOMAINS_META.length} 영역 선택됨` : `${selectedDomains.length} / ${SCAN_DOMAINS_META.length} selected`}
               </span>
@@ -2302,9 +2313,9 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
                 }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Layers className={`w-4 h-4 shrink-0 ${isLight ? 'text-indigo-700' : 'text-indigo-400'}`} />
-                    <div>
+                  <div className="flex items-start gap-2 min-w-0 flex-1">
+                    <Layers className={`w-4 h-4 shrink-0 mt-0.5 ${isLight ? 'text-indigo-700' : 'text-indigo-400'}`} />
+                    <div className="min-w-0 flex-1">
                       <h3 className="text-xs font-bold">
                         {isKo
                           ? `근본 원인 묶음 분석 & 권장 복구 순서 (${report.rootCauseClusters.length}개 그룹)`

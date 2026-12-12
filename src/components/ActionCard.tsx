@@ -1,6 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import { SYSTEM_ICONS } from '@/constants';
-import SyncOverlay from './SyncOverlay';
 import { useAppStore } from '@/store/useAppStore';
 import { FixExecutionStatus, Language } from '@/types';
 import { Star, HelpCircle, CheckCircle2, AlertTriangle, Loader2 } from 'lucide-react';
@@ -51,8 +50,6 @@ const ActionCard: React.FC<ActionCardProps> = ({
   isLight = false
 }) => {
   const { envFilter } = useAppStore();
-  const [renderSync, setRenderSync] = useState(false);
-  const [isSyncing, setIsSyncing] = useState(false);
   const isKo = lang === 'KO';
   const isBlockedByWinpe = false;
 
@@ -67,30 +64,6 @@ const ActionCard: React.FC<ActionCardProps> = ({
     : itemEnv === 'winPe'
     ? envFilter.winPe
     : envFilter.activeOs;
-
-  useEffect(() => {
-    let timeout1: ReturnType<typeof setTimeout>;
-    let timeout2: ReturnType<typeof setTimeout>;
-    let frame: number;
-    if (isLoading) {
-      setRenderSync(true);
-      frame = requestAnimationFrame(() => {
-        setIsSyncing(true);
-      });
-    } else {
-      timeout1 = setTimeout(() => {
-        setIsSyncing(false);
-        timeout2 = setTimeout(() => {
-          setRenderSync(false);
-        }, 400);
-      }, 300);
-    }
-    return () => {
-      clearTimeout(timeout1);
-      clearTimeout(timeout2);
-      if (frame) cancelAnimationFrame(frame);
-    };
-  }, [isLoading]);
 
   if (!isVisibleByEnv) {
     return null;
@@ -228,8 +201,6 @@ const ActionCard: React.FC<ActionCardProps> = ({
             </div>
           )}
         </div>
-
-        {renderSync && <SyncOverlay isVisible={isSyncing} message="Processing" progress={progress} />}
       </button>
 
       {/* Sibling Secondary Controls (No nested buttons) */}

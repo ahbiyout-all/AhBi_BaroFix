@@ -9,7 +9,6 @@ import {
   X,
   CornerDownLeft,
   RotateCcw,
-  Sliders,
   FileText,
   Wrench,
   BookOpen,
@@ -59,8 +58,8 @@ const MODAL_ITEMS: ModalItem[] = [
     id: 'HELP_DETAIL',
     titleKo: '마스터 원클릭 해결 종합 가이드',
     titleEn: 'One-Click Misc Fixes Comprehensive Guide',
-    descKo: '오디오, 네트워크, 인쇄 스풀러, 탐색기 등 180+ 원클릭 오류 해결 현장 노하우',
-    descEn: 'Comprehensive troubleshooting guide for 180+ one-click Windows error fixes',
+    descKo: '오디오, 네트워크, 인쇄 스풀러, 탐색기 등 181개 원클릭 오류 해결 현장 노하우',
+    descEn: 'Comprehensive troubleshooting guide for 181 one-click Windows error fixes',
     badgeKo: '가이드',
     badgeEn: 'DOCS',
     color: 'text-teal-400 bg-teal-500/10 border-teal-500/30',
@@ -77,28 +76,6 @@ const MODAL_ITEMS: ModalItem[] = [
     badgeEn: 'UPDATER',
     color: 'text-indigo-400 bg-indigo-500/10 border-indigo-500/30',
     icon: <RotateCcw className="w-4 h-4" />
-  },
-  {
-    id: 'STARTUP_CHOICE',
-    titleKo: '실행 모드 선택 마법사 (포터블 vs 설치형)',
-    titleEn: 'Startup Mode Selector (Portable vs Installed)',
-    descKo: 'USB 포터블 단독 실행 모드 또는 로컬 C: 드라이브 영구 설치 모드 재선택',
-    descEn: 'Select USB portable mode or local C: drive permanent installation mode',
-    badgeKo: '구동 모드',
-    badgeEn: 'STARTUP MODE',
-    color: 'text-amber-400 bg-amber-500/10 border-amber-500/30',
-    icon: <Sliders className="w-4 h-4" />
-  },
-  {
-    id: 'LICENSE_AGREEMENT',
-    titleKo: '소프트웨어 라이선스 & 오픈소스 고지',
-    titleEn: 'Software License & Open Source Notice',
-    descKo: 'AhBi_BaroFix 정식 사용 허가권 및 서드파티 오픈소스 라이선스 약관',
-    descEn: 'AhBi_BaroFix commercial license and third-party open source notices',
-    badgeKo: '라이선스',
-    badgeEn: 'LICENSE',
-    color: 'text-sky-400 bg-sky-500/10 border-sky-500/30',
-    icon: <FileText className="w-4 h-4" />
   }
 ];
 

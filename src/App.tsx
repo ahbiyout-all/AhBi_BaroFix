@@ -50,7 +50,6 @@ const App: React.FC = () => {
     openModal, 
     closeModal
   } = useModalStore();
-  // Startup guidance/license modal auto-popup disabled per user configuration
   
   const {
     executionLogs,
@@ -332,14 +331,7 @@ ${exePath}
       console.error("Error during quit cleanup check:", err);
     }
 
-    const mode = safeStorage.getItem('ahbiyout_installed_mode');
-    if (mode === 'portable') {
-      const baseDir = PathManager.getConfig().base;
-      safeStorage.removeItem('ahbiyout_installed_mode');
-      await systemApi.cleanupAndQuit(baseDir);
-    } else {
-      await systemApi.quitApp();
-    }
+    await systemApi.quitApp();
   };
 
   return (
@@ -426,11 +418,11 @@ ${exePath}
       )}
 
       <main className={`flex-1 flex flex-col overflow-hidden relative ${isStandalone ? 'standalone-main' : ''}`}>
-        <div id="main-scroll-container" className={`flex-1 overflow-y-auto ${isStandalone ? 'p-2 lg:p-4' : 'p-4 lg:p-8'} custom-scrollbar bg-gradient-to-b ${theme.bgFrom} to-transparent relative overflow-x-hidden`}>
+        <div id="main-scroll-container" className={`flex-1 overflow-y-auto ${isStandalone ? 'p-2 lg:p-3' : 'p-3 sm:p-4 lg:p-6'} custom-scrollbar bg-gradient-to-b ${theme.bgFrom} to-transparent relative overflow-x-hidden`}>
           {/* Subtle Grid Background for Content */}
           <div className="absolute inset-0 opacity-[0.02] pointer-events-none bg-[linear-gradient(to_right,#80808012_1px,transparent_1px),linear-gradient(to_bottom,#80808012_1px,transparent_1px)] bg-[size:40px_40px]" />
 
-          <div className={`${isStandalone ? 'max-w-full' : 'max-w-6xl'} mx-auto space-y-12 pb-12 relative z-10`}>
+          <div className={`${isStandalone ? 'max-w-full' : 'max-w-6xl'} mx-auto space-y-6 pb-8 relative z-10`}>
             <div className="min-h-[400px] relative">
               {isExecuting && (
                 <div className="fixed top-12 right-8 z-[200] flex items-center gap-4 px-6 py-3 bg-blue-600/90 backdrop-blur-xl text-white rounded-[24px] shadow-[0_20px_50px_rgba(37,99,235,0.4)] border border-white/20 animate-in fade-in slide-in-from-right-8 duration-500">
@@ -460,7 +452,7 @@ ${exePath}
                 </MicroAppErrorBoundary>
               </React.Suspense>
             </div>
-            <div className={`pt-12 border-t border-white/5 opacity-50 hover:opacity-100 transition-opacity`}>
+            <div className={`pt-6 border-t border-white/5 opacity-60 hover:opacity-100 transition-opacity`}>
               <React.Suspense fallback={null}>
                 <CommandTerminal commands={lastCommands} />
               </React.Suspense>

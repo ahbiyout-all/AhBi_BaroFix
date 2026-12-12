@@ -1,6 +1,6 @@
 {
   "name": "ahbi-barofix",
-  "version": "0.6.8",
+  "version": "0.6.10",
   "main": "main.js",
   "description": "AhBi_BaroFix - Windows Auto-Diagnostics, System Repair & Precision One-Click Fix Suite",
   "engines": {
@@ -17,8 +17,6 @@
   "homepage": "https://github.com/AhBiYout-all/AhBi_BaroFix",
   "scripts": {
     "dev": "vite --port 3000 --host 0.0.0.0",
-    "dev:dashboard": "vite",
-    "dev:sharing": "vite",
     "build": "vite build",
     "prepare:github": "node scripts/sync_version.js",
     "compile:sidecar": "cl.exe /O2 /EHsc src/services/ahbiyout-core.cpp src/native/AhBiTimerOpt.cpp src/native/AhBiShareAcl.cpp src/native/AhBiHiveMount.cpp src/native/AhBiDiskRaw.cpp src/native/AhBiVssLite.cpp src/native/AhBiNetFast.cpp src/native/AhBiAccountSam.cpp src/native/AhBiBcdBoot.cpp src/native/AhBiMemPurge.cpp src/native/AhBiFileUnlock.cpp src/native/AhBiCpuTopology.cpp src/native/AhBiScmOpt.cpp src/native/AhBiEvtClean.cpp src/native/AhBiAudioOpt.cpp src/native/AhBiSysRestore.cpp src/native/AhBiGpuOpt.cpp src/native/AhBiAutoRun.cpp /link /out:ahbiyout_core.exe Advapi32.lib Netapi32.lib User32.lib Shell32.lib Winmm.lib Avrt.lib Ole32.lib Ws2_32.lib Iphlpapi.lib Shlwapi.lib Psapi.lib Powrprof.lib Dxgi.lib Version.lib || g++ -O2 -static -std=c++17 src/services/ahbiyout-core.cpp src/native/AhBiTimerOpt.cpp src/native/AhBiShareAcl.cpp src/native/AhBiHiveMount.cpp src/native/AhBiDiskRaw.cpp src/native/AhBiVssLite.cpp src/native/AhBiNetFast.cpp src/native/AhBiAccountSam.cpp src/native/AhBiBcdBoot.cpp src/native/AhBiMemPurge.cpp src/native/AhBiFileUnlock.cpp src/native/AhBiCpuTopology.cpp src/native/AhBiScmOpt.cpp src/native/AhBiEvtClean.cpp src/native/AhBiAudioOpt.cpp src/native/AhBiSysRestore.cpp src/native/AhBiGpuOpt.cpp src/native/AhBiAutoRun.cpp -o ahbiyout_core.exe -ladvapi32 -lnetapi32 -luser32 -lshell32 -lwinmm -lavrt -lole32 -lws2_32 -liphlpapi -lshlwapi -lpsapi -lpowrprof -ldxgi -lversion || echo 'Could not find MSVC or GCC in path. Please run from Developer Command Prompt.'",
@@ -27,8 +25,6 @@
     "lint": "tsc --noEmit",
     "start": "electron .",
     "electron:dev": "electron .",
-    "electron:dashboard": "electron . --app=dashboard",
-    "electron:sharing": "electron . --app=network_accounts",
     "electron:build": "vite build && electron-builder --win nsis",
     "electron:portable": "vite build && electron-builder --win portable",
     "electron:all": "vite build && electron-builder --win nsis portable",

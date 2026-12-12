@@ -1,20 +1,20 @@
 {
   "appName": "AhBi_BaroFix",
-  "version": "0.6.8",
+  "version": "0.6.10",
   "architecture": "all_in_one_standalone",
   "defaultApp": "allinone",
   "modules": [
     {
       "id": "allinone",
-      "executable": "AhBiYout_AllInOne.exe",
-      "bundlePath": "/modules/AhBiYout_AllInOne.js",
+      "executable": "AhBi_BaroFix.exe",
+      "bundlePath": "/",
       "name": {
-        "KO": "기타 오류 해결 (원클릭)",
-        "EN": "One-Click Misc Fixes Suite"
+        "KO": "자동 오류 스캔 및 원클릭 복구",
+        "EN": "Auto-Diagnostics & One-Click Fixes Suite"
       },
       "description": {
-        "KO": "170+ Windows 오류 원클릭 해결 도구 및 10대 카테고리별 빠른 수리 전용 스위트",
-        "EN": "Dedicated One-Click Windows Misc Fixes Suite featuring 170+ quick resolution tools across 10 categories"
+        "KO": "8대 영역 자동 진단 및 181개 Windows 오류 원클릭 해결 스위트",
+        "EN": "8-domain Windows auto-diagnostics & 181 one-click resolution tools"
       },
       "icon": "Wrench",
       "tabId": "extra",
@@ -23,7 +23,7 @@
       "category": "extra",
       "requireAdmin": true,
       "window": {
-        "title": "AhBi_BaroFix - 기타 오류 해결 (원클릭)",
+        "title": "AhBi_BaroFix",
         "width": 1280,
         "height": 820
       }
