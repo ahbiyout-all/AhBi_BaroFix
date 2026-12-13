@@ -1,6 +1,6 @@
-# 📘 AhBi_BaroFix v0.7.2 사용자 가이드 (User Guide)
-**문서 식별자**: `DOC-AHBI-USER-GUIDE-v0.7.2`  
-**기준 버전**: AhBi_BaroFix v0.7.2  
+# 📘 AhBi_BaroFix v0.8.1 사용자 가이드 (User Guide)
+**문서 식별자**: `DOC-AHBI-USER-GUIDE-v0.8.1`  
+**기준 버전**: AhBi_BaroFix v0.8.1  
 **저작권**: Copyright © 1998-2026 AhBiYout. All Rights Reserved. ((주)청운정보시스템 / [cisnet.co.kr](https://www.cisnet.co.kr))  
 
 ---
@@ -20,19 +20,25 @@
    - 스캔 결과는 근본 원인 그룹별로 정리되며 **1단계 안전 즉시 → 2단계 심층·드라이버 → 3단계 수동·재부팅** 순서의 권장 복구 로드맵과 **안전 일괄 복구**를 제공합니다.
    - 주의가 필요한 복구 항목 실행 전 **명령 미리보기, 복사 및 변경 레지스트리 자동 `.reg` 백업 확인 창**이 표시되며, 실행 실패 시 원인별 대처 안내와 **가이드 마법사/스크립트 복사** 도구가 제공됩니다.
    - 스캔 프로필을 저장/전환하거나, 이전 스캔 결과와 비교해 **해소됨·신규·재발** 상태를 추적하고 **Markdown / JSON / 인쇄용 HTML** 리포트로 내보낼 수 있습니다.
-2. **증상 해결 마법사 (`SymptomWizardPanel`)**:
+2. **가이드 자동 재부팅 · 1회성 자동 복귀 · 사후 해결 검증**:
+   - `netReset`, `dism`, `sfc`, `deletePendingXml`, `disableSmb1`, `resetSecPol`, `fixSleepWakeBug` 등 재부팅이 필요한 복구가 완료되면 **재부팅 및 자동 복귀 안내 창**(`REBOOT_GUIDANCE`)이 자동으로 표시됩니다(닫거나 보류한 경우 상단 노란 재부팅 바 및 배너에서 언제든 다시 열기 가능).
+   - 15초 자동 카운트다운(일시정지·15초 연장·나중에 재부팅 지원)과 함께 Windows 작업 스케줄러(`AhBiBaroFixPostRebootResume`) 또는 `RunOnce`에 `--resume-after-reboot` 1회성 실행을 등록하며, `deletePendingXml` 적용 후 `DISM`/`SFC`가 남아 있는 경우 안전 체크포인트로 중단해 재부팅 뒤 잠금 해제 상태에서 이어서 실행합니다.
+   - 재부팅 직후 복귀 시 시작 작업 등록을 즉시 정리하고 자동 검증 스캔을 수행하여 **해결 확인 · 추가 점검 필요 · 적용 실패** 항목별 판정 체크리스트를 표시합니다.
+   - **과거 이벤트 오진 방지 기준선**: 수정 적용 시각 및 재부팅 복귀 시각(`%LOCALAPPDATA%\AhBiYout\remediation_baseline.json`) 이전의 과거 `WindowsUpdateClient`, `BugCheck`, `Kernel-Power 41`, `Minidump`, `NDIS/Tcpip`, 앱 충돌 및 `Diagnostics-Performance` 로그는 자동 제외되며, 필요 시 상단 기준선 바의 **기준선 초기화** 버튼으로 전체 원본 이력 점검으로 되돌릴 수 있습니다.
+3. **증상 해결 마법사 (`SymptomWizardPanel`)**:
    - 증상 카테고리를 선택하면 `Windows Fix Wizard` 지식베이스와 연결된 해결 절차, 명령어 미리보기·복사, 내장 원클릭 복구 실행을 바로 수행할 수 있습니다.
-3. **통합 명령 팔레트 (`Ctrl+Shift+P`) & 181개 원클릭 해결 (`ExtraTab`)**:
+4. **통합 명령 팔레트 (`Ctrl+Shift+P`) & 181개 원클릭 해결 (`ExtraTab`)**:
    - `Ctrl+Shift+P`로 181개 원클릭 복구, 217+개 Fix Wizard 가이드, 셸 도구를 즉시 검색·실행하거나, 전체 뷰에서 10대 카테고리의 항목을 실행하고 하단 터미널에서 결과를 확인할 수 있습니다.
-4. **GitHub Releases 실시간 자동 업데이트**:
+5. **GitHub Releases 실시간 자동 업데이트 & 기본 브라우저 연동**:
    - 앱 실행 시 [AhBiYout-all/AhBi_BaroFix](https://github.com/AhBiYout-all/AhBi_BaroFix/releases)의 최신 릴리즈를 자동 확인하며, 새 버전이 있으면 **업데이트 버튼 · GitHub 경로 · 현재/최신 버전 비교**를 표시하는 업데이트 알림 팝업창이 자동으로 실행됩니다.
+   - Electron과 Tauri v2 데스크톱 앱 모두 푸터·가이드·업데이트 창의 모든 외부 웹 링크 클릭 시 OS 기본 웹 브라우저로 안전하게 연결됩니다.
 
 ---
 
 ## 📦 3. 설치, 포터블, 창 제어 및 배포 안내 (Unpacked Multi-File · Tauri v2 · Portable · 방화벽)
 
 - **상단 우측 창 제어**: Electron 데스크톱 앱과 Tauri v2 데스크톱 앱 모두 상단 우측에서 **최소화 · 최대화/복원 · 닫기**를 바로 사용할 수 있습니다.
-- **설치판 및 포터블(무설치) 지원**: 표준 Electron 설치판(`AhBi_BaroFix-Setup-v0.7.2.exe`) · 포터블(`AhBi_BaroFix-Portable-v0.7.2.exe`)과 WebView2 기반 Tauri v2 설치판(`AhBi_BaroFix-Tauri-Setup-v0.7.2.exe`) · 포터블(`AhBi_BaroFix-Tauri-Portable-v0.7.2.exe`) 중 환경에 맞는 버전을 선택해 실행할 수 있습니다.
+- **설치판 및 포터블(무설치) 지원**: 표준 Electron 설치판(`AhBi_BaroFix-Setup-v0.8.1.exe`) · 포터블(`AhBi_BaroFix-Portable-v0.8.1.exe`)과 WebView2 기반 Tauri v2 설치판(`AhBi_BaroFix-Tauri-Setup-v0.8.1.exe`) · 포터블(`AhBi_BaroFix-Tauri-Portable-v0.8.1.exe`) 중 환경에 맞는 버전을 선택해 실행할 수 있습니다.
 - **기존 설치 감지**: 설치판 실행 시 이미 설치된 버전이 발견되면 **기존 버전 삭제 후 새로 설치 / 덮어쓰기 / 설치 중단** 중 선택해 진행할 수 있습니다.
-- **무인 설치(Silent Install)**: `AhBi_BaroFix-Setup-v0.7.2.exe /S` (또는 `AhBi_BaroFix-Tauri-Setup-v0.7.2.exe /S`, `install.bat /S`) 실행 시 확인 창 없이 자동으로 설치됩니다.
-- **방화벽 사전 등록**: 설치 중 Windows 방화벽에 **기본 이름(`AhBi_BaroFix`)**과 **버전 포함 이름(`AhBi_BaroFix v0.7.2`)** 규칙을 조용히 등록하며, 프로그램 제거 시 자동으로 정리됩니다.
+- **무인 설치(Silent Install)**: `AhBi_BaroFix-Setup-v0.8.1.exe /S` (또는 `AhBi_BaroFix-Tauri-Setup-v0.8.1.exe /S`, `install.bat /S`) 실행 시 확인 창 없이 자동으로 설치됩니다.
+- **방화벽 사전 등록**: 설치 중 Windows 방화벽에 **기본 이름(`AhBi_BaroFix`)**과 **버전 포함 이름(`AhBi_BaroFix v0.8.1`)** 규칙을 조용히 등록하며, 프로그램 제거 시 자동으로 정리됩니다.

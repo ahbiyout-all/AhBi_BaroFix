@@ -22,6 +22,7 @@ import { gitHubUpdaterService } from '@/services/gitHubUpdaterService';
 import { EngineerMenuBar } from '@/components/EngineerMenuBar';
 import AccessibleStatusBanner from '@/components/AccessibleStatusBanner';
 import { detectAndConsumeRebootResumeSession } from '@/services/rebootResumeService';
+import { hydrateRemediationBaselineFromDisk } from '@/services/remediationBaselineService';
 import { RotateCcw, Loader2 } from 'lucide-react';
 
 // Lazy Loaded One-Click Misc Fixes Module & Command Terminal
@@ -237,6 +238,9 @@ const App: React.FC = () => {
         import('@/store/useKnowledgeStore')
           .then(({ useKnowledgeStore }) => useKnowledgeStore.getState().initializeKnowledge())
           .catch(() => {});
+
+        // Hydrate remediation baseline cutoffs from disk before post-reboot verification
+        await hydrateRemediationBaselineFromDisk().catch(() => {});
 
         // Detect and consume one-shot post-reboot resume state
         const resumedSession = await detectAndConsumeRebootResumeSession();

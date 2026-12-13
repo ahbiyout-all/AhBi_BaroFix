@@ -318,7 +318,15 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
     case 'system-reboot': {
       const rawDelay = typeof safePayload.delaySec === 'number' ? Math.floor(safePayload.delaySec) : 0;
       const delay = Math.max(0, Math.min(300, rawDelay));
-      return `shutdown /r /t ${delay} /f`;
+      return `
+        $sdOut = & shutdown.exe /r /t ${delay} /f 2>&1
+        $sdCode = $LASTEXITCODE
+        if ($sdCode -ne 0 -and $sdCode -ne 1190) {
+          Write-Output ("::ERROR::shutdown exit code $sdCode - " + ($sdOut -join ' '))
+          exit $sdCode
+        }
+        Write-Output "SUCCESS: Reboot scheduled ($sdCode)"
+      `.trim();
     }
     case 'app-installation':
       return payload.cmd;

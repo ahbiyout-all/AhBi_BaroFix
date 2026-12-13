@@ -11,6 +11,17 @@ import {
   ScanHistoryIssueSummary
 } from '@/services/scanIntelligence';
 import { doesFixRequireReboot } from '@/services/rebootResumeService';
+import {
+  getEffectiveDomainEventCutoff,
+  readRemediationBaseline
+} from '@/services/remediationBaselineService';
+
+const psDateFilterPrelude = (varName: string, isoCutoff?: string | null): string => {
+  if (!isoCutoff) return `${varName} = $null`;
+  const safeIso = isoCutoff.replace(/[^0-9T:.\-+Zz]/g, '');
+  if (!safeIso) return `${varName} = $null`;
+  return `${varName} = try { [DateTimeOffset]::Parse("${safeIso}", [System.Globalization.CultureInfo]::InvariantCulture).LocalDateTime } catch { $null }`;
+};
 
 export type ScanDomainId =
   | 'update_store'
@@ -42,6 +53,7 @@ export interface ScanCheckDetail {
   measuredEn: string;
   status: CheckStatus;
   deepOnly?: boolean;
+  historicalExcludedCount?: number;
 }
 
 export interface ScanIssue {
@@ -96,6 +108,7 @@ export interface DomainScanResult {
   issues: ScanIssue[];
   bsodEvents?: BsodEventRecord[];
   diagnosticEvents?: ExtractedDiagnosticEvent[];
+  historicalExcludedCount?: number;
   durationMs: number;
 }
 
@@ -117,6 +130,8 @@ export interface FullScanReport {
   diagnosticEvents: ExtractedDiagnosticEvent[];
   rootCauseClusters: RootCauseCluster[];
   domainSummaries: DomainScanResult[];
+  historicalExcludedCount?: number;
+  baselineCutoffIso?: string;
   durationMs: number;
 }
 
@@ -712,8 +727,10 @@ const fetchSystemTelemetryLive = async (): Promise<SystemTelemetrySnapshot> => {
 // 1. Windows Update, Store & Installer
 const scanUpdateAndStoreLive = async (depth: ScanDepth): Promise<DomainScanResult> => {
   const startedAt = Date.now();
+  const cutoff = getEffectiveDomainEventCutoff('update_store');
   const script = `
     $ErrorActionPreference = "SilentlyContinue"
+    ${psDateFilterPrelude('$wuCutoff', cutoff.runtimeEventCutoffIso)}
     $svcNames = @("wuauserv", "bits", "CryptSvc")
     $svcReport = @{}
     foreach ($n in $svcNames) {
@@ -735,7 +752,14 @@ const scanUpdateAndStoreLive = async (depth: ScanDepth): Promise<DomainScanResul
     $wuPolicyBlocked = ($wuPolAU -eq 1) -or ([string]::IsNullOrWhiteSpace($wuServer) -eq $false)
 
     $sinceWu = (Get-Date).AddDays(-14)
-    $wuErrEvts = @(Get-WinEvent -FilterHashtable @{ LogName='System'; ProviderName='Microsoft-Windows-WindowsUpdateClient'; Id=20,25; StartTime=$sinceWu } -MaxEvents 20)
+    $wuErrEvtsAll = @(Get-WinEvent -FilterHashtable @{ LogName='System'; ProviderName='Microsoft-Windows-WindowsUpdateClient'; Id=20,25; StartTime=$sinceWu } -MaxEvents 25)
+    $wuExcludedCount = 0
+    if ($wuCutoff -ne $null) {
+      $wuExcludedCount = @($wuErrEvtsAll | Where-Object { $_.TimeCreated -le $wuCutoff }).Count
+      $wuErrEvts = @($wuErrEvtsAll | Where-Object { $_.TimeCreated -gt $wuCutoff })
+    } else {
+      $wuErrEvts = $wuErrEvtsAll
+    }
     $wuFailCodes = New-Object System.Collections.ArrayList
     foreach ($we in $wuErrEvts) {
       $msg = [string]$we.Message
@@ -771,6 +795,7 @@ const scanUpdateAndStoreLive = async (depth: ScanDepth): Promise<DomainScanResul
       wuPolicyBlocked = $wuPolicyBlocked
       wuPolicyDetail = if ($wuServer) { "WUServer=$wuServer" } elseif ($wuPolAU -eq 1) { "NoAutoUpdate=1" } else { "" }
       wuFailCodes = @($wuFailCodes.ToArray())
+      wuExcludedCount = $wuExcludedCount
       msiStuck = $msiProcs
       doMb = $doMb
       storeMb = $storeMb
@@ -948,6 +973,7 @@ const scanUpdateAndStoreLive = async (depth: ScanDepth): Promise<DomainScanResul
       }
     }
     const wuUniqueCodes = Array.from(wuGrouped.entries());
+    const wuExcludedCount = Number(data.wuExcludedCount || 0);
     checks.push({
       id: 'chk_wu_client_errors',
       labelKo: 'Windows Update 실패 오류 코드 (0x800...)',
@@ -955,12 +981,17 @@ const scanUpdateAndStoreLive = async (depth: ScanDepth): Promise<DomainScanResul
       measuredKo:
         wuUniqueCodes.length > 0
           ? `${wuUniqueCodes[0][0]} (${rawWuFails.length}건)`
+          : wuExcludedCount > 0
+          ? `신규 0건 (이전 이력 ${wuExcludedCount}건 제외)`
           : '최근 실패 코드 없음',
       measuredEn:
         wuUniqueCodes.length > 0
           ? `${wuUniqueCodes[0][0]} (${rawWuFails.length} failure(s))`
+          : wuExcludedCount > 0
+          ? `0 new (${wuExcludedCount} pre-fix excluded)`
           : 'No recent update errors',
-      status: wuUniqueCodes.length > 0 ? 'warning' : 'passed'
+      status: wuUniqueCodes.length > 0 ? 'warning' : 'passed',
+      historicalExcludedCount: wuExcludedCount > 0 ? wuExcludedCount : undefined
     });
     if (wuUniqueCodes.length > 0) {
       const [primaryCode, primaryMeta] = wuUniqueCodes[0];
@@ -1142,15 +1173,23 @@ const scanNetworkAndDnsLive = async (depth: ScanDepth): Promise<DomainScanResult
     } catch {}
     $hostsCustomLines = 0
     $netErrCount = 0
+    $netExcludedCount = 0
     $netErrName = ""
     $netProfileCount = 0
     $publicProfileOnEthernet = $false
     if ("${depth}" -eq "deep") {
+      ${psDateFilterPrelude('$netCutoff', getEffectiveDomainEventCutoff('network_dns').runtimeEventCutoffIso)}
       if (Test-Path "$env:windir\\System32\\drivers\\etc\\hosts") {
         $hostsCustomLines = @(Get-Content "$env:windir\\System32\\drivers\\etc\\hosts" | Where-Object { $_.Trim() -and -not $_.Trim().StartsWith("#") }).Count
       }
       $sinceNet = (Get-Date).AddHours(-48)
-      $netEvts = @(Get-WinEvent -FilterHashtable @{ LogName='System'; Level=1,2,3; StartTime=$sinceNet } -MaxEvents 50 | Where-Object { $_.ProviderName -match "NDIS|Netwtw|e1d|rt640|Tcpip|WLAN-AutoConfig" })
+      $netEvtsAll = @(Get-WinEvent -FilterHashtable @{ LogName='System'; Level=1,2,3; StartTime=$sinceNet } -MaxEvents 50 | Where-Object { $_.ProviderName -match "NDIS|Netwtw|e1d|rt640|Tcpip|WLAN-AutoConfig" })
+      if ($netCutoff -ne $null) {
+        $netExcludedCount = @($netEvtsAll | Where-Object { $_.TimeCreated -le $netCutoff }).Count
+        $netEvts = @($netEvtsAll | Where-Object { $_.TimeCreated -gt $netCutoff })
+      } else {
+        $netEvts = $netEvtsAll
+      }
       $netErrCount = $netEvts.Count
       if ($netErrCount -gt 0) {
         $topNet = $netEvts | Group-Object ProviderName | Sort-Object Count -Descending | Select-Object -First 1
@@ -1171,6 +1210,7 @@ const scanNetworkAndDnsLive = async (depth: ScanDepth): Promise<DomainScanResult
       gatewayLatencyMs = $gatewayLatencyMs
       hostsCustomLines = $hostsCustomLines
       netErrCount = $netErrCount
+      netExcludedCount = $netExcludedCount
       netErrName = $netErrName
       netProfileCount = $netProfileCount
       publicProfileOnEthernet = $publicProfileOnEthernet
@@ -1387,14 +1427,26 @@ const scanNetworkAndDnsLive = async (depth: ScanDepth): Promise<DomainScanResult
 
       // 7. Network Adapter / NDIS Error Burst
       const netErrs = Number(data.netErrCount || 0);
+      const netExcludedCount = Number(data.netExcludedCount || 0);
       checks.push({
         id: 'chk_net_adapter_err',
         labelKo: '네트워크 어댑터 · NDIS 드라이버 오류 (심층)',
         labelEn: 'Network Adapter & NDIS Driver Errors (Deep)',
-        measuredKo: netErrs > 0 ? `${netErrs}건 (${data.netErrName || 'NDIS'})` : '0건 (안정)',
-        measuredEn: netErrs > 0 ? `${netErrs} error(s) (${data.netErrName || 'NDIS'})` : '0 errors',
+        measuredKo:
+          netErrs > 0
+            ? `${netErrs}건 (${data.netErrName || 'NDIS'})`
+            : netExcludedCount > 0
+            ? `신규 0건 (이전 이력 ${netExcludedCount}건 제외)`
+            : '0건 (안정)',
+        measuredEn:
+          netErrs > 0
+            ? `${netErrs} error(s) (${data.netErrName || 'NDIS'})`
+            : netExcludedCount > 0
+            ? `0 new (${netExcludedCount} pre-fix excluded)`
+            : '0 errors',
         status: netErrs >= 6 ? 'warning' : 'passed',
-        deepOnly: true
+        deepOnly: true,
+        historicalExcludedCount: netExcludedCount > 0 ? netExcludedCount : undefined
       });
       if (netErrs >= 6) {
         diagnosticEvents.push({
@@ -1481,8 +1533,11 @@ const scanNetworkAndDnsLive = async (depth: ScanDepth): Promise<DomainScanResult
 // 3. BSOD, Kernel & Drivers
 const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResult> => {
   const startedAt = Date.now();
+  const cutoff = getEffectiveDomainEventCutoff('bsod_driver');
   const script = `
     $ErrorActionPreference = "SilentlyContinue"
+    ${psDateFilterPrelude('$bsodCutoff', cutoff.bsodCutoffIso)}
+    ${psDateFilterPrelude('$sysEvtCutoff', cutoff.runtimeEventCutoffIso)}
     $pnpList = @(Get-CimInstance Win32_PnPEntity -Filter "ConfigManagerErrorCode != 0" | Select-Object -First 3 Name, ConfigManagerErrorCode)
     $pnpErrors = @(Get-CimInstance Win32_PnPEntity -Filter "ConfigManagerErrorCode != 0").Count
     $pnpNames = ($pnpList | ForEach-Object { "$($_.Name) (Code $($_.ConfigManagerErrorCode))" }) -join ", "
@@ -1501,8 +1556,15 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
     $bsodWindowDays = if ("${depth}" -eq "deep") { 30 } else { 14 }
     $sinceBsod = (Get-Date).AddDays(-$bsodWindowDays)
     $bsodRecords = New-Object System.Collections.ArrayList
+    $bsodExcludedCount = 0
 
-    $bugEvts = @(Get-WinEvent -FilterHashtable @{ LogName='System'; Id=1001; StartTime=$sinceBsod } -MaxEvents 15 | Where-Object { $_.ProviderName -match "BugCheck|WER-SystemErrorReporting" })
+    $bugEvtsAll = @(Get-WinEvent -FilterHashtable @{ LogName='System'; Id=1001; StartTime=$sinceBsod } -MaxEvents 20 | Where-Object { $_.ProviderName -match "BugCheck|WER-SystemErrorReporting" })
+    if ($bsodCutoff -ne $null) {
+      $bsodExcludedCount += @($bugEvtsAll | Where-Object { $_.TimeCreated -le $bsodCutoff }).Count
+      $bugEvts = @($bugEvtsAll | Where-Object { $_.TimeCreated -gt $bsodCutoff })
+    } else {
+      $bugEvts = $bugEvtsAll
+    }
     foreach ($evt in $bugEvts) {
       $msg = [string]$evt.Message
       if ($msg -match '(0x[0-9a-fA-F]{1,8})\s*\(([^)]*)\)') {
@@ -1521,7 +1583,13 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
       }
     }
 
-    $kpEvts = @(Get-WinEvent -FilterHashtable @{ LogName='System'; ProviderName='Microsoft-Windows-Kernel-Power'; Id=41; StartTime=$sinceBsod } -MaxEvents 15)
+    $kpEvtsAll = @(Get-WinEvent -FilterHashtable @{ LogName='System'; ProviderName='Microsoft-Windows-Kernel-Power'; Id=41; StartTime=$sinceBsod } -MaxEvents 20)
+    if ($bsodCutoff -ne $null) {
+      $bsodExcludedCount += @($kpEvtsAll | Where-Object { $_.TimeCreated -le $bsodCutoff }).Count
+      $kpEvts = @($kpEvtsAll | Where-Object { $_.TimeCreated -gt $bsodCutoff })
+    } else {
+      $kpEvts = $kpEvtsAll
+    }
     foreach ($evt in $kpEvts) {
       try {
         $xml = [xml]$evt.ToXml()
@@ -1551,14 +1619,27 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
     }
 
     $minidumpFiles = @()
+    $preFixDumpCount = 0
     if (Test-Path "$env:WINDIR\\Minidump") {
-      $minidumpFiles = @(Get-ChildItem "$env:WINDIR\\Minidump\\*.dmp" -File | Where-Object { $_.LastWriteTime -ge $sinceBsod } | Sort-Object LastWriteTime -Descending | Select-Object -First 5 | ForEach-Object {
+      $recentDumps = @(Get-ChildItem "$env:WINDIR\\Minidump\\*.dmp" -File | Where-Object { $_.LastWriteTime -ge $sinceBsod })
+      if ($bsodCutoff -ne $null) {
+        $preFixDumpCount = @($recentDumps | Where-Object { $_.LastWriteTime -le $bsodCutoff }).Count
+        $recentDumps = @($recentDumps | Where-Object { $_.LastWriteTime -gt $bsodCutoff })
+      }
+      $minidumpFiles = @($recentDumps | Sort-Object LastWriteTime -Descending | Select-Object -First 5 | ForEach-Object {
         @{ name = $_.Name; path = $_.FullName; timestamp = $_.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss') }
       })
     }
 
     $sinceLke = (Get-Date).AddDays(-14)
-    $lkeEvts = @(Get-WinEvent -FilterHashtable @{ LogName='System'; Id=1001; StartTime=$sinceLke } -MaxEvents 20 | Where-Object { $_.Message -match "LiveKernelEvent|LKD|141|117|144|193" })
+    $lkeEvtsAll = @(Get-WinEvent -FilterHashtable @{ LogName='System'; Id=1001; StartTime=$sinceLke } -MaxEvents 25 | Where-Object { $_.Message -match "LiveKernelEvent|LKD|141|117|144|193" })
+    $lkeExcludedCount = 0
+    if ($bsodCutoff -ne $null) {
+      $lkeExcludedCount = @($lkeEvtsAll | Where-Object { $_.TimeCreated -le $bsodCutoff }).Count
+      $lkeEvts = @($lkeEvtsAll | Where-Object { $_.TimeCreated -gt $bsodCutoff })
+    } else {
+      $lkeEvts = $lkeEvtsAll
+    }
     $lkeRecords = New-Object System.Collections.ArrayList
     foreach ($le in $lkeEvts) {
       $lMsg = [string]$le.Message
@@ -1572,19 +1653,33 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
     }
 
     $eventErrCount = 0
+    $sysEvtExcludedCount = 0
     $eventTopSource = ""
     $bsodCount = 0
+    $kp7dExcludedCount = 0
     $testSigningOn = $false
     if ("${depth}" -eq "deep") {
       $since = (Get-Date).AddHours(-24)
-      $evts = @(Get-WinEvent -FilterHashtable @{ LogName='System'; Level=1,2; StartTime=$since } -MaxEvents 40)
+      $evtsAll = @(Get-WinEvent -FilterHashtable @{ LogName='System'; Level=1,2; StartTime=$since } -MaxEvents 45)
+      if ($sysEvtCutoff -ne $null) {
+        $sysEvtExcludedCount = @($evtsAll | Where-Object { $_.TimeCreated -le $sysEvtCutoff }).Count
+        $evts = @($evtsAll | Where-Object { $_.TimeCreated -gt $sysEvtCutoff })
+      } else {
+        $evts = $evtsAll
+      }
       $eventErrCount = $evts.Count
       if ($eventErrCount -gt 0) {
         $top = $evts | Group-Object ProviderName | Sort-Object Count -Descending | Select-Object -First 1
         $eventTopSource = "$($top.Name) ($($top.Count))"
       }
       $since7d = (Get-Date).AddDays(-7)
-      $bsodEvts = @(Get-WinEvent -FilterHashtable @{ LogName='System'; Id=41,1001; StartTime=$since7d } -MaxEvents 20 | Where-Object { $_.ProviderName -match "Kernel-Power|BugCheck" })
+      $bsodEvtsAll = @(Get-WinEvent -FilterHashtable @{ LogName='System'; Id=41,1001; StartTime=$since7d } -MaxEvents 25 | Where-Object { $_.ProviderName -match "Kernel-Power|BugCheck" })
+      if ($bsodCutoff -ne $null) {
+        $kp7dExcludedCount = @($bsodEvtsAll | Where-Object { $_.TimeCreated -le $bsodCutoff }).Count
+        $bsodEvts = @($bsodEvtsAll | Where-Object { $_.TimeCreated -gt $bsodCutoff })
+      } else {
+        $bsodEvts = $bsodEvtsAll
+      }
       $bsodCount = $bsodEvts.Count
       $bcdOut = (bcdedit /enum "{current}" | Out-String)
       $testSigningOn = ($bcdOut -match "testsigning\s+Yes")
@@ -1596,11 +1691,15 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
       dumpMb = $dumpMb
       dumpCount = $dumpCount
       bsodRecords = @($bsodRecords.ToArray())
+      bsodExcludedCount = ($bsodExcludedCount + $preFixDumpCount)
       minidumpFiles = $minidumpFiles
       lkeRecords = @($lkeRecords.ToArray())
+      lkeExcludedCount = $lkeExcludedCount
       eventErrCount = $eventErrCount
+      sysEvtExcludedCount = $sysEvtExcludedCount
       eventTopSource = $eventTopSource
       bsodCount = $bsodCount
+      kp7dExcludedCount = $kp7dExcludedCount
       testSigningOn = $testSigningOn
     } | ConvertTo-Json -Depth 4 -Compress
   `.trim();
@@ -1653,6 +1752,7 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
     }
 
     const latestBsod = bsodEvents[0];
+    const bsodExcludedCount = Number(data.bsodExcludedCount || 0);
     checks.push({
       id: 'chk_bsod_stop_codes',
       labelKo: 'BSOD 블루스크린 스톱 코드 분석 (BugCheck)',
@@ -1662,14 +1762,19 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
           ? `${latestBsod.code} (${latestBsod.symbol})${bsodEvents.length > 1 ? ` 외 ${bsodEvents.length - 1}건` : ''}`
           : rawMinidumps.length > 0
           ? `이벤트 없음 · 덤프 ${rawMinidumps.length}건`
+          : bsodExcludedCount > 0
+          ? `신규 0건 (이전 이력 ${bsodExcludedCount}건 제외)`
           : '감지된 코드 없음 (정상)',
       measuredEn:
         bsodEvents.length > 0
           ? `${latestBsod.code} (${latestBsod.symbol})${bsodEvents.length > 1 ? ` +${bsodEvents.length - 1}` : ''}`
           : rawMinidumps.length > 0
           ? `0 logs · ${rawMinidumps.length} dump(s)`
+          : bsodExcludedCount > 0
+          ? `0 new (${bsodExcludedCount} pre-fix excluded)`
           : 'No stop codes (Clean)',
-      status: bsodEvents.length > 0 ? 'failed' : rawMinidumps.length > 0 ? 'warning' : 'passed'
+      status: bsodEvents.length > 0 ? 'failed' : rawMinidumps.length > 0 ? 'warning' : 'passed',
+      historicalExcludedCount: bsodExcludedCount > 0 ? bsodExcludedCount : undefined
     });
 
     groupedBsod.forEach((events, code) => {
@@ -1697,6 +1802,7 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
       : data.lkeRecords
       ? [data.lkeRecords]
       : [];
+    const lkeExcludedCount = Number(data.lkeExcludedCount || 0);
     checks.push({
       id: 'chk_driver_lke',
       labelKo: '커널 드라이버 라이브 오류 (LiveKernelEvent 141/117/144)',
@@ -1704,12 +1810,17 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
       measuredKo:
         rawLkeList.length > 0
           ? `${rawLkeList[0].code} (${rawLkeList.length}건)`
+          : lkeExcludedCount > 0
+          ? `신규 0건 (이전 이력 ${lkeExcludedCount}건 제외)`
           : '감지된 오류 없음',
       measuredEn:
         rawLkeList.length > 0
           ? `${rawLkeList[0].code} (${rawLkeList.length} event(s))`
+          : lkeExcludedCount > 0
+          ? `0 new (${lkeExcludedCount} pre-fix excluded)`
           : 'No LiveKernelEvent faults',
-      status: rawLkeList.length > 0 ? 'warning' : 'passed'
+      status: rawLkeList.length > 0 ? 'warning' : 'passed',
+      historicalExcludedCount: lkeExcludedCount > 0 ? lkeExcludedCount : undefined
     });
     if (rawLkeList.length > 0) {
       const firstLke = rawLkeList[0];
@@ -1824,14 +1935,26 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
     if (depth === 'deep') {
       // 5. 7-day Kernel-Power 41 / BugCheck
       const bsodCount = Number(data.bsodCount || 0);
+      const kp7dExcludedCount = Number(data.kp7dExcludedCount || 0);
       checks.push({
         id: 'chk_bsod_reboot',
         labelKo: '최근 7일 비정상 종료 · BSOD 이벤트 (심층)',
         labelEn: '7-Day Kernel-Power 41 / BSOD Events (Deep)',
-        measuredKo: bsodCount > 0 ? `비정상 종료 ${bsodCount}회` : '0회 (안정)',
-        measuredEn: bsodCount > 0 ? `${bsodCount} unexpected reboot(s)` : '0 crashes',
+        measuredKo:
+          bsodCount > 0
+            ? `비정상 종료 ${bsodCount}회`
+            : kp7dExcludedCount > 0
+            ? `신규 0회 (이전 이력 ${kp7dExcludedCount}건 제외)`
+            : '0회 (안정)',
+        measuredEn:
+          bsodCount > 0
+            ? `${bsodCount} unexpected reboot(s)`
+            : kp7dExcludedCount > 0
+            ? `0 new (${kp7dExcludedCount} pre-fix excluded)`
+            : '0 crashes',
         status: bsodCount >= 2 ? 'failed' : bsodCount === 1 ? 'warning' : 'passed',
-        deepOnly: true
+        deepOnly: true,
+        historicalExcludedCount: kp7dExcludedCount > 0 ? kp7dExcludedCount : undefined
       });
       if (bsodCount >= 2) {
         issues.push({
@@ -1853,14 +1976,26 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
 
       // 6. 24h System EventLog error bursts
       const evtCount = Number(data.eventErrCount || 0);
+      const sysEvtExcludedCount = Number(data.sysEvtExcludedCount || 0);
       checks.push({
         id: 'chk_event_burst',
         labelKo: '최근 24시간 시스템 심각/오류 이벤트 (심층)',
         labelEn: '24h System Critical/Error Events (Deep)',
-        measuredKo: evtCount > 0 ? `${evtCount}건${data.eventTopSource ? ` · 최다: ${data.eventTopSource}` : ''}` : '0건 (안정)',
-        measuredEn: evtCount > 0 ? `${evtCount} event(s)${data.eventTopSource ? ` · Top: ${data.eventTopSource}` : ''}` : '0 events',
+        measuredKo:
+          evtCount > 0
+            ? `${evtCount}건${data.eventTopSource ? ` · 최다: ${data.eventTopSource}` : ''}`
+            : sysEvtExcludedCount > 0
+            ? `신규 0건 (이전 이력 ${sysEvtExcludedCount}건 제외)`
+            : '0건 (안정)',
+        measuredEn:
+          evtCount > 0
+            ? `${evtCount} event(s)${data.eventTopSource ? ` · Top: ${data.eventTopSource}` : ''}`
+            : sysEvtExcludedCount > 0
+            ? `0 new (${sysEvtExcludedCount} pre-fix excluded)`
+            : '0 events',
         status: evtCount >= 18 ? 'warning' : 'passed',
-        deepOnly: true
+        deepOnly: true,
+        historicalExcludedCount: sysEvtExcludedCount > 0 ? sysEvtExcludedCount : undefined
       });
       if (evtCount >= 18) {
         issues.push({
@@ -1927,15 +2062,24 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
 // 4. Apps, Runtime & Shell Crashes
 const scanAppsAndRuntimeLive = async (depth: ScanDepth): Promise<DomainScanResult> => {
   const startedAt = Date.now();
+  const cutoff = getEffectiveDomainEventCutoff('apps_runtime');
   const script = `
     $ErrorActionPreference = "SilentlyContinue"
+    ${psDateFilterPrelude('$appCutoff', cutoff.runtimeEventCutoffIso)}
     $werMb = 0
     if (Test-Path "$env:ProgramData\\Microsoft\\Windows\\WER") {
       $werMb = [math]::Round(((Get-ChildItem "$env:ProgramData\\Microsoft\\Windows\\WER" -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1MB, 1)
     }
     $fontSvc = Get-Service -Name "FontCache"
     $sinceApp = (Get-Date).AddDays(-7)
-    $appCrashEvts = @(Get-WinEvent -FilterHashtable @{ LogName='Application'; Id=1000,1002,1026; StartTime=$sinceApp } -MaxEvents 30 | Where-Object { $_.ProviderName -match "Application Error|Application Hang|\.NET Runtime" })
+    $appCrashEvtsAll = @(Get-WinEvent -FilterHashtable @{ LogName='Application'; Id=1000,1002,1026; StartTime=$sinceApp } -MaxEvents 35 | Where-Object { $_.ProviderName -match "Application Error|Application Hang|\.NET Runtime" })
+    $appExcludedCount = 0
+    if ($appCutoff -ne $null) {
+      $appExcludedCount = @($appCrashEvtsAll | Where-Object { $_.TimeCreated -le $appCutoff }).Count
+      $appCrashEvts = @($appCrashEvtsAll | Where-Object { $_.TimeCreated -gt $appCutoff })
+    } else {
+      $appCrashEvts = $appCrashEvtsAll
+    }
     $appCrashList = New-Object System.Collections.ArrayList
     foreach ($ae in $appCrashEvts) {
       $aMsg = [string]$ae.Message
@@ -1952,21 +2096,30 @@ const scanAppsAndRuntimeLive = async (depth: ScanDepth): Promise<DomainScanResul
 
     $startPkgOk = $true
     $shellCrashCount = 0
+    $shellExcludedCount = 0
     if ("${depth}" -eq "deep") {
       $pkg = Get-AppxPackage -Name "*ShellExperienceHost*"
       if (-not $pkg) {
         $pkg2 = Get-AppxPackage -Name "*Windows.StartMenuExperienceHost*"
         if (-not $pkg2) { $startPkgOk = $false }
       }
-      $shellCrashCount = @(Get-WinEvent -FilterHashtable @{ LogName='Application'; Id=1000,1002; StartTime=$sinceApp } -MaxEvents 40 | Where-Object { $_.Message -match "explorer\.exe|ShellExperienceHost|StartMenuExperienceHost" }).Count
+      $shellEvtsAll = @(Get-WinEvent -FilterHashtable @{ LogName='Application'; Id=1000,1002; StartTime=$sinceApp } -MaxEvents 40 | Where-Object { $_.Message -match "explorer\.exe|ShellExperienceHost|StartMenuExperienceHost" })
+      if ($appCutoff -ne $null) {
+        $shellExcludedCount = @($shellEvtsAll | Where-Object { $_.TimeCreated -le $appCutoff }).Count
+        $shellCrashCount = @($shellEvtsAll | Where-Object { $_.TimeCreated -gt $appCutoff }).Count
+      } else {
+        $shellCrashCount = $shellEvtsAll.Count
+      }
     }
 
     @{
       werMb = $werMb
       fontStatus = if ($fontSvc) { [string]$fontSvc.Status } else { "Missing" }
       appCrashList = @($appCrashList.ToArray())
+      appExcludedCount = $appExcludedCount
       startPkgOk = $startPkgOk
       shellCrashCount = $shellCrashCount
+      shellExcludedCount = $shellExcludedCount
     } | ConvertTo-Json -Depth 4 -Compress
   `.trim();
 
@@ -1999,6 +2152,7 @@ const scanAppsAndRuntimeLive = async (depth: ScanDepth): Promise<DomainScanResul
       }
     }
     const topCrashes = Array.from(crashMap.entries()).sort((a, b) => b[1].count - a[1].count);
+    const appExcludedCount = Number(data.appExcludedCount || 0);
     checks.push({
       id: 'chk_app_crashes',
       labelKo: '응용프로그램 충돌 · 응답 없음 (Event 1000/1002/.NET 1026)',
@@ -2006,12 +2160,17 @@ const scanAppsAndRuntimeLive = async (depth: ScanDepth): Promise<DomainScanResul
       measuredKo:
         topCrashes.length > 0
           ? `${topCrashes[0][0]} (${rawAppCrashes.length}건)`
+          : appExcludedCount > 0
+          ? `신규 0건 (이전 이력 ${appExcludedCount}건 제외)`
           : '최근 7일 충돌 0건',
       measuredEn:
         topCrashes.length > 0
           ? `${topCrashes[0][0]} (${rawAppCrashes.length} crash(es))`
+          : appExcludedCount > 0
+          ? `0 new (${appExcludedCount} pre-fix excluded)`
           : '0 crashes in 7d',
-      status: rawAppCrashes.length >= 3 ? 'warning' : 'passed'
+      status: rawAppCrashes.length >= 3 ? 'warning' : 'passed',
+      historicalExcludedCount: appExcludedCount > 0 ? appExcludedCount : undefined
     });
     if (rawAppCrashes.length >= 3 && topCrashes.length > 0) {
       topCrashes.slice(0, 3).forEach(([appName, meta]) => {
@@ -2133,14 +2292,26 @@ const scanAppsAndRuntimeLive = async (depth: ScanDepth): Promise<DomainScanResul
 
       // 5. Explorer / Shell Crash Frequency
       const shellCrashes = Number(data.shellCrashCount || 0);
+      const shellExcludedCount = Number(data.shellExcludedCount || 0);
       checks.push({
         id: 'chk_shell_crash_freq',
         labelKo: '탐색기 · 시작 메뉴 셸 충돌 빈도 (심층)',
         labelEn: 'Explorer & Shell Crash Frequency (Deep)',
-        measuredKo: shellCrashes > 0 ? `최근 7일 ${shellCrashes}건` : '0건 (안정)',
-        measuredEn: shellCrashes > 0 ? `${shellCrashes} crash(es) in 7d` : '0 crashes',
+        measuredKo:
+          shellCrashes > 0
+            ? `최근 7일 ${shellCrashes}건`
+            : shellExcludedCount > 0
+            ? `신규 0건 (이전 이력 ${shellExcludedCount}건 제외)`
+            : '0건 (안정)',
+        measuredEn:
+          shellCrashes > 0
+            ? `${shellCrashes} crash(es) in 7d`
+            : shellExcludedCount > 0
+            ? `0 new (${shellExcludedCount} pre-fix excluded)`
+            : '0 crashes',
         status: shellCrashes >= 2 ? 'warning' : 'passed',
-        deepOnly: true
+        deepOnly: true,
+        historicalExcludedCount: shellExcludedCount > 0 ? shellExcludedCount : undefined
       });
       if (shellCrashes >= 2) {
         diagnosticEvents.push({
@@ -2623,7 +2794,24 @@ const scanPerfAndPowerLive = async (depth: ScanDepth): Promise<DomainScanResult>
         $commitPct = [math]::Round((($osMem.TotalVirtualMemorySize - $osMem.FreeVirtualMemory) / $osMem.TotalVirtualMemorySize) * 100, 0)
       }
       $sinceBoot = (Get-Date).AddDays(-7)
-      $bootEvts = @(Get-WinEvent -FilterHashtable @{ LogName='Microsoft-Windows-Diagnostics-Performance/Operational'; Id=100; StartTime=$sinceBoot } -MaxEvents 5)
+      ${psDateFilterPrelude('$perfCutoff', getEffectiveDomainEventCutoff('perf_power').bootPerfCutoffIso)}
+      $bootExcludedCount = 0
+      $bootEvtsAll = @(Get-WinEvent -FilterHashtable @{ LogName='Microsoft-Windows-Diagnostics-Performance/Operational'; Id=100; StartTime=$sinceBoot } -MaxEvents 6)
+      $degEvtsAll = @(Get-WinEvent -FilterHashtable @{ LogName='Microsoft-Windows-Diagnostics-Performance/Operational'; Id=101,102,103; StartTime=$sinceBoot } -MaxEvents 6)
+      if ($perfCutoff -ne $null) {
+        $effectiveBootTimeCutoff = if ($osMem -and $osMem.LastBootUpTime -and $osMem.LastBootUpTime -gt $perfCutoff) {
+          $osMem.LastBootUpTime.AddMinutes(-1)
+        } else {
+          $perfCutoff
+        }
+        $bootExcludedCount += @($bootEvtsAll | Where-Object { $_.TimeCreated -le $effectiveBootTimeCutoff }).Count
+        $bootEvts = @($bootEvtsAll | Where-Object { $_.TimeCreated -gt $effectiveBootTimeCutoff })
+        $bootExcludedCount += @($degEvtsAll | Where-Object { $_.TimeCreated -le $effectiveBootTimeCutoff }).Count
+        $degEvts = @($degEvtsAll | Where-Object { $_.TimeCreated -gt $effectiveBootTimeCutoff })
+      } else {
+        $bootEvts = $bootEvtsAll
+        $degEvts = $degEvtsAll
+      }
       if ($bootEvts.Count -gt 0) {
         try {
           $bXml = [xml]$bootEvts[0].ToXml()
@@ -2631,7 +2819,6 @@ const scanPerfAndPowerLive = async (depth: ScanDepth): Promise<DomainScanResult>
           if ($bootTimeNode) { $bootDelayMs = [int64]$bootTimeNode.'#text' }
         } catch {}
       }
-      $degEvts = @(Get-WinEvent -FilterHashtable @{ LogName='Microsoft-Windows-Diagnostics-Performance/Operational'; Id=101,102,103; StartTime=$sinceBoot } -MaxEvents 5)
       if ($degEvts.Count -gt 0) {
         $bootSlowApp = ($degEvts[0].Message -split "[\r\n]+" | Select-Object -First 1).Trim()
         if ($bootSlowApp.Length -gt 75) { $bootSlowApp = $bootSlowApp.Substring(0, 75) + '...' }
@@ -2656,6 +2843,7 @@ const scanPerfAndPowerLive = async (depth: ScanDepth): Promise<DomainScanResult>
       commitPct = $commitPct
       bootDelayMs = $bootDelayMs
       bootSlowApp = $bootSlowApp
+      bootExcludedCount = $bootExcludedCount
     } | ConvertTo-Json -Depth 3 -Compress
   `.trim();
 
@@ -2989,15 +3177,27 @@ const scanPerfAndPowerLive = async (depth: ScanDepth): Promise<DomainScanResult>
 
       // 11. Boot Performance & Delay Events
       const bootSec = Math.round(Number(data.bootDelayMs || 0) / 100) / 10;
+      const bootExcludedCount = Number(data.bootExcludedCount || 0);
       const bootSlow = bootSec >= 45;
       checks.push({
         id: 'chk_boot_delay_evt',
         labelKo: 'Windows 부팅 성능 및 지연 이벤트 (심층)',
         labelEn: 'Boot Duration & Degradation Events (Deep)',
-        measuredKo: bootSec > 0 ? `최근 부팅 ${bootSec}s${bootSlow ? ' (지연)' : ''}` : '정상 (기록 양호)',
-        measuredEn: bootSec > 0 ? `Last boot ${bootSec}s${bootSlow ? ' (Slow)' : ''}` : 'Nominal',
+        measuredKo:
+          bootSec > 0
+            ? `최근 부팅 ${bootSec}s${bootSlow ? ' (지연)' : ''}`
+            : bootExcludedCount > 0
+            ? `지연 0건 (이전 이력 ${bootExcludedCount}건 제외)`
+            : '정상 (기록 양호)',
+        measuredEn:
+          bootSec > 0
+            ? `Last boot ${bootSec}s${bootSlow ? ' (Slow)' : ''}`
+            : bootExcludedCount > 0
+            ? `0 slow (${bootExcludedCount} pre-fix excluded)`
+            : 'Nominal',
         status: bootSlow ? 'warning' : 'passed',
-        deepOnly: true
+        deepOnly: true,
+        historicalExcludedCount: bootExcludedCount > 0 ? bootExcludedCount : undefined
       });
       if (bootSlow) {
         issues.push({
@@ -4401,8 +4601,12 @@ const scanDomainPreview = async (
   const checks: ScanCheckDetail[] = [];
   const issues: ScanIssue[] = [];
 
+  const baselineFixCutoffs = readRemediationBaseline().fixCutoffs || {};
+  const isPreviewFixResolved = (fixKey: string) =>
+    resolvedKeys.has(fixKey) || Boolean(baselineFixCutoffs[fixKey]);
+
   for (const spec of specs) {
-    const hasActiveIssue = spec.issue && !resolvedKeys.has(spec.issue.recommendedFixKey);
+    const hasActiveIssue = spec.issue && !isPreviewFixResolved(spec.issue.recommendedFixKey);
     if (hasActiveIssue && spec.issue) {
       issues.push(spec.issue);
       checks.push({
@@ -4431,7 +4635,7 @@ const scanDomainPreview = async (
   const diagnosticEvents: ExtractedDiagnosticEvent[] = [];
   const nowPreviewTs = new Date(Date.now() - 3600_000).toISOString().slice(0, 19).replace('T', ' ');
 
-  if (domain === 'update_store' && !resolvedKeys.has('clearWUCache')) {
+  if (domain === 'update_store' && !isPreviewFixResolved('clearWUCache')) {
     diagnosticEvents.push({
       id: 'evt-wu-0x80070002',
       kind: 'update_error',
@@ -4447,7 +4651,7 @@ const scanDomainPreview = async (
   }
 
   if (domain === 'bsod_driver') {
-    if (!resolvedKeys.has('fixSleepWakeBug')) {
+    if (!isPreviewFixResolved('fixSleepWakeBug')) {
       const cat = resolveBsodCatalogEntry('0x00000116');
       bsodEvents.push({
         code: '0x00000116',
@@ -4464,7 +4668,7 @@ const scanDomainPreview = async (
         severity: cat.severity
       });
     }
-    if (!resolvedKeys.has('clearDirectXCache')) {
+    if (!isPreviewFixResolved('clearDirectXCache')) {
       diagnosticEvents.push({
         id: 'evt-drv-lke-141',
         kind: 'driver_fault',
@@ -4478,7 +4682,7 @@ const scanDomainPreview = async (
         severity: 'warning'
       });
     }
-    if (!resolvedKeys.has('fixPnP')) {
+    if (!isPreviewFixResolved('fixPnP')) {
       diagnosticEvents.push({
         id: 'evt-drv-pnp-43',
         kind: 'driver_fault',
@@ -4494,7 +4698,7 @@ const scanDomainPreview = async (
     }
   }
 
-  if (domain === 'apps_runtime' && !resolvedKeys.has('appRepair')) {
+  if (domain === 'apps_runtime' && !isPreviewFixResolved('appRepair')) {
     diagnosticEvents.push({
       id: 'evt-app-explorer',
       kind: 'app_crash',
@@ -4730,8 +4934,16 @@ const scanDomainOfflineWinPE = async (
       }
       $evtxPath = "$drv\\Windows\\System32\\winevt\\Logs\\System.evtx"
       $bsodRecords = New-Object System.Collections.ArrayList
+      ${psDateFilterPrelude('$winpeBsodCutoff', getEffectiveDomainEventCutoff('bsod_driver').bsodCutoffIso)}
+      $winpeBsodExcluded = 0
       if (Test-Path $evtxPath) {
-        $evts = @(Get-WinEvent -Path $evtxPath -MaxEvents 250 | Where-Object { $_.Id -eq 1001 -and $_.Message -match "0x[0-9a-fA-F]{1,8}" } | Select-Object -First 8)
+        $evtsAll = @(Get-WinEvent -Path $evtxPath -MaxEvents 250 | Where-Object { $_.Id -eq 1001 -and $_.Message -match "0x[0-9a-fA-F]{1,8}" })
+        if ($winpeBsodCutoff -ne $null) {
+          $winpeBsodExcluded = @($evtsAll | Where-Object { $_.TimeCreated -le $winpeBsodCutoff }).Count
+          $evts = @($evtsAll | Where-Object { $_.TimeCreated -gt $winpeBsodCutoff } | Select-Object -First 8)
+        } else {
+          $evts = @($evtsAll | Select-Object -First 8)
+        }
         foreach ($e in $evts) {
           if ($e.Message -match '(0x[0-9a-fA-F]{1,8})') {
             [void]$bsodRecords.Add(@{
@@ -4742,11 +4954,12 @@ const scanDomainOfflineWinPE = async (
           }
         }
       }
-      @{ dumpCount = $dumpCount; dumpMb = $dumpMb; bsodRecords = @($bsodRecords.ToArray()) } | ConvertTo-Json -Depth 4 -Compress
+      @{ dumpCount = $dumpCount; dumpMb = $dumpMb; bsodRecords = @($bsodRecords.ToArray()); bsodExcludedCount = $winpeBsodExcluded } | ConvertTo-Json -Depth 4 -Compress
     `.trim();
     const res = await systemApi.runPowerShell(script, 'AutoScan:WinPE:BsodDriver');
     const d = extractJson(res.output) || {};
     const rawBsod = Array.isArray(d.bsodRecords) ? d.bsodRecords : [];
+    const winpeBsodExcluded = Number(d.bsodExcludedCount || 0);
     for (const rec of rawBsod) {
       const code = normalizeBugCheckCode(rec.code);
       const cat = resolveBsodCatalogEntry(code);
@@ -4768,9 +4981,20 @@ const scanDomainOfflineWinPE = async (
         id: 'chk_bsod_stop_codes',
         labelKo: `오프라인 ${safeDrive} System.evtx BSOD 스톱 코드 분석`,
         labelEn: `Offline ${safeDrive} System.evtx BSOD Stop Codes`,
-        measuredKo: bsodEvents.length > 0 ? `${bsodEvents[0].code} (${bsodEvents[0].symbol})` : '감지된 코드 없음',
-        measuredEn: bsodEvents.length > 0 ? `${bsodEvents[0].code} (${bsodEvents[0].symbol})` : 'Clean',
-        status: bsodEvents.length > 0 ? 'failed' : 'passed'
+        measuredKo:
+          bsodEvents.length > 0
+            ? `${bsodEvents[0].code} (${bsodEvents[0].symbol})`
+            : winpeBsodExcluded > 0
+            ? `신규 0건 (이전 이력 ${winpeBsodExcluded}건 제외)`
+            : '감지된 코드 없음',
+        measuredEn:
+          bsodEvents.length > 0
+            ? `${bsodEvents[0].code} (${bsodEvents[0].symbol})`
+            : winpeBsodExcluded > 0
+            ? `0 new (${winpeBsodExcluded} pre-fix excluded)`
+            : 'Clean',
+        status: bsodEvents.length > 0 ? 'failed' : 'passed',
+        historicalExcludedCount: winpeBsodExcluded > 0 ? winpeBsodExcluded : undefined
       },
       {
         id: 'chk_crash_dumps',
@@ -5081,6 +5305,14 @@ export const buildFullScanReport = (
 
   const totalChecks = domainSummaries.reduce((acc, d) => acc + d.totalChecks, 0);
   const totalHealthy = domainSummaries.reduce((acc, d) => acc + d.healthyCount, 0);
+  const historicalExcludedCount = domainSummaries.reduce(
+    (acc, d) =>
+      acc +
+      (d.historicalExcludedCount ??
+        d.checks.reduce((cAcc, chk) => cAcc + (chk.historicalExcludedCount || 0), 0)),
+    0
+  );
+  const baselineState = readRemediationBaseline();
   const overallHealthScore =
     domainSummaries.length > 0
       ? Math.round(domainSummaries.reduce((acc, d) => acc + d.healthPercent, 0) / domainSummaries.length)
@@ -5104,6 +5336,8 @@ export const buildFullScanReport = (
     diagnosticEvents: allDiagnosticEvents,
     rootCauseClusters,
     domainSummaries,
+    historicalExcludedCount: historicalExcludedCount > 0 ? historicalExcludedCount : undefined,
+    baselineCutoffIso: baselineState.lastRemediationAt,
     durationMs
   };
 };

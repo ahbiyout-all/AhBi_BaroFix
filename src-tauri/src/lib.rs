@@ -61,10 +61,21 @@ async fn run_powershell(script: String) -> CommandResult {
                 stderr.trim().to_string()
             };
             
+            let has_error_marker = stdout.contains("::ERROR::");
+            let failed_process = !output.status.success() && (!clean_stderr.is_empty() || stdout.trim().is_empty());
+            let succeeded = !has_error_marker && !failed_process;
+            let error_msg = if !clean_stderr.is_empty() {
+                Some(clean_stderr)
+            } else if !succeeded {
+                Some(format!("Process exited with code {}", output.status.code().unwrap_or(-1)))
+            } else {
+                None
+            };
+
             CommandResult {
-                success: output.status.success() || !stdout.contains("::ERROR::"),
+                success: succeeded,
                 output: if stdout.is_empty() { None } else { Some(stdout) },
-                error: if clean_stderr.is_empty() { None } else { Some(clean_stderr) },
+                error: error_msg,
             }
         }
         None => CommandResult {
@@ -260,19 +271,35 @@ async fn quit_app() {
 
 #[command]
 async fn open_external_url(url: String) -> Result<(), String> {
-    if !url.starts_with("http://") && !url.starts_with("https://") && !url.starts_with("mailto:") {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") && !trimmed.starts_with("mailto:") {
         return Err("Invalid URL protocol".to_string());
+    }
+    if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("Invalid characters in URL".to_string());
     }
     #[cfg(target_os = "windows")]
     {
-        let _ = Command::new("cmd")
+        // Use Start-Process with single-quoted literal string so query characters like '&' are never split by cmd.exe
+        let ps_cmd = format!("Start-Process -FilePath '{}'", trimmed.replace('\'', "''"));
+        let spawn_res = Command::new("powershell.exe")
             .creation_flags(CREATE_NO_WINDOW)
-            .args(&["/c", "start", "", &url])
+            .args(&["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &ps_cmd])
             .spawn();
+        if spawn_res.is_err() {
+            Command::new("rundll32.exe")
+                .creation_flags(CREATE_NO_WINDOW)
+                .args(&["url.dll,FileProtocolHandler", trimmed])
+                .spawn()
+                .map_err(|e| format!("Failed to launch external browser: {}", e))?;
+        }
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = std::process::Command::new("open").arg(&url).spawn();
+        std::process::Command::new("open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| format!("Failed to launch external browser: {}", e))?;
     }
     Ok(())
 }

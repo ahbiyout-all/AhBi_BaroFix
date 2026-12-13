@@ -20,6 +20,10 @@ import {
   getFixDisplayTitles,
   persistResumeSessionToDisk
 } from '@/services/rebootResumeService';
+import {
+  getAffectedDomainsForFix,
+  recordFixAppliedBaseline
+} from '@/services/remediationBaselineService';
 
 type ExtraFeatureTab = 'auto_scan' | 'wizard' | 'catalog' | 'favorites';
 type CatalogSourceFilter = 'all' | 'builtin' | 'wizard';
@@ -157,7 +161,11 @@ const ExtraTab: React.FC<MiscTabProps> = ({
 
   React.useEffect(() => {
     if (!postRebootContinueRequest) return;
-    handleSelectFeatureTab(postRebootContinueRequest.featureTab || 'auto_scan');
+    handleSelectFeatureTab(
+      postRebootContinueRequest.shouldVerifyRescan
+        ? 'auto_scan'
+        : postRebootContinueRequest.featureTab || 'auto_scan'
+    );
     if (
       postRebootContinueRequest.source !== 'auto_scan' &&
       !postRebootContinueRequest.shouldVerifyRescan &&
@@ -1964,6 +1972,7 @@ const ExtraTab: React.FC<MiscTabProps> = ({
 
       if (succeeded) {
         const needsReboot = doesFixRequireReboot(key, resOutput);
+        recordFixAppliedBaseline(key);
         setFixStatus(key, { status: 'success', timestamp: endTime });
         setStatusBanner({
           id: `${key}-${Date.now()}`,
@@ -1984,10 +1993,15 @@ const ExtraTab: React.FC<MiscTabProps> = ({
         if (needsReboot && !options?.skipAutoRebootPrompt) {
           const titles = getFixDisplayTitles(key);
           const source: RebootResumeSource = options?.sourceOverride || featureTab;
+          const affectedDomains = getAffectedDomainsForFix(key);
           const session = createRebootResumeSession({
             source,
-            featureTab,
+            featureTab: affectedDomains.length > 0 ? 'auto_scan' : featureTab,
             targetDrive,
+            selectedDomains: affectedDomains.length > 0 ? affectedDomains : undefined,
+            scanDepth: 'deep',
+            beforeCount: affectedDomains.length > 0 ? 1 : 0,
+            beforeScore: 100,
             completedFixes: [
               {
                 fixKey: key,
@@ -1998,7 +2012,20 @@ const ExtraTab: React.FC<MiscTabProps> = ({
                 finishedAt: new Date().toISOString()
               }
             ],
-            shouldVerifyRescan: false
+            beforeIssues: [
+              {
+                id: `catalog_${key}`,
+                domain: affectedDomains[0] || 'integrity_disk',
+                severity: 'warning',
+                titleKo: titles.titleKo,
+                titleEn: titles.titleEn,
+                recommendedFixKey: key,
+                needsReboot: true,
+                safeToBatch: false,
+                estimatedSec: 10
+              }
+            ],
+            shouldVerifyRescan: affectedDomains.length > 0
           });
           void persistResumeSessionToDisk(session);
           setPendingRebootNotice(session);

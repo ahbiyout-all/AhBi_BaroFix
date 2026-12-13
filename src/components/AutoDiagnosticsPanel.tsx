@@ -54,6 +54,7 @@ import {
 import {
   CompletedRebootFixItem,
   RebootResumeSession,
+  SerializedResumeIssue,
   createRebootResumeSession,
   doesFixRequireReboot,
   isLockClearingPreRebootKey,
@@ -61,6 +62,13 @@ import {
   persistResumeSessionToDisk,
   serializeScanIssue
 } from '@/services/rebootResumeService';
+import {
+  RemediationBaselineState,
+  clearRemediationBaseline,
+  getAffectedDomainsForFix,
+  readRemediationBaseline,
+  recordFixAppliedBaseline
+} from '@/services/remediationBaselineService';
 import { Language } from '@/types';
 import {
   ScanSearch,
@@ -122,6 +130,114 @@ interface LaunchScanOverride {
   drive?: string;
   isAutoLaunch?: boolean;
 }
+
+interface VerificationFixAuditItem {
+  id: string;
+  fixKey: string;
+  titleKo: string;
+  titleEn: string;
+  domain: ScanDomainId;
+  outcome: 'resolved' | 'still_detected' | 'failed';
+  historicalExcludedCount: number;
+  detailKo: string;
+  detailEn: string;
+}
+
+const buildVerificationAudit = (
+  targets: Array<{
+    id: string;
+    domain: ScanDomainId;
+    titleKo: string;
+    titleEn: string;
+    recommendedFixKey: string;
+  }>,
+  completedFixes: CompletedRebootFixItem[],
+  verifiedReport: FullScanReport
+): VerificationFixAuditItem[] => {
+  const seen = new Set<string>();
+  const fixSucceededMap = new Map<string, boolean>();
+  for (const cf of completedFixes) {
+    fixSucceededMap.set(cf.fixKey, cf.succeeded);
+  }
+
+  const domainExcludedMap = new Map<ScanDomainId, number>();
+  for (const ds of verifiedReport.domainSummaries) {
+    const cnt =
+      ds.historicalExcludedCount ??
+      ds.checks.reduce((acc, c) => acc + (c.historicalExcludedCount || 0), 0);
+    domainExcludedMap.set(ds.domain, cnt);
+  }
+
+  const items: VerificationFixAuditItem[] = [];
+  for (const target of targets) {
+    const dedupeKey = `${target.id}::${target.recommendedFixKey}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+
+    const fixStatus = fixSucceededMap.get(target.recommendedFixKey);
+    const affectedDomains = Array.from(
+      new Set<ScanDomainId>([target.domain, ...getAffectedDomainsForFix(target.recommendedFixKey)])
+    );
+    const histExcluded = affectedDomains.reduce(
+      (acc, dom) => acc + (domainExcludedMap.get(dom) || 0),
+      0
+    );
+
+    if (fixStatus === false) {
+      items.push({
+        id: target.id,
+        fixKey: target.recommendedFixKey,
+        titleKo: target.titleKo,
+        titleEn: target.titleEn,
+        domain: target.domain,
+        outcome: 'failed',
+        historicalExcludedCount: histExcluded,
+        detailKo: '복구 명령 적용에 실패하여 해결 여부를 확정할 수 없습니다.',
+        detailEn: 'Remediation command failed; resolution cannot be confirmed.'
+      });
+      continue;
+    }
+
+    const stillMatched = verifiedReport.issues.find(
+      (iss) =>
+        iss.id === target.id ||
+        (iss.recommendedFixKey === target.recommendedFixKey && affectedDomains.includes(iss.domain))
+    );
+
+    if (stillMatched) {
+      items.push({
+        id: target.id,
+        fixKey: target.recommendedFixKey,
+        titleKo: target.titleKo,
+        titleEn: target.titleEn,
+        domain: target.domain,
+        outcome: 'still_detected',
+        historicalExcludedCount: histExcluded,
+        detailKo: `재검증에서도 동일 증상이 감지됨 (${stillMatched.titleKo})`,
+        detailEn: `Symptom still detected after verification (${stillMatched.titleEn})`
+      });
+    } else {
+      items.push({
+        id: target.id,
+        fixKey: target.recommendedFixKey,
+        titleKo: target.titleKo,
+        titleEn: target.titleEn,
+        domain: target.domain,
+        outcome: 'resolved',
+        historicalExcludedCount: histExcluded,
+        detailKo:
+          histExcluded > 0
+            ? `해결 확인 완료 · 수정 이전 과거 이벤트 ${histExcluded}건 자동 제외됨`
+            : '재검증 스캔에서 해당 문제가 더 이상 감지되지 않습니다.',
+        detailEn:
+          histExcluded > 0
+            ? `Confirmed resolved · ${histExcluded} pre-fix historical event(s) excluded`
+            : 'Confirmed resolved; no longer detected in post-fix verification scan.'
+      });
+    }
+  }
+  return items;
+};
 
 let hasAutoScannedThisSession = false;
 
@@ -254,6 +370,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     return list;
   }, [detectedDrives, targetDrive, runtimeCtx.isLive]);
 
+  const [baselineState, setBaselineState] = useState<RemediationBaselineState>(() => readRemediationBaseline());
   const [verifySummary, setVerifySummary] = useState<{
     beforeCount: number;
     afterCount: number;
@@ -262,6 +379,10 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     appliedCount: number;
     failedCount: number;
     resolvedCount: number;
+    historicalExcludedCount: number;
+    baselineCutoffIso?: string;
+    isPostReboot?: boolean;
+    itemAudits: VerificationFixAuditItem[];
   } | null>(null);
 
   const resolvedPreviewKeysRef = useRef<Set<string>>(new Set());
@@ -274,6 +395,10 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
   const handledResumeSessionIdRef = useRef<string | null>(null);
 
   const isBusy = phase === 'scanning' || phase === 'applying' || phase === 'verifying' || rescanningDomainId !== null;
+
+  useEffect(() => {
+    setBaselineState(readRemediationBaseline());
+  }, [isBootstrapReady, activeResumeSession]);
 
   useEffect(() => {
     if (phase !== 'scanning' && phase !== 'verifying') return;
@@ -547,6 +672,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
 
       let resumedAppliedCount = 0;
       let resumedFailedCount = 0;
+      const allCompletedFixes: CompletedRebootFixItem[] = [...session.completedFixes];
 
       if (session.remainingIssues.length > 0) {
         setPhase('applying');
@@ -569,9 +695,18 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
             skipAutoRebootPrompt: true,
             sourceOverride: 'auto_scan'
           });
+          allCompletedFixes.push({
+            fixKey: rem.recommendedFixKey,
+            titleKo: rem.titleKo,
+            titleEn: rem.titleEn,
+            succeeded: ok,
+            needsReboot: Boolean(rem.needsReboot),
+            finishedAt: new Date().toISOString()
+          });
           if (ok) {
             resumedAppliedCount++;
             resolvedPreviewKeysRef.current.add(rem.recommendedFixKey);
+            recordFixAppliedBaseline(rem.recommendedFixKey, [rem.domain]);
             setIssueStates((prev) => ({ ...prev, [rem.id]: 'applied' }));
           } else {
             resumedFailedCount++;
@@ -600,10 +735,10 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
 
         setStatusBanner({
           id: `autoscan-resume-verify-${Date.now()}`,
-          title: isKo ? '재부팅 후 이어서 검증 스캔 진행 중' : 'Running Post-Reboot Verification Scan',
+          title: isKo ? '재부팅 후 작업 결과 및 해결 여부 확인 중' : 'Running Post-Reboot Verification Scan',
           message: isKo
-            ? `재부팅 전후 복구 사항이 Windows에 정상 반영되었는지 ${effectiveDomains.length}개 영역을 점검합니다...`
-            : `Verifying post-reboot remediation across ${effectiveDomains.length} domains...`,
+            ? `재부팅 전후 복구 사항이 Windows에 정상 반영되었는지 ${effectiveDomains.length}개 영역을 점검합니다 (수정 이전 과거 이벤트 제외)...`
+            : `Verifying post-reboot remediation across ${effectiveDomains.length} domains (pre-fix historical events excluded)...`,
           type: 'running',
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
         });
@@ -627,11 +762,39 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
         };
         setActiveResumeSession(completedSession);
         await persistResumeSessionToDisk(completedSession);
+        setBaselineState(readRemediationBaseline());
 
         if (verifiedReport) {
           const afterActiveIssues = verifiedReport.issues.filter((i) => !ignoredIssueIds.includes(i.id));
           const afterCount = afterActiveIssues.length;
-          const resolvedCount = Math.max(0, session.beforeCount - afterCount);
+
+          const fallbackTargets: SerializedResumeIssue[] = session.completedFixes.map((cf, idx) => ({
+            id: `resume_${cf.fixKey}_${idx}`,
+            domain: getAffectedDomainsForFix(cf.fixKey)[0] || effectiveDomains[0] || 'integrity_disk',
+            severity: 'warning',
+            titleKo: cf.titleKo,
+            titleEn: cf.titleEn,
+            recommendedFixKey: cf.fixKey,
+            needsReboot: cf.needsReboot,
+            safeToBatch: false,
+            estimatedSec: 10
+          }));
+          const auditTargets =
+            session.beforeIssues && session.beforeIssues.length > 0
+              ? session.beforeIssues
+              : [...session.remainingIssues, ...fallbackTargets];
+          const itemAudits = buildVerificationAudit(auditTargets, allCompletedFixes, verifiedReport);
+
+          const effectiveBeforeCount =
+            session.source === 'auto_scan'
+              ? session.beforeCount
+              : Math.max(session.beforeCount, itemAudits.length);
+          const resolvedCount =
+            session.source === 'auto_scan'
+              ? Math.max(0, effectiveBeforeCount - afterCount)
+              : itemAudits.filter((a) => a.outcome === 'resolved').length;
+          const historicalExcludedCount = verifiedReport.historicalExcludedCount || 0;
+
           const nextHistory = appendScanHistory(verifiedReport);
           setReport(verifiedReport);
           setScanHistory(nextHistory);
@@ -641,23 +804,27 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
           }
           setSelectedIssueIds(afterActiveIssues.filter((i) => i.safeToBatch).map((i) => i.id));
           setVerifySummary({
-            beforeCount: session.beforeCount,
+            beforeCount: effectiveBeforeCount,
             afterCount,
             beforeScore: session.beforeScore,
             afterScore: verifiedReport.overallHealthScore,
             appliedCount: session.appliedBeforeRebootCount + resumedAppliedCount,
             failedCount: session.failedBeforeRebootCount + resumedFailedCount,
-            resolvedCount
+            resolvedCount,
+            historicalExcludedCount,
+            baselineCutoffIso: verifiedReport.baselineCutoffIso,
+            isPostReboot: true,
+            itemAudits
           });
           setPhase('verified');
 
           setStatusBanner({
             id: `autoscan-resume-done-${Date.now()}`,
-            title: isKo ? '재부팅 후 이어서 작업 및 검증 완료' : 'Post-Reboot Resume & Verification Complete',
+            title: isKo ? '재부팅 후 작업 결과 및 해결 여부 확인 완료' : 'Post-Reboot Verification Complete',
             message: isKo
-              ? `재부팅 전 ${session.beforeCount}건 → 복귀 검증 후 ${afterCount}건 (${resolvedCount}건 해소 · 건강도 ${session.beforeScore}→${verifiedReport.overallHealthScore})`
-              : `Before reboot: ${session.beforeCount} → Verified: ${afterCount} (${resolvedCount} resolved · Score ${session.beforeScore}→${verifiedReport.overallHealthScore})`,
-            type: afterCount === 0 ? 'success' : 'warning',
+              ? `해결 확인 ${itemAudits.filter((a) => a.outcome === 'resolved').length}/${itemAudits.length}건 · 잔여 오류 ${afterCount}건${historicalExcludedCount > 0 ? ` (이전 이벤트 ${historicalExcludedCount}건 제외)` : ''} · 건강도 ${session.beforeScore}→${verifiedReport.overallHealthScore}`
+              : `Confirmed resolved ${itemAudits.filter((a) => a.outcome === 'resolved').length}/${itemAudits.length} · Remaining: ${afterCount}${historicalExcludedCount > 0 ? ` (${historicalExcludedCount} historical excluded)` : ''} · Score ${session.beforeScore}→${verifiedReport.overallHealthScore}`,
+            type: afterCount === 0 && itemAudits.every((a) => a.outcome === 'resolved') ? 'success' : 'warning',
             timestamp: verifiedReport.timestamp
           });
         } else {
@@ -939,6 +1106,8 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     });
     if (ok) {
       resolvedPreviewKeysRef.current.add(issue.recommendedFixKey);
+      recordFixAppliedBaseline(issue.recommendedFixKey, [issue.domain]);
+      setBaselineState(readRemediationBaseline());
     } else {
       setFailedReasons((prev) => ({
         ...prev,
@@ -969,6 +1138,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
             finishedAt: new Date().toISOString()
           }
         ],
+        beforeIssues: [serializeScanIssue(issue)],
         remainingIssues: [],
         shouldVerifyRescan: true
       });
@@ -1080,6 +1250,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
       if (ok) {
         appliedCount++;
         resolvedPreviewKeysRef.current.add(issue.recommendedFixKey);
+        recordFixAppliedBaseline(issue.recommendedFixKey, [issue.domain]);
         setIssueStates((prev) => ({ ...prev, [issue.id]: 'applied' }));
 
         // If a pending-lock clearer just finished and DISM/SFC remains queued,
@@ -1103,6 +1274,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     }
 
     setApplyProgress(null);
+    setBaselineState(readRemediationBaseline());
 
     const hasAppliedRebootFix = completedFixes.some((f) => f.succeeded && f.needsReboot);
     if (hasAppliedRebootFix || pausedRemainingIssues.length > 0) {
@@ -1117,6 +1289,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
         appliedBeforeRebootCount: appliedCount,
         failedBeforeRebootCount: failedCount,
         completedFixes,
+        beforeIssues: orderedIssues.map(serializeScanIssue),
         remainingIssues: pausedRemainingIssues.map(serializeScanIssue),
         shouldVerifyRescan: true
       });
@@ -1177,6 +1350,9 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
       const afterActiveIssues = verifiedReport.issues.filter((i) => !ignoredIssueIds.includes(i.id));
       const afterCount = afterActiveIssues.length;
       const resolvedCount = Math.max(0, beforeCount - afterCount);
+      const historicalExcludedCount = verifiedReport.historicalExcludedCount || 0;
+      const itemAudits = buildVerificationAudit(orderedIssues, completedFixes, verifiedReport);
+
       const nextHistory = appendScanHistory(verifiedReport);
       setReport(verifiedReport);
       setScanHistory(nextHistory);
@@ -1192,7 +1368,11 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
         afterScore: verifiedReport.overallHealthScore,
         appliedCount,
         failedCount,
-        resolvedCount
+        resolvedCount,
+        historicalExcludedCount,
+        baselineCutoffIso: verifiedReport.baselineCutoffIso,
+        isPostReboot: false,
+        itemAudits
       });
       setPhase('verified');
 
@@ -1200,8 +1380,8 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
         id: `autoscan-verified-${Date.now()}`,
         title: isKo ? '자동 해결 및 재검증 완료' : 'Auto-Fix & Verification Complete',
         message: isKo
-          ? `해결 전 ${beforeCount}건 → 재스캔 후 ${afterCount}건 (${resolvedCount}건 해소 · 건강도 ${beforeScore}→${verifiedReport.overallHealthScore})`
-          : `Before: ${beforeCount} → After: ${afterCount} (${resolvedCount} resolved · Score ${beforeScore}→${verifiedReport.overallHealthScore})`,
+          ? `해결 전 ${beforeCount}건 → 재스캔 후 ${afterCount}건 (${resolvedCount}건 해소${historicalExcludedCount > 0 ? ` · 이전 이벤트 ${historicalExcludedCount}건 제외` : ''} · 건강도 ${beforeScore}→${verifiedReport.overallHealthScore})`
+          : `Before: ${beforeCount} → After: ${afterCount} (${resolvedCount} resolved${historicalExcludedCount > 0 ? ` · ${historicalExcludedCount} historical excluded` : ''} · Score ${beforeScore}→${verifiedReport.overallHealthScore})`,
         type: afterCount === 0 ? 'success' : 'warning',
         timestamp: verifiedReport.timestamp
       });
@@ -1734,6 +1914,57 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
           </div>
         </div>
 
+        {/* Post-Remediation Historical Event Baseline Strip */}
+        {baselineState.lastRemediationAt && (
+          <div
+            aria-label={isKo ? '수정 기준선 및 과거 이벤트 오진 방지 상태' : 'Remediation Baseline Cutoff'}
+            className={`px-3.5 py-2.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs ${
+              isLight
+                ? 'bg-sky-50/80 border-sky-200 text-sky-950'
+                : 'bg-sky-950/30 border-sky-500/30 text-sky-100'
+            }`}
+          >
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0 flex-1">
+              <ShieldCheck className={`w-4 h-4 shrink-0 ${isLight ? 'text-sky-700' : 'text-sky-400'}`} />
+              <span className="font-semibold">
+                {isKo ? '과거 이벤트 오진 방지 기준선 활성화' : 'Historical Event Cutoff Active'}
+              </span>
+              <span className={`font-mono tabular-nums text-[11px] ${isLight ? 'text-sky-800/85' : 'text-sky-200/80'}`}>
+                {isKo
+                  ? `· 수정 기준 시각(${new Date(baselineState.lastRemediationAt).toLocaleString()}) 이전 이벤트 자동 제외 (${Object.keys(baselineState.domainCutoffs).length}개 영역)`
+                  : `· Filtering events prior to ${new Date(baselineState.lastRemediationAt).toLocaleString()} (${Object.keys(baselineState.domainCutoffs).length} domain(s))`}
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => {
+                void clearRemediationBaseline().then(() => {
+                  resolvedPreviewKeysRef.current.clear();
+                  setBaselineState(readRemediationBaseline());
+                  setStatusBanner({
+                    id: `autoscan-baseline-reset-${Date.now()}`,
+                    title: isKo ? '수정 기준선 초기화됨' : 'Remediation Baseline Reset',
+                    message: isKo
+                      ? '이제 다음 스캔부터 수정 전 과거 이벤트 로그를 모두 포함하여 원본 상태로 점검합니다.'
+                      : 'Next scan will inspect raw historical event logs without pre-fix filtering.',
+                    type: 'info',
+                    timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+                  });
+                });
+              }}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 min-h-[30px] rounded-lg border text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50 ${
+                isLight
+                  ? 'bg-white border-sky-300 text-sky-900 hover:bg-sky-100'
+                  : 'bg-white/5 border-sky-400/35 text-sky-200 hover:bg-white/10'
+              }`}
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>{isKo ? '기준선 초기화' : 'Reset Baseline'}</span>
+            </button>
+          </div>
+        )}
+
         {/* Collapsible Scan History Timeline */}
         {showHistory && scanHistory.length > 0 && (
           <div
@@ -2154,13 +2385,14 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
           </div>
         )}
 
-        {/* Post-Apply Verification Result Summary (Before → After Count & Health Score) */}
+        {/* Post-Apply Verification Result Summary (Before → After Count, Historical Cutoff & Per-Item Audit) */}
         {phase === 'verified' && verifySummary && (
           <div
             role="status"
             aria-live="polite"
-            className={`p-4 rounded-xl border flex flex-wrap items-center justify-between gap-3 ${
-              verifySummary.afterCount === 0
+            className={`p-4 rounded-xl border space-y-3 ${
+              verifySummary.afterCount === 0 &&
+              verifySummary.itemAudits.every((a) => a.outcome === 'resolved')
                 ? isLight
                   ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
                   : 'bg-emerald-950/40 border-emerald-500/40 text-emerald-100'
@@ -2169,23 +2401,116 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
                 : 'bg-amber-950/40 border-amber-500/40 text-amber-100'
             }`}
           >
-            <div className="flex items-start gap-2.5">
-              {verifySummary.afterCount === 0 ? (
-                <CheckCircle2 className="w-5 h-5 text-emerald-500 shrink-0 mt-0.5" />
-              ) : (
-                <AlertCircle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
-              )}
-              <div className="space-y-0.5">
-                <div className="text-sm font-bold">
-                  {isKo ? '적용 및 자동 재검증 결과 리포트' : 'Auto-Fix & Verification Rescan Summary'}
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                {verifySummary.afterCount === 0 &&
+                verifySummary.itemAudits.every((a) => a.outcome === 'resolved') ? (
+                  <CheckCircle2 className="w-5 h-5 text-emerald-500 shrink-0 mt-0.5" />
+                ) : (
+                  <AlertCircle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
+                )}
+                <div className="space-y-1 min-w-0">
+                  <div className="text-sm font-bold">
+                    {verifySummary.isPostReboot
+                      ? (isKo ? '재부팅 후 작업 결과 및 해결 여부 확인 리포트' : 'Post-Reboot Verification & Resolution Audit')
+                      : (isKo ? '적용 및 자동 재검증 결과 리포트' : 'Auto-Fix & Verification Rescan Summary')}
+                  </div>
+                  <p className="text-xs font-mono tabular-nums">
+                    {isKo
+                      ? `오류: ${verifySummary.beforeCount}건 → ${verifySummary.afterCount}건 (${verifySummary.resolvedCount}건 해소) · 건강도: ${verifySummary.beforeScore}/100 → ${verifySummary.afterScore}/100 (${verifySummary.afterScore - verifySummary.beforeScore >= 0 ? `+${verifySummary.afterScore - verifySummary.beforeScore}` : verifySummary.afterScore - verifySummary.beforeScore}점) · 성공 ${verifySummary.appliedCount}건${verifySummary.failedCount > 0 ? `, 실패 ${verifySummary.failedCount}건` : ''}`
+                      : `Issues: ${verifySummary.beforeCount} → ${verifySummary.afterCount} (${verifySummary.resolvedCount} resolved) · Health: ${verifySummary.beforeScore} → ${verifySummary.afterScore} · Applied ${verifySummary.appliedCount}${verifySummary.failedCount > 0 ? `, Failed ${verifySummary.failedCount}` : ''}`}
+                  </p>
+                  {(verifySummary.historicalExcludedCount > 0 || verifySummary.baselineCutoffIso) && (
+                    <p className={`text-[11px] font-medium ${isLight ? 'text-sky-800' : 'text-sky-300'}`}>
+                      {verifySummary.historicalExcludedCount > 0
+                        ? (isKo
+                            ? `과거 이벤트 오진 방지 적용: 수정 적용 시각 이전의 기존 오류 로그 ${verifySummary.historicalExcludedCount}건을 제외하고 재부팅 이후 상태만 판정했습니다.`
+                            : `False-positive protection: excluded ${verifySummary.historicalExcludedCount} pre-fix historical event(s); evaluated post-fix/post-reboot state only.`)
+                        : (isKo
+                            ? `과거 이벤트 오진 방지 기준선 적용됨 (${new Date(verifySummary.baselineCutoffIso!).toLocaleString()} 이후 발생분만 점검)`
+                            : `Baseline cutoff applied (evaluating events after ${new Date(verifySummary.baselineCutoffIso!).toLocaleString()})`)}
+                    </p>
+                  )}
                 </div>
-                <p className="text-xs font-mono tabular-nums">
-                  {isKo
-                    ? `오류: ${verifySummary.beforeCount}건 → ${verifySummary.afterCount}건 (${verifySummary.resolvedCount}건 해소) · 건강도: ${verifySummary.beforeScore}/100 → ${verifySummary.afterScore}/100 (${verifySummary.afterScore - verifySummary.beforeScore >= 0 ? `+${verifySummary.afterScore - verifySummary.beforeScore}` : verifySummary.afterScore - verifySummary.beforeScore}점) · 성공 ${verifySummary.appliedCount}건${verifySummary.failedCount > 0 ? `, 실패 ${verifySummary.failedCount}건` : ''}`
-                    : `Issues: ${verifySummary.beforeCount} → ${verifySummary.afterCount} (${verifySummary.resolvedCount} resolved) · Health: ${verifySummary.beforeScore} → ${verifySummary.afterScore} · Applied ${verifySummary.appliedCount}${verifySummary.failedCount > 0 ? `, Failed ${verifySummary.failedCount}` : ''}`}
-                </p>
               </div>
             </div>
+
+            {verifySummary.itemAudits.length > 0 && (
+              <div
+                className={`pt-2.5 border-t space-y-1.5 ${
+                  isLight ? 'border-black/10' : 'border-white/10'
+                }`}
+              >
+                <div className="text-[11px] font-bold opacity-80">
+                  {isKo
+                    ? `항목별 해결 검증 내역 (${verifySummary.itemAudits.filter((a) => a.outcome === 'resolved').length}/${verifySummary.itemAudits.length}건 해결 확인)`
+                    : `Per-Item Resolution Audit (${verifySummary.itemAudits.filter((a) => a.outcome === 'resolved').length}/${verifySummary.itemAudits.length} Confirmed Resolved)`}
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                  {verifySummary.itemAudits.map((audit) => {
+                    const isResolved = audit.outcome === 'resolved';
+                    const isFailed = audit.outcome === 'failed';
+                    return (
+                      <div
+                        key={`${audit.id}-${audit.fixKey}`}
+                        className={`p-2.5 rounded-lg border text-xs flex items-start justify-between gap-2 ${
+                          isResolved
+                            ? isLight
+                              ? 'bg-white/85 border-emerald-200 text-slate-900'
+                              : 'bg-slate-950/60 border-emerald-500/30 text-slate-100'
+                            : isFailed
+                            ? isLight
+                              ? 'bg-rose-50 border-rose-200 text-rose-950'
+                              : 'bg-rose-950/35 border-rose-500/35 text-rose-100'
+                            : isLight
+                            ? 'bg-white/85 border-amber-200 text-amber-950'
+                            : 'bg-slate-950/60 border-amber-500/30 text-amber-100'
+                        }`}
+                      >
+                        <div className="flex items-start gap-2 min-w-0">
+                          {isResolved ? (
+                            <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                          ) : isFailed ? (
+                            <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                          ) : (
+                            <AlertCircle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                          )}
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="font-bold truncate">
+                              {isKo ? audit.titleKo : audit.titleEn}
+                            </div>
+                            <div className={`text-[11px] leading-snug ${isLight ? 'text-slate-600' : 'text-slate-300'}`}>
+                              {isKo ? audit.detailKo : audit.detailEn}
+                            </div>
+                          </div>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold whitespace-nowrap shrink-0 ${
+                            isResolved
+                              ? isLight
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-emerald-500/20 text-emerald-300'
+                              : isFailed
+                              ? isLight
+                                ? 'bg-rose-100 text-rose-800'
+                                : 'bg-rose-500/20 text-rose-300'
+                              : isLight
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-amber-500/20 text-amber-300'
+                          }`}
+                        >
+                          {isResolved
+                            ? (isKo ? '해결 확인' : 'Resolved')
+                            : isFailed
+                            ? (isKo ? '적용 실패' : 'Failed')
+                            : (isKo ? '추가 점검 필요' : 'Still Detected')}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         )}
 

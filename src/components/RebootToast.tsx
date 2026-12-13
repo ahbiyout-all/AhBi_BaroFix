@@ -65,17 +65,23 @@ const RebootToast: React.FC<RebootToastProps> = ({ t, runSystemAction, setShowRe
         }
       }
       await persistResumeSessionToDisk(session);
-      setPendingRebootNotice(null);
-      setShowRebootToast(false);
 
       if (!isDesktopWindowsBridge()) {
+        setPendingRebootNotice(null);
+        setShowRebootToast(false);
         setSimulatedRebootOverlay({ active: true, session });
         return;
       }
 
-      const rebootRes = await triggerSystemOsReboot(2);
+      let rebootRes = await triggerSystemOsReboot(2);
       if (!rebootRes.success) {
-        await runSystemAction('system-reboot', { delaySec: 2 }, 'SYSTEM_REBOOT');
+        rebootRes = await runSystemAction('system-reboot', { delaySec: 2 }, 'SYSTEM_REBOOT');
+      }
+      if (rebootRes.success) {
+        setPendingRebootNotice(null);
+        setShowRebootToast(false);
+      } else {
+        handleOpenGuidance();
       }
     } finally {
       setIsRebooting(false);

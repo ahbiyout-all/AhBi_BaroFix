@@ -3,6 +3,11 @@ import { ALL_SCAN_DOMAIN_IDS, ScanDepth, ScanDomainId, ScanIssue, ScanSeverity }
 import { HELP_DATA, HELP_DATA_EN } from '@/constants/helpData';
 import { systemApi } from '@/services/systemApi';
 import { escapePsString } from '@/services/powerShellCommands';
+import {
+  getAffectedDomainsForFix,
+  hydrateRemediationBaselineFromDisk,
+  recordPostRebootBaselineCutoff
+} from '@/services/remediationBaselineService';
 
 export const REBOOT_RESUME_STORAGE_KEY = 'ahbi_barofix_reboot_resume_v1';
 export const REBOOT_RESUME_TASK_NAME = 'AhBiBaroFixPostRebootResume';
@@ -50,6 +55,7 @@ export interface RebootResumeSession {
   appliedBeforeRebootCount: number;
   failedBeforeRebootCount: number;
   completedFixes: CompletedRebootFixItem[];
+  beforeIssues?: SerializedResumeIssue[];
   remainingIssues: SerializedResumeIssue[];
   shouldVerifyRescan: boolean;
   autoLaunchEnabled: boolean;
@@ -171,6 +177,7 @@ export const createRebootResumeSession = (params: {
   appliedBeforeRebootCount?: number;
   failedBeforeRebootCount?: number;
   completedFixes: CompletedRebootFixItem[];
+  beforeIssues?: SerializedResumeIssue[];
   remainingIssues?: SerializedResumeIssue[];
   shouldVerifyRescan?: boolean;
   autoLaunchEnabled?: boolean;
@@ -190,6 +197,7 @@ export const createRebootResumeSession = (params: {
   appliedBeforeRebootCount: params.appliedBeforeRebootCount ?? params.completedFixes.filter((f) => f.succeeded).length,
   failedBeforeRebootCount: params.failedBeforeRebootCount ?? params.completedFixes.filter((f) => !f.succeeded).length,
   completedFixes: params.completedFixes,
+  beforeIssues: params.beforeIssues || [],
   remainingIssues: params.remainingIssues || [],
   shouldVerifyRescan: Boolean(params.shouldVerifyRescan),
   autoLaunchEnabled: params.autoLaunchEnabled ?? true,
@@ -392,11 +400,27 @@ export const detectAndConsumeRebootResumeSession = async (): Promise<RebootResum
 
   // Immediately disarm one-shot boot hooks so the next normal boot won't loop
   await unregisterPostRebootAutoLaunch();
+  await hydrateRemediationBaselineFromDisk();
+
+  const resumedAtIso = new Date().toISOString();
+  const succeededFixKeys = session.completedFixes
+    .filter((f) => f.succeeded)
+    .map((f) => f.fixKey);
+  const coveredDomains = new Set<ScanDomainId>();
+  succeededFixKeys.forEach((fk) => {
+    getAffectedDomainsForFix(fk).forEach((d) => coveredDomains.add(d));
+  });
+  (session.beforeIssues || []).forEach((bi) => {
+    if (succeededFixKeys.includes(bi.recommendedFixKey)) {
+      coveredDomains.add(bi.domain);
+    }
+  });
+  recordPostRebootBaselineCutoff(succeededFixKeys, Array.from(coveredDomains), resumedAtIso);
 
   const resumedSession: RebootResumeSession = {
     ...session,
     status: 'resumed',
-    resumedAt: new Date().toISOString()
+    resumedAt: resumedAtIso
   };
 
   await persistResumeSessionToDisk(resumedSession);

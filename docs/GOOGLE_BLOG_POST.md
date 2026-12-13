@@ -1,4 +1,4 @@
-# 📝 AhBi_BaroFix - 구글 블로거(Blogger) 공식 배포 문서 (`v0.7.2`)
+# 📝 AhBi_BaroFix - 구글 블로거(Blogger) 공식 배포 문서 (`v0.8.1`)
 
 > 이 문서는 구글 블로그([https://ahbiyoutvibe.blogspot.com/](https://ahbiyoutvibe.blogspot.com/)) 게시 시 그대로 복사하여 사용할 수 있도록 **[작성 모드 (서식 있는 텍스트)]**와 **[HTML 편집 모드]** 두 가지 형식으로 구성되어 있습니다.  
 > 구성 순서: **제목 → 본문 → 업데이트 → 앱 그림 → 다운로드 → 버전정보 → 시스템 요구 사항 → 제작자 및 공식 채널 안내 → 전체 업데이트 → 추천 태그**
@@ -8,7 +8,7 @@
 ## 1️⃣ [작성 모드 (서식 있는 텍스트)]
 
 ### 1. 제목
-`[공식 배포] AhBi_BaroFix v0.7.2 - Windows 자동 오류 진단 및 181개 원클릭 시스템 복구 스위트 (WinPE · 멀티부팅 지원)`
+`[공식 배포] AhBi_BaroFix v0.8.1 - Windows 자동 오류 진단 및 181개 원클릭 시스템 복구 스위트 (WinPE · 멀티부팅 지원)`
 
 ---
 
@@ -21,13 +21,13 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 
 ---
 
-### 3. 업데이트 (`v0.7.2` 최신 주요 변경 사항)
-- **미사용 레거시 코드·문서 정리 및 로컬 빌드/설치 스크립트 검증 완료 (`v0.6.10`)**: 도달하지 않던 구형 모달·오버레이·레거시 모듈 분기 코드를 제거하고, `build.bat`·`build.ps1`·`build_release.bat`·`build_tauri.bat`·`build_web.bat`·`install.bat`의 경로/사이드카/방화벽/버전 동기화 결함을 전면 정비해 검증했습니다.
-- **자동 진단 헤더 세로 압착 수정 & 전체 레이아웃 정리 (`v0.6.9`)**: 자동 스캔 패널 상단 제목·설명과 툴바(스캔 깊이·기록·내보내기)를 2단 구조로 정돈해 한글 텍스트 압착을 해소하고, 메인 여백 및 탭·푸터 줄바꿈 균형을 최적화했습니다.
-- **Tauri `TaskDialogIndirect` 시작 오류 해결 (`v0.6.8`)**: Windows Common Controls v6 매니페스트 및 PerMonitorV2 DPI 인식 설정을 추가했습니다.
-- **Electron & Tauri 포터블(Portable) 무설치 실행 파일 추가 (`v0.6.7`)**: 설치 없이 USB/WinPE에서 바로 실행할 수 있는 **Electron 포터블(`AhBi_BaroFix-Portable-v0.7.2.exe`)**과 **Tauri v2 초경량 포터블(`AhBi_BaroFix-Tauri-Portable-v0.7.2.exe`)** 생성 및 GitHub Releases 자동 배포를 지원합니다.
-- **Electron 창 닫기/최소화/최대화 버튼 복구 & Tauri v2 버전 생성 (`v0.6.6`)**: Electron 프레임리스 상단 우측에 최소화·최대화/복원·닫기 제어 버튼을 추가하고 Tauri v2 NSIS 설치 파일을 함께 구축했습니다.
-- **구 메뉴 왼쪽 슬라이더 제거 및 UI 정돈 (`v0.6.5`)**: 구식 좌측 슬라이더 트리와 전환 토글을 제거해 단일 메인 진단·복구 화면으로 통합했습니다.
+### 3. 업데이트 (`v0.8.1` 최신 주요 변경 사항)
+- **전수 코드 감사(Self-Reflection) · 오류 수정 및 문서·버전 정합성 정비 (`v0.8.1`)**: 63개 자동 스캔 복구 키 및 181개 원클릭 도구의 도메인 기준선(`FIX_TO_DOMAINS`) 매핑을 완비하고, PowerShell/재부팅(`shutdown /r`) 종료 코드 판정 정확도·웹 미리보기 기준선 연동·Tauri 외부 링크(`&` 쿼리 문자열 포함) 브라우저 실행 안전성을 보강했으며, 전체 `docs/` 문서를 최신 기능과 동기화했습니다.
+- **재부팅 후 작업 결과·해결 여부 정밀 검증 & 과거 이벤트 오진 방지 (`v0.8.0`)**: 수정 적용 시각 및 재부팅 복귀 시각(`remediation_baseline.json`) 이전의 과거 BSOD·업데이트·네트워크·앱·부팅 이벤트를 자동 제외해 오진을 차단하고, 재부팅 직후 **해결 확인 / 추가 점검 필요 / 적용 실패** 항목별 체크리스트와 **기준선 초기화** 기능을 추가했습니다.
+- **Tauri 외부 웹 링크 기본 브라우저 실행 연동 (`v0.7.2`)**: Tauri 및 Electron 앱 내 푸터(CISNET, 블로그, GitHub), 모달 및 가이드의 외부 웹 링크 클릭 시 OS 기본 브라우저로 즉시 열리도록 보완했습니다.
+- **재부팅 안내 모달·상단 바·배너 재열기 및 누락 핸들러 복구 (`v0.7.1`)**: `disableFastStartup`·`fixWinRE` 핸들러와 카탈로그 폴백 실행을 보강하고, 모달을 닫거나 보류한 뒤에도 상단 재부팅 바 및 진단 패널 배너에서 언제든 재부팅 안내 창을 다시 열 수 있도록 수정했습니다.
+- **가이드 자동 재부팅 · Windows 1회성 자동 복귀 및 이어서 작업 완료 (`v0.7.0`)**: 재부팅이 필요한 복구 실행 시 15초 카운트다운 안내 모달을 표시하고, Windows 작업 스케줄러/`RunOnce`로 `--resume-after-reboot` 1회성 자동 실행을 등록해 재부팅 후 보류된 후속 복구(`DISM`/`SFC`)와 자동 검증 스캔을 완주합니다.
+- **미사용 레거시 코드·문서 정리 및 로컬 자동 스크립트 검증 (`v0.6.6`~`v0.6.10`)**: Electron/Tauri 설치판·포터블 4종 릴리즈, `TaskDialogIndirect` 매니페스트 수정, 자동 진단 헤더 2단 분리 레이아웃 정리 및 로컬 빌드·설치 스크립트 일괄 검증을 완료했습니다.
 
 ---
 
@@ -44,18 +44,18 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 - **공식 GitHub Releases 최신 설치 · 포터블 파일 다운로드**:  
   [https://github.com/AhBiYout-all/AhBi_BaroFix/releases/latest](https://github.com/AhBiYout-all/AhBi_BaroFix/releases/latest)
 - **배포 파일명 (설치판 & 포터블)**:
-  - Electron 설치판: `AhBi_BaroFix-Setup-v0.7.2.exe` *(Windows NSIS Unpacked Multi-File 인스톨러)*
-  - Electron 포터블: `AhBi_BaroFix-Portable-v0.7.2.exe` *(무설치 단일 실행 파일)*
-  - Tauri v2 설치판: `AhBi_BaroFix-Tauri-Setup-v0.7.2.exe` *(WebView2 기반 초경량 NSIS 인스톨러)*
-  - Tauri v2 포터블: `AhBi_BaroFix-Tauri-Portable-v0.7.2.exe` *(WebView2 기반 초경량 단일 실행 파일)*
+  - Electron 설치판: `AhBi_BaroFix-Setup-v0.8.1.exe` *(Windows NSIS Unpacked Multi-File 인스톨러)*
+  - Electron 포터블: `AhBi_BaroFix-Portable-v0.8.1.exe` *(무설치 단일 실행 파일)*
+  - Tauri v2 설치판: `AhBi_BaroFix-Tauri-Setup-v0.8.1.exe` *(WebView2 기반 초경량 NSIS 인스톨러)*
+  - Tauri v2 포터블: `AhBi_BaroFix-Tauri-Portable-v0.8.1.exe` *(WebView2 기반 초경량 단일 실행 파일)*
 - **무인(자동) 설치 명령 옵션**:  
-  `AhBi_BaroFix-Setup-v0.7.2.exe /S` 또는 `AhBi_BaroFix-Tauri-Setup-v0.7.2.exe /S`
+  `AhBi_BaroFix-Setup-v0.8.1.exe /S` 또는 `AhBi_BaroFix-Tauri-Setup-v0.8.1.exe /S`
 
 ---
 
 ### 6. 버전정보
 - **앱 이름**: AhBi_BaroFix
-- **최신 버전**: `v0.7.2` (Semantic Versioning 2.0.0 · PATCH)
+- **최신 버전**: `v0.8.1` (Semantic Versioning 2.0.0)
 - **배포 형태**: Windows NSIS Setup 2종 + Single-File Portable 2종 (Electron / Tauri v2)
 - **자동 업데이트**: GitHub Releases API 실시간 버전 비교 및 환경별(설치판/포터블) 자동 우선 선택 지원
 
@@ -81,6 +81,11 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 ---
 
 ### 9. 전체 업데이트 (이전 기록 포함 · 기능 개선 내역)
+- **v0.8.1**: 전수 코드 감사 기반 도메인 기준선(`FIX_TO_DOMAINS`) 전 복구 키 완비, `run_powershell`·`shutdown /r` 종료 코드 오류 판별 및 `RebootToast` 실패 복구 보완, Tauri 외부 URL(`&` 쿼리 포함) 기본 브라우저 안전 실행 개선, 전체 `docs/` 최신화
+- **v0.8.0**: 수정 기준선 서비스(`remediationBaselineService.ts`, `%LOCALAPPDATA%\AhBiYout\remediation_baseline.json`) 신설로 수정 전 과거 이벤트 오진 자동 차단, 재부팅 후 **해결 확인 / 추가 점검 필요 / 적용 실패** 항목별 정밀 감사 UI 및 **기준선 초기화** 기능 추가
+- **v0.7.2**: Tauri 및 Electron 데스크톱 앱 내 외부 웹 링크(`http://`, `https://`, `mailto:`) 기본 브라우저 실행 연동(`open_external_url` 및 전역 클릭 가로채기)
+- **v0.7.1**: `disableFastStartup`·`fixWinRE` 누락 핸들러 및 카탈로그 폴백 보강, 재부팅 안내 모달·상단 바·진단 배너 재열기 경로 전면 복구 및 `needsReboot` 기준 통일
+- **v0.7.0**: 재부팅 필요 오류 자동 감지 및 15초 카운트다운 안내 모달(`REBOOT_GUIDANCE`), Windows 작업 스케줄러/`RunOnce` 1회성 `--resume-after-reboot` 자동 복귀, `pending.xml` 해제 후 재부팅 뒤 `DISM`/`SFC` 이어서 실행 및 자동 검증 스캔 구현
 - **v0.6.10**: 미사용 레거시 오버레이·구형 모달·다중 모듈 분기 코드 및 오래된 문서 참조 제거, `build.bat`·`build.ps1`·`build_release.bat`·`build_web.bat`·`install.bat`·`sync_version.js` 오류 수정 및 로컬 자동화 스크립트 일괄 검증
 - **v0.6.9**: 자동 오류 스캔 헤더 제목·툴바 2단 분리로 세로 압착 현상 해소, 메인 컨테이너 여백 축소 및 전체 탭·프리셋·푸터 반응형 줄바꿈 레이아웃 정리
 - **v0.6.8**: Tauri v2 Windows 매니페스트에 `Microsoft.Windows.Common-Controls` v6.0.0.0 의존성 및 `PerMonitorV2` DPI 설정을 반영해 `TaskDialogIndirect` 시작 지점 오류 해결
@@ -109,7 +114,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 ## 2️⃣ [HTML 편집 모드]
 
 > 구글 블로거 글쓰기 화면 상단 좌측의 **연필 아이콘 ➔ HTML 보기**로 전환한 뒤 아래 코드를 전체 복사하여 붙여넣기 하세요.  
-> **제목 입력란**에는 `[공식 배포] AhBi_BaroFix v0.7.2 - Windows 자동 오류 진단 및 181개 원클릭 복구 스위트` 를 입력하세요.
+> **제목 입력란**에는 `[공식 배포] AhBi_BaroFix v0.8.1 - Windows 자동 오류 진단 및 181개 원클릭 복구 스위트` 를 입력하세요.
 
 ```html
 <div style="font-family:'Pretendard','Malgun Gothic',-apple-system,BlinkMacSystemFont,sans-serif;max-width:860px;margin:0 auto;color:#1e293b;line-height:1.75;font-size:15px;">
@@ -117,10 +122,10 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   <!-- 1. 제목 배너 -->
   <div style="background:linear-gradient(135deg,#0f172a 0%,#1e1b4b 55%,#312e81 100%);color:#f8fafc;padding:28px 26px;border-radius:16px;margin-bottom:24px;box-shadow:0 12px 30px rgba(15,23,42,0.18);">
     <div style="display:inline-block;background:rgba(99,102,241,0.28);border:1px solid rgba(129,140,248,0.45);color:#c7d2fe;font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;letter-spacing:0.6px;margin-bottom:10px;">
-      OFFICIAL RELEASE · v0.7.2
+      OFFICIAL RELEASE · v0.8.1
     </div>
     <h1 style="margin:0 0 8px 0;font-size:24px;line-height:1.35;color:#ffffff;font-weight:800;">
-      AhBi_BaroFix v0.7.2 — Windows 자동 오류 진단 &amp; 181개 원클릭 복구 스위트
+      AhBi_BaroFix v0.8.1 — Windows 자동 오류 진단 &amp; 181개 원클릭 복구 스위트
     </h1>
     <p style="margin:0;color:#cbd5e1;font-size:14px;">
       Windows 10/11 실시간 환경과 WinPE · 멀티부팅 오프라인 환경까지 완벽 지원하는 통합 진단 및 자동 복구 도구
@@ -138,17 +143,17 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
     일반 부팅 상태뿐 아니라 <strong>WinPE 응급 복구 환경 및 멀티부팅 보조 OS 드라이브</strong>까지 자동으로 식별해 오프라인 DISM/이벤트 로그 진단을 수행하며, 명령어 미리보기 및 레지스트리 자동 <code>.reg</code> 백업을 통해 안전하게 복구할 수 있습니다.
   </p>
 
-  <!-- 3. 업데이트 (최신 v0.6.10 하이라이트) -->
+  <!-- 3. 업데이트 (최신 v0.8.1 하이라이트) -->
   <h2 style="font-size:19px;color:#0f172a;border-left:4px solid #4f46e5;padding-left:12px;margin:26px 0 12px 0;">
-    2. 최신 업데이트 핵심 요약 (v0.7.2)
+    2. 최신 업데이트 핵심 요약 (v0.8.1)
   </h2>
   <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:18px 20px;margin-bottom:20px;">
     <ul style="margin:0;padding-left:20px;">
-      <li style="margin-bottom:8px;"><strong>미사용 코드·문서 정리 &amp; 로컬 자동 스크립트 검증 (v0.6.10)</strong>: 불필요한 구형 모달·오버레이 및 레거시 분기 코드를 정리하고, Windows 빌드/설치 배치·PowerShell 스크립트(`build.bat`, `build.ps1`, `build_release.bat`, `install.bat`)의 경로·버전 동기화 오류를 수정·검증했습니다.</li>
-      <li style="margin-bottom:8px;"><strong>자동 진단 헤더 압착 해결 &amp; 레이아웃 정리 (v0.6.9)</strong>: 상단 제목·요약과 보조 툴바를 2단으로 분리하고 전체 작업 공간 여백·줄바꿈 균형을 최적화해 가독성을 높였습니다.</li>
-      <li style="margin-bottom:8px;"><strong>Electron &amp; Tauri 포터블(Portable) 무설치 실행 파일 추가 (v0.6.7~v0.6.8)</strong>: <code>AhBi_BaroFix-Portable-v0.7.2.exe</code> 및 <code>AhBi_BaroFix-Tauri-Portable-v0.7.2.exe</code> 단일 실행 파일을 함께 빌드·배포하며, Common Controls v6 매니페스트로 실행 안정성을 확보했습니다.</li>
-      <li style="margin-bottom:8px;"><strong>Electron 창 제어 버튼 복구 &amp; Tauri v2 버전 추가 (v0.6.6)</strong>: 상단 우측 최소화·최대화/복원·닫기 버튼을 추가하고 초경량 Tauri v2 Windows NSIS 인스톨러(<code>AhBi_BaroFix-Tauri-Setup-v0.7.2.exe</code>) 배포를 함께 지원합니다.</li>
-      <li><strong>단일 메인 작업 화면 정돈 &amp; 자동 업데이트 (v0.6.1~v0.6.5)</strong>: 좌측 슬라이더 메뉴 제거, GitHub Releases 실시간 자동 업데이트 알림, 무인 설치(<code>/S</code>) 및 방화벽 사전 등록을 지원합니다.</li>
+      <li style="margin-bottom:8px;"><strong>전수 코드 감사 &amp; 신뢰성·문서 정비 (v0.8.1)</strong>: 63개 자동 스캔 복구 키 및 181개 원클릭 도구의 기준선 도메인 매핑을 100% 동기화하고, PowerShell·재부팅 실패 감지 정확도와 Tauri 외부 웹 링크 브라우저 실행 안전성을 보강했습니다.</li>
+      <li style="margin-bottom:8px;"><strong>재부팅 후 해결 검증 &amp; 과거 이벤트 오진 방지 (v0.8.0)</strong>: 수정 적용·재부팅 시각 기준선(<code>remediation_baseline.json</code>) 이전의 과거 이벤트를 자동 제외해 오진을 막고, 항목별 <strong>해결 확인 / 추가 점검 필요 / 적용 실패</strong> 검증 체크리스트와 <strong>기준선 초기화</strong>를 제공합니다.</li>
+      <li style="margin-bottom:8px;"><strong>가이드 자동 재부팅 &amp; 1회성 자동 복귀 완료 (v0.7.0~v0.7.2)</strong>: 재부팅 안내 모달(15초 카운트다운·일시정지·상단 바 재열기), Windows 작업 스케줄러/<code>RunOnce</code> 1회성 자동 실행, 재부팅 후 후속 <code>DISM</code>/<code>SFC</code> 및 검증 이어서 실행, Tauri 외부 브라우저 링크 연동을 완비했습니다.</li>
+      <li style="margin-bottom:8px;"><strong>레이아웃 정리 &amp; 로컬 스크립트 검증 (v0.6.9~v0.6.10)</strong>: 자동 진단 2단 헤더 분리 및 전체 여백 정돈, 미사용 레거시 코드 제거, Windows 빌드·설치 자동 스크립트 일괄 검증을 완료했습니다.</li>
+      <li><strong>Setup &amp; Portable 4종 배포 &amp; 자동 업데이트 (v0.6.1~v0.6.8)</strong>: Electron/Tauri 설치판(<code>Setup</code>)과 무설치 포터블(<code>Portable</code>) 4종 릴리즈, Common Controls v6 매니페스트, GitHub Releases 실시간 자동 업데이트, 무인 설치(<code>/S</code>) 및 방화벽 사전 등록을 지원합니다.</li>
     </ul>
   </div>
 
@@ -158,7 +163,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   </h2>
   <div style="background:#0f172a;border:1px solid #334155;border-radius:14px;padding:18px;color:#e2e8f0;margin-bottom:20px;">
     <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1e293b;padding-bottom:10px;margin-bottom:14px;font-size:12px;">
-      <span style="font-weight:800;color:#ffffff;">AhBi_BaroFix v0.7.2 — Auto-Diagnostics &amp; One-Click Fix Suite</span>
+      <span style="font-weight:800;color:#ffffff;">AhBi_BaroFix v0.8.1 — Auto-Diagnostics &amp; One-Click Fix Suite</span>
       <span style="background:#10b981;color:#022c22;font-weight:700;padding:2px 8px;border-radius:6px;font-size:11px;">ADMIN READY · WinPE/Live</span>
     </div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;font-size:12px;">
@@ -193,8 +198,8 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
       AhBi_BaroFix Setup &amp; Portable 다운로드 (GitHub Releases)
     </a>
     <p style="margin:12px 0 0 0;font-size:12px;color:#475569;">
-      설치판: <code>AhBi_BaroFix-Setup-v0.7.2.exe</code> · <code>AhBi_BaroFix-Tauri-Setup-v0.7.2.exe</code> (무인 설치 <code>/S</code>)<br/>
-      포터블: <code>AhBi_BaroFix-Portable-v0.7.2.exe</code> · <code>AhBi_BaroFix-Tauri-Portable-v0.7.2.exe</code>
+      설치판: <code>AhBi_BaroFix-Setup-v0.8.1.exe</code> · <code>AhBi_BaroFix-Tauri-Setup-v0.8.1.exe</code> (무인 설치 <code>/S</code>)<br/>
+      포터블: <code>AhBi_BaroFix-Portable-v0.8.1.exe</code> · <code>AhBi_BaroFix-Tauri-Portable-v0.8.1.exe</code>
     </p>
   </div>
 
@@ -210,7 +215,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
       </tr>
       <tr>
         <th style="text-align:left;padding:10px 12px;border:1px solid #e2e8f0;">현재 버전</th>
-        <td style="padding:10px 12px;border:1px solid #e2e8f0;"><strong>v0.7.2</strong> (SemVer 2.0.0)</td>
+        <td style="padding:10px 12px;border:1px solid #e2e8f0;"><strong>v0.8.1</strong> (SemVer 2.0.0)</td>
       </tr>
       <tr style="background:#f8fafc;">
         <th style="text-align:left;padding:10px 12px;border:1px solid #e2e8f0;">패키징 방식</th>
@@ -255,6 +260,11 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   </h2>
   <div style="border:1px solid #e2e8f0;border-radius:12px;padding:16px 20px;margin-bottom:22px;font-size:14px;">
     <ul style="margin:0;padding-left:20px;">
+      <li style="margin-bottom:8px;"><strong>v0.8.1</strong> — 전수 코드 감사 기반 도메인 기준선(<code>FIX_TO_DOMAINS</code>) 전 복구 키 완비, PowerShell·재부팅 실패 감지 정확도 및 <code>RebootToast</code> 실패 복구 보완, Tauri 외부 URL(<code>&amp;</code> 쿼리 포함) 기본 브라우저 안전 실행 개선, 전체 문서 최신화</li>
+      <li style="margin-bottom:8px;"><strong>v0.8.0</strong> — 수정 기준선 서비스(<code>remediation_baseline.json</code>)로 수정 전 과거 이벤트 오진 자동 차단, 재부팅 후 <strong>해결 확인 / 추가 점검 필요 / 적용 실패</strong> 항목별 검증 감사 UI 및 <strong>기준선 초기화</strong> 기능 추가</li>
+      <li style="margin-bottom:8px;"><strong>v0.7.2</strong> — Tauri 및 Electron 데스크톱 앱 내 외부 웹 링크(<code>http://</code>, <code>https://</code>, <code>mailto:</code>) OS 기본 브라우저 안전 실행 연동</li>
+      <li style="margin-bottom:8px;"><strong>v0.7.1</strong> — <code>disableFastStartup</code>·<code>fixWinRE</code> 누락 핸들러 및 카탈로그 폴백 보강, 재부팅 안내 모달·상단 바·진단 배너 재열기 경로 전면 복구</li>
+      <li style="margin-bottom:8px;"><strong>v0.7.0</strong> — 재부팅 안내 모달(15초 카운트다운), Windows 작업 스케줄러/<code>RunOnce</code> 1회성 <code>--resume-after-reboot</code> 자동 복귀 및 <code>pending.xml</code> 해제 후 재부팅 뒤 <code>DISM</code>/<code>SFC</code> 이어서 실행·검증 구현</li>
       <li style="margin-bottom:8px;"><strong>v0.6.10</strong> — 미사용 레거시 오버레이·구형 모달·다중 모듈 분기 코드 및 오래된 문서 참조 제거, <code>build.bat</code>·<code>build.ps1</code>·<code>build_release.bat</code>·<code>build_web.bat</code>·<code>install.bat</code>·<code>sync_version.js</code> 오류 수정 및 로컬 자동화 스크립트 일괄 검증</li>
       <li style="margin-bottom:8px;"><strong>v0.6.9</strong> — 자동 오류 스캔 헤더 제목·툴바 2단 분리로 세로 압착 현상 해소, 메인 컨테이너 여백 축소 및 전체 탭·프리셋·푸터 반응형 줄바꿈 레이아웃 정리</li>
       <li style="margin-bottom:8px;"><strong>v0.6.8</strong> — Tauri v2 Windows 매니페스트에 <code>Microsoft.Windows.Common-Controls</code> v6.0.0.0 의존성 및 <code>PerMonitorV2</code> DPI 설정을 추가해 <code>TaskDialogIndirect</code> 시작 지점 오류 해결</li>

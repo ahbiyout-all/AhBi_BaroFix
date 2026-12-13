@@ -1552,7 +1552,7 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
     case 'system-reboot': {
       const rawDelay = payload && typeof payload.delaySec === 'number' ? Math.floor(payload.delaySec) : 0;
       const delay = Math.max(0, Math.min(300, rawDelay));
-      command = `shutdown /r /t ${delay} /f`;
+      command = `$sdOut = & shutdown.exe /r /t ${delay} /f 2>&1; $sdCode = $LASTEXITCODE; if ($sdCode -ne 0 -and $sdCode -ne 1190) { Write-Output ("::ERROR::shutdown exit code $sdCode - " + ($sdOut -join ' ')); exit $sdCode }; Write-Output "SUCCESS: Reboot scheduled ($sdCode)"`;
       break;
     }
 
@@ -1653,10 +1653,14 @@ ${command}
       let stderr = stderrBuf.includes(0x00) ? stderrBuf.toString('utf16le') : stderrBuf.toString('utf8');
       
       const cleanStderr = stderr.replace(/#< CLIXML[\s\S]*$/, '').trim();
+      const hasErrorMarker = stdout.includes('::ERROR::');
+      const failedProcess = code !== 0 && (Boolean(cleanStderr) || !stdout.trim());
+      const succeeded = !hasErrorMarker && !failedProcess;
+      const errorMsg = cleanStderr || (!succeeded && !hasErrorMarker ? `Process exited with code ${code ?? -1}` : '');
       resolve({ 
-        success: code === 0 || !stdout.includes('::ERROR::'), 
+        success: succeeded, 
         output: stdout.trim(), 
-        error: cleanStderr 
+        error: errorMsg 
       });
     });
 

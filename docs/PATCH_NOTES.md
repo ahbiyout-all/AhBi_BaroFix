@@ -1,3 +1,44 @@
+# 🛠 AhBi_BaroFix v0.8.1 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.8.1 (Deep Audit Fixes, PowerShell/Shell Hardening & Documentation Sync)
+- **배포일**: 2026년 12월 13일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 수정 기준선 도메인 매핑 전수 보완 및 미리보기 기준선 연동 (`remediationBaselineService.ts`, `windowsAutoScanner.ts`, `AutoDiagnosticsPanel.tsx`)
+- 자동 오류 스캔 63개 `recommendedFixKey` 중 기존 매핑에서 누락되거나 별칭으로만 등록되어 있던 30개 키(`clearBitsQueue`, `clearCrashDumps`, `clearDeliveryOptCache`, `clearThumbnails`, `fixIconCache`, `fixShellExp`, `fixStartMenu`, `fixPrintSpooler`, `fixTimeSync`, `fixWLANAutoConfig`, `fixWUPolicies`, `killMsiExec`, `resetHosts`, `resetWinHTTPProxy`, `fixPnP`, `fixIME`, `fixTaskManager`, `fixRecycleBin`, `winPurify` 등)를 포함한 181개 복구 도구의 도메인 매핑(`FIX_TO_DOMAINS`)을 전면 보완해, 전체 목록·증상 마법사·재부팅 검증 감사에서 대상 영역이 정확히 연동되도록 개선했습니다.
+- 웹 미리보기 스캔(`scanDomainPreview`)도 영구 기준선(`fixCutoffs`)을 함께 참조하고, **기준선 초기화** 클릭 시 미리보기 해결 캐시(`resolvedPreviewKeysRef`)까지 즉시 초기화되도록 수정했습니다.
+
+### 2. PowerShell 종료 코드·재부팅 오류 판별 및 Tauri 외부 링크 실행 보강 (`lib.rs`, `main.js`, `powerShellCommands.ts`, `RebootToast.tsx`)
+- Tauri(`run_powershell`)와 Electron(`executePowerShell`)의 성공/실패 판정식에서 `status == 0 || !contains("::ERROR::")`로 인해 실패한 프로세스(비정상 종료 코드 및 stderr)가 성공으로 오인되던 결함을 수정했습니다.
+- `system-reboot` 명령이 `shutdown.exe /r /t <delay> /f`의 종료 코드(`$LASTEXITCODE`, 1190 제외)를 명시적으로 검사해 실패 시 즉시 `::ERROR::`를 반환하도록 보강하고, 상단 `RebootToast` 즉시 재부팅 실패 시에도 세션 상태를 지우지 않고 `REBOOT_GUIDANCE` 모달로 안전 전환하도록 수정했습니다.
+- Tauri `open_external_url`에서 `cmd /c start` 사용 시 URL 쿼리의 `&` 문자가 셸 구분자로 해석되던 문제를 제거하고, 제어/공백 문자 검증 후 `Start-Process`(단일 인용부호 이스케이프) 및 `rundll32` 폴백으로 안전하게 기본 브라우저를 실행하도록 개선했습니다.
+
+### 3. 전체 프로젝트 문서 최신화 (`docs/INDEX.md`, `docs/USER_GUIDE.md`, `docs/GOOGLE_BLOG_POST.md`, `README.md`)
+- `v0.7.0`~`v0.8.1`에 추가된 가이드 자동 재부팅, Windows 1회성 `--resume-after-reboot` 복귀, 사후 해결 검증 감사, 과거 이벤트 오진 방지 기준선(`remediation_baseline.json`) 및 Tauri 외부 브라우저 연동 내용을 사용자 가이드·인덱스·구글 블로거(Markdown/HTML)·README에 반영하고 전체 버전을 동기화했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.8.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.8.0 (Post-Reboot Verification & Historical Event Baseline Cutoff)
+- **배포일**: 2026년 12월 13일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 수정 기준선 서비스 신설 및 과거 이벤트 오진 방지 (`remediationBaselineService.ts`, `windowsAutoScanner.ts`)
+- 오류 수정이 적용된 시각 및 재부팅 복귀 시각을 도메인·복구 키별로 영구 저장(`localStorage` + `%LOCALAPPDATA%\AhBiYout\remediation_baseline.json`)하는 `remediationBaselineService`를 신설했습니다.
+- Windows 업데이트(`WindowsUpdateClient`), 네트워크(`NDIS`/`Tcpip`/`WLAN`), BSOD(`BugCheck 1001`, `Kernel-Power 41`, `Minidump`, `LiveKernelEvent`, 24시간 `System` 오류), 앱/셸 충돌(`1000`/`1002`/`1026`), 부팅 성능(`Diagnostics-Performance` 100/101-103) 및 WinPE 오프라인 `System.evtx` 스캔에서 수정 기준 시각 이전의 과거 이벤트를 자동 제외하고, 제외 건수(`historicalExcludedCount`)를 투명하게 집계합니다.
+- BSOD 크래시 기준선은 수정 직후 시점에 고정해 재부팅 과정이나 이후 새로 발생한 오류는 즉시 포착하면서 기존 오래된 로그에 의한 오진만 차단합니다.
+
+### 2. 재부팅 후 작업 결과·해결 여부 항목별 정밀 감사 UI (`App.tsx`, `rebootResumeService.ts`, `ExtraTab.tsx`, `AutoDiagnosticsPanel.tsx`)
+- 자동 오류 스캔뿐 아니라 전체 오류 해결·증상별 마법사에서 재부팅이 필요한 수정을 적용할 때도 대상 영역과 수정 전 항목(`beforeIssues`)을 세션에 기록해, 재부팅 직후 자동으로 검증 스캔을 수행합니다.
+- 검증 리포트에 **해결 확인 / 추가 점검 필요 / 적용 실패** 항목별 판정 체크리스트와 과거 이벤트 제외 건수 배지를 표시하며, 필요 시 원클릭 **기준선 초기화** 버튼으로 원본 전체 이력 재점검 모드로 복귀할 수 있습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.7.2 (PATCH) 노트 (Patch Notes)
 
 ## 📅 패치 개요
