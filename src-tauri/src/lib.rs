@@ -258,12 +258,31 @@ async fn quit_app() {
     std::process::exit(0);
 }
 
+#[command]
+async fn open_external_url(url: String) -> Result<(), String> {
+    if !url.starts_with("http://") && !url.starts_with("https://") && !url.starts_with("mailto:") {
+        return Err("Invalid URL protocol".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = Command::new("cmd")
+            .creation_flags(CREATE_NO_WINDOW)
+            .args(&["/c", "start", "", &url])
+            .spawn();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = std::process::Command::new("open").arg(&url).spawn();
+    }
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_log::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![run_powershell, run_cpp_sidecar, get_path, save_file, check_is_admin, restart_as_admin, quit_app])
+        .invoke_handler(tauri::generate_handler![run_powershell, run_cpp_sidecar, get_path, save_file, check_is_admin, restart_as_admin, quit_app, open_external_url])
         .setup(|app| {
             let args: Vec<String> = std::env::args().collect();
             let mut tab = "extra";

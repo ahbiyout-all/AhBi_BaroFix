@@ -372,6 +372,15 @@ ipcMain.on('app-quit', () => {
     process.exit(0);
   }
 });
+ipcMain.handle('open-external-url', async (event, url) => {
+  if (typeof url === 'string' && (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('mailto:'))) {
+    const { shell } = require('electron');
+    await shell.openExternal(url);
+    return { success: true };
+  }
+  return { success: false, error: 'Invalid URL' };
+});
+
 ipcMain.handle('check-is-admin', async () => {
   if (process.platform !== 'win32') return true;
   try {

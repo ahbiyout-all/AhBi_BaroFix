@@ -51,7 +51,7 @@ export const GITHUB_REPO_CONFIG = {
 };
 
 // Current App Version (Matches package.json / SSoT)
-export const CURRENT_APP_VERSION = '0.7.1';
+export const CURRENT_APP_VERSION = '0.7.2';
 
 class GitHubUpdaterService {
   private cacheKey = 'ahbi_barofix_github_update_cache';

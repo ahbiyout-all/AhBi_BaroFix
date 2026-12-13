@@ -1,3 +1,16 @@
+# 🛠 AhBi_BaroFix v0.7.2 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.7.2 (Fix Tauri External Web Link Navigation & Default Browser Launch)
+- **배포일**: 2026년 12월 12일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 타우리 앱 내 바로가기 및 외부 웹 링크 기본 브라우저 연동 보완 (`lib.rs`, `main.js`, `preload.js`, `systemApi.ts`, `App.tsx`)
+- 타우리(`Tauri`) 및 일렉트론(`Electron`) 데스크톱 환경에서 푸터(CISNET, 구글 블로그, GitHub 저장소), 모달 및 마크다운 가이드 내 외부 웹 링크(`http://`, `https://`, `mailto:`) 클릭 시 운영체제 기본 웹 브라우저로 정상 오픈되도록 네이티브 `open_external_url` 명령, 일렉트론 `shell.openExternal` 및 전역 클릭 가로채기(Global Click Interceptor)를 구현했습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.7.1 (PATCH) 노트 (Patch Notes)
 
 ## 📅 패치 개요

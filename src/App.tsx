@@ -100,6 +100,22 @@ const App: React.FC = () => {
     return () => window.removeEventListener('wheel', handleWheel);
   }, [uiScale, setUiScale]);
 
+  // Global click handler for external web links across Tauri / Electron / Web
+  useEffect(() => {
+    const handleGlobalClick = (e: MouseEvent) => {
+      const anchor = (e.target as HTMLElement).closest('a');
+      if (anchor && anchor.href) {
+        const href = anchor.getAttribute('href');
+        if (href && (href.startsWith('http://') || href.startsWith('https://') || href.startsWith('mailto:'))) {
+          e.preventDefault();
+          systemApi.openExternalUrl(href);
+        }
+      }
+    };
+    document.addEventListener('click', handleGlobalClick);
+    return () => document.removeEventListener('click', handleGlobalClick);
+  }, []);
+
   useEffect(() => {
     const mainScroll = document.getElementById('main-scroll-container');
     if (mainScroll) {

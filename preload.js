@@ -23,5 +23,6 @@ contextBridge.exposeInMainWorld('electron', {
   },
   getNativeDiskInfo: () => ipcRenderer.invoke('get-native-disk-info'),
   runCmd: (cmd) => ipcRenderer.invoke('run-cmd', cmd),
+  openExternal: (url) => ipcRenderer.invoke('open-external-url', url),
   platform: process.platform
 });

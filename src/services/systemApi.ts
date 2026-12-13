@@ -2680,5 +2680,27 @@ export const systemApi = {
       }
       return { success: true, engine: "AhBiAutoRun", version: "1.0", locationsScanned: 5 };
     }
+  },
+
+  openExternalUrl: async (url: string) => {
+    if (!url) return;
+    try {
+      if (typeof window !== 'undefined') {
+        if ((window as any).electron?.openExternal) {
+          await (window as any).electron.openExternal(url);
+          return;
+        }
+        if (isTauri()) {
+          await invoke('open_external_url', { url });
+          return;
+        }
+        window.open(url, '_blank', 'noopener,noreferrer');
+      }
+    } catch (e) {
+      console.error("Failed to open external URL:", e);
+      try {
+        window.open(url, '_blank', 'noopener,noreferrer');
+      } catch (err) {}
+    }
   }
 };
