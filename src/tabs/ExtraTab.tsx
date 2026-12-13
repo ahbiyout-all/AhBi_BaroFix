@@ -1967,7 +1967,7 @@ const ExtraTab: React.FC<MiscTabProps> = ({
       const res = directRes ?? (pendingActionPromiseRef.current ? await pendingActionPromiseRef.current : undefined);
       const endTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
       const hasResultObj = res && typeof res === 'object' && 'success' in res;
-      const succeeded = hasResultObj ? Boolean(res.success) : true;
+      const succeeded = typeof res === 'boolean' ? res : hasResultObj ? Boolean(res.success) : true;
       const resOutput = hasResultObj && typeof res.output === 'string' ? res.output : undefined;
 
       if (succeeded) {

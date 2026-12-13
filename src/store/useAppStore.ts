@@ -198,7 +198,7 @@ export const useAppStore = create<AppState>((set) => ({
   setDetectedDrives: (detectedDrives) => set({ detectedDrives }),
   uiScale: getInitialUiScale(),
   setUiScale: (uiScale) => {
-    const clamped = Math.min(125, Math.max(85, uiScale));
+    const clamped = Math.min(125, Math.max(80, uiScale));
     safeStorage.setItem('ahbiyout_ui_scale', String(clamped));
     set({ uiScale: clamped });
   },

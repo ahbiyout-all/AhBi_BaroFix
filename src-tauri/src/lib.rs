@@ -62,7 +62,7 @@ async fn run_powershell(script: String) -> CommandResult {
             };
             
             let has_error_marker = stdout.contains("::ERROR::");
-            let failed_process = !output.status.success() && (!clean_stderr.is_empty() || stdout.trim().is_empty());
+            let failed_process = !output.status.success();
             let succeeded = !has_error_marker && !failed_process;
             let error_msg = if !clean_stderr.is_empty() {
                 Some(clean_stderr)
@@ -248,13 +248,49 @@ async fn restart_as_admin() -> CommandResult {
         if let Ok(exe_path) = std::env::current_exe() {
             let exe_str = exe_path.to_string_lossy().to_string();
             let ps_script = format!("Start-Process -FilePath '{}' -Verb RunAs", exe_str.replace("'", "''"));
-            
-            let _ = Command::new("powershell.exe")
-                .creation_flags(CREATE_NO_WINDOW)
-                .args(&["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-Command", &ps_script])
-                .spawn();
+            let ps_paths = [
+                "powershell.exe",
+                "X:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+                "X:\\Windows\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe",
+                "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+                "C:\\Windows\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe"
+            ];
 
-            std::process::exit(0);
+            let mut elevation_status = None;
+            for ps_bin in ps_paths.iter() {
+                if let Ok(status) = Command::new(ps_bin)
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .args(&["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-Command", &ps_script])
+                    .status()
+                {
+                    elevation_status = Some(status);
+                    break;
+                }
+            }
+
+            return match elevation_status {
+                Some(status) if status.success() => {
+                    std::thread::spawn(|| {
+                        std::thread::sleep(std::time::Duration::from_millis(250));
+                        std::process::exit(0);
+                    });
+                    CommandResult {
+                        success: true,
+                        output: Some("Restarting as admin...".to_string()),
+                        error: None,
+                    }
+                }
+                Some(_) => CommandResult {
+                    success: false,
+                    output: None,
+                    error: Some("관리자 권한 승격이 취소되었거나 거부되었습니다.".to_string()),
+                },
+                None => CommandResult {
+                    success: false,
+                    output: None,
+                    error: Some("Failed to spawn PowerShell for Administrator elevation.".to_string()),
+                },
+            };
         }
     }
     CommandResult {
@@ -282,11 +318,26 @@ async fn open_external_url(url: String) -> Result<(), String> {
     {
         // Use Start-Process with single-quoted literal string so query characters like '&' are never split by cmd.exe
         let ps_cmd = format!("Start-Process -FilePath '{}'", trimmed.replace('\'', "''"));
-        let spawn_res = Command::new("powershell.exe")
-            .creation_flags(CREATE_NO_WINDOW)
-            .args(&["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &ps_cmd])
-            .spawn();
-        if spawn_res.is_err() {
+        let ps_paths = [
+            "powershell.exe",
+            "X:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+            "X:\\Windows\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe",
+            "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+            "C:\\Windows\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe"
+        ];
+        let mut launched = false;
+        for ps_bin in ps_paths.iter() {
+            if Command::new(ps_bin)
+                .creation_flags(CREATE_NO_WINDOW)
+                .args(&["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &ps_cmd])
+                .spawn()
+                .is_ok()
+            {
+                launched = true;
+                break;
+            }
+        }
+        if !launched {
             Command::new("rundll32.exe")
                 .creation_flags(CREATE_NO_WINDOW)
                 .args(&["url.dll,FileProtocolHandler", trimmed])
@@ -358,9 +409,14 @@ pub fn run() {
 
             let mut init_parts: Vec<String> = Vec::new();
             if is_standalone {
+                let safe_tab: String = tab
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+                    .collect();
+                let final_tab = if safe_tab.is_empty() { "extra" } else { safe_tab.as_str() };
                 init_parts.push(format!(
                     "window.__TAURI_STANDALONE_MODE__ = 'standalone'; window.__TAURI_STANDALONE_TAB__ = '{}';",
-                    tab
+                    final_tab
                 ));
             }
             if is_resume_reboot {

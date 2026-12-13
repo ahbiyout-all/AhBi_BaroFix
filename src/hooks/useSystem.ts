@@ -4,7 +4,7 @@ import { safeStorage } from '@/utils/safeStorage';
 import { SystemCommand, LogEntry } from '@/types';
 import { PathManager } from '@/utils/pathManager';
 import { systemApi } from '@/services/systemApi';
-import { getPowerShellCommandForAction } from '@/services/powerShellCommands';
+import { getPowerShellCommandForAction, escapePsString } from '@/services/powerShellCommands';
 
 import { useAppStore } from '@/store/useAppStore';
 import { WinpeDialog } from '@/lib/winpeDialog';
@@ -48,28 +48,34 @@ export const useSystem = (lang: 'KO' | 'EN') => {
     }
   }, []);
 
+  const shouldPersistLogsRef = useRef(false);
+
+  useEffect(() => {
+    if (!shouldPersistLogsRef.current) return;
+    shouldPersistLogsRef.current = false;
+    void saveLogsToFile(executionLogs);
+  }, [executionLogs, saveLogsToFile]);
+
   const addLog = useCallback((msg: string, type: LogEntry['type'] = 'info') => {
     const time = new Date().toLocaleTimeString();
-    setExecutionLogs(prev => {
-      const updated = [{
-        msg,
-        type,
-        time
-      }, ...prev.slice(0, 499)];
-      saveLogsToFile(updated);
-      return updated;
-    });
-  }, [saveLogsToFile]);
+    shouldPersistLogsRef.current = true;
+    setExecutionLogs(prev => [{
+      msg,
+      type,
+      time
+    }, ...prev.slice(0, 499)]);
+  }, []);
 
   const loadTodayLogs = useCallback(async () => {
     try {
       const today = new Date().toISOString().split('T')[0];
       const filename = `AhBiYout_Log_${today}.txt`;
-      const logPath = PathManager.getConfig().logs;
+      const logPath = escapePsString(PathManager.getConfig().logs);
+      const safeFilename = escapePsString(filename);
       const cmd = `
-        $path = "${logPath}"
+        $path = '${logPath}'
         if (!(Test-Path $path)) { New-Item -ItemType Directory -Path $path -Force | Out-Null }
-        $filePath = Join-Path $path "${filename}"
+        $filePath = Join-Path $path '${safeFilename}'
         if (Test-Path $filePath) {
           [System.IO.File]::ReadAllText($filePath, [System.Text.Encoding]::UTF8)
         }
@@ -104,9 +110,9 @@ export const useSystem = (lang: 'KO' | 'EN') => {
 
   const getLogFilesList = useCallback(async () => {
     try {
-      const logPath = PathManager.getConfig().logs;
+      const logPath = escapePsString(PathManager.getConfig().logs);
       const cmd = `
-        $path = "${logPath}"
+        $path = '${logPath}'
         if (Test-Path $path) {
           Get-ChildItem -Path $path -Filter "AhBiYout_Log_*.txt" | Sort-Object LastWriteTime -Descending | ForEach-Object { $_.Name }
         }
@@ -127,9 +133,10 @@ export const useSystem = (lang: 'KO' | 'EN') => {
 
   const readLogFileContent = useCallback(async (filename: string): Promise<LogEntry[]> => {
     try {
-      const logPath = PathManager.getConfig().logs;
+      const logPath = escapePsString(PathManager.getConfig().logs);
+      const safeFilename = escapePsString(filename);
       const cmd = `
-        $filePath = Join-Path "${logPath}" "${filename}"
+        $filePath = Join-Path '${logPath}' '${safeFilename}'
         if (Test-Path $filePath) {
           [System.IO.File]::ReadAllText($filePath, [System.Text.Encoding]::UTF8)
         }
@@ -216,15 +223,19 @@ export const useSystem = (lang: 'KO' | 'EN') => {
   const backupOfflineRegistry = useCallback(async (targetDrive: string, customBackupDir?: string) => {
     addLog(lang === 'KO' ? `[OFFLINE] ${targetDrive}: 드라이브 레지스트리 백업 중...` : `[OFFLINE] Backing up registry for drive ${targetDrive}:...`, 'info');
     
-    const configPath = `${targetDrive}:\\Windows\\System32\\Config`;
+    const cleanDrive = (targetDrive || 'C').replace(/[^A-Za-z]/g, '').toUpperCase() || 'C';
+    const configPath = escapePsString(`${cleanDrive}:\\Windows\\System32\\Config`);
     const backupDir = customBackupDir || PathManager.getConfig().registry;
+    const safeBackupDir = escapePsString(backupDir);
     
     const cmd = `
-      if (!(Test-Path "${backupDir}")) { New-Item -ItemType Directory -Path "${backupDir}" -Force | Out-Null }
+      $backupRoot = '${safeBackupDir}'
+      $configRoot = '${configPath}'
+      if (!(Test-Path $backupRoot)) { New-Item -ItemType Directory -Path $backupRoot -Force | Out-Null }
       $hives = @("SAM", "SYSTEM", "SOFTWARE", "SECURITY", "DEFAULT")
       foreach ($hive in $hives) {
-        $src = "${configPath}\\$hive"
-        $dest = "${backupDir}\\$hive.bak"
+        $src = Join-Path $configRoot $hive
+        $dest = Join-Path $backupRoot "$hive.bak"
         if (Test-Path $src) {
           Copy-Item -Path $src -Destination $dest -Force
         }
@@ -343,7 +354,7 @@ export const useSystem = (lang: 'KO' | 'EN') => {
             allSuccess = false;
           }
         }
-        if (isExplicitError) allSuccess = false;
+        if (isExplicitError || !result.success) allSuccess = false;
       }
       
       if (allSuccess && needsReboot) {

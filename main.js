@@ -274,8 +274,8 @@ function createWindow() {
 
 // Windows 환경에서 일반 권한으로 실행된 경우 UAC 관리자 권한으로 자동 재실행(Auto Elevation)
 function ensureAdministratorPrivileges() {
-  if (process.platform !== 'win32') return true;
-  if (process.argv.includes('--no-elevate') || process.argv.includes('--elevated')) return true;
+  if (process.platform !== 'win32') return Promise.resolve(true);
+  if (process.argv.includes('--no-elevate') || process.argv.includes('--elevated')) return Promise.resolve(true);
 
   let isAdmin = false;
   try {
@@ -285,42 +285,63 @@ function ensureAdministratorPrivileges() {
     isAdmin = false;
   }
 
-  if (!isAdmin) {
+  if (isAdmin) return Promise.resolve(true);
+
+  return new Promise((resolve) => {
     try {
       const exePath = process.env.PORTABLE_EXECUTABLE_FILE || app.getPath('exe');
       const escapedExe = exePath.replace(/'/g, "''");
-      
+
       const forwardArgs = process.argv.slice(1).filter(a => a !== '--elevated');
       forwardArgs.push('--elevated');
-      
+
       const argList = forwardArgs.map(a => `'${a.replace(/'/g, "''")}'`).join(', ');
       const psCommand = `Start-Process -FilePath '${escapedExe}' -ArgumentList @(${argList}) -Verb RunAs`;
+      const psPath = getPowerShellPath();
 
-      const child = spawn('powershell.exe', [
+      const child = spawn(psPath, [
         '-NoProfile',
         '-ExecutionPolicy', 'Bypass',
         '-WindowStyle', 'Hidden',
         '-Command', psCommand
       ], {
-        detached: true,
         stdio: 'ignore'
       });
-      child.unref();
 
-      setTimeout(() => {
-        app.quit();
-        process.exit(0);
-      }, 400);
-      return false;
+      let settled = false;
+      const finish = (shouldLaunchCurrent) => {
+        if (settled) return;
+        settled = true;
+        resolve(shouldLaunchCurrent);
+      };
+
+      child.on('error', (err) => {
+        console.warn('Failed to auto-elevate to Administrator mode, launching in standard mode:', err);
+        finish(true);
+      });
+
+      child.on('close', (code) => {
+        if (code === 0) {
+          finish(false);
+          setTimeout(() => {
+            app.quit();
+            process.exit(0);
+          }, 200);
+        } else {
+          console.warn(`UAC auto-elevation declined or exited with code ${code}, launching in standard mode.`);
+          finish(true);
+        }
+      });
     } catch (err) {
       console.warn('Failed to auto-elevate to Administrator mode, launching in standard mode:', err);
+      resolve(true);
     }
-  }
-  return true;
+  });
 }
 
-app.whenReady().then(() => {
-  if (!ensureAdministratorPrivileges()) return;
+app.whenReady().then(async () => {
+  const canContinue = await ensureAdministratorPrivileges();
+  if (!canContinue) return;
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
@@ -393,35 +414,51 @@ ipcMain.handle('check-is-admin', async () => {
 });
 
 ipcMain.handle('restart-as-admin', async () => {
-  const { spawn } = require('child_process');
-  let exePath = process.env.PORTABLE_EXECUTABLE_FILE || app.getPath('exe');
-  let psCommand;
-  
+  const exePath = process.env.PORTABLE_EXECUTABLE_FILE || app.getPath('exe');
   const escapedExe = exePath.replace(/'/g, "''");
+
+  let psCommand;
   if (!app.isPackaged) {
     const escapedDir = __dirname.replace(/'/g, "''");
-    psCommand = `Start-Process -FilePath '${escapedExe}' -ArgumentList @('${escapedDir}') -Verb RunAs`;
+    psCommand = `Start-Process -FilePath '${escapedExe}' -ArgumentList @('${escapedDir}', '--elevated') -Verb RunAs`;
   } else {
-    psCommand = `Start-Process -FilePath '${escapedExe}' -Verb RunAs`;
+    psCommand = `Start-Process -FilePath '${escapedExe}' -ArgumentList @('--elevated') -Verb RunAs`;
   }
-  
-  try {
-    const child = spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', psCommand], {
-      detached: true,
-      stdio: 'ignore'
-    });
-    child.unref();
-    
-    // Give OS time to launch powershell and UAC before quitting parent process
-    setTimeout(() => {
-      app.quit();
-    }, 1000);
-    
-    return { success: true };
-  } catch (err) {
-    console.error('Failed to restart as admin:', err);
-    return { success: false, error: err.message };
-  }
+
+  return new Promise((resolve) => {
+    try {
+      const psPath = getPowerShellPath();
+      const child = spawn(psPath, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', psCommand], {
+        stdio: 'ignore'
+      });
+
+      let settled = false;
+      const done = (res) => {
+        if (settled) return;
+        settled = true;
+        resolve(res);
+      };
+
+      child.on('error', (err) => {
+        console.error('Failed to spawn PowerShell for restart-as-admin:', err);
+        done({ success: false, error: err.message });
+      });
+
+      child.on('close', (code) => {
+        if (code === 0) {
+          done({ success: true });
+          setTimeout(() => {
+            app.quit();
+          }, 250);
+        } else {
+          done({ success: false, error: `Administrator elevation canceled or failed (code ${code ?? -1})` });
+        }
+      });
+    } catch (err) {
+      console.error('Failed to restart as admin:', err);
+      resolve({ success: false, error: err.message });
+    }
+  });
 });
 ipcMain.on('cleanup-and-quit', (event, baseDir) => {
   try {
@@ -541,14 +578,14 @@ ipcMain.handle('get-native-disk-info', async () => {
         try { fs.unlinkSync(tempPath); } catch(e){}
 
         let currentSection = '';
-        const lines = dpRaw.split('\\n').map(l => l.trim());
+        const lines = dpRaw.split(/\r?\n/).map(l => l.trim());
         for (const line of lines) {
           if (line.includes('Disk ###')) { currentSection = 'disk'; continue; }
           if (line.includes('Volume ###')) { currentSection = 'volume'; continue; }
           if (line.includes('---------')) continue;
           
           if (currentSection === 'disk') {
-            const m = line.match(/Disk (\\d+)\\s+([A-Za-z0-9 ]+?)\\s+([\\d.]+)\\s+(GB|MB|TB|KB)/);
+            const m = line.match(/Disk (\d+)\s+([A-Za-z0-9 ]+?)\s+([\d.]+)\s+(GB|MB|TB|KB)/);
             if (m) {
               const sizeNum = parseFloat(m[3]);
               const unit = m[4];
@@ -556,7 +593,7 @@ ipcMain.handle('get-native-disk-info', async () => {
               disks.push({ Number: parseInt(m[1]), FriendlyName: m[2].trim() || 'Disk', OperationalStatus: 'Online', Size: sizeBytes, PartitionStyle: line.endsWith('*') ? 'GPT' : 'MBR' });
             }
           } else if (currentSection === 'volume') {
-            const m = line.match(/Volume (\\d+)\\s+([A-Z])?\\s+([A-Za-z0-9 ]+?)?\\s+(NTFS|FAT32|exFAT|CDFS|UDF)?\\s+(Partition|Removable|DVD-ROM)?\\s+([\\d.]+)\\s+(GB|MB|TB|KB)?/);
+            const m = line.match(/Volume (\d+)\s+([A-Z])?\s+([A-Za-z0-9 ]+?)?\s+(NTFS|FAT32|exFAT|CDFS|UDF)?\s+(Partition|Removable|DVD-ROM)?\s+([\d.]+)\s+(GB|MB|TB|KB)?/);
             if (m) {
               const dl = m[2] || '';
               const label = (m[3] || '').trim();
@@ -1654,7 +1691,7 @@ ${command}
       
       const cleanStderr = stderr.replace(/#< CLIXML[\s\S]*$/, '').trim();
       const hasErrorMarker = stdout.includes('::ERROR::');
-      const failedProcess = code !== 0 && (Boolean(cleanStderr) || !stdout.trim());
+      const failedProcess = code !== 0;
       const succeeded = !hasErrorMarker && !failedProcess;
       const errorMsg = cleanStderr || (!succeeded && !hasErrorMarker ? `Process exited with code ${code ?? -1}` : '');
       resolve({ 

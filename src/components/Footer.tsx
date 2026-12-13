@@ -10,11 +10,11 @@ interface FooterProps {
 }
 
 const Footer: React.FC<FooterProps> = ({ theme }) => {
-  const { lang, isAdmin, isRamAccelerated } = useAppStore();
+  const { lang, isAdmin, isRamAccelerated, isWinPE: storeIsWinPE } = useAppStore();
   const [isRamCopying, setIsRamCopying] = useState(false);
   const [countdown, setCountdown] = useState<number | null>(null);
   const isNative = typeof window !== 'undefined' && (!!(window as any).electron || !!(window as any).__TAURI_INTERNALS__);
-  const isWinPE = typeof window !== 'undefined' && ((window as any).__IS_WINPE__ === true || (window as any).isWinPE === true);
+  const isWinPE = Boolean(storeIsWinPE) || (typeof window !== 'undefined' && ((window as any).__IS_WINPE__ === true || (window as any).isWinPE === true));
 
   const handleRamCopy = async () => {
     if (isRamCopying || countdown !== null) return;
@@ -87,10 +87,20 @@ ${sourceExe}
         # Launch the RAM-accelerated instance
         Start-Process -FilePath $dest -WorkingDirectory $destDir -Verb RunAs
 
-        # Spawn a background fallback killer that forcefully closes the original USB instance if it hasn't closed after 6 seconds
-        $currentPid = $PID
-        $killerScript = "Start-Sleep -Seconds 6; try { Stop-Process -Id $PID -Force -ErrorAction SilentlyContinue } catch {}; try { Get-Process | Where-Object { $_.Path -eq '$parentExe' -and $_.Path -notmatch 'AhBiYout_RAM' } | Stop-Process -Force -ErrorAction SilentlyContinue } catch {}"
-        Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoProfile", "-WindowStyle", "Hidden", "-Command", $killerScript) -WindowStyle Hidden
+        # Spawn a background fallback killer that closes only the original non-RAM instance if it hasn't exited cleanly
+        $killerTemplate = @'
+Start-Sleep -Seconds 6
+$targetExe = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__B64_TARGET__'))
+try {
+  Get-Process | Where-Object { $_.Path -and ($_.Path -ieq $targetExe) -and ($_.Path -notmatch 'AhBiYout_RAM') } | Stop-Process -Force -ErrorAction SilentlyContinue
+} catch {}
+'@
+        $targetB64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($parentExe))
+        $killerScript = $killerTemplate.Replace('__B64_TARGET__', $targetB64)
+        $killerEncoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($killerScript))
+        $psExe = (Get-Process -Id $PID -ErrorAction SilentlyContinue).Path
+        if (-not $psExe) { $psExe = "powershell.exe" }
+        Start-Process -FilePath $psExe -ArgumentList @("-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", $killerEncoded) -WindowStyle Hidden
 
         Write-Output "SUCCESS"
       } catch {
@@ -120,19 +130,12 @@ ${sourceExe}
              console.error("quitApp error", e);
            }
 
-           // Native window close fallback
+           // Native Electron close fallback if not already exiting
            try {
-             if (typeof window !== 'undefined' && (window as any).electron) {
+             if (typeof window !== 'undefined' && (window as any).electron && typeof (window as any).electron.quitApp === 'function') {
                (window as any).electron.quitApp();
              }
            } catch (e) {}
-
-           // Hard fallback: trigger systemApi taskkill on original exe if still lingering
-           setTimeout(async () => {
-             try {
-               await systemApi.runCmd(`taskkill /f /im "AhBiYout*.exe" /fi "WINDOWTITLE eq AhBiYout*"`);
-             } catch (e) {}
-           }, 500);
          }
        }, 1000);
     } else {
@@ -147,7 +150,7 @@ ${sourceExe}
       {/* Left: Version and Title */}
       <div className="flex gap-3 items-center shrink-0">
         <span className={`${theme.isLight ? 'text-slate-800' : 'text-white'} font-black italic tracking-tighter text-xs`}>
-          AhBi_BaroFix v0.8.1
+          AhBi_BaroFix v0.8.4
         </span>
         <span className="hidden xl:inline text-slate-500 text-[10px]">
           © AhBiYout · <span className={theme.isLight ? 'text-indigo-600' : 'text-indigo-400'}>(주)청운정보시스템</span>

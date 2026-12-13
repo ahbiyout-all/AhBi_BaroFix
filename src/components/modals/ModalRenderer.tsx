@@ -116,7 +116,7 @@ const ModalRenderer: React.FC<ModalRendererProps> = ({ addLog }) => {
                   onClose={closeModal}
                   lang={lang}
                   issue={modalData?.issue || null}
-                  relatedIssues={modalData?.relatedIssues || []}
+                  relatedIssues={modalData?.relatedIssues}
                   onExecuteBuiltinFix={modalData?.onExecuteBuiltinFix}
                 />
               </ModalWrapper>

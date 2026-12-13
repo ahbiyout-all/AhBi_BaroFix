@@ -4151,6 +4151,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
                 </button>
                 <button
                   type="button"
+                  disabled={isBusy || isExecuting}
                   onClick={async () => {
                     const pending = previewCommandModal;
                     setPreviewCommandModal(null);
@@ -4160,7 +4161,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
                       await executeSingleIssueDirect(pending.issues[0], pending.autoBackupRegistry);
                     }
                   }}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[38px] rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer transition-colors"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[38px] rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Play className="w-3.5 h-3.5" />
                   <span>

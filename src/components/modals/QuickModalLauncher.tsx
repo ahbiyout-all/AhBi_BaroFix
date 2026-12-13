@@ -272,27 +272,49 @@ export const QuickModalLauncher: React.FC<QuickModalLauncherProps> = ({ isOpen, 
     });
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      if (visibleItems.length > 0) {
-        setSelectedIndex((prev) => (prev + 1) % visibleItems.length);
+  const handleLaunchRef = useRef(handleLaunch);
+  handleLaunchRef.current = handleLaunch;
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onWindowKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+        return;
       }
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      if (visibleItems.length > 0) {
-        setSelectedIndex((prev) => (prev - 1 + visibleItems.length) % visibleItems.length);
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (visibleItems.length > 0) {
+          setSelectedIndex((prev) => (prev + 1) % visibleItems.length);
+        }
+        return;
       }
-    } else if (e.key === 'Enter') {
-      e.preventDefault();
-      if (visibleItems[selectedIndex]) {
-        handleLaunch(visibleItems[selectedIndex]);
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (visibleItems.length > 0) {
+          setSelectedIndex((prev) => (prev - 1 + visibleItems.length) % visibleItems.length);
+        }
+        return;
       }
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      onClose();
-    }
-  };
+      if (e.key === 'Enter') {
+        const activeTag = document.activeElement?.tagName;
+        if (activeTag === 'BUTTON' || activeTag === 'A') {
+          return;
+        }
+        if (visibleItems[selectedIndex]) {
+          e.preventDefault();
+          e.stopPropagation();
+          handleLaunchRef.current(visibleItems[selectedIndex]);
+        }
+      }
+    };
+    window.addEventListener('keydown', onWindowKeyDown, true);
+    return () => window.removeEventListener('keydown', onWindowKeyDown, true);
+  }, [isOpen, visibleItems, selectedIndex, onClose]);
 
   useEffect(() => {
     if (listRef.current && visibleItems.length > 0) {
@@ -322,7 +344,6 @@ export const QuickModalLauncher: React.FC<QuickModalLauncherProps> = ({ isOpen, 
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={handleKeyDown}
             placeholder={
               isKo
                 ? `통합 명령 팔레트 검색... (${counts.fix}개 원클릭 복구 · ${counts.wizard}개 Fix Wizard · 0x800 · DNS · BSOD)`
@@ -362,7 +383,10 @@ export const QuickModalLauncher: React.FC<QuickModalLauncherProps> = ({ isOpen, 
             <button
               key={tab.id}
               type="button"
-              onClick={() => setActiveCategory(tab.id)}
+              onClick={() => {
+                setActiveCategory(tab.id);
+                inputRef.current?.focus();
+              }}
               className={`px-2.5 py-1 rounded-xl transition-all whitespace-nowrap cursor-pointer text-[11px] font-bold tabular-nums ${
                 activeCategory === tab.id
                   ? 'bg-indigo-600 text-white shadow-sm'

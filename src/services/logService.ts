@@ -11,7 +11,13 @@ let logs: LogEntry[] = [];
 const MAX_LOGS = 500;
 
 let isSavingLogs = false;
+let pendingSaveAfterFlush = false;
 let saveTimeout: any = null;
+
+const isDesktopRuntime = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  return Boolean((window as any).electron?.saveFile || (window as any).__TAURI_INTERNALS__);
+};
 
 const formatLogEntry = (entry: LogEntry): string => {
   const localTime = new Date(entry.timestamp).toLocaleString();
@@ -27,17 +33,23 @@ const formatLogEntry = (entry: LogEntry): string => {
 };
 
 const triggerSaveLogs = () => {
-  if (isSavingLogs) return;
-  
+  if (!isDesktopRuntime()) return;
+
+  if (isSavingLogs) {
+    pendingSaveAfterFlush = true;
+    return;
+  }
+
   if (saveTimeout) {
     clearTimeout(saveTimeout);
   }
 
   saveTimeout = setTimeout(async () => {
     isSavingLogs = true;
+    pendingSaveAfterFlush = false;
     try {
       const { systemApi } = await import('./systemApi');
-      
+
       // 1. All logs
       const allText = logs.map(formatLogEntry).join('\n');
       await systemApi.saveFile({ filename: 'ahbiyout_all.log', content: allText, folder: 'documents' });
@@ -61,6 +73,10 @@ const triggerSaveLogs = () => {
       console.error('Failed to save logs to files', e);
     } finally {
       isSavingLogs = false;
+      if (pendingSaveAfterFlush) {
+        pendingSaveAfterFlush = false;
+        triggerSaveLogs();
+      }
     }
   }, 1000); // 1s batch delay to avoid high disk write frequencies
 };

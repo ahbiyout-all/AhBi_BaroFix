@@ -7,15 +7,8 @@
 # =======================================================================
 
 # -----------------------------------------------------------------------
-# 1. Local GitHub Push, Sync & Staging Scripts (Strict Exclusion)
+# 1. Temporary Release Metadata Artifacts
 # -----------------------------------------------------------------------
-# These automation scripts are reserved for local maintainer operations
-# and must NEVER be uploaded to the public GitHub repository.
-github_sync.bat
-github_release.bat
-prepare_github_core.bat
-scripts/export_github_core.js
-github_core/
 release_notes_temp.md
 RELEASE_CHANGELOG.md
 BUILD_MANIFEST.json

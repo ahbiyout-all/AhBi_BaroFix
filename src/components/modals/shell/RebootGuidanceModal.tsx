@@ -126,10 +126,10 @@ export const RebootGuidanceModal: React.FC<RebootGuidanceModalProps> = ({
       }
 
       await persistResumeSessionToDisk(updatedSession);
-      setPendingRebootNotice(null);
 
       if (!isDesktopWindowsBridge()) {
         // Web Preview mode: render clean simulated reboot transition and reload cleanly
+        setPendingRebootNotice(null);
         onClose();
         setSimulatedRebootOverlay({ active: true, session: updatedSession });
         return;
@@ -137,6 +137,13 @@ export const RebootGuidanceModal: React.FC<RebootGuidanceModalProps> = ({
 
       const rebootRes = await triggerSystemOsReboot(2);
       if (!rebootRes.success) {
+        const revertedSession: RebootResumeSession = {
+          ...effectiveSession,
+          autoLaunchEnabled: updatedSession.autoLaunchEnabled,
+          status: 'pending_reboot'
+        };
+        await persistResumeSessionToDisk(revertedSession);
+        setPendingRebootNotice(revertedSession);
         hasTriggeredRef.current = false;
         setIsInitiatingReboot(false);
         setCountdownPaused(true);
@@ -147,6 +154,8 @@ export const RebootGuidanceModal: React.FC<RebootGuidanceModalProps> = ({
         );
         return;
       }
+
+      setPendingRebootNotice(null);
 
       setStatusBanner({
         id: `reboot-initiated-${Date.now()}`,
@@ -179,16 +188,20 @@ export const RebootGuidanceModal: React.FC<RebootGuidanceModalProps> = ({
       return;
     }
 
-    if (secondsLeft <= 0) {
-      void executeRebootSequenceRef.current();
-      return;
-    }
-
     const timer = window.setInterval(() => {
       setSecondsLeft((prev) => Math.max(0, prev - 1));
     }, 1000);
 
     return () => window.clearInterval(timer);
+  }, [isOpen, autoRebootCountdownEnabled, countdownPaused, isInitiatingReboot]);
+
+  useEffect(() => {
+    if (!isOpen || !autoRebootCountdownEnabled || countdownPaused || isInitiatingReboot) {
+      return;
+    }
+    if (secondsLeft <= 0) {
+      void executeRebootSequenceRef.current();
+    }
   }, [isOpen, autoRebootCountdownEnabled, countdownPaused, isInitiatingReboot, secondsLeft]);
 
   const handleDeferReboot = async () => {

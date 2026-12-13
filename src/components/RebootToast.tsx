@@ -81,6 +81,9 @@ const RebootToast: React.FC<RebootToastProps> = ({ t, runSystemAction, setShowRe
         setPendingRebootNotice(null);
         setShowRebootToast(false);
       } else {
+        const reverted = { ...session, status: 'pending_reboot' as const };
+        await persistResumeSessionToDisk(reverted);
+        setPendingRebootNotice(reverted);
         handleOpenGuidance();
       }
     } finally {

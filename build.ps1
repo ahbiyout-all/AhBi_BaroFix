@@ -11,7 +11,7 @@ function Get-AppVersion {
             if ($pkg.version) { return [string]$pkg.version }
         }
     } catch {}
-    return "0.6.10"
+    return "0.8.4"
 }
 
 function Invoke-CppSidecarBuild {

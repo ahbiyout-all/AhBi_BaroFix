@@ -29,12 +29,14 @@ interface WizardGuideModalProps {
   onExecuteBuiltinFix?: (fixKey: string) => Promise<boolean> | boolean | void;
 }
 
+const EMPTY_WIZARD_ISSUES: WizardIssueRecord[] = [];
+
 const WizardGuideModal: React.FC<WizardGuideModalProps> = ({
   isOpen,
   onClose,
   lang,
   issue,
-  relatedIssues = [],
+  relatedIssues = EMPTY_WIZARD_ISSUES,
   onExecuteBuiltinFix
 }) => {
   const { themeId, fixStatusMap } = useAppStore();
@@ -44,11 +46,13 @@ const WizardGuideModal: React.FC<WizardGuideModalProps> = ({
   const [selectedIssueId, setSelectedIssueId] = useState<string | null>(issue?.id || relatedIssues[0]?.id || null);
   const [copiedScript, setCopiedScript] = useState(false);
   const [runningKey, setRunningKey] = useState<string | null>(null);
+  const relatedIdsKey = relatedIssues.map((item) => item.id).join(',');
 
   useEffect(() => {
+    if (!isOpen) return;
     setSelectedIssueId(issue?.id || relatedIssues[0]?.id || null);
     setCopiedScript(false);
-  }, [issue?.id, relatedIssues]);
+  }, [isOpen, issue?.id, relatedIdsKey]);
 
   if (!isOpen) return null;
 

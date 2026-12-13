@@ -2074,8 +2074,33 @@ export const systemApi = {
   runCmd: async (cmd: string): Promise<{ success: boolean; output?: string; error?: string }> => {
     if (isTauri()) {
       try {
-        // Run cmd.exe directly to avoid the frontend command queue and allow immediate process termination
-        return await invoke<{ success: boolean; output?: string; error?: string }>('run_powershell', { script: `cmd.exe /c "${cmd}"` });
+        const bytes = new TextEncoder().encode(cmd);
+        let bin = '';
+        for (let i = 0; i < bytes.length; i++) {
+          bin += String.fromCharCode(bytes[i]);
+        }
+        const cmdB64 = btoa(bin);
+        const script = `
+          $cmdText = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${cmdB64}'))
+          $psi = New-Object System.Diagnostics.ProcessStartInfo
+          $psi.FileName = 'cmd.exe'
+          $psi.Arguments = "/d /s /c \`"$cmdText\`""
+          $psi.UseShellExecute = $false
+          $psi.RedirectStandardOutput = $true
+          $psi.RedirectStandardError = $true
+          $psi.CreateNoWindow = $true
+          $proc = [System.Diagnostics.Process]::Start($psi)
+          $stdout = $proc.StandardOutput.ReadToEnd()
+          $stderr = $proc.StandardError.ReadToEnd()
+          $proc.WaitForExit()
+          if ($stdout) { Write-Output $stdout.TrimEnd() }
+          if ($proc.ExitCode -ne 0) {
+            $errMsg = if ($stderr -and $stderr.Trim()) { $stderr.Trim() } else { "CMD exited with code $($proc.ExitCode)" }
+            Write-Output "::ERROR::$errMsg"
+            exit $proc.ExitCode
+          }
+        `.trim();
+        return await invoke<{ success: boolean; output?: string; error?: string }>('run_powershell', { script });
       } catch (error: any) {
         return { success: false, error: error.toString() };
       }
@@ -2217,12 +2242,15 @@ export const systemApi = {
       try {
         const exePath = await systemApi.getPath('exe');
         if (exePath && exePath !== '') {
-          const psScript = `Start-Process -FilePath "${exePath.replace(/"/g, '`"')}" -Verb RunAs`;
-          await systemApi.runPowerShell(psScript);
-          const { getCurrentWindow } = await import('@tauri-apps/api/window');
-          const appWindow = getCurrentWindow();
-          await appWindow.close();
-          return true;
+          const escapedExe = exePath.replace(/'/g, "''");
+          const psScript = `Start-Process -FilePath '${escapedExe}' -Verb RunAs`;
+          const psRes = await systemApi.runPowerShell(psScript);
+          if (psRes.success) {
+            const { getCurrentWindow } = await import('@tauri-apps/api/window');
+            const appWindow = getCurrentWindow();
+            await appWindow.close();
+            return true;
+          }
         }
       } catch (err) {
         console.error('Failed to restart as admin in Tauri:', err);

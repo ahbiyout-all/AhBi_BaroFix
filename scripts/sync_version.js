@@ -9,7 +9,7 @@
  * 5. src/services/ahbiyout_core.rc
  * 6. installer.nsh & install.bat (including versioned firewall rule name)
  * 7. src-tauri/tauri.conf.json, Cargo.toml & windows/hooks.nsh
- * 8. build.bat, build_release.bat, build_tauri.bat, and optional local push scripts
+ * 8. build.bat, build_release.bat, build_tauri.bat, and build.ps1
  * 9. README.md, docs/INDEX.md, docs/USER_GUIDE.md, docs/GOOGLE_BLOG_POST.md, docs/GITHUB_GUIDE.md
  */
 
@@ -137,19 +137,20 @@ updateFile('src-tauri/windows/hooks.nsh', (content) => {
   return content.replace(/v\d+\.\d+\.\d+/g, vTag);
 });
 
-// 7. Batch build & local sync scripts
+// 7. Batch & PowerShell build scripts
 const batFiles = [
   { file: 'build.bat', optional: false },
   { file: 'build_release.bat', optional: false },
   { file: 'build_tauri.bat', optional: false },
-  { file: 'github_sync.bat', optional: true },
-  { file: 'github_release.bat', optional: true },
 ];
 batFiles.forEach(({ file, optional }) => {
   updateFile(file, (content) => {
     return content.replace(/v\d+\.\d+\.\d+/g, vTag);
   }, optional);
 });
+updateFile('build.ps1', (content) => {
+  return content.replace(/return "\d+\.\d+\.\d+"/, `return "${version}"`);
+}, true);
 
 // 8. Core Documentation Header Versions
 updateFile('README.md', (content) => {

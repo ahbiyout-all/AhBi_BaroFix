@@ -92,7 +92,7 @@ const App: React.FC = () => {
       if (e.ctrlKey) {
         e.preventDefault();
         const delta = e.deltaY > 0 ? -5 : 5;
-        const newScale = Math.min(120, Math.max(80, uiScale + delta));
+        const newScale = Math.min(125, Math.max(80, uiScale + delta));
         setUiScale(newScale);
       }
     };
@@ -104,7 +104,8 @@ const App: React.FC = () => {
   // Global click handler for external web links across Tauri / Electron / Web
   useEffect(() => {
     const handleGlobalClick = (e: MouseEvent) => {
-      const anchor = (e.target as HTMLElement).closest('a');
+      const targetEl = e.target instanceof Element ? e.target : null;
+      const anchor = targetEl?.closest('a');
       if (anchor && anchor.href) {
         const href = anchor.getAttribute('href');
         if (href && (href.startsWith('http://') || href.startsWith('https://') || href.startsWith('mailto:'))) {
@@ -206,7 +207,7 @@ const App: React.FC = () => {
           const portablePath = await systemApi.getPath('portable-file');
           const defaultExePath = await systemApi.getPath('exe');
           const exePath = (portablePath && portablePath.length > 3) ? portablePath : defaultExePath;
-          if (exePath && (exePath.includes('AhBiYout_RAM') || exePath.includes('Temp'))) {
+          if (exePath && exePath.includes('AhBiYout_RAM')) {
             isRunningFromRam = true;
           }
         } catch (e) {
@@ -418,10 +419,13 @@ ${exePath}
           $cmd = "ping 127.0.0.1 -n 3 > nul & rmdir /s /q ""$folder"""
           Start-Process cmd -ArgumentList "/c", $cmd -WindowStyle Hidden
         `;
-        // Fire and forget to avoid blocking main thread on exit
-        systemApi.runPowerShell(cleanupScript).catch(err => {
-          console.error("Failed to execute RAM cleanup script:", err);
-        });
+        // Await detached cleanup spawn briefly before process.exit(0) tears down IPC
+        await Promise.race([
+          systemApi.runPowerShell(cleanupScript).catch(err => {
+            console.error("Failed to execute RAM cleanup script:", err);
+          }),
+          new Promise<void>(resolve => setTimeout(resolve, 800))
+        ]);
       }
     } catch (err) {
       console.error("Error during quit cleanup check:", err);

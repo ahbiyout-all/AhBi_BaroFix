@@ -1,12 +1,12 @@
 @echo off
 chcp 65001 >nul
-:: AhBi_BaroFix - Unpacked Multi-File Windows Installer Script (v0.8.1)
+:: AhBi_BaroFix - Unpacked Multi-File Windows Installer Script (v0.8.4)
 :: Supports interactive Delete/Overwrite prompt, silent unattended install (/S),
 :: and silent Windows Firewall registration (base name + versioned app name).
 
 cd /d "%~dp0"
 setlocal enabledelayedexpansion
-title AhBi_BaroFix v0.8.1 - System Installer
+title AhBi_BaroFix v0.8.4 - System Installer
 
 set "SILENT_MODE=0"
 for %%A in (%*) do (
@@ -16,8 +16,8 @@ for %%A in (%*) do (
 )
 
 set "APP_NAME=AhBi_BaroFix"
-set "APP_VERSION=0.8.1"
-set "APP_VERSIONED_NAME=AhBi_BaroFix v0.8.1"
+set "APP_VERSION=0.8.4"
+set "APP_VERSIONED_NAME=AhBi_BaroFix v0.8.4"
 set "TARGET_PATH=C:\Program Files\AhBi_BaroFix"
 set "INSTALL_ACTION=OVERWRITE"
 
@@ -90,7 +90,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "& {
         (Join-Path $sourceDir 'release\AhBi_BaroFix.exe')
     )
     $sourceExe = $possibleSources | Where-Object { Test-Path $_ } | Select-Object -First 1
-    if ($sourceExe -and !(Test-Path $mainExe)) {
+    if ($sourceExe -and (-not $unpackedDir) -and ($sourceExe -ne $mainExe)) {
         Copy-Item -Path $sourceExe -Destination $mainExe -Force
     }
 
@@ -103,13 +103,18 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "& {
         Copy-Item -Path $coreSrc -Destination $coreDest -Force
     }
 
-    # Silent Windows Firewall Rule Registration (Base Name + Versioned Name)
+    # Silent Windows Firewall Rule Registration (Base Name + Versioned Name + Core)
     if (Test-Path $mainExe) {
         foreach ($ruleName in @($appName, $versionedName)) {
             & netsh.exe advfirewall firewall delete rule "name=$ruleName" *> $null
             & netsh.exe advfirewall firewall add rule "name=$ruleName" dir=in action=allow "program=$mainExe" enable=yes profile=any *> $null
             & netsh.exe advfirewall firewall add rule "name=$ruleName" dir=out action=allow "program=$mainExe" enable=yes profile=any *> $null
         }
+    }
+    if (Test-Path $coreDest) {
+        $coreRule = "$appName Core"
+        & netsh.exe advfirewall firewall delete rule "name=$coreRule" *> $null
+        & netsh.exe advfirewall firewall add rule "name=$coreRule" dir=out action=allow "program=$coreDest" enable=yes profile=any *> $null
     }
 
     # Desktop Shortcut

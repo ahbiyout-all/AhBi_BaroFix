@@ -1,3 +1,62 @@
+# 🛠 AhBi_BaroFix v0.8.4 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.8.4 (Deep Audit Pass 4 — Electron/Tauri UAC Cancellation & WinPE Path Hardening, Safe CMD Bridge, RAM WinPE Detection, Trailing Log Flush & UI Guard)
+- **배포일**: 2026년 12월 13일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. Electron·Tauri PowerShell 종료 코드 및 UAC 관리자 승격·WinPE 경로 보강 (`main.js`, `src-tauri/src/lib.rs`, `systemApi.ts`)
+- **Electron `executePowerShell` 비정상 종료 판별 통일 (`main.js`)**: `stderr`가 비어 있고 `stdout`만 출력된 채 `code !== 0`으로 종료된 프로세스를 성공으로 오인하던 결함을 수정해 Tauri(`!status.success()`)와 동일하게 비정상 종료를 실패로 판정합니다.
+- **UAC 승격 취소 시 앱 강제 종료 방지 및 `error` 이벤트 가드 (`main.js`, `src-tauri/src/lib.rs`, `systemApi.ts`)**: `ensureAdministratorPrivileges`, Electron `restart-as-admin`, Tauri `restart_as_admin` 및 Tauri PowerShell 폴백 승격에서 UAC 프롬프트 거절·취소 시 현재 프로세스가 종료되던 문제를 수정하고(`status` / `close` 코드 검증), `WinPE(X:\...)` 절대 경로 PowerShell 탐색 및 `--elevated` 루프 방지 플래그, `open_external_url` WinPE PowerShell 탐색을 추가했습니다.
+- **Tauri `runCmd` 인용부호·`$` 확장 안전화 (`systemApi.ts`)**: `cmd.exe /c "..."` 문자열 보간 대신 UTF-8 Base64 전달과 `ProcessStartInfo(/d /s /c "...")` 실행을 적용해 경로 공백·따옴표·`$` 기호가 깨지거나 조기 확장되지 않도록 개선했습니다.
+
+### 2. WinPE RAM 가속 경로 감지·로그 플러시 유실 방지·셸 경로 정제·UI 가드 (`Footer.tsx`, `logService.ts`, `useSystem.ts`, `AutoDiagnosticsPanel.tsx`)
+- **WinPE RAM 가속 임시 폴더 판별 및 PowerShell 실행기 추적 (`Footer.tsx`)**: `useAppStore().isWinPE` 상태를 연동해 WinPE 환경에서 RAM 복사 시 `$env:TEMP` 대신 `X:\Temp\AhBiYout_RAM` 경로를 정확히 사용하며, 백그라운드 정리 프로세스 실행 시 현재 프로세스의 실제 `powershell.exe` 경로(`$PID`)를 우선 사용합니다.
+- **로그 디스크 플러시 후속 저장 큐 및 비데스크톱 단락 (`logService.ts`, `useSystem.ts`, `AutoDiagnosticsPanel.tsx`)**: `logService` 저장 중 새 로그가 유입될 때 누락 없이 후속 플러시를 예약하고 브라우저 미리보기에서 불필요한 5중 파일 저장 IPC 호출을 생략하도록 개선했으며, `useSystem.ts`의 로그/레지스트리 경로를 단일 인용부호 이스케이프(`escapePsString`)로 보호하고 명령 미리보기 실행 버튼에 `isBusy || isExecuting` 중복 실행 가드를 추가했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.8.3 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.8.3 (Deep Audit Pass 3 — Reboot Failure Rollback, Tauri/PowerShell Error & UAC Hardening, RAM Exit Sync, Installer Parity)
+- **배포일**: 2026년 12월 13일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 재부팅 실패 시 복귀 세션 롤백 및 Tauri/PowerShell 오류·UAC 승격 안정화 (`RebootGuidanceModal.tsx`, `RebootToast.tsx`, `src-tauri/src/lib.rs`, `useSystem.ts`)
+- **재부팅 실패 시 세션 오인 방지 (`RebootGuidanceModal.tsx`, `RebootToast.tsx`)**: OS 재부팅(`shutdown /r`) 실행이 실패했을 때 디스크에 기록된 `reboot_resume.json`의 상태를 `pending_reboot`로 즉시 복원하고 UI 알림 상태를 유지하도록 수정해, 재부팅되지 않은 상태의 후속 일반 실행에서 사후 복귀 검증이 오작동하지 않도록 보강했습니다. 또한 카운트다운 타이머 `setInterval`이 매 초 재등록되던 비효율을 제거했습니다.
+- **Tauri `run_powershell` 종료 코드 판별 및 UAC 승격 경로 보강 (`src-tauri/src/lib.rs`, `useSystem.ts`)**: `run_powershell`이 `stderr`가 비어 있고 `stdout`에 오류 문자열이 출력된 비정상 종료(`!output.status.success()`)를 성공으로 간주하던 사각지대를 제거하고, `runOnSystem(..., true)` 무음 호출에서도 `!result.success` 시 실패(`false`)를 정확히 반환하도록 수정했습니다.
+- **`restart_as_admin` 승격 검증 및 `--tab` 인자 정제 (`src-tauri/src/lib.rs`)**: WinPE(`X:\...`) 및 다중 Windows PowerShell 경로를 순차 탐색하고 UAC 승격 프로세스 생성(`.spawn()`) 성공 여부를 확인한 뒤에만 현재 프로세스를 종료하도록 수정했으며, `--tab=` CLI 인자에 영숫자/언더스코어(`_`) 화이트리스트를 적용했습니다.
+
+### 2. 앱 종료 RAM 정리 동기화·UI 안정성·외부 링크 방어·인스톨러 정합성 보완 (`App.tsx`, `ExtraTab.tsx`, `ModalRenderer.tsx`, `install.bat`)
+- **RAM 가속 모드 종료 시 임시 폴더 정리 레이스 해소 (`App.tsx`)**: 종료 직전 `AhBiYout_RAM` 임시 디렉터리 삭제 PowerShell 스폰을 `800ms` 제한으로 대기한 뒤 `quitApp()`을 호출하도록 변경해 IPC 종료로 인한 정리 누락을 방지하고, 일반 `Temp` 상위 경로 실행 시 RAM 모드로 오인하던 조건을 제거했습니다.
+- **UI 배율 상한·외부 링크 클릭·핸들러 반환값·모달 프롭 안정화 (`App.tsx`, `ExtraTab.tsx`, `ModalRenderer.tsx`)**: `Ctrl+Wheel` 배율 상한을 `useAppStore`(`125%`)와 일치시키고, 전역 외부 링크 클릭 핸들러에서 `e.target instanceof Element` 검증을 추가했으며, `ExtraTab` 실행 핸들러가 단순 `boolean`(`false`)을 반환해도 성공으로 처리되던 결함과 `ModalRenderer`가 `WizardGuideModal`에 매 렌더 새 `[]` 참조를 전달하던 문제를 수정했습니다.
+- **`install.bat` 업그레이드 및 Core 방화벽 규칙 패리티 (`install.bat`)**: 기존 Unpacked 설치가 아닌 구버전 본체 EXE 덮어쓰기 업데이트를 허용하고, `bin\ahbiyout_core.exe` 존재 시 `installer.nsh`·`hooks.nsh`와 동일하게 `AhBi_BaroFix Core` 방화벽 규칙을 자동 등록하도록 보완했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.8.2 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.8.2 (Deep Audit Pass 2 — RAM Accelerator/Electron Diskpart/Launcher/Wizard Bug Fixes & Script Cleanup)
+- **배포일**: 2026년 12월 13일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 삭제된 레거시 GitHub 동기화 스크립트 참조 전수 제거 및 빌드 파이프라인 정합성 복구 (`build.bat`, `build.ps1`, `scripts/sync_version.js`, `tsconfig.json`, `.gitignore`, `docs/GITHUB_GUIDE.md`)
+- 워크스페이스에서 제거된 `github_sync.bat`, `github_release.bat`, `prepare_github_core.bat`, `scripts/export_github_core.js`, `github_core/`에 대한 잔존 참조를 `build.bat` 검증 루틴(`RUN_VERIFY_CHECKS`), `sync_version.js`, `tsconfig.json`, `.gitignore`, `docs/GITHUB_GUIDE.md`에서 모두 정리했습니다.
+- `build.ps1`의 오래된 폴백 버전(`0.6.10`)을 최신 SSoT 버전으로 갱신하고, `scripts/sync_version.js` 실행 시 `build.ps1` 폴백 버전도 함께 자동 동기화되도록 확장했습니다.
+
+### 2. 심층 코드 감사 2차 런타임·UI 버그 수정 (`Footer.tsx`, `main.js`, `QuickModalLauncher.tsx`, `WizardGuideModal.tsx`, `useAppStore.ts`)
+- **RAM 가속 복사 원본 프로세스 안전 종료 (`Footer.tsx`)**: PowerShell `$killerScript`의 이중 인용부호 내 `$PID`·`$_.Path` 변수 조기 확장 및 경로 인용 오류를 UTF-16LE `-EncodedCommand`와 UTF-8 Base64 대상 경로 전달 방식으로 수정하고, 구형 `AhBiYout*.exe` `taskkill` 폴백을 제거해 새로 실행된 `AhBiYout_RAM` 복사본을 건드리지 않고 원본 앱만 안전하게 종료하도록 개선했습니다.
+- **Electron `diskpart` 디스크/볼륨 폴백 파서 정규식 수정 (`main.js`)**: `get-native-disk-info`의 WMIC 실패 시 동작하는 `diskpart` 폴백에서 이중 이스케이프(`\\n`, `\\d+`)로 인해 줄바꿈 분할 및 디스크·볼륨 번호 매칭이 실패하던 버그를 정상 정규식(`/\\r?\\n/`, `\\d+`)으로 수정했습니다.
+- **통합 명령 팔레트 키보드 포커스·`ESC` 전파 차단 (`QuickModalLauncher.tsx`)**: 카테고리 탭 전환 등으로 검색창 포커스가 이동해도 `↑`/`↓`/`Enter`/`ESC` 단축키가 동작하도록 `window` 캡처 리스너로 전환하고, `ESC` 입력 시 하단 모달까지 연쇄 종료되던 문제를 차단했습니다.
+- **UI 배율 하한선 및 마법사 모달 재렌더 초기화 수정 (`useAppStore.ts`, `WizardGuideModal.tsx`)**: `setUiScale` 하한을 `App.tsx`·초기 로더(`80%`)와 일치시켰으며, `WizardGuideModal`의 `relatedIssues` 기본 빈 배열 참조 변경으로 인해 부모 재렌더링 시 선택된 가이드와 스크립트 복사 상태가 초기화되던 문제를 수정했습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.8.1 (PATCH) 노트 (Patch Notes)
 
 ## 📅 패치 개요
