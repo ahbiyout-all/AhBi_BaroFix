@@ -10,6 +10,7 @@ import {
   ScanComparisonDiff,
   ScanHistoryIssueSummary
 } from '@/services/scanIntelligence';
+import { doesFixRequireReboot } from '@/services/rebootResumeService';
 
 export type ScanDomainId =
   | 'update_store'
@@ -1684,7 +1685,7 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
         impactKo: `${first.causeKo}. ${first.actionKo}`,
         impactEn: `${first.causeEn}. ${first.actionEn}`,
         recommendedFixKey: first.recommendedFixKey,
-        needsReboot: first.recommendedFixKey === 'sfc' || first.recommendedFixKey === 'dism' || first.recommendedFixKey === 'clearPagefileOnShutdown',
+        needsReboot: doesFixRequireReboot(first.recommendedFixKey),
         safeToBatch: first.recommendedFixKey !== 'dism' && first.recommendedFixKey !== 'clearPagefileOnShutdown',
         estimatedSec: first.recommendedFixKey === 'sfc' ? 45 : first.recommendedFixKey === 'dism' ? 90 : 6
       });
@@ -1844,7 +1845,7 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
           impactKo: '절전/전원 관리 충돌 또는 GPU 드라이버 응답 지연으로 강제 재부팅이 반복되고 있습니다.',
           impactEn: 'Often triggered by sleep-wake power bugs or GPU TDR timeouts.',
           recommendedFixKey: 'fixSleepWakeBug',
-          needsReboot: false,
+          needsReboot: true,
           safeToBatch: true,
           estimatedSec: 5
         });
@@ -2742,7 +2743,7 @@ const scanPerfAndPowerLive = async (depth: ScanDepth): Promise<DomainScanResult>
         impactKo: '절전 모드에서 복귀할 때 화면이 켜지지 않거나 드라이버가 응답을 멈추는 현상을 완화합니다.',
         impactEn: 'Helps prevent black screens and GPU TDR freezes after sleep wake.',
         recommendedFixKey: 'fixSleepWakeBug',
-        needsReboot: false,
+        needsReboot: true,
         safeToBatch: true,
         estimatedSec: 5
       });
@@ -3793,8 +3794,8 @@ const PREVIEW_PROBE_SPECS: PreviewProbeSpec[] = [
       impactKo: 'GPU 디스플레이 드라이버 응답 지연 후 타임아웃 복구(TDR) 실패. TdrDelay 타임아웃 가드 보정(절전/복귀 버그 해결) 및 GPU 캐시 정리를 권장합니다.',
       impactEn: 'Display driver failed to respond and GPU TDR recovery timed out. Apply TdrDelay guard (Sleep-Wake fix) and refresh GPU drivers.',
       recommendedFixKey: 'fixSleepWakeBug',
-      needsReboot: false,
-      safeToBatch: true,
+      needsReboot: true,
+      safeToBatch: false,
       estimatedSec: 5
     }
   },
@@ -4083,7 +4084,7 @@ const PREVIEW_PROBE_SPECS: PreviewProbeSpec[] = [
       impactKo: '절전 해제 시 모니터 무신호 또는 화면 프리징 증상을 예방합니다.',
       impactEn: 'Prevents black screens or display driver hangs when waking from sleep.',
       recommendedFixKey: 'fixSleepWakeBug',
-      needsReboot: false,
+      needsReboot: true,
       safeToBatch: true,
       estimatedSec: 5
     }
@@ -4793,7 +4794,7 @@ const scanDomainOfflineWinPE = async (
         impactKo: `${first.causeKo}. ${first.actionKo}`,
         impactEn: `${first.causeEn}. ${first.actionEn}`,
         recommendedFixKey: first.recommendedFixKey,
-        needsReboot: false,
+        needsReboot: doesFixRequireReboot(first.recommendedFixKey),
         safeToBatch: true,
         estimatedSec: 15
       });

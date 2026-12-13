@@ -1,3 +1,22 @@
+# 🛠 AhBi_BaroFix v0.7.1 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.7.1 (Fix Reboot Guidance Modal Triggering, Missing Handlers & Persistent Reboot Re-entry)
+- **배포일**: 2026년 12월 12일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 재부팅 필요 항목 누락 핸들러 보완 및 감지 기준 통일 (`rebootResumeService.ts`, `windowsAutoScanner.ts`, `ExtraTab.tsx`)
+- `ExtraTab.tsx` 실행 맵에 누락되어 있던 `disableFastStartup` 및 `fixWinRE` 복구 핸들러를 정식 구현·등록하고, `executeHandler`가 미등록 키에 대해서도 `FIX_COMMAND_CATALOG` 명령을 폴백 실행하도록 보강했습니다.
+- `REBOOT_REQUIRED_FIX_KEYS` 및 `windowsAutoScanner.ts`의 BSOD·절전 복귀(`fixSleepWakeBug`)·디스플레이 캐시(`fixDisplayCache`)·네트워크/WMI/디펜더 등 재부팅 권장 복구 항목의 `needsReboot` 판정 기준을 통일했습니다.
+
+### 2. 재부팅 안내 모달·상단 바·배너 재열기 경로 전면 복구 (`App.tsx`, `AutoDiagnosticsPanel.tsx`, `RebootGuidanceModal.tsx`, `RebootToast.tsx`, `AccessibleStatusBanner.tsx`, `ModalWrapper.tsx`)
+- 자동 오류 스캔(`AutoDiagnosticsPanel`)의 일괄 적용 및 개별 원클릭 실행 직후 `onRebootRequired` 콜백과 `pendingRebootNotice` 상태가 연동되어 재부팅 안내 모달이 즉시 표시되도록 수정했습니다.
+- 모달을 닫거나 나중에 재부팅으로 보류한 경우에도 상단 `RebootToast`, 상태 배너(`AccessibleStatusBanner`), 자동 진단 패널 내 전용 재부팅 안내 배너에서 언제든 **재부팅 안내 · 자동 재부팅** 모달을 다시 열 수 있도록 보완하고, `RebootToast`의 즉시 재부팅 버튼도 1회성 자동 복귀 등록 및 세션 저장을 거치도록 개선했습니다.
+- `RebootGuidanceModal`의 세션 폴백 및 `ModalWrapper` 최상위 레이어(`z-[9990]`)·라이트 테마 가독성을 확보하고, GitHub 업데이트 자동 알림이 재부팅 안내 모달을 덮어쓰지 않도록 보호했습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.7.0 (MINOR) 노트 (Patch Notes)
 
 ## 📅 패치 개요

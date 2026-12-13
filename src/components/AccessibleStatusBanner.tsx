@@ -2,10 +2,11 @@ import React from 'react';
 import { useAppStore } from '@/store/useAppStore';
 import { useModalStore } from '@/store/useModalStore';
 import { THEMES } from '@/constants';
-import { CheckCircle2, AlertTriangle, Info, Loader2, HelpCircle, X } from 'lucide-react';
+import { createRebootResumeSession, getFixDisplayTitles } from '@/services/rebootResumeService';
+import { CheckCircle2, AlertTriangle, Info, Loader2, HelpCircle, RotateCcw, X } from 'lucide-react';
 
 export const AccessibleStatusBanner: React.FC = () => {
-  const { lang, themeId, highContrast, statusBanner, dismissStatusBanner } = useAppStore();
+  const { lang, themeId, highContrast, statusBanner, dismissStatusBanner, pendingRebootNotice, targetDrive } = useAppStore();
   const { openModal } = useModalStore();
 
   if (!statusBanner) return null;
@@ -85,6 +86,40 @@ export const AccessibleStatusBanner: React.FC = () => {
       </div>
 
       <div className="flex items-center gap-2 shrink-0">
+        {(statusBanner.needsReboot || Boolean(pendingRebootNotice)) && (
+          <button
+            type="button"
+            onClick={() => {
+              const fixKey = statusBanner.fixKey;
+              const titles = fixKey ? getFixDisplayTitles(fixKey) : null;
+              const session =
+                pendingRebootNotice ||
+                createRebootResumeSession({
+                  source: 'manual',
+                  featureTab: 'auto_scan',
+                  targetDrive,
+                  completedFixes: fixKey && titles
+                    ? [
+                        {
+                          fixKey,
+                          titleKo: titles.titleKo,
+                          titleEn: titles.titleEn,
+                          succeeded: true,
+                          needsReboot: true,
+                          finishedAt: new Date().toISOString()
+                        }
+                      ]
+                    : [],
+                  shouldVerifyRescan: false
+                });
+              openModal('REBOOT_GUIDANCE', { session });
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[34px] rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold whitespace-nowrap cursor-pointer transition-colors"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>{isKo ? '재부팅 안내 · 자동 재부팅' : 'Reboot Guidance'}</span>
+          </button>
+        )}
         {statusBanner.fixKey && (
           <button
             type="button"

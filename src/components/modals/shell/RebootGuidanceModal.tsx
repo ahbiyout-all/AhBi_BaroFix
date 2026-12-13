@@ -5,6 +5,7 @@ import { useAppStore } from '@/store/useAppStore';
 import {
   RebootResumeSession,
   clearDiskResumeSession,
+  createRebootResumeSession,
   isDesktopWindowsBridge,
   persistResumeSessionToDisk,
   registerPostRebootAutoLaunch,
@@ -46,21 +47,37 @@ export const RebootGuidanceModal: React.FC<RebootGuidanceModalProps> = ({
   const {
     themeId,
     isWinPE,
+    targetDrive,
     setStatusBanner,
+    pendingRebootNotice,
     setPendingRebootNotice,
     setSimulatedRebootOverlay
   } = useAppStore();
   const isLight = Boolean(THEMES[themeId]?.isLight);
 
+  const effectiveSession = React.useMemo<RebootResumeSession>(
+    () =>
+      session ||
+      pendingRebootNotice ||
+      createRebootResumeSession({
+        source: 'manual',
+        featureTab: 'auto_scan',
+        targetDrive,
+        completedFixes: [],
+        shouldVerifyRescan: false
+      }),
+    [session, pendingRebootNotice, targetDrive]
+  );
+
   const [autoLaunchEnabled, setAutoLaunchEnabled] = useState<boolean>(
-    () => (session ? session.autoLaunchEnabled && !isWinPE : !isWinPE)
+    () => effectiveSession.autoLaunchEnabled && !isWinPE
   );
   const [autoRebootCountdownEnabled, setAutoRebootCountdownEnabled] = useState<boolean>(
     () => !isWinPE
   );
   const [countdownPaused, setCountdownPaused] = useState<boolean>(false);
   const [secondsLeft, setSecondsLeft] = useState<number>(
-    () => session?.autoRebootDelaySec || DEFAULT_COUNTDOWN_SEC
+    () => effectiveSession.autoRebootDelaySec || DEFAULT_COUNTDOWN_SEC
   );
   const [isInitiatingReboot, setIsInitiatingReboot] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -68,24 +85,24 @@ export const RebootGuidanceModal: React.FC<RebootGuidanceModalProps> = ({
   const hasTriggeredRef = useRef<boolean>(false);
 
   useEffect(() => {
-    if (!isOpen || !session) return;
+    if (!isOpen) return;
     hasTriggeredRef.current = false;
-    setAutoLaunchEnabled(session.autoLaunchEnabled && !isWinPE);
+    setAutoLaunchEnabled(effectiveSession.autoLaunchEnabled && !isWinPE);
     setAutoRebootCountdownEnabled(!isWinPE);
     setCountdownPaused(false);
-    setSecondsLeft(session.autoRebootDelaySec || DEFAULT_COUNTDOWN_SEC);
+    setSecondsLeft(effectiveSession.autoRebootDelaySec || DEFAULT_COUNTDOWN_SEC);
     setIsInitiatingReboot(false);
     setErrorMessage(null);
-  }, [isOpen, session?.sessionId, isWinPE]);
+  }, [isOpen, effectiveSession.sessionId, isWinPE]);
 
   const executeRebootSequence = async () => {
-    if (!session || hasTriggeredRef.current || isInitiatingReboot) return;
+    if (hasTriggeredRef.current || isInitiatingReboot) return;
     hasTriggeredRef.current = true;
     setIsInitiatingReboot(true);
     setErrorMessage(null);
 
     const updatedSession: RebootResumeSession = {
-      ...session,
+      ...effectiveSession,
       autoLaunchEnabled: autoLaunchEnabled && !isWinPE,
       status: 'rebooting'
     };
@@ -158,7 +175,7 @@ export const RebootGuidanceModal: React.FC<RebootGuidanceModalProps> = ({
   executeRebootSequenceRef.current = executeRebootSequence;
 
   useEffect(() => {
-    if (!isOpen || !session || !autoRebootCountdownEnabled || countdownPaused || isInitiatingReboot) {
+    if (!isOpen || !autoRebootCountdownEnabled || countdownPaused || isInitiatingReboot) {
       return;
     }
 
@@ -172,19 +189,17 @@ export const RebootGuidanceModal: React.FC<RebootGuidanceModalProps> = ({
     }, 1000);
 
     return () => window.clearInterval(timer);
-  }, [isOpen, session, autoRebootCountdownEnabled, countdownPaused, isInitiatingReboot, secondsLeft]);
+  }, [isOpen, autoRebootCountdownEnabled, countdownPaused, isInitiatingReboot, secondsLeft]);
 
   const handleDeferReboot = async () => {
     if (isInitiatingReboot) return;
-    if (session) {
-      const deferred: RebootResumeSession = {
-        ...session,
-        autoLaunchEnabled: autoLaunchEnabled && !isWinPE,
-        status: 'pending_reboot'
-      };
-      await persistResumeSessionToDisk(deferred);
-      setPendingRebootNotice(deferred);
-    }
+    const deferred: RebootResumeSession = {
+      ...effectiveSession,
+      autoLaunchEnabled: autoLaunchEnabled && !isWinPE,
+      status: 'pending_reboot'
+    };
+    await persistResumeSessionToDisk(deferred);
+    setPendingRebootNotice(deferred);
     setStatusBanner({
       id: `reboot-deferred-${Date.now()}`,
       title: isKo ? '재부팅이 보류되었습니다' : 'Reboot Deferred',
@@ -207,12 +222,12 @@ export const RebootGuidanceModal: React.FC<RebootGuidanceModalProps> = ({
     onClose();
   };
 
-  if (!isOpen || !session) return null;
+  if (!isOpen) return null;
 
-  const totalDelay = Math.max(DEFAULT_COUNTDOWN_SEC, session.autoRebootDelaySec || DEFAULT_COUNTDOWN_SEC, secondsLeft);
+  const totalDelay = Math.max(DEFAULT_COUNTDOWN_SEC, effectiveSession.autoRebootDelaySec || DEFAULT_COUNTDOWN_SEC, secondsLeft);
   const progressPercent = Math.max(0, Math.min(100, Math.round(((totalDelay - secondsLeft) / totalDelay) * 100)));
-  const appliedFixCount = session.completedFixes.filter((f) => f.succeeded).length;
-  const rebootFixes = session.completedFixes.filter((f) => f.succeeded && f.needsReboot);
+  const appliedFixCount = effectiveSession.completedFixes.filter((f) => f.succeeded).length;
+  const rebootFixes = effectiveSession.completedFixes.filter((f) => f.succeeded && f.needsReboot);
   const previewMode = !isDesktopWindowsBridge();
 
   return (
@@ -241,7 +256,7 @@ export const RebootGuidanceModal: React.FC<RebootGuidanceModalProps> = ({
             <div className={`text-xs font-mono tabular-nums ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
               {isKo ? '재부팅 후 자동 복귀 및 이어서 작업' : 'Guided Reboot & Post-Reboot Auto-Resume'}
               <span aria-hidden="true"> · </span>
-              <span>{`${session.targetDrive}:`}</span>
+              <span>{`${effectiveSession.targetDrive}:`}</span>
               {previewMode && (
                 <>
                   <span aria-hidden="true"> · </span>
@@ -295,7 +310,7 @@ export const RebootGuidanceModal: React.FC<RebootGuidanceModalProps> = ({
           </div>
 
           <ul className="space-y-1.5 text-xs">
-            {session.completedFixes.slice(0, 6).map((fix) => (
+            {effectiveSession.completedFixes.slice(0, 6).map((fix) => (
               <li
                 key={fix.fixKey}
                 className={`flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg border ${
@@ -320,11 +335,11 @@ export const RebootGuidanceModal: React.FC<RebootGuidanceModalProps> = ({
                 </span>
               </li>
             ))}
-            {session.completedFixes.length > 6 && (
+            {effectiveSession.completedFixes.length > 6 && (
               <li className={`text-[11px] font-mono px-1 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
                 {isKo
-                  ? `외 ${session.completedFixes.length - 6}건 더 적용됨`
-                  : `+${session.completedFixes.length - 6} more fix(es) applied`}
+                  ? `외 ${effectiveSession.completedFixes.length - 6}건 더 적용됨`
+                  : `+${effectiveSession.completedFixes.length - 6} more fix(es) applied`}
               </li>
             )}
           </ul>
@@ -343,15 +358,15 @@ export const RebootGuidanceModal: React.FC<RebootGuidanceModalProps> = ({
             </span>
           </div>
 
-          {session.remainingIssues.length > 0 ? (
+          {effectiveSession.remainingIssues.length > 0 ? (
             <div className="space-y-1.5">
               <p className={`text-xs leading-relaxed ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
                 {isKo
-                  ? `재부팅 잠금이 해제된 직후 보류된 후속 복구 ${session.remainingIssues.length}건을 자동으로 이어서 실행합니다:`
-                  : `After reboot clears servicing locks, ${session.remainingIssues.length} queued fix(es) will run automatically:`}
+                  ? `재부팅 잠금이 해제된 직후 보류된 후속 복구 ${effectiveSession.remainingIssues.length}건을 자동으로 이어서 실행합니다:`
+                  : `After reboot clears servicing locks, ${effectiveSession.remainingIssues.length} queued fix(es) will run automatically:`}
               </p>
               <ul className="space-y-1 text-xs">
-                {session.remainingIssues.map((iss, idx) => (
+                {effectiveSession.remainingIssues.map((iss, idx) => (
                   <li
                     key={iss.id}
                     className={`flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg border ${
@@ -368,11 +383,11 @@ export const RebootGuidanceModal: React.FC<RebootGuidanceModalProps> = ({
                 ))}
               </ul>
             </div>
-          ) : session.shouldVerifyRescan ? (
+          ) : effectiveSession.shouldVerifyRescan ? (
             <p className={`text-xs leading-relaxed ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
               {isKo
-                ? `재부팅 후 앱이 자동 복귀하여 ${session.selectedDomains.length}개 영역 자동 재검증 스캔(해결 전 ${session.beforeCount}건 · 건강도 ${session.beforeScore}점 대비 변화 측정)을 즉시 완료합니다.`
-                : `After reboot, the app auto-resumes and verifies fixes across ${session.selectedDomains.length} scan domains against baseline (${session.beforeCount} issue(s), score ${session.beforeScore}).`}
+                ? `재부팅 후 앱이 자동 복귀하여 ${effectiveSession.selectedDomains.length}개 영역 자동 재검증 스캔(해결 전 ${effectiveSession.beforeCount}건 · 건강도 ${effectiveSession.beforeScore}점 대비 변화 측정)을 즉시 완료합니다.`
+                : `After reboot, the app auto-resumes and verifies fixes across ${effectiveSession.selectedDomains.length} scan domains against baseline (${effectiveSession.beforeCount} issue(s), score ${effectiveSession.beforeScore}).`}
             </p>
           ) : (
             <p className={`text-xs leading-relaxed ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>

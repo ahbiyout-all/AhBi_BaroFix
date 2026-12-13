@@ -106,6 +106,7 @@ interface AutoDiagnosticsPanelProps {
     options?: { skipAutoRebootPrompt?: boolean; sourceOverride?: 'auto_scan' }
   ) => Promise<boolean>;
   onCreateRestorePoint?: (silent?: boolean) => Promise<boolean>;
+  onRebootRequired?: () => void;
   onShowHelp?: (key: string, title?: string, desc?: string) => void;
 }
 
@@ -137,6 +138,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
   isExecuting = false,
   onExecuteFix,
   onCreateRestorePoint,
+  onRebootRequired,
   onShowHelp
 }) => {
   const isKo = lang === 'KO';
@@ -155,6 +157,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     setAutoScanOnLaunch,
     activeResumeSession,
     setActiveResumeSession,
+    pendingRebootNotice,
     setPendingRebootNotice,
     postRebootContinueRequest,
     setPostRebootContinueRequest
@@ -265,6 +268,8 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
   const cancelRequestedRef = useRef<boolean>(false);
   const onExecuteFixRef = useRef(onExecuteFix);
   onExecuteFixRef.current = onExecuteFix;
+  const onRebootRequiredRef = useRef(onRebootRequired);
+  onRebootRequiredRef.current = onRebootRequired;
   const initialAutoScanArmedRef = useRef<boolean>(autoScanOnLaunch);
   const handledResumeSessionIdRef = useRef<string | null>(null);
 
@@ -969,6 +974,18 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
       });
       await persistResumeSessionToDisk(session);
       setPendingRebootNotice(session);
+      onRebootRequiredRef.current?.();
+      setStatusBanner({
+        id: `autoscan-single-reboot-${Date.now()}`,
+        fixKey: issue.recommendedFixKey,
+        title: isKo ? issue.titleKo : issue.titleEn,
+        message: isKo
+          ? '작업이 적용되었습니다. 변경 사항 반영과 자동 재검증을 위해 시스템 재부팅이 필요합니다.'
+          : 'Fix applied. System reboot is required to finalize changes and verify.',
+        type: 'warning',
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+        needsReboot: true
+      });
       openModal('REBOOT_GUIDANCE', { session });
     }
   };
@@ -1105,6 +1122,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
       });
       await persistResumeSessionToDisk(session);
       setPendingRebootNotice(session);
+      onRebootRequiredRef.current?.();
       setPhase('diagnosed');
       setStatusBanner({
         id: `autoscan-reboot-needed-${Date.now()}`,
@@ -2168,6 +2186,69 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
                 </p>
               </div>
             </div>
+          </div>
+        )}
+
+        {/* Persistent Reboot Guidance & Auto-Resume Action Banner */}
+        {(pendingRebootNotice || report?.telemetry?.pendingReboot) && (
+          <div
+            role="region"
+            aria-label={isKo ? '재부팅 안내 및 이어서 작업' : 'Reboot Guidance & Continuation'}
+            className={`p-4 rounded-xl border flex flex-wrap items-center justify-between gap-3 ${
+              isLight
+                ? 'bg-amber-50 border-amber-300 text-amber-950'
+                : 'bg-amber-950/35 border-amber-500/40 text-amber-100'
+            }`}
+          >
+            <div className="flex items-start gap-2.5 min-w-0 flex-1">
+              <RotateCcw className={`w-5 h-5 shrink-0 mt-0.5 ${isLight ? 'text-amber-700' : 'text-amber-400'}`} />
+              <div className="space-y-0.5 min-w-0">
+                <div className="text-sm font-bold">
+                  {pendingRebootNotice
+                    ? (isKo ? '재부팅 안내 · 변경 반영 및 자동 이어서 작업 대기 중' : 'Reboot Guidance · Changes & Continuation Pending')
+                    : (isKo ? 'Windows OS 재부팅 대기 플래그 감지됨' : 'Windows Pending Reboot Detected')}
+                </div>
+                <p className={`text-xs ${isLight ? 'text-amber-900/90' : 'text-amber-200/85'}`}>
+                  {pendingRebootNotice
+                    ? pendingRebootNotice.remainingIssues.length > 0
+                      ? (isKo
+                          ? `적용 완료 ${pendingRebootNotice.completedFixes.filter((f) => f.succeeded).length}건 · 재부팅 후 남은 복구 ${pendingRebootNotice.remainingIssues.length}건 및 재검증이 자동 이어집니다.`
+                          : `${pendingRebootNotice.completedFixes.filter((f) => f.succeeded).length} applied · ${pendingRebootNotice.remainingIssues.length} queued fix(es) and rescan will auto-resume after reboot.`)
+                      : (isKo
+                          ? `적용 완료 ${pendingRebootNotice.completedFixes.filter((f) => f.succeeded).length}건 · 재부팅 후 자동 복귀 및 검증을 완료합니다.`
+                          : `${pendingRebootNotice.completedFixes.filter((f) => f.succeeded).length} applied · Reboot to finalize changes and auto-verify.`)
+                    : (isKo
+                        ? '시스템 업데이트 또는 드라이버 변경으로 인해 Windows가 재부팅을 기다리고 있습니다. 자동 재부팅 및 이어서 점검을 시작할 수 있습니다.'
+                        : 'Windows has a pending system reboot flag. Start guided reboot to finalize pending OS updates and verify health.')}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                const session =
+                  pendingRebootNotice ||
+                  createRebootResumeSession({
+                    source: 'auto_scan',
+                    featureTab: 'auto_scan',
+                    targetDrive: report?.targetDrive || targetDrive,
+                    scanDepth: report?.scanDepth || scanDepth,
+                    selectedDomains: report?.selectedDomains || selectedDomains,
+                    beforeCount: activeReportIssues.length,
+                    beforeScore: report?.overallHealthScore ?? 100,
+                    completedFixes: [],
+                    remainingIssues: [],
+                    shouldVerifyRescan: true
+                  });
+                setPendingRebootNotice(session);
+                openModal('REBOOT_GUIDANCE', { session });
+              }}
+              className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[38px] rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>{isKo ? '재부팅 안내 · 자동 재부팅' : 'Open Reboot Guidance'}</span>
+            </button>
           </div>
         )}
 

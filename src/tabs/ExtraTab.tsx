@@ -1672,6 +1672,21 @@ const ExtraTab: React.FC<MiscTabProps> = ({
     return runSystemAction('fast-startup', { cmd }, lang === 'KO' ? '빠른 시작 켜기 설정 중...' : 'Enabling Fast Startup...');
   };
 
+  const handleDisableFastStartup = () => {
+    const cmd = `
+      reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power" /v "HiberbootEnabled" /t REG_DWORD /d 0 /f
+    `.trim();
+    return runSystemAction('disable-fast-startup', { cmd }, lang === 'KO' ? '빠른 시작(Hiberboot) 비활성화 중...' : 'Disabling Fast Startup (Hiberboot)...');
+  };
+
+  const handleFixWinRE = () => {
+    const cmd = `
+      reagentc /enable
+      reagentc /info
+    `.trim();
+    return runSystemAction('fix-winre', { cmd }, lang === 'KO' ? 'Windows 복구 환경(WinRE) 활성화 중...' : 'Enabling Windows Recovery Environment (WinRE)...');
+  };
+
   const handleStoreUpdateBlock = () => {
     const cmd = `
       reg add "HKLM\\SOFTWARE\\Policies\\Microsoft\\WindowsStore" /v "AutoDownload" /t REG_DWORD /d 2 /f
@@ -1895,6 +1910,8 @@ const ExtraTab: React.FC<MiscTabProps> = ({
     formatPartition: handleFormatPartition,
     defenderScan: handleDefenderScan,
     fastStartup: handleFastStartup,
+    disableFastStartup: handleDisableFastStartup,
+    fixWinRE: handleFixWinRE,
     storeUpdateBlock: handleStoreUpdateBlock,
     visualEffects: handleVisualEffects,
     disableSmb1: handleDisableSmb1,
@@ -1907,7 +1924,17 @@ const ExtraTab: React.FC<MiscTabProps> = ({
 
   const executeHandler = async (key: string, options?: ExecuteFixOptions): Promise<boolean> => {
     if (actionLockRef.current) return false;
-    const handler = handlers[key];
+    const catalogFallback = FIX_COMMAND_CATALOG[key];
+    const handler =
+      handlers[key] ||
+      (catalogFallback
+        ? () =>
+            runSystemAction(
+              catalogFallback.actionId,
+              { cmd: catalogFallback.cmd },
+              lang === 'KO' ? catalogFallback.loadingKo : catalogFallback.loadingEn
+            )
+        : undefined);
     if (!handler) return false;
 
     actionLockRef.current = true;
@@ -2369,6 +2396,7 @@ const ExtraTab: React.FC<MiscTabProps> = ({
           isExecuting={isExecuting}
           onExecuteFix={executeHandler}
           onCreateRestorePoint={createRestorePoint}
+          onRebootRequired={onRebootRequired}
           onShowHelp={onShowHelp}
         />
       </div>

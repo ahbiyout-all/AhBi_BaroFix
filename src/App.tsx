@@ -48,6 +48,7 @@ const App: React.FC = () => {
     setIsRamAccelerated,
     setStatusBanner,
     setActiveResumeSession,
+    pendingRebootNotice,
     setPendingRebootNotice,
     setPostRebootContinueRequest,
     simulatedRebootOverlay
@@ -76,6 +77,13 @@ const App: React.FC = () => {
   const theme = THEMES[themeId] || THEMES.black;
   const t = I18N[lang] || I18N.KO;
   const [isAdminDismissed, setIsAdminDismissed] = useState(false);
+  const [dismissedToastSessionId, setDismissedToastSessionId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (pendingRebootNotice?.sessionId && pendingRebootNotice.sessionId !== dismissedToastSessionId) {
+      setShowRebootToast(true);
+    }
+  }, [pendingRebootNotice?.sessionId, dismissedToastSessionId, setShowRebootToast]);
 
   // Ctrl + Mouse Wheel Zoom implementation
   useEffect(() => {
@@ -296,7 +304,12 @@ const App: React.FC = () => {
     const performAutoUpdateCheck = async () => {
       try {
         const updateRes = await gitHubUpdaterService.checkForUpdates(false);
-        if (updateRes.hasUpdate && !updateRes.isDismissed && updateRes.releaseInfo) {
+        if (
+          updateRes.hasUpdate &&
+          !updateRes.isDismissed &&
+          updateRes.releaseInfo &&
+          useModalStore.getState().activeModal !== 'REBOOT_GUIDANCE'
+        ) {
           openModal('GITHUB_UPDATE', {
             releaseInfo: updateRes.releaseInfo,
             currentVersion: updateRes.currentVersion,
@@ -451,8 +464,18 @@ ${exePath}
         </div>
       )}
 
-      {showRebootToast && (
-        <RebootToast t={t} runSystemAction={runSystemAction} setShowRebootToast={setShowRebootToast} />
+      {(showRebootToast ||
+        (Boolean(pendingRebootNotice) && pendingRebootNotice?.sessionId !== dismissedToastSessionId)) && (
+        <RebootToast
+          t={t}
+          runSystemAction={runSystemAction}
+          setShowRebootToast={(show) => {
+            setShowRebootToast(show);
+            if (!show && pendingRebootNotice?.sessionId) {
+              setDismissedToastSessionId(pendingRebootNotice.sessionId);
+            }
+          }}
+        />
       )}
 
       <EngineerMenuBar 

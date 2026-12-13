@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence, useDragControls, useMotionValue, animate } from 'motion/react';
 import { useAppStore } from '@/store/useAppStore';
+import { THEMES } from '@/constants';
 import { Minus } from 'lucide-react';
 
 export type ModalTypeStyle = 'center' | 'sidebar' | 'full';
@@ -28,7 +29,8 @@ const ModalWrapper: React.FC<ModalWrapperProps> = ({
   maxWidth = "max-w-2xl",
   preventCloseOnOutsideClick = false
 }) => {
-  const { lang } = useAppStore();
+  const { lang, themeId } = useAppStore();
+  const isLight = Boolean(THEMES[themeId]?.isLight);
 
   const dragControls = useDragControls();
   const x = useMotionValue(0);
@@ -92,7 +94,7 @@ const ModalWrapper: React.FC<ModalWrapperProps> = ({
   return (
     <AnimatePresence>
       {isOpen && (
-        <div className={`fixed inset-0 z-[200] overflow-hidden flex transition-all ${isMinimized ? 'pointer-events-none' : ''}`}>
+        <div className={`fixed inset-0 z-[9990] overflow-hidden flex transition-all ${isMinimized ? 'pointer-events-none' : ''}`}>
           {/* Enhanced Technical Backdrop */}
           {!isMinimized && (
             <motion.div
@@ -136,7 +138,7 @@ const ModalWrapper: React.FC<ModalWrapperProps> = ({
               dragConstraints={constraints}
               className={`
                 pointer-events-auto flex flex-col relative
-                ${type === 'center' ? `${maxWidth} w-full rounded-[32px] border border-white/10 shadow-[0_30px_60px_-15px_rgba(0,0,0,0.5)] bg-slate-900 overflow-hidden` : ''}
+                ${type === 'center' ? `${maxWidth} w-full rounded-[32px] border shadow-[0_30px_60px_-15px_rgba(0,0,0,0.5)] overflow-hidden ${isLight ? 'border-slate-300 bg-white' : 'border-white/10 bg-slate-900'}` : ''}
                 ${type === 'sidebar' ? 'w-80 h-full border-l border-white/10 bg-slate-950 shadow-[-10px_0_40px_rgba(0,0,0,0.4)]' : ''}
                 ${type === 'full' ? 'w-full h-full bg-slate-950' : ''}
                 ${className}
@@ -156,7 +158,7 @@ const ModalWrapper: React.FC<ModalWrapperProps> = ({
                     }
                   }}
                   onDoubleClick={handleDoubleClick}
-                  className="w-full h-8 shrink-0 bg-slate-950/40 border-b border-white/5 flex items-center justify-between px-6 cursor-grab active:cursor-grabbing select-none group"
+                  className={`w-full h-8 shrink-0 border-b flex items-center justify-between px-6 cursor-grab active:cursor-grabbing select-none group ${isLight ? 'bg-slate-100/90 border-slate-200' : 'bg-slate-950/40 border-white/5'}`}
                   title={lang === 'KO' ? '드래그하여 창 이동 / 더블클릭 시 중앙 복원' : 'Drag to move window / Double-click to re-center'}
                 >
                   <div className="flex items-center gap-1.5 pointer-events-none">

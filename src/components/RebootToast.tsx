@@ -1,8 +1,14 @@
-import React from 'react';
-import { RotateCcw, AlertTriangle, X } from 'lucide-react';
+import React, { useState } from 'react';
+import { RotateCcw, AlertTriangle, X, Loader2 } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
 import { useModalStore } from '@/store/useModalStore';
-import { createRebootResumeSession } from '@/services/rebootResumeService';
+import {
+  createRebootResumeSession,
+  isDesktopWindowsBridge,
+  persistResumeSessionToDisk,
+  registerPostRebootAutoLaunch,
+  triggerSystemOsReboot
+} from '@/services/rebootResumeService';
 
 interface RebootToastProps {
   t: any;
@@ -11,24 +17,69 @@ interface RebootToastProps {
 }
 
 const RebootToast: React.FC<RebootToastProps> = ({ t, runSystemAction, setShowRebootToast }) => {
-  const { lang, pendingRebootNotice, targetDrive } = useAppStore();
+  const {
+    lang,
+    isWinPE,
+    pendingRebootNotice,
+    setPendingRebootNotice,
+    setSimulatedRebootOverlay,
+    targetDrive
+  } = useAppStore();
   const openModal = useModalStore((s) => s.openModal);
+  const [isRebooting, setIsRebooting] = useState(false);
   const isKo = lang === 'KO';
 
+  const resolveSession = () =>
+    pendingRebootNotice ||
+    createRebootResumeSession({
+      source: 'manual',
+      featureTab: 'auto_scan',
+      targetDrive,
+      completedFixes: [],
+      shouldVerifyRescan: false
+    });
+
   const handleOpenGuidance = () => {
-    const session =
-      pendingRebootNotice ||
-      createRebootResumeSession({
-        source: 'manual',
-        featureTab: 'auto_scan',
-        targetDrive,
-        completedFixes: [],
-        shouldVerifyRescan: false
-      });
+    const session = resolveSession();
+    setPendingRebootNotice(session);
     openModal('REBOOT_GUIDANCE', {
       session,
       onCancelReboot: () => setShowRebootToast(false)
     });
+  };
+
+  const handleImmediateReboot = async () => {
+    if (isRebooting) return;
+    setIsRebooting(true);
+    const session = {
+      ...resolveSession(),
+      autoLaunchEnabled: !isWinPE,
+      status: 'rebooting' as const
+    };
+    try {
+      if (session.autoLaunchEnabled) {
+        const regRes = await registerPostRebootAutoLaunch();
+        if (!regRes.success && isDesktopWindowsBridge()) {
+          handleOpenGuidance();
+          return;
+        }
+      }
+      await persistResumeSessionToDisk(session);
+      setPendingRebootNotice(null);
+      setShowRebootToast(false);
+
+      if (!isDesktopWindowsBridge()) {
+        setSimulatedRebootOverlay({ active: true, session });
+        return;
+      }
+
+      const rebootRes = await triggerSystemOsReboot(2);
+      if (!rebootRes.success) {
+        await runSystemAction('system-reboot', { delaySec: 2 }, 'SYSTEM_REBOOT');
+      }
+    } finally {
+      setIsRebooting(false);
+    }
   };
 
   return (
@@ -60,10 +111,12 @@ const RebootToast: React.FC<RebootToastProps> = ({ t, runSystemAction, setShowRe
 
         <button
           type="button"
-          onClick={() => runSystemAction('system-reboot', { delaySec: 2 }, 'SYSTEM_REBOOT')}
-          className="px-3 py-1.5 min-h-[32px] bg-amber-900/45 hover:bg-amber-900/65 border border-white/25 text-white text-xs font-semibold rounded-lg cursor-pointer transition-colors"
+          disabled={isRebooting}
+          onClick={() => void handleImmediateReboot()}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[32px] bg-amber-900/45 hover:bg-amber-900/65 border border-white/25 text-white text-xs font-semibold rounded-lg cursor-pointer transition-colors disabled:opacity-50"
         >
-          {t.rebootNow}
+          {isRebooting && <Loader2 className="w-3 h-3 animate-spin" />}
+          <span>{t.rebootNow}</span>
         </button>
 
         <button
