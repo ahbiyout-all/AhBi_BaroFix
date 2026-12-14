@@ -6,11 +6,59 @@ import type { SymptomDomain, SymptomChoice } from '@/constants/symptomWizardData
 export const WIZARD_KB_URLS = {
   siteUrl: 'https://ahbiyout-all.github.io/windows-fix-wizard/',
   issuesJsonUrl: 'https://raw.githubusercontent.com/ahbiyout-all/windows-fix-wizard/main/data/issues.json',
-  feedJsonUrl: 'https://raw.githubusercontent.com/ahbiyout-all/windows-fix-wizard/main/data/github-feed.json'
+  issuesMirrorUrl: 'https://ahbiyout-all.github.io/windows-fix-wizard/data/issues.json',
+  feedJsonUrl: 'https://raw.githubusercontent.com/ahbiyout-all/windows-fix-wizard/main/data/github-feed.json',
+  feedMirrorUrl: 'https://ahbiyout-all.github.io/windows-fix-wizard/data/github-feed.json'
 } as const;
+
+export const WIZARD_ISSUE_MIRRORS: readonly string[] = [
+  WIZARD_KB_URLS.issuesJsonUrl,
+  WIZARD_KB_URLS.issuesMirrorUrl
+];
+
+export const WIZARD_FEED_MIRRORS: readonly string[] = [
+  WIZARD_KB_URLS.feedJsonUrl,
+  WIZARD_KB_URLS.feedMirrorUrl
+];
 
 export type KnowledgeSyncStatus = 'idle' | 'syncing' | 'synced' | 'offline_cache' | 'error';
 export type KnowledgeSourceMode = 'remote' | 'cache' | 'seed';
+export type WizardMirrorOrigin = 'primary' | 'pages_mirror';
+
+export interface WizardSyncDelta {
+  added: number;
+  updated: number;
+  total: number;
+  mirrorUsed: WizardMirrorOrigin;
+}
+
+export class WizardSyncError extends Error {
+  code: 'OFFLINE' | 'TIMEOUT' | 'HTTP' | 'INVALID_PAYLOAD';
+  constructor(message: string, code: 'OFFLINE' | 'TIMEOUT' | 'HTTP' | 'INVALID_PAYLOAD') {
+    super(message);
+    this.name = 'WizardSyncError';
+    this.code = code;
+  }
+}
+
+export const isBrowserOnline = (): boolean => {
+  if (typeof navigator === 'undefined') return true;
+  if ('onLine' in navigator && typeof navigator.onLine === 'boolean') {
+    return navigator.onLine;
+  }
+  return true;
+};
+
+export const isLikelyConnectivityError = (err: unknown): boolean => {
+  if (!isBrowserOnline()) return true;
+  if (err instanceof WizardSyncError) {
+    return err.code === 'OFFLINE' || err.code === 'TIMEOUT';
+  }
+  const msg = err instanceof Error ? `${err.name} ${err.message}` : String(err);
+  return /offline|network|failed to fetch|fetch|abort|timeout|err_internet|enotfound|econnrefused|ehostunreach|etimedout/i.test(
+    msg
+  );
+};
 
 export interface WizardIssueRecord {
   id: string;
@@ -540,20 +588,94 @@ export const BUILTIN_WIZARD_SEED_ISSUES: WizardIssueRecord[] = ([
   }
 ] as unknown[]).map(normalizeWizardIssue).filter((x): x is WizardIssueRecord => x !== null);
 
+const normalizeFeedMeta = (raw: unknown): WizardFeedMeta | null => {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  return {
+    lastCollectedAt: typeof obj.lastCollectedAt === 'string' ? obj.lastCollectedAt : undefined,
+    targetCategory: typeof obj.targetCategory === 'string' ? obj.targetCategory : undefined,
+    newlyAddedCount: typeof obj.newlyAddedCount === 'number' && Number.isFinite(obj.newlyAddedCount) ? obj.newlyAddedCount : undefined,
+    totalIssuesCount: typeof obj.totalIssuesCount === 'number' && Number.isFinite(obj.totalIssuesCount) ? obj.totalIssuesCount : undefined,
+    source: typeof obj.source === 'string' ? obj.source : undefined
+  };
+};
+
+const getIssueRichnessScore = (issue: WizardIssueRecord): number =>
+  issue.manualSteps.length * 2 +
+  issue.sourceUrls.length +
+  (issue.script ? 3 : 0) +
+  (issue.symptoms ? 1 : 0);
+
+export const dedupeWizardIssues = (items: WizardIssueRecord[]): WizardIssueRecord[] => {
+  const byId = new Map<string, WizardIssueRecord>();
+  for (const item of items) {
+    const key = item.id.trim().toLowerCase();
+    if (!key) continue;
+    const prev = byId.get(key);
+    if (!prev) {
+      byId.set(key, item);
+      continue;
+    }
+    const prevTs = prev.updatedAt ? Date.parse(prev.updatedAt) : NaN;
+    const nextTs = item.updatedAt ? Date.parse(item.updatedAt) : NaN;
+    if (!Number.isNaN(nextTs) && (Number.isNaN(prevTs) || nextTs > prevTs)) {
+      byId.set(key, item);
+    } else if (getIssueRichnessScore(item) > getIssueRichnessScore(prev)) {
+      byId.set(key, item);
+    }
+  }
+  return Array.from(byId.values());
+};
+
+export const computeWizardSyncDelta = (
+  previousIssues: WizardIssueRecord[],
+  nextIssues: WizardIssueRecord[],
+  mirrorUsed: WizardMirrorOrigin
+): WizardSyncDelta => {
+  const prevById = new Map<string, WizardIssueRecord>();
+  for (const item of previousIssues) {
+    prevById.set(item.id.trim().toLowerCase(), item);
+  }
+  let added = 0;
+  let updated = 0;
+  for (const item of nextIssues) {
+    const prev = prevById.get(item.id.trim().toLowerCase());
+    if (!prev) {
+      added += 1;
+    } else if (
+      prev.updatedAt !== item.updatedAt ||
+      prev.title !== item.title ||
+      prev.symptoms !== item.symptoms ||
+      prev.script !== item.script ||
+      prev.manualSteps.length !== item.manualSteps.length
+    ) {
+      updated += 1;
+    }
+  }
+  return {
+    added,
+    updated,
+    total: nextIssues.length,
+    mirrorUsed
+  };
+};
+
 export const loadCachedWizardKnowledge = (): KnowledgeCachePayload | null => {
   try {
     const raw = safeStorage.getItem(WIZARD_KB_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<KnowledgeCachePayload>;
     if (!parsed || !Array.isArray(parsed.issues)) return null;
-    const normalized = parsed.issues
-      .map(normalizeWizardIssue)
-      .filter((x): x is WizardIssueRecord => x !== null);
+    const normalized = dedupeWizardIssues(
+      parsed.issues
+        .map(normalizeWizardIssue)
+        .filter((x): x is WizardIssueRecord => x !== null)
+    );
     if (normalized.length === 0) return null;
     return {
       version: 1,
       lastSyncedAt: typeof parsed.lastSyncedAt === 'string' ? parsed.lastSyncedAt : new Date(0).toISOString(),
-      feedMeta: parsed.feedMeta || null,
+      feedMeta: normalizeFeedMeta(parsed.feedMeta),
       issues: normalized
     };
   } catch {
@@ -577,6 +699,9 @@ export const isKnowledgeCacheFresh = (lastSyncedAt: string | null): boolean => {
 };
 
 const fetchJsonWithTimeout = async <T>(url: string, timeoutMs = 8000): Promise<T> => {
+  if (!isBrowserOnline()) {
+    throw new WizardSyncError('Browser is offline', 'OFFLINE');
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -586,39 +711,86 @@ const fetchJsonWithTimeout = async <T>(url: string, timeoutMs = 8000): Promise<T
       signal: controller.signal
     });
     if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
+      throw new WizardSyncError(`HTTP ${res.status}`, 'HTTP');
     }
     return (await res.json()) as T;
+  } catch (err) {
+    if (err instanceof WizardSyncError) throw err;
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new WizardSyncError(`Timeout after ${timeoutMs}ms`, 'TIMEOUT');
+    }
+    throw err;
   } finally {
     clearTimeout(timer);
   }
 };
 
-export const fetchRemoteWizardKnowledge = async (): Promise<{
+const fetchJsonFromMirrors = async <T>(
+  urls: readonly string[],
+  timeoutMs: number,
+  validate: (data: unknown) => data is T
+): Promise<{ data: T; mirrorIndex: number }> => {
+  let lastErr: unknown = null;
+  for (let i = 0; i < urls.length; i += 1) {
+    if (!isBrowserOnline()) {
+      throw new WizardSyncError('Browser is offline', 'OFFLINE');
+    }
+    try {
+      const payload = await fetchJsonWithTimeout<unknown>(urls[i], timeoutMs);
+      if (!validate(payload)) {
+        throw new WizardSyncError('Invalid JSON payload shape', 'INVALID_PAYLOAD');
+      }
+      return { data: payload, mirrorIndex: i };
+    } catch (err) {
+      lastErr = err;
+      if (err instanceof WizardSyncError && err.code === 'OFFLINE') {
+        throw err;
+      }
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr || 'Mirror fetch failed'));
+};
+
+export const fetchRemoteWizardKnowledge = async (
+  previousIssues: WizardIssueRecord[] = []
+): Promise<{
   issues: WizardIssueRecord[];
   feedMeta: WizardFeedMeta | null;
   syncedAt: string;
+  delta: WizardSyncDelta;
 }> => {
   const [issuesRes, feedRes] = await Promise.allSettled([
-    fetchJsonWithTimeout<unknown[]>(WIZARD_KB_URLS.issuesJsonUrl, 9000),
-    fetchJsonWithTimeout<WizardFeedMeta>(WIZARD_KB_URLS.feedJsonUrl, 6000)
+    fetchJsonFromMirrors<unknown[]>(
+      WIZARD_ISSUE_MIRRORS,
+      7500,
+      (data): data is unknown[] => Array.isArray(data)
+    ),
+    fetchJsonFromMirrors<Record<string, unknown>>(
+      WIZARD_FEED_MIRRORS,
+      5500,
+      (data): data is Record<string, unknown> => Boolean(data && typeof data === 'object' && !Array.isArray(data))
+    )
   ]);
 
-  if (issuesRes.status !== 'fulfilled' || !Array.isArray(issuesRes.value)) {
-    const errMsg = issuesRes.status === 'rejected' ? String(issuesRes.reason) : 'Invalid issues payload';
-    throw new Error(errMsg);
+  if (issuesRes.status !== 'fulfilled') {
+    const err = issuesRes.reason;
+    throw err instanceof Error ? err : new Error(String(err || 'Failed to fetch issues'));
   }
 
-  const normalized = issuesRes.value
-    .map(normalizeWizardIssue)
-    .filter((x): x is WizardIssueRecord => x !== null);
+  const normalized = dedupeWizardIssues(
+    issuesRes.value.data
+      .map(normalizeWizardIssue)
+      .filter((x): x is WizardIssueRecord => x !== null)
+  );
 
   if (normalized.length === 0) {
-    throw new Error('No valid issues returned from Windows Fix Wizard repository');
+    throw new WizardSyncError('No valid issues returned from Windows Fix Wizard repository', 'INVALID_PAYLOAD');
   }
 
-  const feedMeta = feedRes.status === 'fulfilled' && feedRes.value ? feedRes.value : null;
+  const feedMeta = feedRes.status === 'fulfilled' ? normalizeFeedMeta(feedRes.value.data) : null;
   const syncedAt = new Date().toISOString();
+  const mirrorUsed: WizardMirrorOrigin = issuesRes.value.mirrorIndex === 0 ? 'primary' : 'pages_mirror';
+  const delta = computeWizardSyncDelta(previousIssues, normalized, mirrorUsed);
 
   saveCachedWizardKnowledge({
     version: 1,
@@ -627,7 +799,7 @@ export const fetchRemoteWizardKnowledge = async (): Promise<{
     issues: normalized
   });
 
-  return { issues: normalized, feedMeta, syncedAt };
+  return { issues: normalized, feedMeta, syncedAt, delta };
 };
 
 export const searchWizardIssues = (

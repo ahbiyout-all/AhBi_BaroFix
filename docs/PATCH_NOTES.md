@@ -1,3 +1,22 @@
+# 🛠 AhBi_BaroFix v0.9.4 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.9.4 (Windows Fix Wizard Knowledge Sync Hardening & Deferred Offline Auto-Retry — Multi-Mirror Fallback, ID Deduplication, Delta Tracking, Network Recovery Listeners & Post-Fix Sync)
+- **배포일**: 2026년 12월 14일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. Windows Fix Wizard 지식베이스 다중 미러 폴백 · 중복 제거 및 변경분(Delta) 추적 (`wizardKnowledgeService.ts`)
+- **다중 원격 미러 폴백(`WIZARD_ISSUE_MIRRORS` · `WIZARD_FEED_MIRRORS`)**: `raw.githubusercontent.com` 장애·차단·타임아웃 시 `ahbiyout-all.github.io/windows-fix-wizard/data/` GitHub Pages 미러로 자동 페일오버하며, `navigator.onLine === false` 오프라인 상태에서는 타임아웃 대기 없이 즉시 `OFFLINE`으로 판별해 불필요한 지연을 제거했습니다.
+- **이슈 정규화 ID 중복 제거 & 메타데이터 안전 검증**: `dedupeWizardIssues`로 동일 ID 항목을 최신 `updatedAt` 또는 상세도 기준으로 단일화하고, `normalizeFeedMeta`로 피드 메타데이터 스키마를 검증하며, 이전 목록 대비 신규·갱신·사용 미러 정보를 산출하는 `computeWizardSyncDelta`를 도입했습니다.
+
+### 2. 실행 직후 오프라인 지연 재동기화 스케줄러 및 네트워크 복구 연동 (`useKnowledgeStore.ts`, `App.tsx`, `ExtraTab.tsx`)
+- **백그라운드 지연 재시도(`pendingDeferredSync` · 지수 백오프)**: 앱 실행 직후 Wi-Fi·DHCP·WinPE 네트워크가 아직 준비되지 않았더라도 내장 시드 또는 로컬 캐시 가이드를 즉시 로드한 뒤 `offline_cache` 상태로 전환하고, `15초 → 30초 → 60초 → 2분 → 5분` 지수 백오프 및 10분 주기 체크로 백그라운드 자동 재동기화를 예약합니다.
+- **OS 네트워크 복구 · 창 활성화 · 네트워크 복구 실행 후 즉시 재시도**: `window 'online'`, `visibilitychange`/`focus`, 도구 탭 진입 시 지연 동기화 대기(`pendingDeferredSync`) 상태를 자동 해소하며, `flushDNS`·`resetNetwork`·`restartNetAdapters` 등 네트워크 복구 도구가 성공하면 `ahbi-network-restored` 이벤트를 발행해 2.5초 후 지식베이스를 자동 재동기화합니다.
+- **상태 UI & 활동 로그 보강 (`ExtraTab.tsx`, `App.tsx`)**: 카탈로그 상단 바와 `수집된 오류 해결 가이드 · Windows Fix Wizard` 섹션 헤더에 `오프라인 · 연결 시 자동 재시도` / 다음 재시도 시각 / 미러·신규 건수(`+N`) 배지 및 **연결 확인 및 재동기화 / 지금 동기화** 버튼을 직접 배치하고, `App.tsx` 활동 로그에 오프라인 대기 및 복구 완료 알림을 1회씩 기록하도록 개선했습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.9.3 (PATCH) 노트 (Patch Notes)
 
 ## 📅 패치 개요

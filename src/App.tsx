@@ -365,6 +365,58 @@ const App: React.FC = () => {
     };
   }, [openModal, addLog]);
 
+  // Windows Fix Wizard Knowledge Base: log offline deferred standby and automatic recovery sync once
+  const loggedKbOfflineRef = useRef<boolean>(false);
+  const lastLoggedKbSyncAtRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    let unsubscribe: (() => void) | null = null;
+    let active = true;
+
+    import('@/store/useKnowledgeStore')
+      .then(({ useKnowledgeStore }) => {
+        if (!active) return;
+        const evaluateState = (state: ReturnType<typeof useKnowledgeStore.getState>) => {
+          if (state.pendingDeferredSync && state.status !== 'syncing' && !loggedKbOfflineRef.current) {
+            loggedKbOfflineRef.current = true;
+            addLog(
+              langRef.current === 'KO'
+                ? `[지식베이스] 초기 인터넷 미연결/지연으로 로컬 가이드(${state.issues.length}건)를 우선 로드했으며, 연결 복구 시 자동 재동기화합니다.`
+                : `[KNOWLEDGE BASE] Initial sync deferred while offline; loaded ${state.issues.length} local guide(s) and queued auto-sync on recovery.`,
+              'info'
+            );
+          }
+
+          if (
+            state.status === 'synced' &&
+            state.sourceMode === 'remote' &&
+            state.lastSyncOrigin === 'deferred' &&
+            state.lastSyncedAt &&
+            state.lastSyncedAt !== lastLoggedKbSyncAtRef.current
+          ) {
+            lastLoggedKbSyncAtRef.current = state.lastSyncedAt;
+            loggedKbOfflineRef.current = false;
+            const addedCount = state.lastSyncDelta?.added ?? 0;
+            addLog(
+              langRef.current === 'KO'
+                ? `[지식베이스] 네트워크 연결 복구 후 Windows Fix Wizard 해결 가이드 ${state.issues.length}건을 자동 동기화했습니다${addedCount > 0 ? ` (+${addedCount} 신규)` : ''}.`
+                : `[KNOWLEDGE BASE] Auto-synced ${state.issues.length} Windows Fix Wizard guide(s) after network recovery${addedCount > 0 ? ` (+${addedCount} new)` : ''}.`,
+              'success'
+            );
+          }
+        };
+
+        evaluateState(useKnowledgeStore.getState());
+        unsubscribe = useKnowledgeStore.subscribe(evaluateState);
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+      if (unsubscribe) unsubscribe();
+    };
+  }, [addLog]);
+
   // Remove the old hasCheckedAdmin effect since we do it inside initPaths now
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {

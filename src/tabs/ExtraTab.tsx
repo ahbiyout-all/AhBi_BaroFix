@@ -126,6 +126,10 @@ const ExtraTab: React.FC<MiscTabProps> = ({
     status: knowledgeStatus,
     sourceMode: knowledgeSourceMode,
     lastSyncedAt: knowledgeLastSyncedAt,
+    pendingDeferredSync,
+    deferredReason,
+    nextRetryAt,
+    lastSyncDelta,
     initializeKnowledge,
     syncKnowledge
   } = useKnowledgeStore();
@@ -2034,6 +2038,12 @@ const ExtraTab: React.FC<MiscTabProps> = ({
       const resOutput = hasResultObj && typeof res.output === 'string' ? res.output : undefined;
 
       if (succeeded) {
+        if (
+          typeof window !== 'undefined' &&
+          ['flushDNS', 'resetNetwork', 'restartNetAdapters', 'resetWinHTTPProxy', 'resetNetworkProfiles', 'fixNetworkIcon', 'fixAutoTuning', 'setNetworkPrivate', 'clearARP'].includes(key)
+        ) {
+          window.dispatchEvent(new CustomEvent('ahbi-network-restored', { detail: { fixKey: key } }));
+        }
         const needsReboot = doesFixRequireReboot(key, resOutput);
         recordFixAppliedBaseline(key);
         setFixStatus(key, { status: 'success', timestamp: endTime });
@@ -2763,7 +2773,11 @@ const ExtraTab: React.FC<MiscTabProps> = ({
                         knowledgeStatus === 'syncing'
                           ? '동기화 중'
                           : knowledgeSourceMode === 'remote'
-                          ? '온라인 최신'
+                          ? `온라인 최신${lastSyncDelta?.mirrorUsed === 'pages_mirror' ? '(미러)' : ''}${lastSyncDelta && lastSyncDelta.added > 0 ? ` (+${lastSyncDelta.added})` : ''}`
+                          : pendingDeferredSync
+                          ? (deferredReason === 'offline'
+                              ? '오프라인 · 연결 시 자동 재시도'
+                              : '대기 중 · 백그라운드 자동 재동기화')
                           : knowledgeSourceMode === 'cache'
                           ? '오프라인 캐시'
                           : '기본 시드'
@@ -2772,7 +2786,11 @@ const ExtraTab: React.FC<MiscTabProps> = ({
                         knowledgeStatus === 'syncing'
                           ? 'Syncing'
                           : knowledgeSourceMode === 'remote'
-                          ? 'Online synced'
+                          ? `Online synced${lastSyncDelta?.mirrorUsed === 'pages_mirror' ? ' (Mirror)' : ''}${lastSyncDelta && lastSyncDelta.added > 0 ? ` (+${lastSyncDelta.added})` : ''}`
+                          : pendingDeferredSync
+                          ? (deferredReason === 'offline'
+                              ? 'Offline · Auto-sync queued'
+                              : 'Deferred · Auto-retry queued')
                           : knowledgeSourceMode === 'cache'
                           ? 'Offline cache'
                           : 'Built-in seed'
@@ -2782,6 +2800,16 @@ const ExtraTab: React.FC<MiscTabProps> = ({
                   <>
                     <span aria-hidden="true">·</span>
                     <span>{new Date(knowledgeLastSyncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                  </>
+                )}
+                {pendingDeferredSync && nextRetryAt && knowledgeStatus !== 'syncing' && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      {lang === 'KO'
+                        ? `재시도 ${new Date(nextRetryAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`
+                        : `Retry ${new Date(nextRetryAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`}
+                    </span>
                   </>
                 )}
                 <span aria-hidden="true">·</span>
@@ -2808,24 +2836,54 @@ const ExtraTab: React.FC<MiscTabProps> = ({
                         : `Collected Guides · Windows Fix Wizard (${visibleWizardEntries.length})`}
                     </h3>
                     <p className={`text-xs mt-0.5 ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
-                      {lang === 'KO'
-                        ? '오류 코드·블루스크린별 해결 절차와 스크립트 미리보기를 확인하고, 연결된 내장 안전 복구를 바로 실행할 수 있습니다.'
-                        : 'Inspect step-by-step guides, read-only command previews, and launch linked built-in safe fixes.'}
+                      {pendingDeferredSync && knowledgeStatus !== 'syncing'
+                        ? (lang === 'KO'
+                            ? '현재 오프라인/지연 상태로 로컬 가이드가 표시 중이며, 인터넷 연결이 감지되면 백그라운드에서 자동으로 최신 가이드를 동기화합니다.'
+                            : 'Showing local cache/seed guides while offline; latest guides will sync automatically once internet connects.')
+                        : (lang === 'KO'
+                            ? '오류 코드·블루스크린별 해결 절차와 스크립트 미리보기를 확인하고, 연결된 내장 안전 복구를 바로 실행할 수 있습니다.'
+                            : 'Inspect step-by-step guides, read-only command previews, and launch linked built-in safe fixes.')}
                     </p>
                   </div>
                 </div>
 
-                {catalogSourceFilter === 'all' && !searchQuery.trim() && selectedCategory === 'ALL' && visibleWizardEntries.length > 6 && (
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setCatalogSourceFilter('wizard')}
-                    className={`px-3 py-1.5 min-h-[36px] rounded-xl border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-                      isLight ? 'bg-slate-50 border-slate-300 text-slate-800 hover:bg-slate-100' : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
+                    disabled={knowledgeStatus === 'syncing'}
+                    onClick={() => void syncKnowledge(true, 'manual')}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50 ${
+                      pendingDeferredSync
+                        ? isLight
+                          ? 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
+                          : 'bg-amber-500/15 border-amber-500/35 text-amber-200 hover:bg-amber-500/25'
+                        : isLight
+                        ? 'bg-slate-50 border-slate-300 text-slate-800 hover:bg-slate-100'
+                        : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
                     }`}
                   >
-                    {lang === 'KO' ? `수집 가이드 ${visibleWizardEntries.length}건 전체 보기` : `Browse All ${visibleWizardEntries.length} Guides`}
+                    <RefreshCw className={`w-3.5 h-3.5 ${knowledgeStatus === 'syncing' ? 'animate-spin text-indigo-400' : ''}`} />
+                    <span>
+                      {knowledgeStatus === 'syncing'
+                        ? (lang === 'KO' ? '동기화 중...' : 'Syncing...')
+                        : pendingDeferredSync
+                        ? (lang === 'KO' ? '연결 확인 및 재동기화' : 'Retry Sync')
+                        : (lang === 'KO' ? '지금 동기화' : 'Sync Now')}
+                    </span>
                   </button>
-                )}
+
+                  {catalogSourceFilter === 'all' && !searchQuery.trim() && selectedCategory === 'ALL' && visibleWizardEntries.length > 6 && (
+                    <button
+                      type="button"
+                      onClick={() => setCatalogSourceFilter('wizard')}
+                      className={`px-3 py-1.5 min-h-[36px] rounded-xl border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                        isLight ? 'bg-slate-50 border-slate-300 text-slate-800 hover:bg-slate-100' : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
+                      }`}
+                    >
+                      {lang === 'KO' ? `수집 가이드 ${visibleWizardEntries.length}건 전체 보기` : `Browse All ${visibleWizardEntries.length} Guides`}
+                    </button>
+                  )}
+                </div>
               </div>
 
               {visibleWizardEntries.length === 0 ? (
