@@ -1,8 +1,8 @@
-; AhBi_BaroFix - Tauri NSIS Installer Hooks (v0.8.4)
+; AhBi_BaroFix - Tauri NSIS Installer Hooks (v0.9.3)
 ; Silent Windows Firewall Rule Registration (Base + Versioned) & Runtime Directory Setup
 
 !define AHBI_APP_NAME "AhBi_BaroFix"
-!define AHBI_APP_VERSIONED "AhBi_BaroFix v0.8.4"
+!define AHBI_APP_VERSIONED "AhBi_BaroFix v0.9.3"
 
 !macro NSIS_HOOK_POSTINSTALL
   CreateDirectory "$INSTDIR\bin"

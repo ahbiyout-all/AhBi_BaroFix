@@ -10,7 +10,8 @@ import { safeStorage } from '@/utils/safeStorage';
 import { useKnowledgeStore } from '@/store/useKnowledgeStore';
 import { useModalStore } from '@/store/useModalStore';
 import { searchWizardIssues } from '@/services/wizardKnowledgeService';
-import { FIX_COMMAND_CATALOG } from '@/services/fixCommandCatalog';
+import { FIX_COMMAND_CATALOG, getContextualFixCommandSpec } from '@/services/fixCommandCatalog';
+import { getRuntimeScanContext } from '@/services/windowsAutoScanner';
 import { Columns2, Columns3, Star, History, Globe, HelpCircle, Contrast, ScanSearch, Compass, Wrench, BookOpen, RefreshCw, Play, RotateCcw, CheckCircle2, Loader2, X } from 'lucide-react';
 import {
   RebootResumeSource,
@@ -407,8 +408,8 @@ const ExtraTab: React.FC<MiscTabProps> = ({
 
   const handleFixNightLight = () => {
     const cmd = `
-      Remove-Item -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\CloudStore\\Store\\DefaultAccount\\Current\\default$windows.data.bluelightreduction.bluelightreductionstate" -Recurse -Force -ErrorAction SilentlyContinue
-      Remove-Item -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\CloudStore\\Store\\DefaultAccount\\Current\\default$windows.data.bluelightreduction.settings" -Recurse -Force -ErrorAction SilentlyContinue
+      Remove-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\CloudStore\\Store\\DefaultAccount\\Current\\default$windows.data.bluelightreduction.bluelightreductionstate' -Recurse -Force -ErrorAction SilentlyContinue
+      Remove-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\CloudStore\\Store\\DefaultAccount\\Current\\default$windows.data.bluelightreduction.settings' -Recurse -Force -ErrorAction SilentlyContinue
     `.trim();
     runSystemAction('fix-night-light', { cmd }, lang === 'KO' ? '야간 모드 복구 중...' : 'Fixing Night Light...');
   };
@@ -527,7 +528,7 @@ const ExtraTab: React.FC<MiscTabProps> = ({
 
   const handleClearEventLogs = () => {
     const cmd = `
-      wevtutil el | ForEach-Object { wevtutil cl $_ } -ErrorAction SilentlyContinue
+      wevtutil el | ForEach-Object { wevtutil cl "$_" 2>$null | Out-Null }
     `.trim();
     runSystemAction('clear-event-logs', { cmd }, lang === 'KO' ? '이벤트 로그 초기화 중...' : 'Clearing Event Logs...');
   };
@@ -541,9 +542,14 @@ const ExtraTab: React.FC<MiscTabProps> = ({
 
   const handleFixSpotlight = () => {
     const cmd = `
-      Remove-Item -Path "$env:localappdata\\Packages\\Microsoft.Windows.ContentDeliveryManager_cw5n1h2txyewy\\LocalState\\Assets\\*" -Force -ErrorAction SilentlyContinue
-      Remove-Item -Path "$env:localappdata\\Packages\\Microsoft.Windows.ContentDeliveryManager_cw5n1h2txyewy\\Settings\\*" -Force -ErrorAction SilentlyContinue
-      Add-AppxPackage -Register "$env:windir\\SystemApps\\Microsoft.Windows.ContentDeliveryManager_cw5n1h2txyewy\\AppxManifest.xml" -DisableDevelopmentMode -ErrorAction SilentlyContinue
+      if ($env:localappdata) {
+        Remove-Item -Path "$env:localappdata\\Packages\\Microsoft.Windows.ContentDeliveryManager_cw5n1h2txyewy\\LocalState\\Assets\\*" -Force -ErrorAction SilentlyContinue
+        Remove-Item -Path "$env:localappdata\\Packages\\Microsoft.Windows.ContentDeliveryManager_cw5n1h2txyewy\\Settings\\*" -Force -ErrorAction SilentlyContinue
+      }
+      $cdmManifest = "$env:windir\\SystemApps\\Microsoft.Windows.ContentDeliveryManager_cw5n1h2txyewy\\AppxManifest.xml"
+      if (Test-Path $cdmManifest) {
+        Add-AppxPackage -Register $cdmManifest -DisableDevelopmentMode -ErrorAction SilentlyContinue
+      }
     `.trim();
     runSystemAction('fix-spotlight', { cmd }, lang === 'KO' ? '잠금화면 배경 복구 중...' : 'Fixing Windows Spotlight...');
   };
@@ -590,9 +596,11 @@ const ExtraTab: React.FC<MiscTabProps> = ({
 
   const handleResetHosts = () => {
     const cmd = `
-      $hostsPath = "$env:windir\\System32\\drivers\\etc\\hosts"
-      $defaultHosts = "# Copyright (c) 1993-2009 Microsoft Corp.\`r\`n#\`r\`n# This is a sample HOSTS file used by Microsoft TCP/IP for Windows.\`r\`n#\`r\`n127.0.0.1 localhost\`r\`n::1 localhost"
-      Set-Content -Path $hostsPath -Value $defaultHosts -Force
+      $etcDir = "$env:windir\\System32\\drivers\\etc"
+      if (-not (Test-Path $etcDir)) { New-Item -ItemType Directory -Path $etcDir -Force | Out-Null }
+      $hostsPath = Join-Path $etcDir "hosts"
+      $defaultHosts = "# Copyright (c) 1993-2009 Microsoft Corp.\`r\`n#\`r\`n# This is a sample HOSTS file used by Microsoft TCP/IP for Windows.\`r\`n#\`r\`n127.0.0.1 localhost\`r\`n::1 localhost\`r\`n"
+      [System.IO.File]::WriteAllText($hostsPath, $defaultHosts, [System.Text.Encoding]::ASCII)
     `.trim();
     runSystemAction('reset-hosts', { cmd }, lang === 'KO' ? 'Hosts 파일 초기화 중...' : 'Resetting Hosts File...');
   };
@@ -607,7 +615,7 @@ const ExtraTab: React.FC<MiscTabProps> = ({
 
   const handleReRegisterApps = () => {
     const cmd = `
-      Get-AppXPackage -AllUsers | Foreach {Add-AppxPackage -DisableDevelopmentMode -Register "$($_.InstallLocation)\\AppXManifest.xml"} -ErrorAction SilentlyContinue
+      Get-AppXPackage -AllUsers | Where-Object { $_.InstallLocation -and (Test-Path "$($_.InstallLocation)\\AppXManifest.xml") } | ForEach-Object { Add-AppxPackage -DisableDevelopmentMode -Register "$($_.InstallLocation)\\AppXManifest.xml" -ErrorAction SilentlyContinue }
     `.trim();
     runSystemAction('re-register-apps', { cmd }, lang === 'KO' ? '기본 앱 재등록 중...' : 'Re-registering Apps...');
   };
@@ -631,7 +639,7 @@ const ExtraTab: React.FC<MiscTabProps> = ({
 
   const handleFixRecycleBin = () => {
     const cmd = `
-      Remove-Item -Path "$env:SystemDrive\\$Recycle.bin" -Recurse -Force -ErrorAction SilentlyContinue
+      Remove-Item -Path "$env:SystemDrive\\\`$Recycle.bin" -Recurse -Force -ErrorAction SilentlyContinue
     `.trim();
     runSystemAction('fix-recycle-bin', { cmd }, lang === 'KO' ? '휴지통 복구 중...' : 'Fixing Recycle Bin...');
   };
@@ -652,9 +660,12 @@ const ExtraTab: React.FC<MiscTabProps> = ({
 
   const handleResetNgc = () => {
     const cmd = `
-      Takeown /f "$env:windir\\ServiceProfiles\\LocalService\\AppData\\Local\\Microsoft\\Ngc" /r /d y
-      icacls "$env:windir\\ServiceProfiles\\LocalService\\AppData\\Local\\Microsoft\\Ngc" /grant administrators:F /t
-      Remove-Item -Path "$env:windir\\ServiceProfiles\\LocalService\\AppData\\Local\\Microsoft\\Ngc\\*" -Recurse -Force -ErrorAction SilentlyContinue
+      $ngc = "$env:windir\\ServiceProfiles\\LocalService\\AppData\\Local\\Microsoft\\Ngc"
+      if (Test-Path $ngc) {
+        takeown /f $ngc /r /d y 2>$null | Out-Null
+        icacls $ngc /grant "*S-1-5-32-544:F" /t /q 2>$null | Out-Null
+        Remove-Item -Path "$ngc\\*" -Recurse -Force -ErrorAction SilentlyContinue
+      }
     `.trim();
     runSystemAction('reset-ngc', { cmd }, lang === 'KO' ? 'PIN 데이터 초기화 중...' : 'Resetting PIN Data...');
   };
@@ -816,9 +827,12 @@ const ExtraTab: React.FC<MiscTabProps> = ({
 
   const handleDeletePendingXml = () => {
     const cmd = `
-      Takeown /f "$env:windir\\WinSxS\\pending.xml" /a
-      icacls "$env:windir\\WinSxS\\pending.xml" /grant administrators:F
-      Remove-Item -Path "$env:windir\\WinSxS\\pending.xml" -Force -ErrorAction SilentlyContinue
+      $pXml = "$env:windir\\WinSxS\\pending.xml"
+      if (Test-Path $pXml) {
+        takeown /f $pXml /a 2>$null | Out-Null
+        icacls $pXml /grant "*S-1-5-32-544:F" /q 2>$null | Out-Null
+        Remove-Item -Path $pXml -Force -ErrorAction SilentlyContinue
+      }
     `.trim();
     runSystemAction('delete-pending-xml', { cmd }, lang === 'KO' ? '보류 중인 업데이트 파일 삭제 중...' : 'Deleting Pending Update XML...');
   };
@@ -947,13 +961,14 @@ const ExtraTab: React.FC<MiscTabProps> = ({
 
   const handleClearWindowsOld = () => {
     const cmd = `
-      if (Test-Path "$env:SystemDrive\\Windows.old") {
-        takeown /F "$env:SystemDrive\\Windows.old" /A /R /D Y 2>$null
-        icacls "$env:SystemDrive\\Windows.old" /grant Administrators:F /T /C /Q 2>$null
-        Remove-Item -Path "$env:SystemDrive\\Windows.old" -Recurse -Force -ErrorAction SilentlyContinue
-        Write-Host "Windows.old folder cleaned successfully."
+      $sysDrv = if ($env:SystemDrive) { $env:SystemDrive } else { "C:" }
+      if (Test-Path "$sysDrv\\Windows.old") {
+        takeown /F "$sysDrv\\Windows.old" /A /R /D Y 2>$null | Out-Null
+        icacls "$sysDrv\\Windows.old" /grant "*S-1-5-32-544:F" /T /C /Q 2>$null | Out-Null
+        Remove-Item -Path "$sysDrv\\Windows.old" -Recurse -Force -ErrorAction SilentlyContinue
+        Write-Output "Windows.old folder cleaned successfully."
       } else {
-        Write-Host "Windows.old folder does not exist."
+        Write-Output "Windows.old folder does not exist."
       }
     `.trim();
     return runSystemAction('clear-windows-old', { cmd }, lang === 'KO' ? 'Windows.old 폴더 권한 획득 및 삭제 중...' : 'Acquiring Ownership and Deleting Windows.old...');
@@ -1002,7 +1017,7 @@ const ExtraTab: React.FC<MiscTabProps> = ({
 
   const handleRepairEdge = () => {
     const cmd = `
-      Get-AppXPackage -AllUsers -Name Microsoft.MicrosoftEdge | Foreach {Add-AppxPackage -DisableDevelopmentMode -Register "$($_.InstallLocation)\\AppXManifest.xml" -Verbose}
+      Get-AppXPackage -AllUsers -Name Microsoft.MicrosoftEdge | Where-Object { $_.InstallLocation -and (Test-Path "$($_.InstallLocation)\\AppXManifest.xml") } | ForEach-Object { Add-AppxPackage -DisableDevelopmentMode -Register "$($_.InstallLocation)\\AppXManifest.xml" -ErrorAction SilentlyContinue }
     `.trim();
     runSystemAction('repair-edge', { cmd }, lang === 'KO' ? 'Edge 브라우저 복구 중...' : 'Repairing Microsoft Edge...');
   };
@@ -1187,8 +1202,10 @@ const ExtraTab: React.FC<MiscTabProps> = ({
 
   const handleGenerateBatteryReport = () => {
     const cmd = `
-      powercfg /batteryreport /output "C:\\battery-report.html"
-      Invoke-Item "C:\\battery-report.html"
+      $sysDrv = if ($env:SystemDrive) { $env:SystemDrive } else { "C:" }
+      $reportPath = "$sysDrv\\battery-report.html"
+      powercfg /batteryreport /output $reportPath
+      if (Test-Path $reportPath) { Invoke-Item $reportPath }
     `.trim();
     runSystemAction('generate-battery-report', { cmd }, lang === 'KO' ? '배터리 보고서 생성 중...' : 'Generating Battery Report...');
   };
@@ -1274,8 +1291,8 @@ const ExtraTab: React.FC<MiscTabProps> = ({
       Set-ItemProperty -Path $path -Name "Position" -Value "middle"
       $cmdPath = "$path\\command"
       New-Item -Path $cmdPath -Force | Out-Null
-      Set-ItemProperty -Path $cmdPath -Name "(default)" -Value 'cmd.exe /c takeown /f "%1" && icacls "%1" /grant administrators:F /c /l & pause'
-      Set-ItemProperty -Path "$path" -Name "IsolatedCommand" -Value 'cmd.exe /c takeown /f "%1" && icacls "%1" /grant administrators:F /c /l & pause'
+      Set-ItemProperty -Path $cmdPath -Name "(default)" -Value 'cmd.exe /c takeown /f "%1" && icacls "%1" /grant "*S-1-5-32-544:F" /c /l & pause'
+      Set-ItemProperty -Path "$path" -Name "IsolatedCommand" -Value 'cmd.exe /c takeown /f "%1" && icacls "%1" /grant "*S-1-5-32-544:F" /c /l & pause'
 
       $pathDir = "HKCR:\\Directory\\shell\\runas"
       New-Item -Path $pathDir -Force | Out-Null
@@ -1284,8 +1301,8 @@ const ExtraTab: React.FC<MiscTabProps> = ({
       Set-ItemProperty -Path $pathDir -Name "Position" -Value "middle"
       $cmdDir = "$pathDir\\command"
       New-Item -Path $cmdDir -Force | Out-Null
-      Set-ItemProperty -Path $cmdDir -Name "(default)" -Value 'cmd.exe /c takeown /f "%1" /r /d y && icacls "%1" /grant administrators:F /t /c /l /q & pause'
-      Set-ItemProperty -Path "$pathDir" -Name "IsolatedCommand" -Value 'cmd.exe /c takeown /f "%1" /r /d y && icacls "%1" /grant administrators:F /t /c /l /q & pause'
+      Set-ItemProperty -Path $cmdDir -Name "(default)" -Value 'cmd.exe /c takeown /f "%1" /r /d y && icacls "%1" /grant "*S-1-5-32-544:F" /t /c /l /q & pause'
+      Set-ItemProperty -Path "$pathDir" -Name "IsolatedCommand" -Value 'cmd.exe /c takeown /f "%1" /r /d y && icacls "%1" /grant "*S-1-5-32-544:F" /t /c /l /q & pause'
     `.trim();
     runSystemAction('take-ownership', { cmd }, lang === 'KO' ? '소유권 가져오기 메뉴 추가 중...' : 'Adding Take Ownership Menu...');
   };
@@ -1300,6 +1317,11 @@ const ExtraTab: React.FC<MiscTabProps> = ({
 
   const handleCreateRestorePoint = () => {
     const cmd = `
+      if ((Test-Path "X:\\Windows\\System32\\winpe.bmp") -or (Test-Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\MiniNT")) {
+        throw "WinPE offline environment does not support live System Restore Points."
+      }
+      $sysDrv = if ($env:SystemDrive) { $env:SystemDrive } else { "C:" }
+      Enable-ComputerRestore -Drive $sysDrv -ErrorAction SilentlyContinue
       Checkpoint-Computer -Description "AhBiYoutHelper_Manual_$(Get-Date -Format 'yyyyMMdd_HHmm')" -RestorePointType "MODIFY_SETTINGS" -ErrorAction Stop
     `.trim();
     runSystemAction('create-restore-point', { cmd }, lang === 'KO' ? '복원 지점 생성 중...' : 'Creating Restore Point...');
@@ -1503,9 +1525,11 @@ const ExtraTab: React.FC<MiscTabProps> = ({
 
   const handleMsaClean = () => {
     const cmd = `
-      Remove-Item -Path "$env:LOCALAPPDATA\\Microsoft\\TokenBroker\\Cache\\*" -Recurse -Force -ErrorAction SilentlyContinue
-      Remove-Item -Path "$env:LOCALAPPDATA\\Microsoft\\IdentityCache\\*" -Recurse -Force -ErrorAction SilentlyContinue
-      Write-Host "MSA TokenBroker & Identity cache cleaned."
+      if ($env:LOCALAPPDATA) {
+        Remove-Item -Path "$env:LOCALAPPDATA\\Microsoft\\TokenBroker\\Cache\\*" -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item -Path "$env:LOCALAPPDATA\\Microsoft\\IdentityCache\\*" -Recurse -Force -ErrorAction SilentlyContinue
+      }
+      Write-Output "MSA TokenBroker & Identity cache cleaned."
     `.trim();
     return runSystemAction('msa-clean', { cmd }, lang === 'KO' ? 'MSA 계정 인증 토큰 캐시 정리 중...' : 'Cleaning MSA Authentication Cache...');
   };
@@ -1744,6 +1768,15 @@ const ExtraTab: React.FC<MiscTabProps> = ({
     return runSystemAction('fix-sleep-wake-bug', { cmd }, lang === 'KO' ? '절전 모드 깨어남/블랙스크린 오류 해결 중...' : 'Fixing Sleep Wake & Black Screen Issues...');
   };
 
+  const handleEnableMinidump = () => {
+    const cmd = FIX_COMMAND_CATALOG.enableMinidump.cmd;
+    return runSystemAction(
+      'enable-minidump',
+      { cmd },
+      lang === 'KO' ? FIX_COMMAND_CATALOG.enableMinidump.loadingKo : FIX_COMMAND_CATALOG.enableMinidump.loadingEn
+    );
+  };
+
   const handlers: Record<string, () => any> = {
     fixPrintSpooler: handleFixPrintSpooler,
     fixWindowsUpdate: handleFixWindowsUpdate,
@@ -1925,24 +1958,54 @@ const ExtraTab: React.FC<MiscTabProps> = ({
     disableSmb1: handleDisableSmb1,
     skipLockScreen: handleSkipLockScreen,
     disableIndexer: handleDisableIndexer,
-    fixSleepWakeBug: handleFixSleepWakeBug
+    fixSleepWakeBug: handleFixSleepWakeBug,
+    enableMinidump: handleEnableMinidump
   };
 
   const currentHelpData = lang === 'KO' ? HELP_DATA : HELP_DATA_EN;
 
   const executeHandler = async (key: string, options?: ExecuteFixOptions): Promise<boolean> => {
     if (actionLockRef.current) return false;
+    const runtimeCtx = getRuntimeScanContext(targetDrive);
+    const contextualSpec = getContextualFixCommandSpec(key, runtimeCtx);
     const catalogFallback = FIX_COMMAND_CATALOG[key];
+
+    if (runtimeCtx.isLive && runtimeCtx.isOfflineTarget && contextualSpec && !contextualSpec.offlineSupported) {
+      const endTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      const itemTitle = currentHelpData[key]?.title || key;
+      const offlineBlockMsg =
+        lang === 'KO'
+          ? `${runtimeCtx.targetDrive} 오프라인/WinPE 대상에서는 실행 중인 서비스·레지스트리·시스템 정책 변경('${itemTitle}')이 제한됩니다. 해당 Windows(${runtimeCtx.targetDrive})로 부팅한 뒤 실행해 주세요.`
+          : `'${itemTitle}' requires a booted Windows OS and is blocked on offline target ${runtimeCtx.targetDrive} (WinPE/Multi-Boot) to protect the active host.`;
+      setFixStatus(key, { status: 'error', timestamp: endTime, message: offlineBlockMsg });
+      setStatusBanner({
+        id: `${key}-${Date.now()}`,
+        fixKey: key,
+        title: itemTitle,
+        message: offlineBlockMsg,
+        type: 'error',
+        timestamp: endTime
+      });
+      return false;
+    }
+
     const handler =
-      handlers[key] ||
-      (catalogFallback
+      runtimeCtx.isLive && runtimeCtx.isOfflineTarget && contextualSpec?.offlineSupported
         ? () =>
             runSystemAction(
-              catalogFallback.actionId,
-              { cmd: catalogFallback.cmd },
-              lang === 'KO' ? catalogFallback.loadingKo : catalogFallback.loadingEn
+              contextualSpec.actionId,
+              { cmd: contextualSpec.cmd, targetDrive: runtimeCtx.targetDrive },
+              lang === 'KO' ? contextualSpec.loadingKo : contextualSpec.loadingEn
             )
-        : undefined);
+        : handlers[key] ||
+          (catalogFallback
+            ? () =>
+                runSystemAction(
+                  catalogFallback.actionId,
+                  { cmd: catalogFallback.cmd },
+                  lang === 'KO' ? catalogFallback.loadingKo : catalogFallback.loadingEn
+                )
+            : undefined);
     if (!handler) return false;
 
     actionLockRef.current = true;

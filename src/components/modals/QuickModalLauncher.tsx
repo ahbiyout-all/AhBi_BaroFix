@@ -58,8 +58,8 @@ const MODAL_ITEMS: ModalItem[] = [
     id: 'HELP_DETAIL',
     titleKo: '마스터 원클릭 해결 종합 가이드',
     titleEn: 'One-Click Misc Fixes Comprehensive Guide',
-    descKo: '오디오, 네트워크, 인쇄 스풀러, 탐색기 등 181개 원클릭 오류 해결 현장 노하우',
-    descEn: 'Comprehensive troubleshooting guide for 181 one-click Windows error fixes',
+    descKo: '오디오, 네트워크, 인쇄 스풀러, 탐색기 등 182개 원클릭 오류 해결 현장 노하우',
+    descEn: 'Comprehensive troubleshooting guide for 182 one-click Windows error fixes',
     badgeKo: '가이드',
     badgeEn: 'DOCS',
     color: 'text-teal-400 bg-teal-500/10 border-teal-500/30',
@@ -124,7 +124,7 @@ export const QuickModalLauncher: React.FC<QuickModalLauncherProps> = ({ isOpen, 
       });
     }
 
-    // 2. Built-in One-Click Fixes (181)
+    // 2. Built-in One-Click Fixes (182)
     for (const fixKey of Object.keys(FIX_COMMAND_CATALOG)) {
       const spec = FIX_COMMAND_CATALOG[fixKey];
       const koMeta = HELP_DATA[fixKey];

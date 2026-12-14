@@ -2072,9 +2072,15 @@ export const systemApi = {
   },
 
   runCmd: async (cmd: string): Promise<{ success: boolean; output?: string; error?: string }> => {
+    const normalizedCmd = String(cmd || '')
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .join(' & ');
     if (isTauri()) {
       try {
-        const bytes = new TextEncoder().encode(cmd);
+        if (!normalizedCmd) return { success: true, output: '' };
+        const bytes = new TextEncoder().encode(normalizedCmd);
         let bin = '';
         for (let i = 0; i < bytes.length; i++) {
           bin += String.fromCharCode(bytes[i]);
@@ -2730,5 +2736,237 @@ export const systemApi = {
         window.open(url, '_blank', 'noopener,noreferrer');
       } catch (err) {}
     }
+  },
+
+  detectUpdateRuntime: async (): Promise<{
+    isTauri: boolean;
+    isElectron: boolean;
+    isNative: boolean;
+    isPortable: boolean;
+    exePath: string;
+  }> => {
+    const tauri = isTauri();
+    const electron = typeof window !== 'undefined' && Boolean((window as any).electron);
+    const isNative = tauri || electron;
+
+    if (!isNative) {
+      return {
+        isTauri: false,
+        isElectron: false,
+        isNative: false,
+        isPortable: false,
+        exePath: ''
+      };
+    }
+
+    try {
+      const [portablePath, exePath] = await Promise.all([
+        systemApi.getPath('portable-file').catch(() => ''),
+        systemApi.getPath('exe').catch(() => '')
+      ]);
+      const resolvedExe = portablePath && portablePath.length > 3 ? portablePath : exePath;
+
+      if (portablePath && portablePath.length > 3) {
+        return { isTauri: tauri, isElectron: electron, isNative: true, isPortable: true, exePath: resolvedExe };
+      }
+      if (/portable/i.test(resolvedExe)) {
+        return { isTauri: tauri, isElectron: electron, isNative: true, isPortable: true, exePath: resolvedExe };
+      }
+
+      // Check for uninstaller alongside exe or standard install directories to distinguish renamed portable EXEs
+      const inInstallDir = /(\\Program Files|\\AppData\\Local\\AhBi_BaroFix|\\AppData\\Local\\Programs)/i.test(resolvedExe);
+      if (resolvedExe && !inInstallDir) {
+        const safeExeB64 = btoa(
+          Array.from(new TextEncoder().encode(resolvedExe), (b) => String.fromCharCode(b)).join('')
+        );
+        const probeRes = await systemApi.runPowerShell(
+          `$p = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${safeExeB64}')); $d = Split-Path -Parent $p; $hasUninst = (Get-ChildItem -LiteralPath $d -Filter '*uninstall*.exe' -File -ErrorAction SilentlyContinue | Measure-Object).Count -gt 0; if ($hasUninst) { 'SETUP' } else { 'PORTABLE' }`,
+          'Detect-Runtime-Type'
+        );
+        if (probeRes.success && probeRes.output?.includes('PORTABLE')) {
+          return { isTauri: tauri, isElectron: electron, isNative: true, isPortable: true, exePath: resolvedExe };
+        }
+      }
+
+      return { isTauri: tauri, isElectron: electron, isNative: true, isPortable: false, exePath: resolvedExe };
+    } catch {
+      return { isTauri: tauri, isElectron: electron, isNative: true, isPortable: false, exePath: '' };
+    }
+  },
+
+  downloadAndInstallUpdate: async (
+    url: string,
+    fileName: string,
+    options: {
+      isPortable: boolean;
+      onProgress?: (progress: { downloadedBytes: number; totalBytes: number; percent: number | null }) => void;
+    }
+  ): Promise<{
+    success: boolean;
+    launched?: boolean;
+    mode?: string;
+    path?: string;
+    fallbackBrowser?: boolean;
+    error?: string;
+  }> => {
+    const { isTrustedGitHubUrl } = await import('./gitHubUpdaterService');
+    if (!isTrustedGitHubUrl(url)) {
+      return { success: false, error: '허용되지 않은 GitHub 업데이트 URL입니다.' };
+    }
+    const safeFileName = (fileName || 'AhBi_BaroFix-Update.exe').replace(/[^a-zA-Z0-9._-]/g, '_');
+    if (!/\.exe$/i.test(safeFileName)) {
+      return { success: false, error: '실행 파일(.exe)만 자동 설치를 지원합니다.' };
+    }
+
+    // 1. Electron native streaming downloader
+    if (typeof window !== 'undefined' && window.electron?.downloadAndLaunchUpdate) {
+      let unsubscribe: (() => void) | undefined;
+      try {
+        if (options.onProgress && window.electron.onUpdateDownloadProgress) {
+          unsubscribe = window.electron.onUpdateDownloadProgress(options.onProgress);
+        }
+        const res = await window.electron.downloadAndLaunchUpdate({
+          url,
+          fileName: safeFileName,
+          isPortable: options.isPortable
+        });
+        return res;
+      } catch (err: any) {
+        return { success: false, error: err?.message || '업데이트 다운로드 실패' };
+      } finally {
+        if (unsubscribe) unsubscribe();
+      }
+    }
+
+    // 2. Tauri native PowerShell HttpClient downloader + detached handoff (bypasses 25s commandQueue)
+    if (isTauri()) {
+      try {
+        const currentExe = await systemApi.getPath('exe').catch(() => '');
+        const urlB64 = btoa(Array.from(new TextEncoder().encode(url), (b) => String.fromCharCode(b)).join(''));
+        const nameB64 = btoa(Array.from(new TextEncoder().encode(safeFileName), (b) => String.fromCharCode(b)).join(''));
+        const exeB64 = btoa(Array.from(new TextEncoder().encode(currentExe || ''), (b) => String.fromCharCode(b)).join(''));
+        const isPortableFlag = options.isPortable ? '$true' : '$false';
+
+        const psScript = `
+$ErrorActionPreference = 'Stop'
+try {
+  [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
+  $dlUrl = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${urlB64}'))
+  $fileName = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${nameB64}'))
+  $currentExe = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${exeB64}'))
+  $isPortable = ${isPortableFlag}
+
+  $updateDir = Join-Path $env:TEMP 'AhBi_BaroFix_Update'
+  if (!(Test-Path -LiteralPath $updateDir)) { New-Item -ItemType Directory -Path $updateDir -Force | Out-Null }
+  $destPath = Join-Path $updateDir $fileName
+  $partPath = "$destPath.part"
+  if (Test-Path -LiteralPath $partPath) { Remove-Item -LiteralPath $partPath -Force -ErrorAction SilentlyContinue }
+  if (Test-Path -LiteralPath $destPath) { Remove-Item -LiteralPath $destPath -Force -ErrorAction SilentlyContinue }
+
+  Add-Type -AssemblyName System.Net.Http -ErrorAction SilentlyContinue
+  $handler = New-Object System.Net.Http.HttpClientHandler
+  $handler.AllowAutoRedirect = $true
+  $client = New-Object System.Net.Http.HttpClient($handler)
+  $client.Timeout = [TimeSpan]::FromMinutes(3)
+  $client.DefaultRequestHeaders.UserAgent.ParseAdd('AhBi_BaroFix-Updater/1.0')
+  $bytes = $client.GetByteArrayAsync($dlUrl).GetAwaiter().GetResult()
+  $client.Dispose()
+
+  if (-not $bytes -or $bytes.Length -lt 102400) {
+    Write-Output '::ERROR::다운로드된 업데이트 파일 크기가 비정상입니다.'
+    exit 1
+  }
+  if ($bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) {
+    Write-Output '::ERROR::다운로드된 파일이 유효한 Windows 실행 파일(MZ)이 아닙니다.'
+    exit 1
+  }
+
+  [System.IO.File]::WriteAllBytes($destPath, $bytes)
+
+  $parentPid = 0
+  try { $parentPid = (Get-CimInstance Win32_Process -Filter "ProcessId = $PID" -ErrorAction SilentlyContinue).ParentProcessId } catch {}
+
+  $launchTarget = $destPath
+  $copyTarget = ''
+  $mode = if ($isPortable) { 'portable' } else { 'setup' }
+
+  if ($isPortable -and $currentExe -and ($currentExe -notmatch 'AhBiYout_RAM')) {
+    $currDir = Split-Path -Parent $currentExe
+    if ($currDir -and (Test-Path -LiteralPath $currDir)) {
+      $candidate = Join-Path $currDir $fileName
+      if ($candidate -ieq $currentExe) {
+        $mode = 'portable-replace'
+        $copyTarget = $candidate
+        $launchTarget = $candidate
+      } else {
+        try {
+          Copy-Item -LiteralPath $destPath -Destination $candidate -Force -ErrorAction Stop
+          $launchTarget = $candidate
+        } catch {
+          $launchTarget = $destPath
+        }
+      }
+    }
+  }
+
+  $srcB64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($destPath))
+  $launchB64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($launchTarget))
+  $copyB64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($copyTarget))
+
+  $handoff = @"
+\`$ErrorActionPreference = 'SilentlyContinue'
+if ($parentPid -gt 0) { try { Wait-Process -Id $parentPid -Timeout 10 -ErrorAction SilentlyContinue } catch {} }
+Start-Sleep -Milliseconds 350
+\`$srcPath = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$srcB64'))
+\`$launchPath = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$launchB64'))
+\`$copyPath = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$copyB64'))
+if (\`$copyPath -and (Test-Path -LiteralPath \`$srcPath)) {
+  for (\`$i = 0; \`$i -lt 10; \`$i++) {
+    try { Copy-Item -LiteralPath \`$srcPath -Destination \`$copyPath -Force -ErrorAction Stop; break } catch { Start-Sleep -Milliseconds 350 }
+  }
+}
+if (Test-Path -LiteralPath \`$launchPath) {
+  try { Start-Process -FilePath \`$launchPath -Verb RunAs -ErrorAction Stop } catch { Start-Process -FilePath \`$launchPath }
+}
+"@
+  $encodedHandoff = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($handoff))
+  $psExe = (Get-Process -Id $PID -ErrorAction SilentlyContinue).Path
+  if (-not $psExe) { $psExe = 'powershell.exe' }
+  Start-Process -FilePath $psExe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-EncodedCommand', $encodedHandoff) -WindowStyle Hidden
+
+  @{ success = $true; launched = $true; mode = $mode; path = $launchTarget } | ConvertTo-Json -Compress
+} catch {
+  Write-Output "::ERROR::$($_.Exception.Message)"
+  exit 1
+}
+`.trim();
+
+        const res = await Promise.race([
+          invoke<{ success: boolean; output?: string; error?: string }>('run_powershell', { script: psScript }),
+          new Promise<{ success: boolean; output?: string; error?: string }>((resolve) =>
+            setTimeout(() => resolve({ success: false, error: '업데이트 다운로드 제한 시간(180초)을 초과했습니다.' }), 180000)
+          )
+        ]);
+
+        if (!res.success) {
+          const errMarker = res.output?.split('::ERROR::')[1]?.trim();
+          return { success: false, error: errMarker || res.error || 'Tauri 자동 업데이트 다운로드 실패' };
+        }
+
+        const jsonMatch = res.output?.match(/\{[\s\S]*\}/);
+        if (jsonMatch) {
+          try {
+            return JSON.parse(jsonMatch[0]);
+          } catch {}
+        }
+        return { success: true, launched: true, mode: options.isPortable ? 'portable' : 'setup' };
+      } catch (err: any) {
+        return { success: false, error: err?.message || 'Tauri 자동 업데이트 실행 오류' };
+      }
+    }
+
+    // 3. Web Preview fallback -> open release asset in browser
+    await systemApi.openExternalUrl(url);
+    return { success: true, launched: false, fallbackBrowser: true };
   }
 };

@@ -29,25 +29,28 @@ async fn run_powershell(script: String) -> CommandResult {
     }
     let encoded_command = general_purpose::STANDARD.encode(&utf16_bytes);
 
-    let ps_paths = [
-        "powershell.exe",
-        "X:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
-        "X:\\Windows\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe",
-        "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
-        "C:\\Windows\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe"
-    ];
+    let output = tauri::async_runtime::spawn_blocking(move || {
+        let ps_paths = [
+            "powershell.exe",
+            "X:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+            "X:\\Windows\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe",
+            "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+            "C:\\Windows\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe"
+        ];
 
-    let mut output = None;
-    for path in ps_paths.iter() {
-        if let Ok(out) = Command::new(path)
-            .creation_flags(CREATE_NO_WINDOW)
-            .args(&["-NoProfile", "-ExecutionPolicy", "Bypass", "-NonInteractive", "-EncodedCommand", &encoded_command])
-            .output()
-        {
-            output = Some(out);
-            break;
+        for path in ps_paths.iter() {
+            if let Ok(out) = Command::new(path)
+                .creation_flags(CREATE_NO_WINDOW)
+                .args(&["-NoProfile", "-ExecutionPolicy", "Bypass", "-NonInteractive", "-EncodedCommand", &encoded_command])
+                .output()
+            {
+                return Some(out);
+            }
         }
-    }
+        None
+    })
+    .await
+    .unwrap_or(None);
 
     match output {
         Some(output) => {
@@ -230,6 +233,18 @@ async fn save_file(filename: String, content: String, folder: Option<String>) ->
 async fn check_is_admin() -> bool {
     #[cfg(windows)]
     {
+        if std::path::Path::new("X:\\Windows\\System32\\winpe.bmp").exists() {
+            return true;
+        }
+        if let Ok(mini_nt) = Command::new("reg.exe")
+            .creation_flags(CREATE_NO_WINDOW)
+            .args(&["query", "HKLM\\SYSTEM\\CurrentControlSet\\Control\\MiniNT"])
+            .output()
+        {
+            if mini_nt.status.success() {
+                return true;
+            }
+        }
         if let Ok(output) = Command::new("cmd.exe")
             .creation_flags(CREATE_NO_WINDOW)
             .args(&["/c", "net session"])

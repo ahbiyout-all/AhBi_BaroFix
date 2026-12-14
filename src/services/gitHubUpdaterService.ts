@@ -2,7 +2,8 @@
  * GitHub Releases Live Auto-Updater Service
  * Developer: AhBiYout (GitHub: AhBiYout-all)
  * Repository: https://github.com/AhBiYout-all/AhBi_BaroFix
- * Fetches latest release metadata, performs SemVer diffing, and manages update notifications.
+ * Fetches latest release metadata, performs strict SemVer 2.0.0 diffing,
+ * validates release/asset URLs, and manages update notifications.
  */
 
 export interface GitHubAsset {
@@ -26,6 +27,7 @@ export interface GitHubReleaseInfo {
   };
   assets: GitHubAsset[];
   prerelease: boolean;
+  draft?: boolean;
 }
 
 export interface UpdateCheckResult {
@@ -35,6 +37,18 @@ export interface UpdateCheckResult {
   releaseInfo: GitHubReleaseInfo | null;
   error?: string;
   isDismissed?: boolean;
+  checkedAt?: number;
+  fromCache?: boolean;
+}
+
+export interface UpdateBadgeSnapshot {
+  hasUpdate: boolean;
+  isDismissed: boolean;
+  latestVersion: string;
+  currentVersion: string;
+  releaseInfo: GitHubReleaseInfo | null;
+  checkedAt: number | null;
+  error?: string;
 }
 
 export const GITHUB_REPO_CONFIG = {
@@ -51,36 +65,172 @@ export const GITHUB_REPO_CONFIG = {
 };
 
 // Current App Version (Matches package.json / SSoT)
-export const CURRENT_APP_VERSION = '0.8.4';
+export const CURRENT_APP_VERSION = '0.9.3';
+
+const TRUSTED_RELEASE_HOSTS = new Set([
+  'github.com',
+  'objects.githubusercontent.com',
+  'release-assets.githubusercontent.com',
+  'github-releases.githubusercontent.com',
+  'codeload.github.com',
+]);
+
+/**
+ * Validates that a release or asset download URL uses HTTPS and belongs to GitHub's official release hosts
+ * (and when on github.com, belongs specifically to AhBiYout-all/AhBi_BaroFix).
+ */
+export function isTrustedGitHubUrl(rawUrl: string): boolean {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /[\u0000-\u001F\s]/.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (!TRUSTED_RELEASE_HOSTS.has(host)) return false;
+    if (host === 'github.com') {
+      const repoPrefix = `/${GITHUB_REPO_CONFIG.owner}/${GITHUB_REPO_CONFIG.repo}`.toLowerCase();
+      return parsed.pathname.toLowerCase().startsWith(repoPrefix);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Selects the best matching .exe release asset for the active desktop runtime and packaging type.
+ */
+export function selectPreferredAsset(
+  assets: GitHubAsset[] | undefined,
+  options: { isTauri: boolean; isPortable: boolean }
+): GitHubAsset | undefined {
+  const exeAssets = (assets || []).filter(
+    (asset) =>
+      asset &&
+      typeof asset.name === 'string' &&
+      /\.exe$/i.test(asset.name) &&
+      isTrustedGitHubUrl(asset.browser_download_url)
+  );
+  if (exeAssets.length === 0) return undefined;
+
+  const { isTauri, isPortable } = options;
+  if (isTauri) {
+    return (
+      (isPortable
+        ? exeAssets.find((a) => /tauri.*portable/i.test(a.name))
+        : exeAssets.find((a) => /tauri.*setup/i.test(a.name))) ||
+      exeAssets.find((a) => /tauri/i.test(a.name)) ||
+      exeAssets[0]
+    );
+  }
+
+  return (
+    (isPortable
+      ? exeAssets.find((a) => !/tauri/i.test(a.name) && /portable/i.test(a.name))
+      : exeAssets.find((a) => !/tauri/i.test(a.name) && /setup/i.test(a.name))) ||
+    exeAssets.find((a) => !/tauri/i.test(a.name)) ||
+    exeAssets[0]
+  );
+}
+
+interface ParsedSemVer {
+  core: [number, number, number];
+  prerelease: string[];
+}
 
 class GitHubUpdaterService {
   private cacheKey = 'ahbi_barofix_github_update_cache';
   private dismissedKey = 'ahbi_barofix_dismissed_update_version';
   private autoCheckKey = 'ahbi_barofix_auto_update_check_enabled';
+  private cacheTtlMs = 10 * 60 * 1000;
+  private inFlightCheck: Promise<UpdateCheckResult> | null = null;
+  private listeners = new Set<(snapshot: UpdateBadgeSnapshot) => void>();
+  private lastSnapshot: UpdateBadgeSnapshot = {
+    hasUpdate: false,
+    isDismissed: false,
+    latestVersion: CURRENT_APP_VERSION,
+    currentVersion: CURRENT_APP_VERSION,
+    releaseInfo: null,
+    checkedAt: null,
+  };
 
-  /**
-   * Parse SemVer string "v0.6.1" -> [0, 6, 1]
-   */
-  private parseSemVer(ver: string): number[] {
-    const clean = ver.trim().replace(/^v/i, '');
-    const parts = clean.split('.').map(p => {
-      const num = parseInt(p, 10);
-      return isNaN(num) ? 0 : num;
-    });
-    while (parts.length < 3) parts.push(0);
-    return parts.slice(0, 3);
+  private normalizeVersionTag(ver: string): string {
+    return String(ver || '')
+      .trim()
+      .replace(/^v/i, '')
+      .split('+')[0]
+      .trim();
   }
 
   /**
-   * Compare two versions: returns 1 if v1 > v2, -1 if v1 < v2, 0 if equal
+   * Parse SemVer 2.0.0 string e.g. "v0.9.1", "v1.0.0-rc.1+build2"
+   */
+  private parseSemVer(ver: string): ParsedSemVer {
+    const withoutBuild = String(ver || '')
+      .trim()
+      .replace(/^v/i, '')
+      .split('+')[0];
+    const dashIdx = withoutBuild.indexOf('-');
+    const corePart = dashIdx >= 0 ? withoutBuild.slice(0, dashIdx) : withoutBuild;
+    const prePart = dashIdx >= 0 ? withoutBuild.slice(dashIdx + 1).trim() : '';
+
+    const parts = corePart.split('.').map((p) => {
+      const m = p.match(/^(\d+)/);
+      return m ? parseInt(m[1], 10) : 0;
+    });
+    while (parts.length < 3) parts.push(0);
+
+    const prerelease = prePart
+      ? prePart
+          .split('.')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+
+    return {
+      core: [parts[0] || 0, parts[1] || 0, parts[2] || 0],
+      prerelease,
+    };
+  }
+
+  /**
+   * Compare two SemVer 2.0.0 versions: returns 1 if v1 > v2, -1 if v1 < v2, 0 if equal
    */
   public compareVersions(v1: string, v2: string): number {
-    const [maj1, min1, pat1] = this.parseSemVer(v1);
-    const [maj2, min2, pat2] = this.parseSemVer(v2);
+    const p1 = this.parseSemVer(v1);
+    const p2 = this.parseSemVer(v2);
 
-    if (maj1 !== maj2) return maj1 > maj2 ? 1 : -1;
-    if (min1 !== min2) return min1 > min2 ? 1 : -1;
-    if (pat1 !== pat2) return pat1 > pat2 ? 1 : -1;
+    for (let i = 0; i < 3; i++) {
+      if (p1.core[i] !== p2.core[i]) {
+        return p1.core[i] > p2.core[i] ? 1 : -1;
+      }
+    }
+
+    // SemVer 2.0.0 pre-release precedence: normal version > pre-release version
+    if (p1.prerelease.length === 0 && p2.prerelease.length === 0) return 0;
+    if (p1.prerelease.length === 0) return 1;
+    if (p2.prerelease.length === 0) return -1;
+
+    const len = Math.max(p1.prerelease.length, p2.prerelease.length);
+    for (let i = 0; i < len; i++) {
+      const id1 = p1.prerelease[i];
+      const id2 = p2.prerelease[i];
+      if (id1 === undefined) return -1;
+      if (id2 === undefined) return 1;
+      if (id1 === id2) continue;
+
+      const isNum1 = /^\d+$/.test(id1);
+      const isNum2 = /^\d+$/.test(id2);
+      if (isNum1 && isNum2) {
+        return parseInt(id1, 10) > parseInt(id2, 10) ? 1 : -1;
+      }
+      if (isNum1 !== isNum2) {
+        return isNum1 ? -1 : 1; // Numeric identifiers always have lower precedence than non-numeric
+      }
+      return id1 > id2 ? 1 : -1;
+    }
+
     return 0;
   }
 
@@ -88,6 +238,7 @@ class GitHubUpdaterService {
    * Check if remote version is strictly newer than current version
    */
   public isNewerVersion(remoteVersion: string, currentVersion: string = CURRENT_APP_VERSION): boolean {
+    if (!remoteVersion || typeof remoteVersion !== 'string') return false;
     return this.compareVersions(remoteVersion, currentVersion) > 0;
   }
 
@@ -114,27 +265,150 @@ class GitHubUpdaterService {
     }
   }
 
+  public getDismissedVersion(): string | null {
+    try {
+      const raw = localStorage.getItem(this.dismissedKey);
+      return raw ? this.normalizeVersionTag(raw) : null;
+    } catch {
+      return null;
+    }
+  }
+
   /**
    * Check if user has dismissed this specific version notification
    */
   public isVersionDismissed(version: string): boolean {
-    try {
-      const dismissed = localStorage.getItem(this.dismissedKey);
-      return dismissed === version.replace(/^v/i, '');
-    } catch {
-      return false;
-    }
+    const normalized = this.normalizeVersionTag(version);
+    if (!normalized) return false;
+    return this.getDismissedVersion() === normalized;
   }
 
   /**
    * Dismiss a specific version notification
    */
   public dismissVersion(version: string): void {
+    const normalized = this.normalizeVersionTag(version);
+    if (!normalized) return;
     try {
-      localStorage.setItem(this.dismissedKey, version.replace(/^v/i, ''));
+      localStorage.setItem(this.dismissedKey, normalized);
     } catch (e) {
       console.error('Failed to dismiss version', e);
     }
+    if (this.lastSnapshot.latestVersion === normalized) {
+      this.emitSnapshot({
+        ...this.lastSnapshot,
+        isDismissed: true,
+      });
+    }
+  }
+
+  /**
+   * Clear dismissed version preference (used when unchecking "Do not show again")
+   */
+  public clearDismissedVersion(): void {
+    try {
+      localStorage.removeItem(this.dismissedKey);
+    } catch (e) {
+      console.error('Failed to clear dismissed version', e);
+    }
+    if (this.lastSnapshot.isDismissed) {
+      this.emitSnapshot({
+        ...this.lastSnapshot,
+        isDismissed: false,
+      });
+    }
+  }
+
+  public getUpdateSnapshot(): UpdateBadgeSnapshot {
+    return this.lastSnapshot;
+  }
+
+  public subscribeUpdateState(listener: (snapshot: UpdateBadgeSnapshot) => void): () => void {
+    this.listeners.add(listener);
+    listener(this.lastSnapshot);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private emitSnapshot(next: UpdateBadgeSnapshot): void {
+    this.lastSnapshot = next;
+    for (const listener of this.listeners) {
+      try {
+        listener(next);
+      } catch {
+        // ignore listener failure
+      }
+    }
+  }
+
+  private isValidReleasePayload(data: any): data is GitHubReleaseInfo {
+    return Boolean(
+      data &&
+      typeof data === 'object' &&
+      typeof data.tag_name === 'string' &&
+      data.tag_name.trim().length > 0 &&
+      !data.draft
+    );
+  }
+
+  private readFreshCache(): { data: GitHubReleaseInfo; timestamp: number } | null {
+    try {
+      const cached = localStorage.getItem(this.cacheKey);
+      if (!cached) return null;
+      const parsed = JSON.parse(cached);
+      if (!parsed || typeof parsed.timestamp !== 'number' || !this.isValidReleasePayload(parsed.data)) {
+        return null;
+      }
+      const isFresh = Date.now() - parsed.timestamp < this.cacheTtlMs;
+      if (!isFresh) return null;
+      return { data: parsed.data, timestamp: parsed.timestamp };
+    } catch {
+      return null;
+    }
+  }
+
+  private buildResultFromRelease(
+    release: GitHubReleaseInfo,
+    currentVer: string,
+    checkedAt: number,
+    fromCache: boolean
+  ): UpdateCheckResult {
+    const cleanLatest = this.normalizeVersionTag(release.tag_name) || currentVer;
+    const hasUpdate = !release.prerelease && this.isNewerVersion(release.tag_name, currentVer);
+    const isDismissed = this.isVersionDismissed(release.tag_name);
+
+    const safeAssets = Array.isArray(release.assets)
+      ? release.assets.filter(
+          (a) => a && typeof a.name === 'string' && isTrustedGitHubUrl(a.browser_download_url)
+        )
+      : [];
+    const normalizedRelease: GitHubReleaseInfo = {
+      ...release,
+      html_url: isTrustedGitHubUrl(release.html_url) ? release.html_url : GITHUB_REPO_CONFIG.releasesUrl,
+      assets: safeAssets,
+    };
+
+    const result: UpdateCheckResult = {
+      hasUpdate,
+      currentVersion: currentVer,
+      latestVersion: cleanLatest,
+      releaseInfo: normalizedRelease,
+      isDismissed,
+      checkedAt,
+      fromCache,
+    };
+
+    this.emitSnapshot({
+      hasUpdate,
+      isDismissed,
+      latestVersion: cleanLatest,
+      currentVersion: currentVer,
+      releaseInfo: normalizedRelease,
+      checkedAt,
+    });
+
+    return result;
   }
 
   /**
@@ -143,88 +417,133 @@ class GitHubUpdaterService {
   public async checkForUpdates(force = false): Promise<UpdateCheckResult> {
     const currentVer = CURRENT_APP_VERSION;
 
-    try {
-      // Check cache if not forcing (cache for 10 minutes)
-      if (!force) {
-        const cached = localStorage.getItem(this.cacheKey);
-        if (cached) {
-          try {
-            const parsed = JSON.parse(cached);
-            const isFresh = Date.now() - parsed.timestamp < 10 * 60 * 1000;
-            if (isFresh && parsed.data) {
-              const release: GitHubReleaseInfo = parsed.data;
-              const hasUpdate = this.isNewerVersion(release.tag_name, currentVer);
-              const isDismissed = this.isVersionDismissed(release.tag_name);
-
-              return {
-                hasUpdate,
-                currentVersion: currentVer,
-                latestVersion: release.tag_name.replace(/^v/i, ''),
-                releaseInfo: release,
-                isDismissed
-              };
-            }
-          } catch {
-            // cache parse error, continue to fetch
-          }
-        }
+    if (!force) {
+      const cached = this.readFreshCache();
+      if (cached) {
+        return this.buildResultFromRelease(cached.data, currentVer, cached.timestamp, true);
       }
+      if (this.inFlightCheck) {
+        return this.inFlightCheck;
+      }
+    }
 
-      // Fetch from GitHub REST API
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 8000);
+    const requestPromise = this.fetchLatestRelease(currentVer);
+    if (!force) {
+      this.inFlightCheck = requestPromise;
+    }
 
+    try {
+      return await requestPromise;
+    } finally {
+      if (this.inFlightCheck === requestPromise) {
+        this.inFlightCheck = null;
+      }
+    }
+  }
+
+  private async fetchLatestRelease(currentVer: string): Promise<UpdateCheckResult> {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 9000);
+
+    try {
       const response = await fetch(GITHUB_REPO_CONFIG.apiUrl, {
+        cache: 'no-store',
         headers: {
-          'Accept': 'application/vnd.github.v3+json'
+          Accept: 'application/vnd.github+json',
         },
-        signal: controller.signal
-      }).catch(() => {
-        return null;
-      });
+        signal: controller.signal,
+      }).catch(() => null);
 
       clearTimeout(timeoutId);
 
-      if (!response || !response.ok) {
+      if (!response) {
+        const errMsg = '네트워크 연결 실패 또는 GitHub API 응답 시간 초과';
+        this.emitSnapshot({
+          ...this.lastSnapshot,
+          currentVersion: currentVer,
+          error: errMsg,
+          checkedAt: Date.now(),
+        });
         return {
           hasUpdate: false,
           currentVersion: currentVer,
           latestVersion: currentVer,
           releaseInfo: null,
-          error: response ? `GitHub API HTTP ${response.status}` : '네트워크 연결 또는 GitHub API 응답 시간 초과'
+          error: errMsg,
+          checkedAt: Date.now(),
         };
       }
 
-      const data: GitHubReleaseInfo = await response.json();
+      if (!response.ok) {
+        const remaining = response.headers?.get?.('x-ratelimit-remaining');
+        let errMsg = `GitHub API HTTP ${response.status}`;
+        if ((response.status === 403 || response.status === 429) && remaining === '0') {
+          errMsg = 'GitHub API 시간당 요청 한도(Rate Limit)를 초과했습니다. 잠시 후 다시 시도하거나 GitHub Releases 페이지를 직접 열어주세요.';
+        } else if (response.status === 404) {
+          errMsg = '게시된 GitHub Release(latest)를 아직 찾을 수 없습니다.';
+        }
+        this.emitSnapshot({
+          ...this.lastSnapshot,
+          currentVersion: currentVer,
+          error: errMsg,
+          checkedAt: Date.now(),
+        });
+        return {
+          hasUpdate: false,
+          currentVersion: currentVer,
+          latestVersion: currentVer,
+          releaseInfo: null,
+          error: errMsg,
+          checkedAt: Date.now(),
+        };
+      }
 
-      // Store in cache
+      const data = await response.json();
+      if (!this.isValidReleasePayload(data)) {
+        const errMsg = 'GitHub Release 응답 형식이 올바르지 않습니다.';
+        return {
+          hasUpdate: false,
+          currentVersion: currentVer,
+          latestVersion: currentVer,
+          releaseInfo: null,
+          error: errMsg,
+          checkedAt: Date.now(),
+        };
+      }
+
+      const now = Date.now();
       try {
-        localStorage.setItem(this.cacheKey, JSON.stringify({
-          timestamp: Date.now(),
-          data
-        }));
+        localStorage.setItem(
+          this.cacheKey,
+          JSON.stringify({
+            timestamp: now,
+            data,
+          })
+        );
       } catch {
         // LocalStorage quota ignore
       }
 
-      const hasUpdate = this.isNewerVersion(data.tag_name, currentVer);
-      const isDismissed = this.isVersionDismissed(data.tag_name);
-
-      return {
-        hasUpdate,
-        currentVersion: currentVer,
-        latestVersion: data.tag_name.replace(/^v/i, ''),
-        releaseInfo: data,
-        isDismissed
-      };
+      return this.buildResultFromRelease(data, currentVer, now, false);
     } catch (err: any) {
+      clearTimeout(timeoutId);
       console.warn('GitHub Update check error:', err);
+      const errMsg = err?.name === 'AbortError'
+        ? 'GitHub API 요청 시간이 초과되었습니다.'
+        : (err?.message || '업데이트 확인 중 오류가 발생했습니다.');
+      this.emitSnapshot({
+        ...this.lastSnapshot,
+        currentVersion: currentVer,
+        error: errMsg,
+        checkedAt: Date.now(),
+      });
       return {
         hasUpdate: false,
         currentVersion: currentVer,
         latestVersion: currentVer,
         releaseInfo: null,
-        error: err?.message || '업데이트 확인 중 오류가 발생했습니다.'
+        error: errMsg,
+        checkedAt: Date.now(),
       };
     }
   }
@@ -233,7 +552,8 @@ class GitHubUpdaterService {
    * Generates simulated update info for testing & UI demonstration (Installer-only release policy)
    */
   public getSimulatedReleaseInfo(): GitHubReleaseInfo {
-    const [maj, min, pat] = this.parseSemVer(CURRENT_APP_VERSION);
+    const parsed = this.parseSemVer(CURRENT_APP_VERSION);
+    const [maj, min, pat] = parsed.core;
     const nextVer = `${maj}.${min}.${pat + 1}`;
     return {
       tag_name: `v${nextVer}`,
@@ -244,7 +564,7 @@ class GitHubUpdaterService {
       author: {
         login: GITHUB_REPO_CONFIG.owner,
         avatar_url: `https://github.com/${GITHUB_REPO_CONFIG.owner}.png`,
-        html_url: `https://github.com/${GITHUB_REPO_CONFIG.owner}`
+        html_url: `https://github.com/${GITHUB_REPO_CONFIG.owner}`,
       },
       prerelease: false,
       assets: [
@@ -253,30 +573,30 @@ class GitHubUpdaterService {
           browser_download_url: `${GITHUB_REPO_CONFIG.releasesUrl}/download/v${nextVer}/AhBi_BaroFix-Setup-v${nextVer}.exe`,
           size: 78500000,
           content_type: 'application/x-msdownload',
-          download_count: 1
+          download_count: 1,
         },
         {
           name: `AhBi_BaroFix-Portable-v${nextVer}.exe`,
           browser_download_url: `${GITHUB_REPO_CONFIG.releasesUrl}/download/v${nextVer}/AhBi_BaroFix-Portable-v${nextVer}.exe`,
           size: 76200000,
           content_type: 'application/x-msdownload',
-          download_count: 1
+          download_count: 1,
         },
         {
           name: `AhBi_BaroFix-Tauri-Setup-v${nextVer}.exe`,
           browser_download_url: `${GITHUB_REPO_CONFIG.releasesUrl}/download/v${nextVer}/AhBi_BaroFix-Tauri-Setup-v${nextVer}.exe`,
           size: 6800000,
           content_type: 'application/x-msdownload',
-          download_count: 1
+          download_count: 1,
         },
         {
           name: `AhBi_BaroFix-Tauri-Portable-v${nextVer}.exe`,
           browser_download_url: `${GITHUB_REPO_CONFIG.releasesUrl}/download/v${nextVer}/AhBi_BaroFix-Tauri-Portable-v${nextVer}.exe`,
           size: 5900000,
           content_type: 'application/x-msdownload',
-          download_count: 1
-        }
-      ]
+          download_count: 1,
+        },
+      ],
     };
   }
 }

@@ -326,8 +326,20 @@ export const useSystem = (lang: 'KO' | 'EN') => {
           if (systemApi.runCmd) {
             result = await systemApi.runCmd(cmdToRun);
           } else {
-            // Fallback to runPowerShell but use cmd /c if strictly needed
-            result = await systemApi.runPowerShell(`cmd /c "${cmdToRun.replace(/"/g, '^"')}"`);
+            // Execute via temporary .cmd file so embedded quotes, &, |, and newlines survive cleanly
+            const cmdB64 = btoa(unescape(encodeURIComponent(cmdToRun)));
+            const cmdFallbackPs = `
+              $ErrorActionPreference = "Stop"
+              $rawCmd = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String("${cmdB64}"))
+              $tmpBat = Join-Path ([System.IO.Path]::GetTempPath()) ("ahbi_cmd_" + [Guid]::NewGuid().ToString("N") + ".cmd")
+              try {
+                [System.IO.File]::WriteAllText($tmpBat, "@echo off\`r\`n" + $rawCmd + "\`r\`n", [System.Text.Encoding]::Default)
+                & cmd.exe /d /c "\`"$tmpBat\`""
+              } finally {
+                if (Test-Path $tmpBat) { Remove-Item -Path $tmpBat -Force -ErrorAction SilentlyContinue }
+              }
+            `.trim();
+            result = await systemApi.runPowerShell(cmdFallbackPs);
           }
         }
         

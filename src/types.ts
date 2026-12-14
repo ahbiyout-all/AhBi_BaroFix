@@ -70,6 +70,17 @@ declare global {
       onMaximizedChange?: (callback: (isMaximized: boolean) => void) => () => void;
       getNativeDiskInfo: () => Promise<{ success: boolean; data?: any; error?: string }>;
       runCmd: (cmd: string) => Promise<{ success: boolean; output?: string; error?: string }>;
+      openExternal?: (url: string) => Promise<{ success: boolean; error?: string }>;
+      downloadAndLaunchUpdate?: (payload: { url: string; fileName: string; isPortable: boolean }) => Promise<{
+        success: boolean;
+        launched?: boolean;
+        mode?: string;
+        path?: string;
+        error?: string;
+      }>;
+      onUpdateDownloadProgress?: (
+        callback: (progress: { downloadedBytes: number; totalBytes: number; percent: number | null }) => void
+      ) => () => void;
       platform: string;
     };
   }

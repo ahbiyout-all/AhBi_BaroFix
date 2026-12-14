@@ -36,22 +36,26 @@ const DETECT_WIN_DRIVES_PS_BLOCK = `
         $regPath = "$dl\\Windows\\System32\\config\\SOFTWARE"
         if (Test-Path $regPath) {
           try {
-            reg unload "HKLM\\TempOffline_$driveLetter" 2>&1 | Out-Null
-            $loadRes = reg load "HKLM\\TempOffline_$driveLetter" "$regPath" 2>&1
+            & reg.exe unload "HKLM\\TempOffline_$driveLetter" 2>&1 | Out-Null
+            $loadRes = & reg.exe load "HKLM\\TempOffline_$driveLetter" "$regPath" 2>&1
             if ($LASTEXITCODE -eq 0) {
-              $prodName = (Get-ItemProperty "HKLM:\\TempOffline_$driveLetter\\Microsoft\\Windows NT\\CurrentVersion" -Name ProductName -ErrorAction SilentlyContinue).ProductName
-              $dispVer = (Get-ItemProperty "HKLM:\\TempOffline_$driveLetter\\Microsoft\\Windows NT\\CurrentVersion" -Name DisplayVersion -ErrorAction SilentlyContinue).DisplayVersion
-              $regBuild = (Get-ItemProperty "HKLM:\\TempOffline_$driveLetter\\Microsoft\\Windows NT\\CurrentVersion" -Name CurrentBuild -ErrorAction SilentlyContinue).CurrentBuild
-              if (!$regBuild) {
-                $regBuild = (Get-ItemProperty "HKLM:\\TempOffline_$driveLetter\\Microsoft\\Windows NT\\CurrentVersion" -Name CurrentBuildNumber -ErrorAction SilentlyContinue).CurrentBuildNumber
+              try {
+                $prodName = (Get-ItemProperty "HKLM:\\TempOffline_$driveLetter\\Microsoft\\Windows NT\\CurrentVersion" -Name ProductName -ErrorAction SilentlyContinue).ProductName
+                $dispVer = (Get-ItemProperty "HKLM:\\TempOffline_$driveLetter\\Microsoft\\Windows NT\\CurrentVersion" -Name DisplayVersion -ErrorAction SilentlyContinue).DisplayVersion
+                $regBuild = (Get-ItemProperty "HKLM:\\TempOffline_$driveLetter\\Microsoft\\Windows NT\\CurrentVersion" -Name CurrentBuild -ErrorAction SilentlyContinue).CurrentBuild
+                if (!$regBuild) {
+                  $regBuild = (Get-ItemProperty "HKLM:\\TempOffline_$driveLetter\\Microsoft\\Windows NT\\CurrentVersion" -Name CurrentBuildNumber -ErrorAction SilentlyContinue).CurrentBuildNumber
+                }
+                $parsedBuild = 0
+                if ($regBuild -and [int]::TryParse([string]$regBuild, [ref]$parsedBuild)) { $detectedBuild = $parsedBuild }
+                if (!$dispVer) {
+                  $dispVer = (Get-ItemProperty "HKLM:\\TempOffline_$driveLetter\\Microsoft\\Windows NT\\CurrentVersion" -Name ReleaseId -ErrorAction SilentlyContinue).ReleaseId
+                }
+                if ($prodName) { $osName = $prodName }
+                if ($dispVer) { $osVer = $dispVer }
+              } finally {
+                & reg.exe unload "HKLM\\TempOffline_$driveLetter" 2>&1 | Out-Null
               }
-              if ($regBuild) { $detectedBuild = [int]$regBuild }
-              if (!$dispVer) {
-                $dispVer = (Get-ItemProperty "HKLM:\\TempOffline_$driveLetter\\Microsoft\\Windows NT\\CurrentVersion" -Name ReleaseId -ErrorAction SilentlyContinue).ReleaseId
-              }
-              if ($prodName) { $osName = $prodName }
-              if ($dispVer) { $osVer = $dispVer }
-              reg unload "HKLM\\TempOffline_$driveLetter" 2>&1 | Out-Null
             }
           } catch {}
         }
@@ -231,7 +235,8 @@ export const bootstrapSystemEnv = async (): Promise<SystemBootstrapData> => {
         try {
           $curBuild = (Get-ItemProperty "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion" -ErrorAction SilentlyContinue).CurrentBuild
           if (!$curBuild) { $curBuild = (Get-ItemProperty "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion" -ErrorAction SilentlyContinue).CurrentBuildNumber }
-          if ([int]$curBuild -ge 22000) {
+          $curBuildNum = 0
+          if ($curBuild -and [int]::TryParse([string]$curBuild, [ref]$curBuildNum) -and $curBuildNum -ge 22000) {
             if ($osCaption -match "Windows 10") {
               $osCaption = $osCaption -replace "Windows 10", "Windows 11"
             }
@@ -271,18 +276,23 @@ export const bootstrapSystemEnv = async (): Promise<SystemBootstrapData> => {
 
         # 4. Admin Check
         $isAdmin = "NO"
-        try {
-          $testReg = New-Item -Path "HKLM:\\SOFTWARE\\__AdminCheckTest" -ErrorAction SilentlyContinue
-          if ($testReg) {
-            $isAdmin = "YES"
-            Remove-Item -Path "HKLM:\\SOFTWARE\\__AdminCheckTest" -ErrorAction SilentlyContinue
-          } else {
+        if ($isPE) {
+          $isAdmin = "YES"
+        } else {
+          try {
             $isPrincipalAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-            if ($isPrincipalAdmin) { $isAdmin = "YES" }
-          }
-        } catch {}
-        
-        if ($isPE) { $isAdmin = "YES" }
+            if ($isPrincipalAdmin) {
+              $isAdmin = "YES"
+            } else {
+              $testKeyPath = "HKLM:\\SOFTWARE\\__AdminCheckTest"
+              $testReg = New-Item -Path $testKeyPath -ErrorAction SilentlyContinue
+              if ($testReg) {
+                $isAdmin = "YES"
+                Remove-Item -Path $testKeyPath -Force -ErrorAction SilentlyContinue
+              }
+            }
+          } catch {}
+        }
         
         $out.IsAdmin = $isAdmin
 
@@ -355,18 +365,24 @@ export const bootstrapSystemEnv = async (): Promise<SystemBootstrapData> => {
         }
         systemApi.runCmd(`echo "WebClient" > "${data.basePath}\\Temp\\query"`).catch(() => {});
       } else {
-        const cmdScript = `cmd /c "if exist X:\\Windows\\System32\\winpe.bmp (echo IS_PE=YES) else (echo IS_PE=NO) & reg query \\"HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\" /v EditionID & echo USER=%USERNAME% & (net session >nul 2>&1 && echo IS_ADMIN=YES || echo IS_ADMIN=NO)"`;
+        const cmdScript = `(if exist X:\\Windows\\System32\\winpe.bmp (echo IS_PE=YES) else (echo IS_PE=NO)) & reg query "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion" /v EditionID & echo USER=%USERNAME% & (net session >nul 2>&1 && echo IS_ADMIN=YES || echo IS_ADMIN=NO)`;
         const cmdResult = await systemApi.runCmd(cmdScript).catch(() => ({ success: false, output: '' }));
         
         if (cmdResult.output) {
           const out = cmdResult.output;
-          if (out.includes('IS_PE=NO')) data.isWinPE = false;
+          if (out.includes('IS_PE=YES')) {
+            data.isWinPE = true;
+            data.bootDrive = 'X:';
+            data.basePath = 'C:\\AhBiYout_Data';
+          } else if (out.includes('IS_PE=NO')) {
+            data.isWinPE = false;
+          }
           const edMatch = out.match(/EditionID\\s+REG_SZ\\s+(\\w+)/);
           if (edMatch) data.editionId = edMatch[1];
           const userMatch = out.match(/USER=(.+)/);
           if (userMatch) data.user = userMatch[1].trim();
-          if (out.includes('IS_ADMIN=YES')) data.isAdmin = true;
-          if (out.includes('IS_ADMIN=NO')) data.isAdmin = false;
+          if (data.isWinPE || out.includes('IS_ADMIN=YES')) data.isAdmin = true;
+          else if (out.includes('IS_ADMIN=NO')) data.isAdmin = false;
         }
         data.winDrives = [{ drive: 'C', name: 'Windows 10/11', version: 'Active' }];
       }
@@ -374,12 +390,16 @@ export const bootstrapSystemEnv = async (): Promise<SystemBootstrapData> => {
       console.error("Bootstrap critical failure:", e);
     }
 
-    try {
-      const nativeAdmin = await systemApi.checkIsAdmin();
-      if (typeof nativeAdmin === 'boolean') {
-        data.isAdmin = nativeAdmin;
-      }
-    } catch {}
+    if (data.isWinPE) {
+      data.isAdmin = true;
+    } else {
+      try {
+        const nativeAdmin = await systemApi.checkIsAdmin();
+        if (typeof nativeAdmin === 'boolean') {
+          data.isAdmin = nativeAdmin;
+        }
+      } catch {}
+    }
 
     cachedBootstrap = data;
     return data;

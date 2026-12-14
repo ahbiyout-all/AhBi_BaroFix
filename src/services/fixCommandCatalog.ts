@@ -163,8 +163,8 @@ Start-Service -Name msiserver -ErrorAction SilentlyContinue`,
   },
   fixNightLight: {
     actionId: 'fix-night-light',
-    cmd: `Remove-Item -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\CloudStore\\Store\\DefaultAccount\\Current\\default$windows.data.bluelightreduction.bluelightreductionstate" -Recurse -Force -ErrorAction SilentlyContinue
-Remove-Item -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\CloudStore\\Store\\DefaultAccount\\Current\\default$windows.data.bluelightreduction.settings" -Recurse -Force -ErrorAction SilentlyContinue`,
+    cmd: `Remove-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\CloudStore\\Store\\DefaultAccount\\Current\\default$windows.data.bluelightreduction.bluelightreductionstate' -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\CloudStore\\Store\\DefaultAccount\\Current\\default$windows.data.bluelightreduction.settings' -Recurse -Force -ErrorAction SilentlyContinue`,
     loadingKo: '야간 모드 복구 중...',
     loadingEn: 'Fixing Night Light...'
   },
@@ -268,7 +268,7 @@ Start-Service -Name sppsvc -ErrorAction SilentlyContinue`,
   },
   clearEventLogs: {
     actionId: 'clear-event-logs',
-    cmd: `wevtutil el | ForEach-Object { wevtutil cl $_ } -ErrorAction SilentlyContinue`,
+    cmd: `wevtutil el | ForEach-Object { wevtutil cl "$_" 2>$null }`,
     loadingKo: '이벤트 로그 초기화 중...',
     loadingEn: 'Clearing Event Logs...'
   },
@@ -282,7 +282,8 @@ Start-Service -Name sppsvc -ErrorAction SilentlyContinue`,
     actionId: 'fix-spotlight',
     cmd: `Remove-Item -Path "$env:localappdata\\Packages\\Microsoft.Windows.ContentDeliveryManager_cw5n1h2txyewy\\LocalState\\Assets\\*" -Force -ErrorAction SilentlyContinue
 Remove-Item -Path "$env:localappdata\\Packages\\Microsoft.Windows.ContentDeliveryManager_cw5n1h2txyewy\\Settings\\*" -Force -ErrorAction SilentlyContinue
-Add-AppxPackage -Register "$env:windir\\SystemApps\\Microsoft.Windows.ContentDeliveryManager_cw5n1h2txyewy\\AppxManifest.xml" -DisableDevelopmentMode -ErrorAction SilentlyContinue`,
+$cdmManifest = "$env:windir\\SystemApps\\Microsoft.Windows.ContentDeliveryManager_cw5n1h2txyewy\\AppxManifest.xml"
+if (Test-Path $cdmManifest) { Add-AppxPackage -Register $cdmManifest -DisableDevelopmentMode -ErrorAction SilentlyContinue }`,
     loadingKo: '잠금화면 배경 복구 중...',
     loadingEn: 'Fixing Windows Spotlight...'
   },
@@ -324,8 +325,10 @@ Remove-Item -Path "$env:ProgramData\\Microsoft\\Windows\\WER\\ReportQueue\\*" -R
   resetHosts: {
     actionId: 'reset-hosts',
     cmd: `$hostsPath = "$env:windir\\System32\\drivers\\etc\\hosts"
-$defaultHosts = "# Copyright (c) 1993-2009 Microsoft Corp.\`r\`n#\`r\`n# This is a sample HOSTS file used by Microsoft TCP/IP for Windows.\`r\`n#\`r\`n127.0.0.1 localhost\`r\`n::1 localhost"
-Set-Content -Path $hostsPath -Value $defaultHosts -Force`,
+$hostsDir = Split-Path -Parent $hostsPath
+if (!(Test-Path $hostsDir)) { New-Item -ItemType Directory -Path $hostsDir -Force | Out-Null }
+$defaultHosts = "# Copyright (c) 1993-2009 Microsoft Corp.\`r\`n#\`r\`n# This is a sample HOSTS file used by Microsoft TCP/IP for Windows.\`r\`n#\`r\`n127.0.0.1 localhost\`r\`n::1 localhost\`r\`n"
+[System.IO.File]::WriteAllText($hostsPath, $defaultHosts, [System.Text.Encoding]::ASCII)`,
     loadingKo: 'Hosts 파일 초기화 중...',
     loadingEn: 'Resetting Hosts File...'
   },
@@ -338,7 +341,7 @@ Stop-Process -Name StartMenuExperienceHost -Force -ErrorAction SilentlyContinue`
   },
   reRegisterApps: {
     actionId: 're-register-apps',
-    cmd: `Get-AppXPackage -AllUsers | Foreach {Add-AppxPackage -DisableDevelopmentMode -Register "$($_.InstallLocation)\\AppXManifest.xml"} -ErrorAction SilentlyContinue`,
+    cmd: `Get-AppXPackage -AllUsers -ErrorAction SilentlyContinue | Where-Object { $_.InstallLocation -and (Test-Path "$($_.InstallLocation)\\AppXManifest.xml") } | ForEach-Object { Add-AppxPackage -DisableDevelopmentMode -Register "$($_.InstallLocation)\\AppXManifest.xml" -ErrorAction SilentlyContinue }`,
     loadingKo: '기본 앱 재등록 중...',
     loadingEn: 'Re-registering Apps...'
   },
@@ -359,7 +362,7 @@ Start-Process explorer.exe`,
   },
   fixRecycleBin: {
     actionId: 'fix-recycle-bin',
-    cmd: `Remove-Item -Path "$env:SystemDrive\\$Recycle.bin" -Recurse -Force -ErrorAction SilentlyContinue`,
+    cmd: `Remove-Item -Path "$env:SystemDrive\\\`$Recycle.bin" -Recurse -Force -ErrorAction SilentlyContinue`,
     loadingKo: '휴지통 복구 중...',
     loadingEn: 'Fixing Recycle Bin...'
   },
@@ -377,9 +380,12 @@ Start-Process explorer.exe`,
   },
   resetNgc: {
     actionId: 'reset-ngc',
-    cmd: `Takeown /f "$env:windir\\ServiceProfiles\\LocalService\\AppData\\Local\\Microsoft\\Ngc" /r /d y
-icacls "$env:windir\\ServiceProfiles\\LocalService\\AppData\\Local\\Microsoft\\Ngc" /grant administrators:F /t
-Remove-Item -Path "$env:windir\\ServiceProfiles\\LocalService\\AppData\\Local\\Microsoft\\Ngc\\*" -Recurse -Force -ErrorAction SilentlyContinue`,
+    cmd: `$ngcPath = "$env:windir\\ServiceProfiles\\LocalService\\AppData\\Local\\Microsoft\\Ngc"
+if (Test-Path $ngcPath) {
+  takeown /f $ngcPath /r /d y 2>$null | Out-Null
+  icacls $ngcPath /grant "*S-1-5-32-544:F" /t /c /q 2>$null | Out-Null
+  Remove-Item -Path "$ngcPath\\*" -Recurse -Force -ErrorAction SilentlyContinue
+}`,
     loadingKo: 'PIN 데이터 초기화 중...',
     loadingEn: 'Resetting PIN Data...'
   },
@@ -520,9 +526,12 @@ Restart-Service -Name nlasvc -Force -ErrorAction SilentlyContinue`,
   },
   deletePendingXml: {
     actionId: 'delete-pending-xml',
-    cmd: `Takeown /f "$env:windir\\WinSxS\\pending.xml" /a
-icacls "$env:windir\\WinSxS\\pending.xml" /grant administrators:F
-Remove-Item -Path "$env:windir\\WinSxS\\pending.xml" -Force -ErrorAction SilentlyContinue`,
+    cmd: `$pendingXmlPath = "$env:windir\\WinSxS\\pending.xml"
+if (Test-Path $pendingXmlPath) {
+  takeown /f $pendingXmlPath /a 2>$null | Out-Null
+  icacls $pendingXmlPath /grant "*S-1-5-32-544:F" /c /q 2>$null | Out-Null
+  Remove-Item -Path $pendingXmlPath -Force -ErrorAction SilentlyContinue
+}`,
     loadingKo: '보류 중인 업데이트 파일 삭제 중...',
     loadingEn: 'Deleting Pending Update XML...'
   },
@@ -637,12 +646,12 @@ Start-Service -Name Spooler -ErrorAction SilentlyContinue`,
   clearWindowsOld: {
     actionId: 'clear-windows-old',
     cmd: `if (Test-Path "$env:SystemDrive\\Windows.old") {
-  takeown /F "$env:SystemDrive\\Windows.old" /A /R /D Y 2>$null
-  icacls "$env:SystemDrive\\Windows.old" /grant Administrators:F /T /C /Q 2>$null
+  takeown /F "$env:SystemDrive\\Windows.old" /A /R /D Y 2>$null | Out-Null
+  icacls "$env:SystemDrive\\Windows.old" /grant "*S-1-5-32-544:F" /T /C /Q 2>$null | Out-Null
   Remove-Item -Path "$env:SystemDrive\\Windows.old" -Recurse -Force -ErrorAction SilentlyContinue
-  Write-Host "Windows.old folder cleaned successfully."
+  Write-Output "Windows.old folder cleaned successfully."
 } else {
-  Write-Host "Windows.old folder does not exist."
+  Write-Output "Windows.old folder does not exist."
 }`,
     loadingKo: 'Windows.old 폴더 권한 획득 및 삭제 중...',
     loadingEn: 'Acquiring Ownership and Deleting Windows.old...'
@@ -685,7 +694,7 @@ if ($steamPath) {
   },
   repairEdge: {
     actionId: 'repair-edge',
-    cmd: `Get-AppXPackage -AllUsers -Name Microsoft.MicrosoftEdge | Foreach {Add-AppxPackage -DisableDevelopmentMode -Register "$($_.InstallLocation)\\AppXManifest.xml" -Verbose}`,
+    cmd: `Get-AppXPackage -AllUsers -Name Microsoft.MicrosoftEdge -ErrorAction SilentlyContinue | Where-Object { $_.InstallLocation -and (Test-Path "$($_.InstallLocation)\\AppXManifest.xml") } | ForEach-Object { Add-AppxPackage -DisableDevelopmentMode -Register "$($_.InstallLocation)\\AppXManifest.xml" -ErrorAction SilentlyContinue }`,
     loadingKo: 'Edge 브라우저 복구 중...',
     loadingEn: 'Repairing Microsoft Edge...'
   },
@@ -922,8 +931,8 @@ Set-ItemProperty -Path $path -Name "NoWorkingDirectory" -Value ""
 Set-ItemProperty -Path $path -Name "Position" -Value "middle"
 $cmdPath = "$path\\command"
 New-Item -Path $cmdPath -Force | Out-Null
-Set-ItemProperty -Path $cmdPath -Name "(default)" -Value 'cmd.exe /c takeown /f "%1" && icacls "%1" /grant administrators:F /c /l & pause'
-Set-ItemProperty -Path "$path" -Name "IsolatedCommand" -Value 'cmd.exe /c takeown /f "%1" && icacls "%1" /grant administrators:F /c /l & pause'
+Set-ItemProperty -Path $cmdPath -Name "(default)" -Value 'cmd.exe /c takeown /f "%1" && icacls "%1" /grant *S-1-5-32-544:F /c /l & pause'
+Set-ItemProperty -Path "$path" -Name "IsolatedCommand" -Value 'cmd.exe /c takeown /f "%1" && icacls "%1" /grant *S-1-5-32-544:F /c /l & pause'
 
 $pathDir = "HKCR:\\Directory\\shell\\runas"
 New-Item -Path $pathDir -Force | Out-Null
@@ -932,8 +941,8 @@ Set-ItemProperty -Path $pathDir -Name "NoWorkingDirectory" -Value ""
 Set-ItemProperty -Path $pathDir -Name "Position" -Value "middle"
 $cmdDir = "$pathDir\\command"
 New-Item -Path $cmdDir -Force | Out-Null
-Set-ItemProperty -Path $cmdDir -Name "(default)" -Value 'cmd.exe /c takeown /f "%1" /r /d y && icacls "%1" /grant administrators:F /t /c /l /q & pause'
-Set-ItemProperty -Path "$pathDir" -Name "IsolatedCommand" -Value 'cmd.exe /c takeown /f "%1" /r /d y && icacls "%1" /grant administrators:F /t /c /l /q & pause'`,
+Set-ItemProperty -Path $cmdDir -Name "(default)" -Value 'cmd.exe /c takeown /f "%1" /r /d y && icacls "%1" /grant *S-1-5-32-544:F /t /c /l /q & pause'
+Set-ItemProperty -Path "$pathDir" -Name "IsolatedCommand" -Value 'cmd.exe /c takeown /f "%1" /r /d y && icacls "%1" /grant *S-1-5-32-544:F /t /c /l /q & pause'`,
     loadingKo: '소유권 가져오기 메뉴 추가 중...',
     loadingEn: 'Adding Take Ownership Menu...'
   },
@@ -946,7 +955,10 @@ Remove-Item -Path "HKCR:\\Directory\\shell\\runas" -Recurse -Force -ErrorAction 
   },
   createRestorePoint: {
     actionId: 'create-restore-point',
-    cmd: `Checkpoint-Computer -Description "AhBiYoutHelper_Manual_$(Get-Date -Format 'yyyyMMdd_HHmm')" -RestorePointType "MODIFY_SETTINGS" -ErrorAction Stop`,
+    cmd: `if (Test-Path "HKLM:\\System\\CurrentControlSet\\Control\\MiniNT") { throw "WinPE offline environment does not support live System Restore checkpoints." }
+$sysDrv = if ($env:SystemDrive) { $env:SystemDrive.Substring(0, 2) } else { "C:" }
+try { Enable-ComputerRestore -Drive "$sysDrv\\" -ErrorAction SilentlyContinue } catch {}
+Checkpoint-Computer -Description "AhBiYoutHelper_Manual_$(Get-Date -Format 'yyyyMMdd_HHmm')" -RestorePointType "MODIFY_SETTINGS" -ErrorAction Stop`,
     loadingKo: '복원 지점 생성 중...',
     loadingEn: 'Creating Restore Point...'
   },
@@ -1337,11 +1349,158 @@ reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers" /v "TdrDelay
 powercfg /setactive SCHEME_CURRENT`,
     loadingKo: '절전 모드 깨어남/블랙스크린 오류 해결 중...',
     loadingEn: 'Fixing Sleep Wake & Black Screen Issues...'
+  },
+  enableMinidump: {
+    actionId: 'enable-minidump',
+    cmd: `reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\CrashControl" /v "CrashDumpEnabled" /t REG_DWORD /d 3 /f
+reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\CrashControl" /v "LogEvent" /t REG_DWORD /d 1 /f
+reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\CrashControl" /v "MinidumpDir" /t REG_EXPAND_SZ /d "%SystemRoot%\\Minidump" /f`,
+    loadingKo: '블루스크린(BSOD) 소형 메모리 덤프 및 로그 기록 활성화 중...',
+    loadingEn: 'Enabling BSOD Minidump & System Event Logging...'
   }
+};
+
+export interface FixRuntimeContext {
+  isLive?: boolean;
+  isWinPE?: boolean;
+  targetDrive?: string;
+  isOfflineTarget?: boolean;
+}
+
+export interface ContextualFixCommandSpec extends FixCommandSpec {
+  offlineSupported: boolean;
+  isOfflineAdapted: boolean;
+  targetDrive: string;
+}
+
+const normalizeDriveLetter = (raw?: string): string => {
+  const cleaned = String(raw || 'C:').trim().toUpperCase().replace(/[^A-Z]/g, '');
+  return cleaned ? `${cleaned[0]}:` : 'C:';
+};
+
+export const OFFLINE_SUPPORTED_FIX_KEYS = new Set<string>([
+  'deletePendingXml',
+  'dism',
+  'sfc',
+  'clearWUCache',
+  'clearCatroot2',
+  'resetHosts',
+  'clearCrashDumps',
+  'clearTemp',
+  'clearWER',
+  'clearPrefetch',
+  'clearWindowsOld',
+  'fixRecycleBin',
+  'fixPrintSpooler',
+  'fixPrintQueue',
+  'clearDeliveryOptCache',
+  'fixDeliveryOpt',
+  'clearWUDataStore',
+  'clearWULogs',
+  'clearSetupLogs'
+]);
+
+export const isFixSupportedOffline = (fixKey: string): boolean => {
+  return OFFLINE_SUPPORTED_FIX_KEYS.has(fixKey);
 };
 
 export const getFixCommandSpec = (fixKey: string): FixCommandSpec | null => {
   return FIX_COMMAND_CATALOG[fixKey] || null;
+};
+
+export const getContextualFixCommandSpec = (
+  fixKey: string,
+  ctx?: FixRuntimeContext
+): ContextualFixCommandSpec | null => {
+  const base = FIX_COMMAND_CATALOG[fixKey];
+  if (!base) return null;
+  const drv = normalizeDriveLetter(ctx?.targetDrive);
+  if (!ctx?.isOfflineTarget) {
+    return {
+      ...base,
+      offlineSupported: true,
+      isOfflineAdapted: false,
+      targetDrive: drv
+    };
+  }
+
+  let offlineCmd: string | null = null;
+  switch (fixKey) {
+    case 'deletePendingXml':
+      offlineCmd = `$pXml = "${drv}\\Windows\\WinSxS\\pending.xml"\nif (Test-Path $pXml) {\n  takeown /f $pXml /a 2>$null | Out-Null\n  icacls $pXml /grant "*S-1-5-32-544:F" /q 2>$null | Out-Null\n  Remove-Item -Path $pXml -Force -ErrorAction SilentlyContinue\n  Write-Output "Offline pending.xml removed from ${drv}."\n} else {\n  Write-Output "No pending.xml found on ${drv}."\n}`;
+      break;
+    case 'dism':
+      offlineCmd = `if (-not (Test-Path "${drv}\\Windows")) { throw "Offline Windows folder not found on ${drv}." }\n$scratch = "${drv}\\Windows\\Temp"\nif (-not (Test-Path $scratch)) { New-Item -ItemType Directory -Path $scratch -Force | Out-Null }\ndism.exe /Image:${drv}\\ /ScratchDir:"$scratch" /Cleanup-Image /RestoreHealth\n$dismCode = $LASTEXITCODE\nif ($dismCode -ne 0 -and $dismCode -ne 3010) { throw "Offline DISM failed with exit code $dismCode" }`;
+      break;
+    case 'sfc':
+      offlineCmd = `if (-not (Test-Path "${drv}\\Windows")) { throw "Offline Windows folder not found on ${drv}." }\nsfc /SCANNOW /OFFBOOTDIR=${drv}\\ /OFFWINDIR=${drv}\\Windows\n$sfcCode = $LASTEXITCODE\nif ($sfcCode -eq 1) { throw "Offline SFC execution failed with exit code $sfcCode" }`;
+      break;
+    case 'clearWUCache':
+      offlineCmd = `Remove-Item -Path "${drv}\\Windows\\SoftwareDistribution\\Download\\*" -Recurse -Force -ErrorAction SilentlyContinue`;
+      break;
+    case 'clearCatroot2':
+      offlineCmd = `Remove-Item -Path "${drv}\\Windows\\System32\\catroot2\\*" -Recurse -Force -ErrorAction SilentlyContinue`;
+      break;
+    case 'resetHosts':
+      offlineCmd = `if (-not (Test-Path "${drv}\\Windows")) { throw "Offline Windows folder not found on ${drv}." }\n$etcDir = "${drv}\\Windows\\System32\\drivers\\etc"\nif (-not (Test-Path $etcDir)) { New-Item -ItemType Directory -Path $etcDir -Force | Out-Null }\n$hostsPath = Join-Path $etcDir "hosts"\n$defaultHosts = "# Copyright (c) 1993-2009 Microsoft Corp.\`r\`n#\`r\`n# This is a sample HOSTS file used by Microsoft TCP/IP for Windows.\`r\`n#\`r\`n127.0.0.1 localhost\`r\`n::1 localhost\`r\`n"\n[System.IO.File]::WriteAllText($hostsPath, $defaultHosts, [System.Text.Encoding]::ASCII)`;
+      break;
+    case 'clearCrashDumps':
+      offlineCmd = `Remove-Item -Path "${drv}\\Windows\\Minidump\\*" -Force -Recurse -ErrorAction SilentlyContinue\nRemove-Item -Path "${drv}\\Windows\\MEMORY.DMP" -Force -ErrorAction SilentlyContinue\nRemove-Item -Path "${drv}\\Users\\*\\AppData\\Local\\CrashDumps\\*" -Force -Recurse -ErrorAction SilentlyContinue`;
+      break;
+    case 'clearTemp':
+      offlineCmd = `Remove-Item -Path "${drv}\\Windows\\Temp\\*" -Recurse -Force -ErrorAction SilentlyContinue\nRemove-Item -Path "${drv}\\Windows\\Prefetch\\*" -Recurse -Force -ErrorAction SilentlyContinue\nRemove-Item -Path "${drv}\\Users\\*\\AppData\\Local\\Temp\\*" -Recurse -Force -ErrorAction SilentlyContinue`;
+      break;
+    case 'clearWER':
+      offlineCmd = `Remove-Item -Path "${drv}\\ProgramData\\Microsoft\\Windows\\WER\\ReportArchive\\*" -Recurse -Force -ErrorAction SilentlyContinue\nRemove-Item -Path "${drv}\\ProgramData\\Microsoft\\Windows\\WER\\ReportQueue\\*" -Recurse -Force -ErrorAction SilentlyContinue`;
+      break;
+    case 'clearPrefetch':
+      offlineCmd = `Remove-Item -Path "${drv}\\Windows\\Prefetch\\*" -Force -ErrorAction SilentlyContinue`;
+      break;
+    case 'clearWindowsOld':
+      offlineCmd = `if (Test-Path "${drv}\\Windows.old") {\n  takeown /F "${drv}\\Windows.old" /A /R /D Y 2>$null | Out-Null\n  icacls "${drv}\\Windows.old" /grant "*S-1-5-32-544:F" /T /C /Q 2>$null | Out-Null\n  Remove-Item -Path "${drv}\\Windows.old" -Recurse -Force -ErrorAction SilentlyContinue\n  Write-Output "Windows.old on ${drv} cleaned successfully."\n} else {\n  Write-Output "Windows.old on ${drv} does not exist."\n}`;
+      break;
+    case 'fixRecycleBin':
+      offlineCmd = `Remove-Item -Path "${drv}\\\`$Recycle.bin" -Recurse -Force -ErrorAction SilentlyContinue`;
+      break;
+    case 'fixPrintSpooler':
+      offlineCmd = `Remove-Item -Path "${drv}\\Windows\\System32\\spool\\PRINTERS\\*.*" -Force -Recurse -ErrorAction SilentlyContinue`;
+      break;
+    case 'fixPrintQueue':
+      offlineCmd = `Remove-Item -Path "${drv}\\Windows\\System32\\spool\\PRINTERS\\*" -Force -Recurse -ErrorAction SilentlyContinue`;
+      break;
+    case 'clearDeliveryOptCache':
+    case 'fixDeliveryOpt':
+      offlineCmd = `Remove-Item -Path "${drv}\\Windows\\SoftwareDistribution\\DeliveryOptimization\\*" -Recurse -Force -ErrorAction SilentlyContinue`;
+      break;
+    case 'clearWUDataStore':
+      offlineCmd = `Remove-Item -Path "${drv}\\Windows\\SoftwareDistribution\\DataStore\\*" -Recurse -Force -ErrorAction SilentlyContinue`;
+      break;
+    case 'clearWULogs':
+      offlineCmd = `Remove-Item -Path "${drv}\\Windows\\Logs\\WindowsUpdate\\*" -Recurse -Force -ErrorAction SilentlyContinue`;
+      break;
+    case 'clearSetupLogs':
+      offlineCmd = `Remove-Item -Path "${drv}\\Windows\\Panther\\*" -Recurse -Force -ErrorAction SilentlyContinue`;
+      break;
+    default:
+      offlineCmd = null;
+  }
+
+  if (offlineCmd !== null) {
+    return {
+      ...base,
+      cmd: offlineCmd,
+      offlineSupported: true,
+      isOfflineAdapted: true,
+      targetDrive: drv
+    };
+  }
+
+  return {
+    ...base,
+    offlineSupported: false,
+    isOfflineAdapted: false,
+    targetDrive: drv
+  };
 };
 
 /**
@@ -1353,10 +1512,13 @@ export const extractRegistryKeysFromCommand = (cmd: string): string[] => {
   const results: string[] = [];
   const seen = new Set<string>();
 
-  const regex = /"(HK(?:LM|CU|CR|U|CC):?\\[^"$]+)"/gi;
+  const regex = /(["'])(HK(?:LM|CU|CR|U|CC):?\\[^"']+)\1/gi;
   let match: RegExpExecArray | null;
   while ((match = regex.exec(cmd)) !== null) {
-    let keyPath = match[1].replace(/^(HK(?:LM|CU|CR|U|CC)):\\/i, '$1\\');
+    const quote = match[1];
+    const rawMatched = match[2];
+    if (quote === '"' && rawMatched.includes('$')) continue;
+    let keyPath = rawMatched.replace(/^(HK(?:LM|CU|CR|U|CC)):\\/i, '$1\\');
     keyPath = keyPath.replace(/\\\*+$/, '').replace(/\\+$/, '');
     if (!keyPath || keyPath.includes('*')) continue;
     const normUpper = keyPath.toUpperCase();
@@ -1382,13 +1544,15 @@ export const buildRegistryBackupScript = (
   ];
   registryKeys.forEach((rawKey, idx) => {
     const psDriveKey = rawKey.replace(/^(HKLM|HKCU|HKCR|HKU|HKCC)\\/i, '$1:\\');
+    const escapedPsKey = psDriveKey.replace(/'/g, "''");
+    const escapedRawKey = rawKey.replace(/'/g, "''");
     const safeSlug = rawKey
       .replace(/[^A-Za-z0-9]+/g, '_')
       .replace(/^_+|_+$/g, '')
       .slice(-36);
     const outFile = `$backupRoot\\AutoBackup_${safeSlug}_${idx}_$stamp.reg`;
     lines.push(
-      `if (Test-Path "${psDriveKey}") { reg export "${rawKey}" "${outFile}" /y | Out-Null }`
+      `if (Test-Path '${escapedPsKey}') { reg export '${escapedRawKey}' "${outFile}" /y 2>$null | Out-Null }`
     );
   });
   return lines.join('\n');

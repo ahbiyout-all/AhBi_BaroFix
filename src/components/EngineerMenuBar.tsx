@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { useAppStore } from '@/store/useAppStore';
+import { useModalStore } from '@/store/useModalStore';
 import { systemApi } from '@/services/systemApi';
+import { gitHubUpdaterService, UpdateBadgeSnapshot } from '@/services/gitHubUpdaterService';
 import { THEMES } from '@/constants';
 import {
   Sun,
@@ -10,7 +12,8 @@ import {
   Minus,
   Square,
   Copy,
-  X
+  X,
+  Download
 } from 'lucide-react';
 
 interface EngineerMenuBarProps {
@@ -28,9 +31,18 @@ export const EngineerMenuBar: React.FC<EngineerMenuBarProps> = ({ lang, onQuit }
     uiScale,
     setUiScale
   } = useAppStore();
+  const { openModal } = useModalStore();
 
   const isElectron = typeof window !== 'undefined' && Boolean(window.electron);
   const [isWindowMaximized, setIsWindowMaximized] = useState(false);
+  const [updateSnapshot, setUpdateSnapshot] = useState<UpdateBadgeSnapshot>(() =>
+    gitHubUpdaterService.getUpdateSnapshot()
+  );
+
+  useEffect(() => {
+    const unsubscribe = gitHubUpdaterService.subscribeUpdateState(setUpdateSnapshot);
+    return unsubscribe;
+  }, []);
 
   useEffect(() => {
     if (!isElectron) return;
@@ -132,6 +144,34 @@ export const EngineerMenuBar: React.FC<EngineerMenuBarProps> = ({ lang, onQuit }
             <ZoomIn className="w-3.5 h-3.5" />
           </button>
         </div>
+
+        {/* GitHub Update Check Button */}
+        <button
+          type="button"
+          onClick={() => openModal('GITHUB_UPDATE')}
+          aria-label={isKo ? '업데이트 확인' : 'Check for Updates'}
+          title={
+            updateSnapshot.hasUpdate
+              ? (isKo
+                  ? `새 버전 v${updateSnapshot.latestVersion} 확인됨 (클릭하여 업데이트)`
+                  : `New release v${updateSnapshot.latestVersion} available`)
+              : (isKo ? 'GitHub Releases 업데이트 확인' : 'Check for Updates')
+          }
+          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 border whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+            updateSnapshot.hasUpdate
+              ? isLight
+                ? 'border-emerald-400 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                : 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+              : menuControlClass
+          }`}
+        >
+          <Download className={`w-3.5 h-3.5 ${updateSnapshot.hasUpdate ? 'text-emerald-500 animate-bounce' : 'text-indigo-400'}`} />
+          <span className="hidden md:inline">
+            {updateSnapshot.hasUpdate
+              ? `v${updateSnapshot.latestVersion}`
+              : (isKo ? '업데이트' : 'Updates')}
+          </span>
+        </button>
 
         {/* Light / Dark Quick Switch */}
         <button

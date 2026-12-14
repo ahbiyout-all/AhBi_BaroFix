@@ -627,6 +627,13 @@ export const HELP_DATA: Record<string, HelpItem> = {
     riskLevel: 'LOW',
     category: 'POWER'
   },
+  enableMinidump: {
+    title: '블루스크린(BSOD) 스톱 코드·미니덤프 자동 기록 활성화',
+    description: '블루스크린 발생 시 BugCheck 스톱 코드와 소형 메모리 덤프(Minidump)가 자동으로 저장되도록 CrashControl 설정을 복구합니다.',
+    technicalDetail: 'HKLM\\SYSTEM\\CurrentControlSet\\Control\\CrashControl의 CrashDumpEnabled=3(소형 메모리 덤프), LogEvent=1(시스템 이벤트 기록), MinidumpDir=%SystemRoot%\\Minidump 값을 설정합니다.',
+    riskLevel: 'LOW',
+    category: 'REPAIR'
+  },
   fixSpotlight: {
     title: '잠금화면 배경(추천 사진) 안 바뀜 복구',
     description: '잠금화면의 \'Windows 추천\' 배경화면이 매일 바뀌지 않고 멈춰있을 때 캐시를 지우고 기능을 리셋합니다.',
@@ -1941,6 +1948,13 @@ export const HELP_DATA_EN: Record<string, HelpItem> = {
     technicalDetail: 'Disables Fast Startup (Hiberboot=0), disables USB selective suspend, turns off PCIe ASPM link state power management, disables hybrid sleep, extends graphics TDR delay to 8s, and arms HID input devices for wake.',
     riskLevel: 'LOW',
     category: 'POWER'
+  },
+  enableMinidump: {
+    title: 'Enable BSOD Minidump & Stop Code Logging',
+    description: 'Configures Windows CrashControl to record BugCheck stop codes and small memory dumps (Minidump) automatically when a blue screen occurs.',
+    technicalDetail: 'Sets CrashDumpEnabled=3 (Small memory dump), LogEvent=1, and MinidumpDir=%SystemRoot%\\Minidump under HKLM\\SYSTEM\\CurrentControlSet\\Control\\CrashControl.',
+    riskLevel: 'LOW',
+    category: 'REPAIR'
   },
   fixSpotlight: {
     title: 'Fix Windows Spotlight (Lock Screen)',

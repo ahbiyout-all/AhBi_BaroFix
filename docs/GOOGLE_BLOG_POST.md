@@ -1,4 +1,4 @@
-# 📝 AhBi_BaroFix - 구글 블로거(Blogger) 공식 배포 문서 (`v0.8.4`)
+# 📝 AhBi_BaroFix - 구글 블로거(Blogger) 공식 배포 문서 (`v0.9.3`)
 
 > 이 문서는 구글 블로그([https://ahbiyoutvibe.blogspot.com/](https://ahbiyoutvibe.blogspot.com/)) 게시 시 그대로 복사하여 사용할 수 있도록 **[작성 모드 (서식 있는 텍스트)]**와 **[HTML 편집 모드]** 두 가지 형식으로 구성되어 있습니다.  
 > 구성 순서: **제목 → 본문 → 업데이트 → 앱 그림 → 다운로드 → 버전정보 → 시스템 요구 사항 → 제작자 및 공식 채널 안내 → 전체 업데이트 → 추천 태그**
@@ -8,20 +8,24 @@
 ## 1️⃣ [작성 모드 (서식 있는 텍스트)]
 
 ### 1. 제목
-`[공식 배포] AhBi_BaroFix v0.8.4 - Windows 자동 오류 진단 및 181개 원클릭 시스템 복구 스위트 (WinPE · 멀티부팅 지원)`
+`[공식 배포] AhBi_BaroFix v0.9.3 - Windows 자동 오류 진단 및 182개 원클릭 시스템 복구 스위트 (WinPE · 멀티부팅 지원)`
 
 ---
 
 ### 2. 본문
 Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크린(BSOD)**, **Windows Update 실패(`0x800...`)**, **응용프로그램 충돌**, **네트워크·DNS 끊김**, **탐색기·셸 응답 없음** 등 다양한 시스템 장애가 발생합니다.
 
-**AhBi_BaroFix**는 복잡한 복구 명령어나 레지스트리 경로를 일일이 찾지 않아도, **8대 핵심 영역(심층 67개 / 빠른 점검 47개 프로브)**을 병렬로 자동 스캔해 근본 원인을 클러스터로 묶어 분석하고, 검증된 **181개 원클릭 복구 도구**로 즉시 수리할 수 있는 Windows 전용 통합 진단·복구 스위트입니다.
+**AhBi_BaroFix**는 복잡한 복구 명령어나 레지스트리 경로를 일일이 찾지 않아도, **8대 핵심 영역(심층 69개 / 빠른 점검 48개 프로브)**을 병렬로 자동 스캔해 근본 원인을 클러스터로 묶어 분석하고, 검증된 **182개 원클릭 복구 도구**로 즉시 수리할 수 있는 Windows 전용 통합 진단·복구 스위트입니다.
 
 일반 Windows 실시간 환경은 물론, 부팅이 불가능한 PC를 점검하는 **WinPE(Windows PE) 오프라인 환경과 멀티부팅 보조 OS 드라이브**까지 완벽하게 지원하며, 주의가 필요한 작업 전에는 명령 미리보기와 레지스트리 자동 `.reg` 백업을 제공합니다.
 
 ---
 
-### 3. 업데이트 (`v0.8.4` 최신 주요 변경 사항)
+### 3. 업데이트 (`v0.9.3` 최신 주요 변경 사항)
+- **WinPE · 표준 PowerShell 5.1 구문 안전성 및 예외 처리 전면 감사 (`v0.9.3`)**: WinPE 관리자 권한 판정 수정(`net session` 우회), 모든 오프라인 레지스트리 하이브(`reg load`) `try/finally` 자동 언로드 보장, PS7 연산자·`reg add .PSPath`·0나눗셈·빈 배열 구문 오류 제거, 다국어 표준 SID(`*S-1-5-32-544`/`*S-1-1-0`) 및 동적 `%SystemDrive%` 통일, WinPE 프로브 실패 은폐 차단(`chk_winpe_probe_status`), 오프라인 DISM `/ScratchDir` 격리, `$env:LOCALAPPDATA` 폴백 및 WinPE RAM·CMD·업데이터 폴백(`-ErrorAction Stop`)을 전수 보강했습니다.
+- **윈도우 자동 오류 스캔 · 정밀 해결 파이프라인 감사 (`v0.9.2`)**: 네트워크 게이트웨이 프로브 PowerShell 5.1 `??` 오류 수정, `needsReboot`·클러스터 단계·182개 핸들러 정합성 일원화, `.reg` 백업 단일 인용부호 보호, WinPE/멀티부팅 대상 드라이브 전용 19종 오프라인 복구·호스트 가드 및 재검증 UI 보완을 반영했습니다.
+- **자동 업데이트 로직 전면 점검 & 데스크톱 인앱 자동 설치 지원 (`v0.9.1`)**: SemVer 2.0.0 프리릴리즈·빌드 비교 및 `no-store` 캐시 우회·요청 병합, GitHub HTTPS 호스트 화이트리스트 검증, 백그라운드 타이머/모달 충돌 차단, 수동 업데이트 창 빈 상태 결함 수정, 상단 메뉴 바 **업데이트** 버튼 및 **시작 시 자동 확인** 토글 추가, Tauri 포터블 런타임 오인 수정(`detectUpdateRuntime`), Electron/Tauri `.exe` `MZ` PE 헤더 검증 기반 **자동 다운로드 및 설치**(Setup 실행/Portable 백그라운드 교체 재실행)와 `spawn_blocking` 안정화를 반영했습니다.
+- **블루스크린(BSOD) 코드 점검 스캔 확장 · `.dmp` 헤더 직접 파싱 & 스톱 코드 조회 (`v0.9.0`)**: 진단 프로브를 **심층 69개 / 빠른 점검 48개**로 확장해 `CrashControl` 미니덤프 기록 설정 점검 및 `enableMinidump`(182번째 원클릭 복구), `WHEA-Logger` 하드웨어 오류 전조(`0x124`) 점검, 40종 BSOD 스톱 코드 카탈로그, Live/WinPE `BugCheck 1001`·`Kernel-Power 41` XML fallback 및 `.dmp` 96바이트 바이너리 헤더 직접 파싱, 전용 **블루스크린 코드 점검** 원클릭 프리셋과 **블루스크린 코드 조회** 인라인 검색 서랍을 추가했습니다.
 - **4차 심층 코드 감사 · Electron/Tauri UAC·CMD 브리지·WinPE RAM & 로그 파이프라인 보강 (`v0.8.4`)**: Electron PowerShell `code !== 0` 실패 판정 통일, UAC 승격 취소 시 앱 강제 종료 방지 및 `WinPE` PowerShell 경로 탐색 보강, Tauri `runCmd` UTF-8 Base64·`ProcessStartInfo` 안전 실행, WinPE RAM 가속(`X:\Temp\AhBiYout_RAM`) 스토어 연동, `logService` 후속 저장 큐 및 `useSystem` 경로 이스케이프·미리보기 중복 실행 가드를 적용했습니다.
 - **3차 심층 코드 감사 · 재부팅 실패 복원/Tauri·PowerShell 보강 및 종료 정리 동기화 (`v0.8.3`)**: OS 재부팅 실패 시 `reboot_resume.json` 상태 롤백으로 후속 오작동 차단, Tauri `run_powershell` 비정상 종료 코드(`!success`) 및 `restart_as_admin` WinPE/UAC 승격 검증 보강, RAM 가속 종료 임시 폴더 정리 레이스 해소, `ExtraTab` 불리언 실패 판별·전역 외부 링크 `Element` 가드·`install.bat` `Core` 방화벽 규칙 패리티를 반영했습니다.
 - **2차 심층 코드 감사 · 런타임/UI 오류 수정 및 빌드 스크립트 정비 (`v0.8.2`)**: RAM 가속 실행 시 PowerShell 종료 스크립트(`-EncodedCommand`/Base64) 인용·변수 확장 오류 수정, Electron `diskpart` 폴백 정규식 버그 수정, 통합 명령 팔레트(`Ctrl+Shift+P`) `ESC` 연쇄 닫힘 방지 및 키보드 내비게이션 보강, `WizardGuideModal` 상태 초기화 결함 및 UI 배율 하한(`80%`) 일치, 삭제된 구형 스크립트 참조 정리를 완료했습니다.
@@ -47,20 +51,20 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 - **공식 GitHub Releases 최신 설치 · 포터블 파일 다운로드**:  
   [https://github.com/AhBiYout-all/AhBi_BaroFix/releases/latest](https://github.com/AhBiYout-all/AhBi_BaroFix/releases/latest)
 - **배포 파일명 (설치판 & 포터블)**:
-  - Electron 설치판: `AhBi_BaroFix-Setup-v0.8.4.exe` *(Windows NSIS Unpacked Multi-File 인스톨러)*
-  - Electron 포터블: `AhBi_BaroFix-Portable-v0.8.4.exe` *(무설치 단일 실행 파일)*
-  - Tauri v2 설치판: `AhBi_BaroFix-Tauri-Setup-v0.8.4.exe` *(WebView2 기반 초경량 NSIS 인스톨러)*
-  - Tauri v2 포터블: `AhBi_BaroFix-Tauri-Portable-v0.8.4.exe` *(WebView2 기반 초경량 단일 실행 파일)*
+  - Electron 설치판: `AhBi_BaroFix-Setup-v0.9.3.exe` *(Windows NSIS Unpacked Multi-File 인스톨러)*
+  - Electron 포터블: `AhBi_BaroFix-Portable-v0.9.3.exe` *(무설치 단일 실행 파일)*
+  - Tauri v2 설치판: `AhBi_BaroFix-Tauri-Setup-v0.9.3.exe` *(WebView2 기반 초경량 NSIS 인스톨러)*
+  - Tauri v2 포터블: `AhBi_BaroFix-Tauri-Portable-v0.9.3.exe` *(WebView2 기반 초경량 단일 실행 파일)*
 - **무인(자동) 설치 명령 옵션**:  
-  `AhBi_BaroFix-Setup-v0.8.4.exe /S` 또는 `AhBi_BaroFix-Tauri-Setup-v0.8.4.exe /S`
+  `AhBi_BaroFix-Setup-v0.9.3.exe /S` 또는 `AhBi_BaroFix-Tauri-Setup-v0.9.3.exe /S`
 
 ---
 
 ### 6. 버전정보
 - **앱 이름**: AhBi_BaroFix
-- **최신 버전**: `v0.8.4` (Semantic Versioning 2.0.0)
+- **최신 버전**: `v0.9.3` (Semantic Versioning 2.0.0)
 - **배포 형태**: Windows NSIS Setup 2종 + Single-File Portable 2종 (Electron / Tauri v2)
-- **자동 업데이트**: GitHub Releases API 실시간 버전 비교 및 환경별(설치판/포터블) 자동 우선 선택 지원
+- **자동 업데이트**: GitHub Releases API 실시간 SemVer 비교, 환경별(Setup/Portable) 자동 추천 및 데스크톱 인앱 PE 검증 자동 다운로드·설치 지원
 
 ---
 
@@ -84,6 +88,10 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 ---
 
 ### 9. 전체 업데이트 (이전 기록 포함 · 기능 개선 내역)
+- **v0.9.3**: WinPE 및 표준 PowerShell 5.1 전체 스크립트 구문 안전성·예외 처리 감사(WinPE 관리자 판별 수정, 오프라인 하이브 `finally reg unload` 보장, PS7·`.PSPath`·빈 배열 제거, 표준 SID·동적 `%SystemDrive%`·ASCII Hosts, WinPE 프로브 오류 표출·DISM `/ScratchDir`·`LOCALAPPDATA` 가드 및 RAM/CMD/업데이터 폴백 보강)
+- **v0.9.2**: 윈도우 자동 오류 스캔 & 정밀 해결 전체 파이프라인 검증·보강(네트워크 프로브 PowerShell 5.1 `??` 오류 수정, `needsReboot`·클러스터 단계 기준 통일, `enableMinidump` 핸들러 182/182 완비, `fixNightLight`/`fixRecycleBin` `$` 이스케이프 및 `.reg` 백업 단일 인용부호 보호, WinPE/멀티부팅 대상 드라이브 전용 19종 오프라인 복구 라우팅·호스트 보호 가드, 개별 영역 재스캔·일괄 실패 검증 UI 보완)
+- **v0.9.1**: 자동 업데이트 로직 전수 점검 및 보강(SemVer 2.0.0·캐시 우회·HTTPS 화이트리스트, 수동 열기 빈 모달 수정, 상단 바 업데이트 버튼·자동 확인 토글, Tauri 포터블 런타임 감지 수정, Electron/Tauri `.exe` `MZ` PE 검증 인앱 자동 다운로드 및 Setup/Portable 교체 설치 지원)
+- **v0.9.0**: 블루스크린(BSOD) 코드 점검 스캔 확장(심층 69/빠른 48 프로브), 40종 BSOD 스톱 코드 카탈로그, Live/WinPE `.dmp` 미니덤프 헤더 직접 파싱·`BugCheck 1001`/`Kernel-Power 41` XML fallback, `CrashControl` 기록 점검/`enableMinidump`(182개 도구), `WHEA-Logger` 하드웨어 오류 전조 점검, 전용 스캔 프리셋 및 인라인 코드 조회 서랍 추가
 - **v0.8.4**: 4차 심층 감사 기반 Electron `executePowerShell` 종료 코드 판정 통일, Electron/Tauri UAC 승격 취소 시 종료 방지 및 WinPE PowerShell 탐색 보강, Tauri `runCmd` UTF-8 Base64·`ProcessStartInfo` 안전 실행, `Footer` WinPE RAM 경로 연동, `logService` 후속 플러시 예약, `useSystem` 경로 이스케이프 및 미리보기 모달 실행 가드 추가
 - **v0.8.3**: 3차 심층 감사 기반 재부팅 실패 시 복귀 세션 상태 롤백, Tauri `run_powershell` 종료 코드·`restart_as_admin` UAC 승격·`--tab` 인자 안전성 보강, RAM 가속 종료 정리 동기화, `ExtraTab`·`ModalRenderer`·`Ctrl+Wheel` 상한 수정 및 `install.bat` Core 방화벽 규칙 정렬
 - **v0.8.2**: 2차 심층 감사 기반 RAM 가속 복사 종료 스크립트(`-EncodedCommand`/Base64)·Electron `diskpart` 폴백 정규식·`QuickModalLauncher` 포커스/ESC 전파·`WizardGuideModal` 재렌더 초기화·UI 배율 하한(`80%`) 오류 수정 및 삭제된 구형 GitHub 스크립트 참조·문서 일괄 정리
@@ -120,7 +128,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 ## 2️⃣ [HTML 편집 모드]
 
 > 구글 블로거 글쓰기 화면 상단 좌측의 **연필 아이콘 ➔ HTML 보기**로 전환한 뒤 아래 코드를 전체 복사하여 붙여넣기 하세요.  
-> **제목 입력란**에는 `[공식 배포] AhBi_BaroFix v0.8.4 - Windows 자동 오류 진단 및 181개 원클릭 복구 스위트` 를 입력하세요.
+> **제목 입력란**에는 `[공식 배포] AhBi_BaroFix v0.9.3 - Windows 자동 오류 진단 및 182개 원클릭 복구 스위트` 를 입력하세요.
 
 ```html
 <div style="font-family:'Pretendard','Malgun Gothic',-apple-system,BlinkMacSystemFont,sans-serif;max-width:860px;margin:0 auto;color:#1e293b;line-height:1.75;font-size:15px;">
@@ -128,10 +136,10 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   <!-- 1. 제목 배너 -->
   <div style="background:linear-gradient(135deg,#0f172a 0%,#1e1b4b 55%,#312e81 100%);color:#f8fafc;padding:28px 26px;border-radius:16px;margin-bottom:24px;box-shadow:0 12px 30px rgba(15,23,42,0.18);">
     <div style="display:inline-block;background:rgba(99,102,241,0.28);border:1px solid rgba(129,140,248,0.45);color:#c7d2fe;font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;letter-spacing:0.6px;margin-bottom:10px;">
-      OFFICIAL RELEASE · v0.8.4
+      OFFICIAL RELEASE · v0.9.3
     </div>
     <h1 style="margin:0 0 8px 0;font-size:24px;line-height:1.35;color:#ffffff;font-weight:800;">
-      AhBi_BaroFix v0.8.4 — Windows 자동 오류 진단 &amp; 181개 원클릭 복구 스위트
+      AhBi_BaroFix v0.9.3 — Windows 자동 오류 진단 &amp; 182개 원클릭 복구 스위트
     </h1>
     <p style="margin:0;color:#cbd5e1;font-size:14px;">
       Windows 10/11 실시간 환경과 WinPE · 멀티부팅 오프라인 환경까지 완벽 지원하는 통합 진단 및 자동 복구 도구
@@ -143,18 +151,22 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
     1. 프로그램 소개 (Overview)
   </h2>
   <p style="margin:0 0 12px 0;">
-    <strong>AhBi_BaroFix</strong>는 Windows 사용 중 빈번하게 발생하는 <strong>블루스크린(BSOD)</strong>, <strong>Windows Update 실패(0x800...)</strong>, <strong>응용프로그램 응답 없음</strong>, <strong>네트워크·DNS 장애</strong>, <strong>탐색기 및 셸 충돌</strong>을 자동으로 정밀 진단하고 <strong>181개 검증된 원클릭 복구 도구</strong>로 즉시 해결해 주는 Windows 전용 시스템 복구 스위트입니다.
+    <strong>AhBi_BaroFix</strong>는 Windows 사용 중 빈번하게 발생하는 <strong>블루스크린(BSOD)</strong>, <strong>Windows Update 실패(0x800...)</strong>, <strong>응용프로그램 응답 없음</strong>, <strong>네트워크·DNS 장애</strong>, <strong>탐색기 및 셸 충돌</strong>을 자동으로 정밀 진단하고 <strong>182개 검증된 원클릭 복구 도구</strong>로 즉시 해결해 주는 Windows 전용 시스템 복구 스위트입니다.
   </p>
   <p style="margin:0 0 18px 0;">
     일반 부팅 상태뿐 아니라 <strong>WinPE 응급 복구 환경 및 멀티부팅 보조 OS 드라이브</strong>까지 자동으로 식별해 오프라인 DISM/이벤트 로그 진단을 수행하며, 명령어 미리보기 및 레지스트리 자동 <code>.reg</code> 백업을 통해 안전하게 복구할 수 있습니다.
   </p>
 
-  <!-- 3. 업데이트 (최신 v0.8.4 하이라이트) -->
+  <!-- 3. 업데이트 (최신 v0.9.0 하이라이트) -->
   <h2 style="font-size:19px;color:#0f172a;border-left:4px solid #4f46e5;padding-left:12px;margin:26px 0 12px 0;">
-    2. 최신 업데이트 핵심 요약 (v0.8.4)
+    2. 최신 업데이트 핵심 요약 (v0.9.3)
   </h2>
   <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:18px 20px;margin-bottom:20px;">
     <ul style="margin:0;padding-left:20px;">
+      <li style="margin-bottom:8px;"><strong>WinPE &amp; PowerShell 5.1 구문 안전성 · 예외 처리 전수 감사 (v0.9.3)</strong>: WinPE 관리자 권한 판별(<code>MiniNT</code>) 수정, 오프라인 레지스트리 하이브 <code>try/finally reg unload</code> 보장, PS7·<code>reg add .PSPath</code>·0나눗셈 제거, 다국어 표준 SID(<code>*S-1-5-32-544</code>/<code>*S-1-1-0</code>) 및 동적 <code>%SystemDrive%</code> 적용, WinPE 프로브 실패 경고 표출·DISM <code>/ScratchDir</code>·<code>LOCALAPPDATA</code> 폴백 및 RAM/CMD/업데이터 예외 폴백을 보강했습니다.</li>
+      <li style="margin-bottom:8px;"><strong>자동 스캔 · 정밀 해결 파이프라인 감사 &amp; WinPE/오프라인 복구 보강 (v0.9.2)</strong>: 네트워크 지연 프로브 PowerShell 5.1 호환성 수정, <code>needsReboot</code>·클러스터 단계·182개 핸들러 정합성 일원화, 레지스트리 <code>.reg</code> 백업 단일 인용부호 안전화, WinPE·멀티부팅 대상 드라이브 전용 19종 오프라인 복구(<code>DISM /Image:</code>·<code>SFC /OFFWINDIR=</code> 등) 및 일괄 실패 재검증 가드를 적용했습니다.</li>
+      <li style="margin-bottom:8px;"><strong>자동 업데이트 로직 점검 &amp; 데스크톱 인앱 자동 설치 (v0.9.1)</strong>: SemVer 2.0.0·<code>no-store</code> 캐시 우회·GitHub HTTPS 경로 검증, 수동 업데이트 창 빈 상태 결함 수정, 상단 메뉴 바 <strong>업데이트</strong> 버튼·자동 확인 토글 추가, Tauri 포터블 런타임 판별 수정 및 Electron/Tauri <code>MZ</code> PE 헤더 검증 기반 <strong>자동 다운로드 및 설치</strong>(Setup 실행/Portable 백그라운드 교체 재실행)를 지원합니다.</li>
+      <li style="margin-bottom:8px;"><strong>블루스크린(BSOD) 코드 점검 스캔 확장 &amp; 직접 조회 서랍 (v0.9.0)</strong>: 스캔 프로브를 <strong>심층 69개 / 빠른 점검 48개</strong>로 확장하고, 40종 BSOD 스톱 코드 카탈로그, Live/WinPE <code>.dmp</code> 미니덤프 헤더 직접 파싱·<code>BugCheck 1001</code>/<code>Kernel-Power 41</code> XML fallback, <code>CrashControl</code> 기록 점검 및 <code>enableMinidump</code>(182번째 도구), <code>WHEA-Logger</code> 하드웨어 전조 점검, 전용 스캔 프리셋과 <strong>블루스크린 코드 조회</strong> 검색 서랍을 추가했습니다.</li>
       <li style="margin-bottom:8px;"><strong>4차 심층 감사 &amp; Electron/Tauri UAC·CMD·WinPE RAM 안정화 (v0.8.4)</strong>: Electron PowerShell <code>code !== 0</code> 판별 통일, UAC 거절 시 앱 종료 방지 및 WinPE PowerShell 탐색 보강, Tauri <code>runCmd</code> UTF-8 Base64/<code>ProcessStartInfo</code> 안전 실행, WinPE RAM 경로 연동, <code>logService</code> 후속 플러시 큐 및 UI 실행 가드를 반영했습니다.</li>
       <li style="margin-bottom:8px;"><strong>3차 심층 감사 &amp; 재부팅 롤백·Tauri/PowerShell·인스톨러 보강 (v0.8.3)</strong>: 재부팅 실패 시 복귀 세션 상태 롤백, Tauri PowerShell 비정상 종료 코드·UAC 승격 경로 검증 및 <code>--tab</code> 화이트리스트, RAM 가속 종료 정리 동기화, <code>ExtraTab</code> 불리언 실패 판별·<code>ModalRenderer</code> 안정화 및 <code>install.bat</code> Core 방화벽 등록을 완료했습니다.</li>
       <li style="margin-bottom:8px;"><strong>2차 심층 감사 &amp; 런타임·UI 안정성 정비 (v0.8.2)</strong>: RAM 가속 복사 안전 종료(<code>-EncodedCommand</code>/Base64), Electron <code>diskpart</code> 폴백 정규식 수정, 명령 팔레트 키보드·ESC 전파 차단, <code>WizardGuideModal</code> 상태 유지, UI 배율(80~125%) 일치 및 빌드 파이프라인·문서 정리를 완료했습니다.</li>
@@ -172,20 +184,20 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   </h2>
   <div style="background:#0f172a;border:1px solid #334155;border-radius:14px;padding:18px;color:#e2e8f0;margin-bottom:20px;">
     <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1e293b;padding-bottom:10px;margin-bottom:14px;font-size:12px;">
-      <span style="font-weight:800;color:#ffffff;">AhBi_BaroFix v0.8.4 — Auto-Diagnostics &amp; One-Click Fix Suite</span>
+      <span style="font-weight:800;color:#ffffff;">AhBi_BaroFix v0.9.3 — Auto-Diagnostics &amp; One-Click Fix Suite</span>
       <span style="background:#10b981;color:#022c22;font-weight:700;padding:2px 8px;border-radius:6px;font-size:11px;">ADMIN READY · WinPE/Live</span>
     </div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;font-size:12px;">
       <div style="background:#1e293b;padding:12px;border-radius:10px;border:1px solid #334155;">
         <div style="color:#818cf8;font-weight:700;margin-bottom:4px;">01. 8대 영역 병렬 자동 스캔</div>
-        <div style="color:#94a3b8;">업데이트 · 네트워크 · BSOD · 앱 충돌 · 무결성 · 성능 · 주변장치 · 보안 (심층 67개)</div>
+        <div style="color:#94a3b8;">업데이트 · 네트워크 · BSOD 코드 · 앱 충돌 · 무결성 · 성능 · 주변장치 · 보안 (심층 69개)</div>
       </div>
       <div style="background:#1e293b;padding:12px;border-radius:10px;border:1px solid #334155;">
         <div style="color:#34d399;font-weight:700;margin-bottom:4px;">02. 근본 원인 &amp; 안전 일괄 복구</div>
         <div style="color:#94a3b8;">연관 오류 클러스터 분석, 3단계 권장 로드맵, .reg 자동 백업 지원</div>
       </div>
       <div style="background:#1e293b;padding:12px;border-radius:10px;border:1px solid #334155;">
-        <div style="color:#fbbf24;font-weight:700;margin-bottom:4px;">03. 181개 원클릭 복구 도구</div>
+        <div style="color:#fbbf24;font-weight:700;margin-bottom:4px;">03. 182개 원클릭 복구 도구</div>
         <div style="color:#94a3b8;">Fix Wizard 217+ 지식베이스 및 Ctrl+Shift+P 통합 명령 팔레트</div>
       </div>
     </div>
@@ -207,8 +219,8 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
       AhBi_BaroFix Setup &amp; Portable 다운로드 (GitHub Releases)
     </a>
     <p style="margin:12px 0 0 0;font-size:12px;color:#475569;">
-      설치판: <code>AhBi_BaroFix-Setup-v0.8.4.exe</code> · <code>AhBi_BaroFix-Tauri-Setup-v0.8.4.exe</code> (무인 설치 <code>/S</code>)<br/>
-      포터블: <code>AhBi_BaroFix-Portable-v0.8.4.exe</code> · <code>AhBi_BaroFix-Tauri-Portable-v0.8.4.exe</code>
+      설치판: <code>AhBi_BaroFix-Setup-v0.9.3.exe</code> · <code>AhBi_BaroFix-Tauri-Setup-v0.9.3.exe</code> (무인 설치 <code>/S</code>)<br/>
+      포터블: <code>AhBi_BaroFix-Portable-v0.9.3.exe</code> · <code>AhBi_BaroFix-Tauri-Portable-v0.9.3.exe</code>
     </p>
   </div>
 
@@ -224,7 +236,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
       </tr>
       <tr>
         <th style="text-align:left;padding:10px 12px;border:1px solid #e2e8f0;">현재 버전</th>
-        <td style="padding:10px 12px;border:1px solid #e2e8f0;"><strong>v0.8.4</strong> (SemVer 2.0.0)</td>
+        <td style="padding:10px 12px;border:1px solid #e2e8f0;"><strong>v0.9.3</strong> (SemVer 2.0.0)</td>
       </tr>
       <tr style="background:#f8fafc;">
         <th style="text-align:left;padding:10px 12px;border:1px solid #e2e8f0;">패키징 방식</th>
@@ -232,7 +244,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
       </tr>
       <tr>
         <th style="text-align:left;padding:10px 12px;border:1px solid #e2e8f0;">방화벽 및 업데이트</th>
-        <td style="padding:10px 12px;border:1px solid #e2e8f0;">설치 시 기본/버전별 방화벽 규칙 자동 등록 · GitHub Releases 실시간 자동 알림</td>
+        <td style="padding:10px 12px;border:1px solid #e2e8f0;">설치 시 기본/버전별 방화벽 규칙 자동 등록 · GitHub Releases 실시간 확인 및 인앱 PE 검증 자동 다운로드·설치</td>
       </tr>
     </tbody>
   </table>
@@ -269,6 +281,10 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   </h2>
   <div style="border:1px solid #e2e8f0;border-radius:12px;padding:16px 20px;margin-bottom:22px;font-size:14px;">
     <ul style="margin:0;padding-left:20px;">
+      <li style="margin-bottom:8px;"><strong>v0.9.3</strong> — WinPE 및 표준 PowerShell 5.1 스크립트 구문 안전성·예외 처리 감사(WinPE 관리자 판별 수정, 오프라인 하이브 <code>finally reg unload</code> 보장, PS7·<code>.PSPath</code>·빈 배열 제거, 표준 SID·동적 드라이브·ASCII Hosts, WinPE 프로브 오류 표출·DISM <code>/ScratchDir</code>·<code>LOCALAPPDATA</code> 가드 및 RAM/CMD/업데이터 폴백 보강)</li>
+      <li style="margin-bottom:8px;"><strong>v0.9.2</strong> — 윈도우 자동 오류 스캔 &amp; 정밀 해결 파이프라인 감사(PowerShell 5.1 <code>??</code> 제거, <code>needsReboot</code>·클러스터·182개 핸들러 정합성 일원화, <code>.reg</code> 백업 단일 인용부호 보호, WinPE/멀티부팅 대상 드라이브 전용 19종 오프라인 복구·호스트 가드 및 재검증 UI 보완)</li>
+      <li style="margin-bottom:8px;"><strong>v0.9.1</strong> — 자동 업데이트 로직 전수 점검 및 보강(SemVer 2.0.0·캐시 우회·HTTPS 화이트리스트, 수동 열기 빈 모달 수정, 상단 바 업데이트 버튼·자동 확인 토글, Tauri 포터블 런타임 감지 수정, Electron/Tauri <code>.exe</code> <code>MZ</code> PE 검증 인앱 자동 다운로드 및 Setup/Portable 교체 설치 지원)</li>
+      <li style="margin-bottom:8px;"><strong>v0.9.0</strong> — 블루스크린(BSOD) 코드 점검 스캔 확장(심층 69/빠른 48 프로브), 40종 BSOD 스톱 코드 카탈로그, Live/WinPE <code>.dmp</code> 미니덤프 헤더 직접 파싱·<code>BugCheck 1001</code>/<code>Kernel-Power 41</code> XML fallback, <code>CrashControl</code> 기록 점검 및 <code>enableMinidump</code>(182개 도구), <code>WHEA-Logger</code> 하드웨어 오류 전조 점검, 전용 스캔 프리셋 및 인라인 코드 조회 서랍 추가</li>
       <li style="margin-bottom:8px;"><strong>v0.8.4</strong> — 4차 심층 감사 기반 Electron <code>executePowerShell</code> 종료 코드 판정 통일, Electron/Tauri UAC 승격 취소 시 종료 방지 및 WinPE PowerShell 탐색 보강, Tauri <code>runCmd</code> UTF-8 Base64·<code>ProcessStartInfo</code> 안전 실행, <code>Footer</code> WinPE RAM 경로 연동, <code>logService</code> 후속 플러시 예약, <code>useSystem</code> 경로 이스케이프 및 미리보기 실행 가드 추가</li>
       <li style="margin-bottom:8px;"><strong>v0.8.3</strong> — 3차 심층 감사 기반 재부팅 실패 시 복귀 세션 롤백, Tauri <code>run_powershell</code> 종료 코드·<code>restart_as_admin</code> UAC 승격 보강, RAM 종료 정리 동기화, <code>ExtraTab</code>·<code>ModalRenderer</code>·<code>Ctrl+Wheel</code> 상한 수정 및 <code>install.bat</code> Core 방화벽 규칙 정렬</li>
       <li style="margin-bottom:8px;"><strong>v0.8.2</strong> — 2차 심층 감사 기반 RAM 가속 종료 스크립트·Electron <code>diskpart</code> 폴백 정규식·명령 팔레트 <code>ESC</code> 전파·<code>WizardGuideModal</code> 상태 초기화·UI 배율 하한(<code>80%</code>) 수정 및 삭제된 스크립트 참조·문서 정비</li>

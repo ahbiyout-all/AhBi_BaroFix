@@ -405,7 +405,12 @@ ipcMain.handle('open-external-url', async (event, url) => {
 ipcMain.handle('check-is-admin', async () => {
   if (process.platform !== 'win32') return true;
   try {
+    if (fs.existsSync('X:\\Windows\\System32\\winpe.bmp')) return true;
     const { execSync } = require('child_process');
+    try {
+      execSync('reg query "HKLM\\SYSTEM\\CurrentControlSet\\Control\\MiniNT"', { stdio: 'ignore' });
+      return true;
+    } catch {}
     execSync('net session', { stdio: 'ignore' });
     return true;
   } catch (e) {
@@ -708,8 +713,17 @@ ipcMain.handle('run-cmd', async (event, command) => {
   const { exec } = require('child_process');
   return new Promise(resolve => {
     try {
+      const normalizedCmd = String(command || '')
+        .split(/\r?\n/)
+        .map(line => line.trim())
+        .filter(Boolean)
+        .join(' & ');
+      if (!normalizedCmd) {
+        resolve({ success: true, output: '' });
+        return;
+      }
       const cwd = fs.existsSync(appPath) ? appPath : process.cwd();
-      exec(command, { encoding: 'utf8', cwd }, (error, stdout, stderr) => {
+      exec(normalizedCmd, { encoding: 'utf8', cwd }, (error, stdout, stderr) => {
         if (error) {
           resolve({ success: false, error: error.message, output: stdout || stderr });
         } else {
@@ -723,6 +737,12 @@ ipcMain.handle('run-cmd', async (event, command) => {
 });
 
 ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
+  const safePayload = payload && typeof payload === 'object' ? payload : {};
+  const escPs = (v) => String(v ?? '').replace(/`/g, '``').replace(/"/g, '`"').replace(/\$/g, '`$');
+  const toPsArr = (arr) => {
+    const clean = (Array.isArray(arr) ? arr : []).map(s => `"${escPs(String(s).replace(/[^\w.-]/g, ''))}"`).filter(s => s !== '""');
+    return clean.length > 0 ? `@(${clean.join(', ')})` : '@()';
+  };
   let command = '';
   
   // Pre-defined safe system actions
@@ -753,8 +773,8 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
       }
       break;
       
-    case 'pause-updates':
-      const targetDate = payload.targetDate || "2042-01-01T00:00:00Z";
+    case 'pause-updates': {
+      const targetDate = escPs(safePayload.targetDate || "2042-01-01T00:00:00Z");
       const startDate = new Date().toISOString().split('.')[0] + "Z";
       command = `
         $regPath = "HKLM:\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings";
@@ -770,6 +790,7 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
         Set-ItemProperty -Path $policyPath -Name "NoAutoUpdate" -Value 1 -Type DWord;
       `.trim();
       break;
+    }
       
     case 'resume-updates':
       command = `
@@ -787,22 +808,35 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
         $fs = (Get-ItemProperty "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power" -ErrorAction SilentlyContinue).HiberbootEnabled;
         $hib = (Get-ItemProperty "HKLM:\\System\\CurrentControlSet\\Control\\Power" -ErrorAction SilentlyContinue).HibernateEnabled;
         $plansRaw = powercfg /list;
-        $ultimateOn = ($plansRaw -match "Ultimate Performance" -and $plansRaw -match "\\*");
+        $ultimateOn = [bool](@($plansRaw | Where-Object { ($_ -match "e9a42b02-d5df-448d-aa00-03f14749eb61" -or $_ -match "Ultimate Performance|최고의 성능") -and $_ -match "\\*" }).Count -gt 0);
         $usbQuery = powercfg /q SCHEME_CURRENT SUB_USB 48951235-aec4-463d-a412-f1784f354c57;
-        $hwOn = ($usbQuery -match "0x00000000");
-        $nicCheck = Get-NetAdapter | Get-NetAdapterPowerManagement | Where-Object { $_.AllowComputerToTurnOffDevice -eq $true };
-        $nicOn = ($null -eq $nicCheck -or $nicCheck.Count -eq 0);
-        $wolProp = Get-NetAdapter | Get-NetAdapterAdvancedProperty -DisplayName "Wake on Magic Packet";
-        $wolOn = ($wolProp | Where-Object { $_.DisplayValue -eq "Enabled" }).Count -gt 0 -and ($fs -eq 0);
-        $sysMainStatus = (Get-Service SysMain -ErrorAction SilentlyContinue).StartType;
-        $gamingActive = ($sysMainStatus -eq "Disabled");
-        $scheduleActive = (Get-ScheduledTask -TaskName "AhBiYoutDailyShutdown" -ErrorAction SilentlyContinue) -ne $null;
+        $hwOn = [bool]($usbQuery -match "0x00000000");
+        $nicCheck = @(Get-NetAdapter -ErrorAction SilentlyContinue | Get-NetAdapterPowerManagement -ErrorAction SilentlyContinue | Where-Object { $_.AllowComputerToTurnOffDevice -eq $true });
+        $nicOn = ($nicCheck.Count -eq 0);
+        $wolProp = @(Get-NetAdapter -ErrorAction SilentlyContinue | Get-NetAdapterAdvancedProperty -DisplayName "Wake on Magic Packet" -ErrorAction SilentlyContinue | Where-Object { $_.DisplayValue -eq "Enabled" });
+        $wolOn = ($wolProp.Count -gt 0) -and ($fs -eq 0);
+        $sysMainSvc = Get-Service SysMain -ErrorAction SilentlyContinue;
+        $gamingActive = [bool]($sysMainSvc -and $sysMainSvc.StartType -eq "Disabled");
+        $task = Get-ScheduledTask -TaskName "AhBiYoutDailyShutdown" -ErrorAction SilentlyContinue;
+        $scheduleActive = [bool]($null -ne $task);
         $scheduleTime = "";
-        if ($scheduleActive) {
-          $scheduleTime = (Get-ScheduledTask -TaskName "AhBiYoutDailyShutdown").Triggers[0].StartBoundary.Split("T")[1].Substring(0, 5);
+        if ($task -and $task.Triggers -and $task.Triggers.Count -gt 0) {
+          $sb = [string]$task.Triggers[0].StartBoundary;
+          if ($sb -match "T(\\d{2}:\\d{2})") { $scheduleTime = $Matches[1]; }
         }
-        $mHex = (powercfg /q SCHEME_CURRENT SUB_VIDEO VIDEOIDLE | Select-String "Current AC Power Setting Index" | Select-Object -First 1).ToString().Split(" ")[-1];
-        $sHex = (powercfg /q SCHEME_CURRENT SUB_SLEEP SLEEPIDLE | Select-String "Current AC Power Setting Index" | Select-Object -First 1).ToString().Split(" ")[-1];
+        $monitor = 0; $sleep = 0;
+        try {
+          $mLine = powercfg /q SCHEME_CURRENT SUB_VIDEO VIDEOIDLE 2>$null | Select-String "0x([0-9a-fA-F]+)" | Select-Object -First 1;
+          if ($mLine -and $mLine.Line -match "0x([0-9a-fA-F]+)") {
+            $monitor = [math]::Round([Convert]::ToInt32($Matches[1], 16) / 60);
+          }
+        } catch {}
+        try {
+          $sLine = powercfg /q SCHEME_CURRENT SUB_SLEEP SLEEPIDLE 2>$null | Select-String "0x([0-9a-fA-F]+)" | Select-Object -First 1;
+          if ($sLine -and $sLine.Line -match "0x([0-9a-fA-F]+)") {
+            $sleep = [math]::Round([Convert]::ToInt32($Matches[1], 16) / 60);
+          }
+        } catch {}
         @{
           fastStartup = ($fs -eq 1);
           hibernate = ($hib -eq 1);
@@ -813,43 +847,44 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
           gamingActive = $gamingActive;
           scheduleActive = $scheduleActive;
           scheduleTime = $scheduleTime;
-          monitor = if($mHex){ [Convert]::ToInt32($mHex, 16) / 60 } else { 0 };
-          sleep = if($sHex){ [Convert]::ToInt32($sHex, 16) / 60 } else { 0 };
-        } | ConvertTo-Json
+          monitor = $monitor;
+          sleep = $sleep;
+        } | ConvertTo-Json -Compress
       `.trim();
       break;
 
     case 'get-power-plans':
       command = `
         $ErrorActionPreference = "SilentlyContinue";
-        powercfg /list | Select-String "GUID" | ForEach-Object {
+        $plans = @(powercfg /list | Select-String "GUID" | ForEach-Object {
           $line = $_.ToString()
-          if ($line -match "GUID: ([a-f0-9-]+)\\s+\\((.+)\\)(.*)") {
+          if ($line -match "GUID:\\s*([a-f0-9-]+)\\s+\\((.+)\\)(.*)") {
               $guid = $matches[1]
               $name = $matches[2]
               $active = $matches[3].Contains("*")
               [PSCustomObject]@{ Guid = $guid; Name = $name; IsActive = $active }
           }
-        } | Group-Object Name | ForEach-Object { $_.Group | Sort-Object IsActive -Descending | Select-Object -First 1 } | ConvertTo-Json
+        } | Group-Object Name | ForEach-Object { $_.Group | Sort-Object IsActive -Descending | Select-Object -First 1 });
+        if ($plans.Count -gt 0) { ConvertTo-Json -InputObject @($plans) -Compress } else { Write-Output "[]" }
       `.trim();
       break;
 
     case 'set-ultimate-plan':
-      if (payload.isOn) {
+      if (safePayload.isOn) {
         command = `
-          $targetName = "Ultimate Performance"
           $plans = powercfg /list
-          $existingMatch = $plans | Select-String "GUID: ([a-f0-9-]+)\\s+\\($targetName\\)"
+          $existingMatch = $plans | Select-String "GUID:\\s*(e9a42b02-d5df-448d-aa00-03f14749eb61|[a-f0-9-]+)\\s+\\((?:Ultimate Performance|최고의 성능)\\)" | Select-Object -First 1
+          if (-not $existingMatch) {
+            $existingMatch = $plans | Select-String "GUID:\\s*(e9a42b02-d5df-448d-aa00-03f14749eb61)" | Select-Object -First 1
+          }
           if ($existingMatch) {
               $guid = $existingMatch.Matches[0].Groups[1].Value
               powercfg /setactive $guid
               Write-Output "Existing Ultimate Plan Reused"
           } else {
-              powercfg -duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61
-              $newMatch = powercfg /list | Select-String "GUID: ([a-f0-9-]+)\\s+\\($targetName\\)" | Select-Object -First 1
-              if ($newMatch) {
-                  $newGuid = $newMatch.Matches[0].Groups[1].Value
-                  powercfg /setactive $newGuid
+              $dupOut = powercfg -duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61
+              if ($dupOut -match "([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})") {
+                  powercfg /setactive $Matches[1]
                   Write-Output "New Ultimate Plan Created"
               }
           }
@@ -935,11 +970,19 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
 
     case 'get-battery-diagnostic':
       command = `
-        $battery = Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue
-        if ($battery) {
-          $health = [math]::Round(($battery.FullChargeCapacity / $battery.DesignCapacity) * 100, 1)
-          @{ Health = $health; DesignCapacity = $battery.DesignCapacity; FullChargeCapacity = $battery.FullChargeCapacity; CycleCount = ($battery.PSObject.Properties.Name -contains "CycleCount") ? $battery.CycleCount : 0 } | ConvertTo-Json
-        } else { Write-Output "null" }
+        $ErrorActionPreference = "SilentlyContinue";
+        try {
+          $battery = Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($battery) {
+            $design = if ($battery.DesignCapacity) { [double]$battery.DesignCapacity } else { 0 }
+            $full = if ($battery.FullChargeCapacity) { [double]$battery.FullChargeCapacity } else { 0 }
+            $health = if ($design -gt 0 -and $full -gt 0) { [math]::Round(($full / $design) * 100, 1) } else { 0 }
+            $cycles = if ($battery.PSObject.Properties.Name -contains "CycleCount") { $battery.CycleCount } else { 0 }
+            @{ Health = $health; DesignCapacity = $design; FullChargeCapacity = $full; CycleCount = $cycles } | ConvertTo-Json -Compress
+          } else { Write-Output "null" }
+        } catch {
+          Write-Output "null"
+        }
       `.trim();
       break;
 
@@ -997,17 +1040,18 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
 
     // --- Gaming Mode Actions ---
     case 'gaming-mode-apply-power':
-      command = `powercfg -duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61; $p = powercfg /list | Select-String "Ultimate Performance" | ForEach-Object { $_.ToString().Split(" ")[3] } | Select-Object -First 1; powercfg /setactive $p; powercfg /SETACVALUEINDEX SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 100; powercfg /SETACVALUEINDEX SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMAX 100; powercfg /setactive SCHEME_CURRENT`;
+      command = `$dupOut = powercfg -duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61; $p = $null; if ($dupOut -match "([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})") { $p = $Matches[1] }; if (-not $p) { $m = powercfg /list | Select-String "([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}).*(Ultimate Performance|최고의 성능)" | Select-Object -First 1; if ($m) { $p = $m.Matches[0].Groups[1].Value } }; if ($p) { powercfg /setactive $p }; powercfg /SETACVALUEINDEX SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 100; powercfg /SETACVALUEINDEX SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMAX 100; powercfg /setactive SCHEME_CURRENT`;
       break;
     case 'gaming-mode-apply-hw':
       command = `powercfg /SETACVALUEINDEX SCHEME_CURRENT SUB_USB 48951235-aec4-463d-a412-f1784f354c57 0; powercfg /SETACVALUEINDEX SCHEME_CURRENT SUB_PCIEXPRESS ee12f906-d277-404b-b6da-e5fa1a576df5 0; powercfg /setactive SCHEME_CURRENT`;
       break;
-    case 'gaming-mode-apply-services':
-      const svcList = payload.services.map(s => `"${s}"`).join(",");
-      command = `$svcs = ${svcList}; foreach($s in $svcs){ Stop-Service -Name $s -Force -ErrorAction SilentlyContinue; Set-Service -Name $s -StartupType Disabled -ErrorAction SilentlyContinue }`;
+    case 'gaming-mode-apply-services': {
+      const svcArr = toPsArr(safePayload.services);
+      command = `$svcs = ${svcArr}; foreach($s in $svcs){ if($s){ Stop-Service -Name $s -Force -ErrorAction SilentlyContinue; Set-Service -Name $s -StartupType Disabled -ErrorAction SilentlyContinue } }`;
       break;
+    }
     case 'gaming-mode-apply-network':
-      command = `reg add "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization" /v DODownloadMode /t REG_DWORD /d 0 /f; $keys = Get-ChildItem "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces"; foreach($k in $keys){ reg add "$($k.PSPath)" /v TcpAckFrequency /t REG_DWORD /d 1 /f; reg add "$($k.PSPath)" /v TCPNoDelay /t REG_DWORD /d 1 /f }`;
+      command = `reg add "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization" /v DODownloadMode /t REG_DWORD /d 0 /f; $keys = Get-ChildItem "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces" -ErrorAction SilentlyContinue; foreach($k in $keys){ Set-ItemProperty -Path $k.PSPath -Name "TcpAckFrequency" -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue; Set-ItemProperty -Path $k.PSPath -Name "TCPNoDelay" -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue }`;
       break;
     case 'gaming-mode-apply-ui':
       command = `reg add "HKCU\\Control Panel\\Desktop" /v MenuShowDelay /t REG_SZ /d 0 /f; reg add "HKCU\\Control Panel\\Desktop\\WindowMetrics" /v MinAnimate /t REG_SZ /d 0 /f; reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize" /v EnableTransparency /t REG_DWORD /d 0 /f; reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Search" /v SearchboxTaskbarMode /t REG_DWORD /d 0 /f`;
@@ -1015,14 +1059,13 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
     case 'gaming-mode-restore-power':
       command = `powercfg /setactive 381b4222-f694-41f0-9685-ff5bb260df2e; powercfg /SETACVALUEINDEX SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 5; powercfg /SETACVALUEINDEX SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMAX 100`;
       break;
-    case 'gaming-mode-restore-services':
-      const autoSvcs = ["Spooler","SysMain","DiagTrack","PcaSvc","iphlpsvc","TrkWks","wuauserv","DoSvc"].filter(s => payload.services.includes(s)).map(s => `"${s}"`).join(",");
-      const manualSvcs = ["TabletInputService","RemoteRegistry","Fax","MapsBroker","seclogon","bthserv","icssvc","WalletService","TermService"].filter(s => payload.services.includes(s)).map(s => `"${s}"`).join(",");
-      command = "";
-      if (autoSvcs) command += `$auto = ${autoSvcs}; foreach($s in $auto){ Set-Service -Name $s -StartupType Automatic; Start-Service -Name $s -ErrorAction SilentlyContinue }; `;
-      if (manualSvcs) command += `$manual = ${manualSvcs}; foreach($s in $manual){ Set-Service -Name $s -StartupType Manual }`;
-      if (!command) command = "Write-Output 'No services to restore'";
+    case 'gaming-mode-restore-services': {
+      const targetServices = Array.isArray(safePayload.services) ? safePayload.services : [];
+      const autoArr = toPsArr(["Spooler","SysMain","DiagTrack","PcaSvc","iphlpsvc","TrkWks","wuauserv","DoSvc"].filter(s => targetServices.includes(s)));
+      const manualArr = toPsArr(["TabletInputService","RemoteRegistry","Fax","MapsBroker","seclogon","bthserv","icssvc","WalletService","TermService"].filter(s => targetServices.includes(s)));
+      command = `$auto = ${autoArr}; foreach($s in $auto){ if($s){ Set-Service -Name $s -StartupType Automatic -ErrorAction SilentlyContinue; Start-Service -Name $s -ErrorAction SilentlyContinue } }; $manual = ${manualArr}; foreach($s in $manual){ if($s){ Set-Service -Name $s -StartupType Manual -ErrorAction SilentlyContinue } }; Write-Output "Services restored"`;
       break;
+    }
     case 'gaming-mode-restore-ui':
       command = `reg add "HKCU\\Control Panel\\Desktop" /v MenuShowDelay /t REG_SZ /d 400 /f; reg add "HKCU\\Control Panel\\Desktop\\WindowMetrics" /v MinAnimate /t REG_SZ /d 1 /f; reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize" /v EnableTransparency /t REG_DWORD /d 1 /f; taskkill /f /im explorer.exe; start explorer.exe`;
       break;
@@ -1033,7 +1076,7 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
       break;
     case 'accounts-create':
       command = `
-        $name = "${payload.safeName}"; $pass = "${payload.safePass}";
+        $name = "${escPs(safePayload.safeName)}"; $pass = "${escPs(safePayload.safePass)}";
         $container = [ADSI]"WinNT://$env:COMPUTERNAME";
         try {
             $user = $container.Create("user", $name);
@@ -1043,7 +1086,7 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
             $user.SetInfo();
             $user.PasswordExpired = 0;
             $user.SetInfo();
-            $groupName = if ("${payload.isAdmin}" -eq "true") { "Administrators" } else { "Users" };
+            $groupName = if ("${escPs(safePayload.isAdmin)}" -eq "true") { "Administrators" } else { "Users" };
             $group = [ADSI]"WinNT://$env:COMPUTERNAME/$groupName,group";
             $group.Add($user.Path);
             reg add "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System" /v EnableFirstLogonAnimation /t REG_DWORD /d 0 /f | Out-Null;
@@ -1074,27 +1117,38 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
         }
       `.trim();
       break;
-    case 'accounts-toggle-offline':
+    case 'accounts-toggle-offline': {
+      const samPath = escPs(safePayload.samPath);
+      const newState = escPs(safePayload.newState);
       command = `
-        reg load HKLM\\OFFLINE_SAM "${payload.samPath}";
-        if ($?) {
-          $val = (reg query "HKLM\\OFFLINE_SAM\\SAM\\Domains\\Account\\Users\\000001F4" /v F | Select-String "F\\s+REG_BINARY\\s+([0-9A-F]+)" | ForEach-Object { $_.Matches.Groups[1].Value });
-          if ($val) {
+        $samPath = "${samPath}";
+        if (-not (Test-Path $samPath)) { throw "SAM hive not found: $samPath" }
+        & reg.exe unload HKLM\\OFFLINE_SAM 2>&1 | Out-Null
+        $loadOut = & reg.exe load HKLM\\OFFLINE_SAM "$samPath" 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "Failed to load offline SAM hive: $($loadOut -join ' ')" }
+        try {
+          $val = (reg query "HKLM\\OFFLINE_SAM\\SAM\\Domains\\Account\\Users\\000001F4" /v F 2>$null | Select-String "F\\s+REG_BINARY\\s+([0-9A-Fa-f]+)" | ForEach-Object { $_.Matches[0].Groups[1].Value } | Select-Object -First 1);
+          if ($val -and $val.Length -ge 114) {
             $bytes = for($i=0; $i -lt $val.Length; $i+=2){ [System.Convert]::ToByte($val.Substring($i,2),16) };
-            if ("${payload.newState}" -eq "true") { $bytes[0x38] = $bytes[0x38] -band 0xFE } else { $bytes[0x38] = $bytes[0x38] -bor 0x01 };
-            $newVal = ($bytes | ForEach-Object { $_.ToString("X2") }) -join "";
-            reg add "HKLM\\OFFLINE_SAM\\SAM\\Domains\\Account\\Users\\000001F4" /v F /t REG_BINARY /d $newVal /f;
+            if ($bytes.Length -gt 0x38) {
+              if ("${newState}" -eq "true") { $bytes[0x38] = $bytes[0x38] -band 0xFE } else { $bytes[0x38] = $bytes[0x38] -bor 0x01 };
+              $newVal = ($bytes | ForEach-Object { $_.ToString("X2") }) -join "";
+              & reg.exe add "HKLM\\OFFLINE_SAM\\SAM\\Domains\\Account\\Users\\000001F4" /v F /t REG_BINARY /d $newVal /f | Out-Null;
+              Write-Output "Offline Administrator flag updated."
+            }
           }
-          reg unload HKLM\\OFFLINE_SAM;
+        } finally {
+          & reg.exe unload HKLM\\OFFLINE_SAM 2>&1 | Out-Null
         }
       `.trim();
       break;
+    }
     case 'accounts-toggle':
-      command = `net user ${payload.safeAccountName} ${payload.action}`;
+      command = `net user "${escPs(safePayload.safeAccountName)}" ${safePayload.action === '/active:yes' ? '/active:yes' : '/active:no'}`;
       break;
     case 'accounts-update-password':
       command = `
-        $target = "${payload.safeTarget}"; $pass = "${payload.safePass}";
+        $target = "${escPs(safePayload.safeTarget)}"; $pass = "${escPs(safePayload.safePass)}";
         try {
             $user = [ADSI]"WinNT://$env:COMPUTERNAME/$target,user";
             $user.SetPassword($pass);
@@ -1103,15 +1157,15 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
             $user.SetInfo();
             Write-Output "SUCCESS: Password updated.";
         } catch {
-            net user $target "$pass";
-            net user $target /passwordreq:yes;
+            net user "$target" "$pass";
+            net user "$target" /passwordreq:yes;
             Write-Output "SUCCESS: Password forced via Net User.";
         }
       `.trim();
       break;
     case 'accounts-clear-password':
       command = `
-        $target = "${payload.safeTarget}";
+        $target = "${escPs(safePayload.safeTarget)}";
         try {
             $user = [ADSI]"WinNT://$env:COMPUTERNAME/$target,user";
             $user.SetPassword("");
@@ -1120,35 +1174,55 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
             $user.SetInfo();
             Write-Output "SUCCESS: Password cleared.";
         } catch {
-            net user $target "";
-            net user $target /passwordreq:no;
+            net user "$target" "";
+            net user "$target" /passwordreq:no;
             Write-Output "SUCCESS: Password cleared via Net User.";
         }
       `.trim();
       break;
     case 'accounts-delete':
       command = `
-        $target = "${payload.safeName}";
+        $target = "${escPs(safePayload.safeName)}";
         try {
             $container = [ADSI]"WinNT://$env:COMPUTERNAME";
             $container.Delete("user", $target);
             Write-Output "SUCCESS: User record removed.";
         } catch {
-            net user $target /delete;
+            net user "$target" /delete;
             Write-Output "SUCCESS: User removed via Net User fallback.";
         }
       `.trim();
       break;
     case 'accounts-msa-clean':
-      if (payload.isWinpeMode) {
+      if (safePayload.isWinpeMode) {
+        const swPath = escPs(safePayload.softwarePath);
+        const sysPath = escPs(safePayload.systemPath);
         command = `
-          reg load HKLM\\OFFLINE_SOFTWARE "${payload.softwarePath}";
-          reg load HKLM\\OFFLINE_SYSTEM "${payload.systemPath}";
-          reg delete "HKLM\\OFFLINE_SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Authentication\\OnlineID" /f;
-          reg delete "HKLM\\OFFLINE_SOFTWARE\\Microsoft\\IdentityCRL" /f;
-          reg delete "HKLM\\OFFLINE_SYSTEM\\ControlSet001\\Control\\Lsa\\LimitBlankPasswordUse" /f;
-          reg unload HKLM\\OFFLINE_SOFTWARE;
-          reg unload HKLM\\OFFLINE_SYSTEM;
+          $swPath = "${swPath}"; $sysPath = "${sysPath}";
+          $swLoaded = $false; $sysLoaded = $false;
+          try {
+            if (Test-Path $swPath) {
+              & reg.exe unload HKLM\\OFFLINE_SOFTWARE 2>&1 | Out-Null
+              $rSw = & reg.exe load HKLM\\OFFLINE_SOFTWARE "$swPath" 2>&1
+              if ($LASTEXITCODE -eq 0) { $swLoaded = $true }
+            }
+            if (Test-Path $sysPath) {
+              & reg.exe unload HKLM\\OFFLINE_SYSTEM 2>&1 | Out-Null
+              $rSys = & reg.exe load HKLM\\OFFLINE_SYSTEM "$sysPath" 2>&1
+              if ($LASTEXITCODE -eq 0) { $sysLoaded = $true }
+            }
+            if ($swLoaded) {
+              & reg.exe delete "HKLM\\OFFLINE_SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Authentication\\OnlineID" /f 2>&1 | Out-Null
+              & reg.exe delete "HKLM\\OFFLINE_SOFTWARE\\Microsoft\\IdentityCRL" /f 2>&1 | Out-Null
+            }
+            if ($sysLoaded) {
+              & reg.exe delete "HKLM\\OFFLINE_SYSTEM\\ControlSet001\\Control\\Lsa\\LimitBlankPasswordUse" /f 2>&1 | Out-Null
+            }
+            Write-Output "Offline Identity Database Cleaned."
+          } finally {
+            if ($swLoaded) { & reg.exe unload HKLM\\OFFLINE_SOFTWARE 2>&1 | Out-Null }
+            if ($sysLoaded) { & reg.exe unload HKLM\\OFFLINE_SYSTEM 2>&1 | Out-Null }
+          }
         `.trim();
       } else {
         command = `
@@ -1165,12 +1239,21 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
       }
       break;
     case 'accounts-fix-logon':
-      if (payload.isWinpeMode) {
+      if (safePayload.isWinpeMode) {
+        const swPath = escPs(safePayload.softwarePath);
         command = `
-          reg load HKLM\\OFFLINE_SOFTWARE "${payload.softwarePath}";
-          reg add "HKLM\\OFFLINE_SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System" /v dontdisplaylastusername /t REG_DWORD /d 0 /f;
-          reg add "HKLM\\OFFLINE_SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Authentication\\LogonUI\\UserTile" /v EnumerateLocalUsers /t REG_DWORD /d 1 /f;
-          reg unload HKLM\\OFFLINE_SOFTWARE;
+          $swPath = "${swPath}";
+          if (-not (Test-Path $swPath)) { throw "SOFTWARE hive not found: $swPath" }
+          & reg.exe unload HKLM\\OFFLINE_SOFTWARE 2>&1 | Out-Null
+          $loadOut = & reg.exe load HKLM\\OFFLINE_SOFTWARE "$swPath" 2>&1
+          if ($LASTEXITCODE -ne 0) { throw "Failed to load offline SOFTWARE hive: $($loadOut -join ' ')" }
+          try {
+            & reg.exe add "HKLM\\OFFLINE_SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System" /v dontdisplaylastusername /t REG_DWORD /d 0 /f | Out-Null
+            & reg.exe add "HKLM\\OFFLINE_SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Authentication\\LogonUI\\UserTile" /v EnumerateLocalUsers /t REG_DWORD /d 1 /f | Out-Null
+            Write-Output "Offline logon tile policy repaired."
+          } finally {
+            & reg.exe unload HKLM\\OFFLINE_SOFTWARE 2>&1 | Out-Null
+          }
         `.trim();
       } else {
         command = `
@@ -1181,27 +1264,35 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
       break;
     case 'accounts-offline-repair':
       command = `
-        $samPath = "${payload.samPath}"
-        reg load HKLM\\OFFLINE_SAM "$samPath"
-        $adminPath = "HKLM:\\OFFLINE_SAM\\SAM\\Domains\\Account\\Users\\000001F4"
-        if (Test-Path $adminPath) {
-            $f = Get-ItemProperty -Path $adminPath -Name "F"
-            $f.F[0x38] = $f.F[0x38] -band 0xFE
-            Set-ItemProperty -Path $adminPath -Name "F" -Value $f.F
-            Write-Host "Administrator account enabled." -ForegroundColor Green
+        $samPath = "${escPs(safePayload.samPath)}"
+        if (-not (Test-Path $samPath)) { throw "SAM hive not found: $samPath" }
+        & reg.exe unload HKLM\\OFFLINE_SAM 2>&1 | Out-Null
+        $loadOut = & reg.exe load HKLM\\OFFLINE_SAM "$samPath" 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "Failed to load offline SAM hive: $($loadOut -join ' ')" }
+        try {
+          $adminPath = "HKLM:\\OFFLINE_SAM\\SAM\\Domains\\Account\\Users\\000001F4"
+          if (Test-Path $adminPath) {
+              $f = Get-ItemProperty -Path $adminPath -Name "F" -ErrorAction SilentlyContinue
+              if ($f -and $f.F -and $f.F.Length -gt 0x38) {
+                  $f.F[0x38] = $f.F[0x38] -band 0xFE
+                  Set-ItemProperty -Path $adminPath -Name "F" -Value $f.F
+                  Write-Output "Administrator account enabled."
+              }
+          }
+          Write-Output "Account repair completed."
+        } finally {
+          & reg.exe unload HKLM\\OFFLINE_SAM 2>&1 | Out-Null
         }
-        reg unload HKLM\\OFFLINE_SAM
-        Write-Host "Account repair completed." -ForegroundColor Green
       `.trim();
       break;
 
     // --- Sharing Tab Actions ---
     case 'sharing-switch-private':
-      command = `Set-NetConnectionProfile -InterfaceAlias "${payload.alias}" -NetworkCategory Private`;
+      command = `Set-NetConnectionProfile -InterfaceAlias "${escPs(safePayload.alias)}" -NetworkCategory Private`;
       break;
     case 'sharing-fix-ntfs':
-      const permCode = payload.mode === 'WRITE' ? '(M)' : '(R)';
-      command = payload.safePaths.map(p => `icacls "${p}" /grant "Everyone:${permCode}" /T /C /Q; icacls "${p}" /grant "Guest:${permCode}" /T /C /Q`).join('; ');
+      const permCode = safePayload.mode === 'WRITE' ? '(M)' : '(R)';
+      command = (Array.isArray(safePayload.safePaths) ? safePayload.safePaths : []).map(p => `icacls "${escPs(p)}" /grant "*S-1-1-0:${permCode}" /T /C /Q; icacls "${escPs(p)}" /grant "Guest:${permCode}" /T /C /Q`).join('; ') || 'Write-Output "No target paths"';
       break;
     case 'sharing-auth-deep-fix':
       command = `
@@ -1224,15 +1315,21 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
       command = `
         reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa" /v limitblankpassworduse /t REG_DWORD /d 0 /f;
         reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa" /v everyoneincludesanonymous /t REG_DWORD /d 1 /f;
-        $secPath = "$env:TEMP\\sec.inf"; 
-        secedit /export /cfg $secPath /areas USER_RIGHTS; 
-        $content = Get-Content $secPath; 
-        $content = $content -replace 'SeNetworkLogonRight = .*', 'SeNetworkLogonRight = *S-1-1-0,*S-1-5-32-544,*S-1-5-32-545,*S-1-5-32-546'; 
-        $content = $content -replace 'SeDenyNetworkLogonRight = .*Guest.*', 'SeDenyNetworkLogonRight = ';
-        $content | Set-Content $secPath; 
-        secedit /configure /db "$env:TEMP\\sec.sdb" /cfg $secPath /areas USER_RIGHTS;
-        Remove-Item $secPath, "$env:TEMP\\sec.sdb" -ErrorAction SilentlyContinue;
-        Write-Output "Security Policy Rights Successfully Assigned"
+        $secPath = "$env:TEMP\\sec.inf";
+        $secDb = "$env:TEMP\\sec.sdb";
+        try {
+          secedit /export /cfg $secPath /areas USER_RIGHTS | Out-Null;
+          if (Test-Path $secPath) {
+            $content = Get-Content $secPath;
+            $content = $content -replace 'SeNetworkLogonRight = .*', 'SeNetworkLogonRight = *S-1-1-0,*S-1-5-32-544,*S-1-5-32-545,*S-1-5-32-546';
+            $content = $content -replace 'SeDenyNetworkLogonRight = .*Guest.*', 'SeDenyNetworkLogonRight = ';
+            $content | Set-Content $secPath -Encoding Unicode;
+            secedit /configure /db $secDb /cfg $secPath /areas USER_RIGHTS | Out-Null;
+          }
+          Write-Output "Security Policy Rights Successfully Assigned"
+        } finally {
+          Remove-Item $secPath, $secDb -Force -ErrorAction SilentlyContinue;
+        }
       `.trim();
       break;
     case 'sharing-net-stack-reset':
@@ -1256,10 +1353,10 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
       `.trim();
       break;
     case 'sharing-change-workgroup':
-      command = `Rename-Computer -Workgroup "${payload.safeName}"`;
+      command = `Rename-Computer -Workgroup "${escPs(payload?.safeName)}"`;
       break;
     case 'sharing-set-static-ip':
-      command = `New-NetIPAddress -InterfaceAlias "${payload.data.Adapter}" -IPAddress "${payload.data.IP}" -PrefixLength ${payload.data.Prefix} -DefaultGateway "${payload.data.Gateway}"; Set-DnsClientServerAddress -InterfaceAlias "${payload.data.Adapter}" -ServerAddresses ("${payload.data.DNS}")`;
+      command = `New-NetIPAddress -InterfaceAlias "${escPs(payload?.data?.Adapter)}" -IPAddress "${escPs(payload?.data?.IP)}" -PrefixLength ${Number(payload?.data?.Prefix) || 24} -DefaultGateway "${escPs(payload?.data?.Gateway)}"; Set-DnsClientServerAddress -InterfaceAlias "${escPs(payload?.data?.Adapter)}" -ServerAddresses ("${escPs(payload?.data?.DNS)}")`;
       break;
     case 'sharing-guest-enable':
       command = `
@@ -1330,10 +1427,10 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
       }
       break;
     case 'sharing-stop-share':
-      command = `Remove-SmbShare -Name "${payload.safeName}" -Force`;
+      command = `Remove-SmbShare -Name "${escPs(payload?.safeName)}" -Force`;
       break;
     case 'sharing-toggle-service':
-      command = payload.isRunning ? `Stop-Service -Name "${payload.serviceName}" -Force -ErrorAction SilentlyContinue; Set-Service -Name "${payload.serviceName}" -StartupType Manual` : `Set-Service -Name "${payload.serviceName}" -StartupType Automatic; Start-Service -Name "${payload.serviceName}"`;
+      command = payload.isRunning ? `Stop-Service -Name "${escPs(payload?.serviceName)}" -Force -ErrorAction SilentlyContinue; Set-Service -Name "${escPs(payload?.serviceName)}" -StartupType Manual` : `Set-Service -Name "${escPs(payload?.serviceName)}" -StartupType Automatic; Start-Service -Name "${escPs(payload?.serviceName)}"`;
       break;
     case 'sharing-repair-hosting-services':
       command = `"LanmanServer", "LanmanWorkstation", "NlaSvc", "fdPHost", "FDResPub" | ForEach-Object { Set-Service -Name $_ -StartupType Automatic; Start-Service -Name $_ -ErrorAction SilentlyContinue }`;
@@ -1355,19 +1452,25 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
           
           # SecEdit Policy Fix (Logon Type Error Prevention)
           $secPath = "$env:TEMP\\sec.inf"; 
-          secedit /export /cfg $secPath /areas USER_RIGHTS; 
-          $content = Get-Content $secPath; 
-          $content = $content -replace 'SeNetworkLogonRight = .*', 'SeNetworkLogonRight = *S-1-1-0,*S-1-5-32-544,*S-1-5-32-545,*S-1-5-32-546'; 
-          $content = $content -replace 'SeDenyNetworkLogonRight = .*Guest.*', 'SeDenyNetworkLogonRight = ';
-          $content | Set-Content $secPath -Encoding Unicode; 
-          secedit /configure /db "$env:TEMP\\sec.sdb" /cfg $secPath /areas USER_RIGHTS;
-          Remove-Item $secPath, "$env:TEMP\\sec.sdb" -ErrorAction SilentlyContinue;
-          Write-Output "Security Policy Rights Successfully Assigned"
+          $secDb = "$env:TEMP\\sec.sdb";
+          try {
+            secedit /export /cfg $secPath /areas USER_RIGHTS | Out-Null; 
+            if (Test-Path $secPath) {
+              $content = Get-Content $secPath; 
+              $content = $content -replace 'SeNetworkLogonRight = .*', 'SeNetworkLogonRight = *S-1-1-0,*S-1-5-32-544,*S-1-5-32-545,*S-1-5-32-546'; 
+              $content = $content -replace 'SeDenyNetworkLogonRight = .*Guest.*', 'SeDenyNetworkLogonRight = '; 
+              $content | Set-Content $secPath -Encoding Unicode; 
+              secedit /configure /db $secDb /cfg $secPath /areas USER_RIGHTS | Out-Null; 
+            }
+            Write-Output "Security Policy Rights Successfully Assigned"
+          } finally {
+            Remove-Item $secPath, $secDb -Force -ErrorAction SilentlyContinue;
+          }
         `.trim(),
         'reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa" /v everyoneincludesanonymous /t REG_DWORD /d 1 /f',
         'reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced" /v SharingWizardOn /t REG_DWORD /d 0 /f; net user guest /active:yes',
         'Enable-WindowsOptionalFeature -Online -FeatureName "SMBDirect" -NoRestart -ErrorAction SilentlyContinue; net config server /autodisconnect:-1',
-        'Get-SmbShare | Where-Object { $_.Type -eq 0 } | ForEach-Object { icacls $_.Path /grant "Everyone:(R,W)" /T /C /Q }'
+        'Get-SmbShare | Where-Object { $_.Type -eq 0 } | ForEach-Object { icacls $_.Path /grant "*S-1-1-0:(R,W)" /T /C /Q }'
       ];
 
       const clientCommands = [
@@ -1465,7 +1568,7 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
     case 'update-os-install-date':
       const targetIso = payload.isoDate || (payload.date ? new Date(payload.date).toISOString() : new Date().toISOString());
       command = `
-        $isoDate = "${targetIso}"
+        $isoDate = "${escPs(targetIso)}"
         $dt = try { [DateTimeOffset]::Parse($isoDate).ToLocalTime() } catch { [DateTimeOffset]::new([DateTime]::Parse($isoDate).ToLocalTime()) }
         $unix = [long]$dt.ToUnixTimeSeconds()
         $fileTime = [long]$dt.ToFileTime()
@@ -1613,6 +1716,244 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
   }
   
   return executePowerShell(command);
+});
+
+function isTrustedGitHubUpdateUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /[\u0000-\u001F\s]/.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    const allowedHosts = new Set([
+      'github.com',
+      'objects.githubusercontent.com',
+      'release-assets.githubusercontent.com',
+      'github-releases.githubusercontent.com',
+      'codeload.github.com'
+    ]);
+    if (!allowedHosts.has(host)) return false;
+    if (host === 'github.com') {
+      return parsed.pathname.toLowerCase().startsWith('/ahbiyout-all/ahbi_barofix/');
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function downloadFileWithRedirects(targetUrl, destPartPath, onProgress, redirectsLeft = 5) {
+  const https = require('https');
+  return new Promise((resolve, reject) => {
+    if (!isTrustedGitHubUpdateUrl(targetUrl)) {
+      reject(new Error('신뢰할 수 없는 다운로드 URL입니다.'));
+      return;
+    }
+
+    const req = https.get(targetUrl, {
+      headers: {
+        'User-Agent': 'AhBi_BaroFix-Updater',
+        'Accept': 'application/octet-stream'
+      },
+      timeout: 30000
+    }, (res) => {
+      const status = res.statusCode || 0;
+      if ([301, 302, 303, 307, 308].includes(status) && res.headers.location) {
+        res.resume();
+        if (redirectsLeft <= 0) {
+          reject(new Error('다운로드 리디렉션 횟수가 너무 많습니다.'));
+          return;
+        }
+        const nextUrl = new URL(res.headers.location, targetUrl).toString();
+        downloadFileWithRedirects(nextUrl, destPartPath, onProgress, redirectsLeft - 1)
+          .then(resolve)
+          .catch(reject);
+        return;
+      }
+
+      if (status < 200 || status >= 300) {
+        res.resume();
+        reject(new Error(`다운로드 HTTP 오류 (${status})`));
+        return;
+      }
+
+      const totalBytes = parseInt(res.headers['content-length'] || '0', 10) || 0;
+      let downloadedBytes = 0;
+      let lastEmit = 0;
+      const out = fs.createWriteStream(destPartPath);
+
+      const failCleanup = (err) => {
+        try { out.close(); } catch {}
+        try { if (fs.existsSync(destPartPath)) fs.unlinkSync(destPartPath); } catch {}
+        reject(err);
+      };
+
+      res.on('data', (chunk) => {
+        downloadedBytes += chunk.length;
+        const now = Date.now();
+        if (now - lastEmit >= 120 || (totalBytes > 0 && downloadedBytes >= totalBytes)) {
+          lastEmit = now;
+          const percent = totalBytes > 0 ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100)) : null;
+          onProgress({ downloadedBytes, totalBytes, percent });
+        }
+      });
+
+      res.on('error', failCleanup);
+      out.on('error', failCleanup);
+      out.on('finish', () => {
+        out.close(() => {
+          onProgress({
+            downloadedBytes,
+            totalBytes: totalBytes || downloadedBytes,
+            percent: 100
+          });
+          resolve({ downloadedBytes, totalBytes: totalBytes || downloadedBytes });
+        });
+      });
+
+      res.pipe(out);
+    });
+
+    req.on('timeout', () => {
+      req.destroy(new Error('다운로드 연결 시간이 초과되었습니다.'));
+    });
+    req.on('error', (err) => {
+      reject(err);
+    });
+  });
+}
+
+ipcMain.handle('download-and-launch-update', async (event, payload) => {
+  const url = payload?.url;
+  const rawFileName = payload?.fileName || 'AhBi_BaroFix-Update.exe';
+  const isPortable = Boolean(payload?.isPortable);
+  const safeFileName = path.basename(String(rawFileName)).replace(/[^a-zA-Z0-9._-]/g, '_');
+
+  if (!isTrustedGitHubUpdateUrl(url)) {
+    return { success: false, error: '허용되지 않은 업데이트 다운로드 URL입니다.' };
+  }
+  if (!/\.exe$/i.test(safeFileName)) {
+    return { success: false, error: '실행 파일(.exe)만 자동 업데이트를 지원합니다.' };
+  }
+
+  const updateDir = path.join(getTempPath(), 'AhBi_BaroFix_Update');
+  const destPath = path.join(updateDir, safeFileName);
+  const destPartPath = `${destPath}.part`;
+
+  try {
+    if (!fs.existsSync(updateDir)) fs.mkdirSync(updateDir, { recursive: true });
+    if (fs.existsSync(destPartPath)) fs.unlinkSync(destPartPath);
+    if (fs.existsSync(destPath)) fs.unlinkSync(destPath);
+
+    await downloadFileWithRedirects(url, destPartPath, (progress) => {
+      try {
+        if (win && !win.isDestroyed()) {
+          win.webContents.send('update-download-progress', progress);
+        }
+      } catch {}
+    });
+
+    const stat = fs.statSync(destPartPath);
+    if (!stat || stat.size < 102400) {
+      try { fs.unlinkSync(destPartPath); } catch {}
+      return { success: false, error: '다운로드된 업데이트 파일 크기가 비정상입니다.' };
+    }
+
+    const fd = fs.openSync(destPartPath, 'r');
+    const magic = Buffer.alloc(2);
+    try {
+      fs.readSync(fd, magic, 0, 2, 0);
+    } finally {
+      fs.closeSync(fd);
+    }
+    if (magic[0] !== 0x4D || magic[1] !== 0x5A) {
+      try { fs.unlinkSync(destPartPath); } catch {}
+      return { success: false, error: '다운로드된 파일이 유효한 Windows 실행 파일(MZ)이 아닙니다.' };
+    }
+
+    fs.renameSync(destPartPath, destPath);
+
+    if (process.platform !== 'win32') {
+      return { success: true, launched: false, mode: isPortable ? 'portable' : 'setup', path: destPath };
+    }
+
+    const currentExe = process.env.PORTABLE_EXECUTABLE_FILE || app.getPath('exe');
+    const currentDir = path.dirname(currentExe);
+    const inRamDir = /AhBiYout_RAM/i.test(currentExe);
+    let mode = isPortable ? 'portable' : 'setup';
+    let launchTarget = destPath;
+    let copyTarget = '';
+
+    if (isPortable && !inRamDir && currentDir && fs.existsSync(currentDir)) {
+      const candidateTarget = path.join(currentDir, safeFileName);
+      if (candidateTarget.toLowerCase() === currentExe.toLowerCase()) {
+        mode = 'portable-replace';
+        copyTarget = candidateTarget;
+        launchTarget = candidateTarget;
+      } else {
+        try {
+          fs.copyFileSync(destPath, candidateTarget);
+          launchTarget = candidateTarget;
+        } catch {
+          launchTarget = destPath;
+        }
+      }
+    }
+
+    const srcB64 = Buffer.from(destPath, 'utf8').toString('base64');
+    const launchB64 = Buffer.from(launchTarget, 'utf8').toString('base64');
+    const copyB64 = Buffer.from(copyTarget, 'utf8').toString('base64');
+
+    const psHandoff = `
+$ErrorActionPreference = 'SilentlyContinue'
+$parentPid = ${process.pid}
+try { Wait-Process -Id $parentPid -Timeout 10 -ErrorAction SilentlyContinue } catch {}
+Start-Sleep -Milliseconds 350
+$srcPath = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${srcB64}'))
+$launchPath = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${launchB64}'))
+$copyPath = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${copyB64}'))
+if ($copyPath -and (Test-Path -LiteralPath $srcPath)) {
+  for ($i = 0; $i -lt 10; $i++) {
+    try {
+      Copy-Item -LiteralPath $srcPath -Destination $copyPath -Force -ErrorAction Stop
+      break
+    } catch {
+      Start-Sleep -Milliseconds 350
+    }
+  }
+}
+if (Test-Path -LiteralPath $launchPath) {
+  try {
+    Start-Process -FilePath $launchPath -Verb RunAs -ErrorAction Stop
+  } catch {
+    Start-Process -FilePath $launchPath
+  }
+}
+`.trim();
+
+    const encoded = Buffer.from(psHandoff, 'utf16le').toString('base64');
+    const psPath = getPowerShellPath();
+    const child = spawn(psPath, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true
+    });
+    child.unref();
+
+    return {
+      success: true,
+      launched: true,
+      mode,
+      path: launchTarget
+    };
+  } catch (err) {
+    try { if (fs.existsSync(destPartPath)) fs.unlinkSync(destPartPath); } catch {}
+    return {
+      success: false,
+      error: err?.message || '업데이트 다운로드 및 실행 중 오류가 발생했습니다.'
+    };
+  }
 });
 
 function getPowerShellPath() {

@@ -75,8 +75,8 @@ ${sourceExe}
         $destDir = Join-Path $tempDir "$($uid)_AhBiYout_RAM"
         if (!(Test-Path $destDir)) { New-Item -ItemType Directory -Path $destDir -Force | Out-Null }
         
-        # Copy everything in the parent directory recursively to preserve DLLs and sidecars
-        Copy-Item -Path "$parentDir\\*" -Destination $destDir -Recurse -Force -ErrorAction SilentlyContinue
+        # Copy parent directory contents while skipping nested AhBiYout_RAM artifacts
+        Get-ChildItem -LiteralPath $parentDir -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch 'AhBiYout_RAM' } | Copy-Item -Destination $destDir -Recurse -Force -ErrorAction SilentlyContinue
         
         $dest = Join-Path $destDir $leaf
         if (!(Test-Path $dest)) {
@@ -84,8 +84,16 @@ ${sourceExe}
           exit 0
         }
 
-        # Launch the RAM-accelerated instance
-        Start-Process -FilePath $dest -WorkingDirectory $destDir -Verb RunAs
+        # Launch the RAM-accelerated instance (WinPE lacks LUA/RunAs verb)
+        if ("${isWinPE}" -eq "true") {
+          Start-Process -FilePath $dest -WorkingDirectory $destDir
+        } else {
+          try {
+            Start-Process -FilePath $dest -WorkingDirectory $destDir -Verb RunAs -ErrorAction Stop
+          } catch {
+            Start-Process -FilePath $dest -WorkingDirectory $destDir
+          }
+        }
 
         # Spawn a background fallback killer that closes only the original non-RAM instance if it hasn't exited cleanly
         $killerTemplate = @'
@@ -150,7 +158,7 @@ try {
       {/* Left: Version and Title */}
       <div className="flex gap-3 items-center shrink-0">
         <span className={`${theme.isLight ? 'text-slate-800' : 'text-white'} font-black italic tracking-tighter text-xs`}>
-          AhBi_BaroFix v0.8.4
+          AhBi_BaroFix v0.9.3
         </span>
         <span className="hidden xl:inline text-slate-500 text-[10px]">
           © AhBiYout · <span className={theme.isLight ? 'text-indigo-600' : 'text-indigo-400'}>(주)청운정보시스템</span>

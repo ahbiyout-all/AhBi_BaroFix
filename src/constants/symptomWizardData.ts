@@ -229,6 +229,16 @@ export const SYMPTOM_DOMAINS: SymptomDomain[] = [
     category: 'REPAIR',
     symptoms: [
       {
+        id: 'bsod_stop_code',
+        labelKo: '블루스크린(BSOD) 코드가 뜨거나 갑자기 재부팅·멈춤이 발생해요',
+        labelEn: 'Blue Screen (BSOD) stop code or sudden crash/reboot occurs',
+        hintKo: '시스템 파일 무결성(SFC)·DISM 검사와 절전/GPU 드라이버 타임아웃(TdrDelay)·덤프 기록을 점검합니다.',
+        hintEn: 'Runs SFC/DISM integrity checks, patches GPU TdrDelay, and enables minidump logging.',
+        recommendedFixKeys: ['sfc', 'fixSleepWakeBug', 'enableMinidump'],
+        deepFixKeys: ['dism', 'driverUpdate', 'clearPagefileOnShutdown', 'clearCrashDumps'],
+        fallbackCategory: 'REPAIR'
+      },
+      {
         id: 'os_corrupt',
         labelKo: '원인 모를 시스템 오류·DLL 누락·잦은 튕김이 발생해요',
         labelEn: 'Unexplained OS errors, missing DLL warnings, or random crashes',

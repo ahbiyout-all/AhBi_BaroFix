@@ -1,3 +1,92 @@
+# 🛠 AhBi_BaroFix v0.9.3 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.9.3 (WinPE & Standard PowerShell 5.1 Syntax Safety & Exception-Handling Audit — Offline Hive Unload Guarantees, Universal SIDs, Dynamic SystemDrive, PS 5.1 Compatibility & Escaping Hardening)
+- **배포일**: 2026년 12월 14일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. WinPE 관리자 권한 판별 · 환경 부트스트랩 및 오프라인 레지스트리 하이브 안전 해제 (`main.js`, `src-tauri/src/lib.rs`, `systemBootstrapper.ts`, `powerShellCommands.ts`)
+- **WinPE 관리자 권한 오판 수정 (`main.js`, `src-tauri/src/lib.rs`, `systemBootstrapper.ts`)**: `LanmanServer`(`net session`)가 비활성화된 WinPE 환경(`X:\Windows\System32\winpe.bmp` 또는 `Control\MiniNT`)에서 일반 사용자로 오판되던 문제를 수정하고, 부트스트랩(`IS_PE=YES`/`NO` 분기, 괄호 그룹화, `[int]::TryParse` 빌드 비교)과 연동해 WinPE 즉시 관리자 상태를 보장했습니다.
+- **오프라인 레지스트리 하이브(`reg load`) `finally` 언로드 보장 (`main.js`, `systemBootstrapper.ts`, `powerShellCommands.ts`)**: `TempOffline_*`, `OFFLINE_SAM`, `OFFLINE_SOFTWARE`, `OFFLINE_SYSTEM` 마운트 시 사전 언로드, 파일 존재·`$LASTEXITCODE -eq 0` 검증, 배열 경계 검사(`0x38`) 및 예외 발생 여부와 무관하게 실행되는 `try { ... } finally { & reg.exe unload ... 2>&1 | Out-Null }`를 전수 적용했습니다.
+
+### 2. PowerShell 5.1 구문 호환 · 예외 처리 · 다국어 SID 및 오프라인 WinPE/Live 가드 (`main.js`, `powerShellCommands.ts`, `themeCommands.ts`, `fixCommandCatalog.ts`, `ExtraTab.tsx`, `windowsAutoScanner.ts`)
+- **PowerShell 5.1 비호환·구문 오류 수정 (`main.js`, `themeCommands.ts`, `powerShellCommands.ts`)**: PS7 전용 삼항 연산자(`? :`) 제거, 잘못된 `reg add/delete "$($k.PSPath)"`를 `Set-ItemProperty`/`Remove-ItemProperty -Path $k.PSPath`로 교정, 배터리 진단 `DesignCapacity -gt 0` 0나눗셈 방어, `toPsArr` 헬퍼 도입으로 빈 서비스 배열 시 구문 오류(`$svcs = ;`)를 차단했습니다.
+- **미존재 경로·서비스·다국어 SID·ASCII Hosts 예외 보강 (`fixCommandCatalog.ts`, `ExtraTab.tsx`, `powerShellCommands.ts`, `main.js`)**: `$_.InstallLocation\AppXManifest.xml`·`pending.xml`·`Ngc`·`wuauserv`·`ScheduledTask.Triggers` 널/경로 검증, `icacls` 영문 그룹명(`administrators`/`Everyone`)을 로케일 독립 표준 SID(`*S-1-5-32-544`, `*S-1-1-0`, `*S-1-5-32-545`)로 통일, UTF-8 BOM 없는 ASCII `hosts` 쓰기, `%SystemDrive%` 동적 드라이브 해석 및 WinPE 환경 복원 지점(`Checkpoint-Computer`) 차단 가드를 추가했습니다.
+- **WinPE 오프라인 스캔 실패 은폐 차단 및 DISM `/ScratchDir` 격리 (`windowsAutoScanner.ts`, `fixCommandCatalog.ts`)**: WinPE 오프라인 프로브 실행 실패/JSON 파싱 오류 시 빈 객체로 폴백해 `'passed'`로 오진하던 문제를 `chk_winpe_probe_status` 경고 체크로 수정하고, 오프라인 DISM 실행·검사에 `Test-Path "$drv\Windows"`, `/ScratchDir:"$drv\Windows\Temp"` 및 종료 코드 검증을 추가했습니다.
+
+### 3. 인용 이스케이프 · `$env:LOCALAPPDATA` 폴백 · WinPE RAM & CMD·업데이터 안전 실행 (`main.js`, `systemApi.ts`, `rebootResumeService.ts`, `remediationBaselineService.ts`, `Footer.tsx`, `useSystem.ts`)
+- **동적 입력 `escPs` 이스케이프 & 임시 파일 UTF-16LE 정리 (`main.js`, `powerShellCommands.ts`)**: 계정·공유·네트워크 어댑터·설치일 페이로드에 일관된 `escPs`/`escapePsString`을 적용하고 `secedit` 임시 `.inf`/`.sdb` 파일에 `-Encoding Unicode` 및 `finally` 삭제를 보장했습니다.
+- **WinPE/SYSTEM 세션 `$env:LOCALAPPDATA` 가드 · RAM 복사 & CMD/업데이터 폴백 (`rebootResumeService.ts`, `remediationBaselineService.ts`, `Footer.tsx`, `useSystem.ts`, `systemApi.ts`, `main.js`)**: `LOCALAPPDATA` 미정의 시 `ProgramData`/`TEMP` 폴백 가드를 추가하고, RAM 가속 시 중첩 `AhBiYout_RAM` 복사 제외 및 WinPE `-Verb RunAs` 우회, `useSystem.ts` CMD 폴백의 Base64 임시 `.cmd` + `finally` 정리, Electron/Tauri 업데이터 `Start-Process -Verb RunAs -ErrorAction Stop` 폴백을 보강했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.9.2 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.9.2 (Auto-Scan & Precision Remediation Pipeline Audit — PowerShell 5.1 Compatibility, WinPE/Multi-Boot Offline Command Routing, Registry Backup Regex & Handler Parity, Verification & Reboot Flag Alignment)
+- **배포일**: 2026년 12월 14일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. Windows 자동 오류 스캔 PowerShell 5.1 구문 및 재부팅·카탈로그 정합성 수정 (`windowsAutoScanner.ts`, `scanIntelligence.ts`, `ExtraTab.tsx`)
+- **네트워크 게이트웨이 지연 측정 PowerShell 5.1 구문 오류 수정 (`windowsAutoScanner.ts`)**: Windows 10/11 기본 PowerShell 5.1 환경에서 `ParserError`를 일으키던 PS7 전용 null 병합 연산자(`??`)를 호환 `if ($null -ne ...)` 분기로 교체해 실시간 네트워크·DNS 스캔(`scanNetworkAndDnsLive`)이 끊김 없이 완료되도록 수정했습니다.
+- **재부팅 권장(`needsReboot`) · 클러스터 단계 정합성 일원화 (`windowsAutoScanner.ts`, `scanIntelligence.ts`, `AutoDiagnosticsPanel.tsx`)**: 스캐너의 8개 진단 항목(`resetNetworkProfiles`, `sfc`, `resetWMI`, `fixWinRE`, `fixActivation`, `disableHibernation`, `disableFastStartup`, `fixDefender`)과 클러스터 우선순위(`computeStageForIssue`), 단일/일괄/사후 복귀 UI가 모두 `REBOOT_REQUIRED_FIX_KEYS`(`doesFixRequireReboot`)를 단일 기준으로 참조하도록 통일했습니다.
+- **미니덤프 활성화(`enableMinidump`) 핸들러 연결 (`ExtraTab.tsx`, `QuickModalLauncher.tsx`)**: `FIX_COMMAND_CATALOG`(182개)에 등록되어 있던 `enableMinidump`의 전용 핸들러(`handleEnableMinidump`)를 `ExtraTab`에 연결해 전체 카탈로그와 182/182 완전 일치를 달성했습니다.
+
+### 2. PowerShell 인용부호 이스케이프·레지스트리 `.reg` 백업 및 WinPE/멀티부팅 오프라인 실행 가드 (`fixCommandCatalog.ts`, `ExtraTab.tsx`, `AutoDiagnosticsPanel.tsx`)
+- **`fixNightLight` · `fixRecycleBin` 변수 확장 결함 및 `.reg` 백업 스크립트 수정 (`fixCommandCatalog.ts`, `ExtraTab.tsx`)**: 큰따옴표 내부에서 `$windows` 및 `\$Recycle`이 빈 문자열로 치환되던 문제를 단일 인용부호(`'HKCU:\...'`)와 백틱 이스케이프(`` "`$Recycle.bin" ``)로 수정했으며, `extractRegistryKeysFromCommand`와 `buildRegistryBackupScript`가 단일 인용부호 경로의 `$` 문자를 훼손하지 않고 `.reg`로 백업하도록 보강했습니다.
+- **WinPE · 멀티부팅 오프라인 대상 드라이브 전용 복구 라우팅 (`fixCommandCatalog.ts`, `ExtraTab.tsx`, `AutoDiagnosticsPanel.tsx`)**: `getContextualFixCommandSpec` 및 `OFFLINE_SUPPORTED_FIX_KEYS`(19종: `dism /Image:D:\`, `sfc /OFFBOOTDIR=D:\ /OFFWINDIR=D:\Windows`, `deletePendingXml`, `clearWUCache`, `resetHosts`, `clearCrashDumps`, `clearTemp`, `clearWER`, `fixPrintSpooler` 등)를 도입해 오프라인 대상 드라이브(`D:` 등) 경로를 정확히 겨냥하며, 실행 중 서비스/레지스트리 변경 항목은 오프라인 대상에서 안전하게 차단하고 복원 지점/`.reg` 백업도 호스트 보호를 위해 자동 생략합니다.
+
+### 3. 진단 UI 개별 영역 재스캔 상태 정리 및 일괄 실패 재검증 가드 (`AutoDiagnosticsPanel.tsx`)
+- **개별 영역 재스캔(`handleRescanSingleDomain`) 선택·상태 동기화**: 단일 영역 재스캔 시 이미 해결된 이슈 ID가 선택 목록(`selectedIssueIds`) 및 이전 상태(`applied`/`failed` 배지)에 잔류하지 않도록 정리하고 신규 발견된 안전 항목만 정갈히 반영합니다.
+- **전체 일괄 복구 실패 시 허위 재검증 생략**: 선택한 복구 항목이 0건 적용·전부 실패(`appliedCount === 0 && failedCount > 0`)했을 때 불필요한 전체 재스캔과 `"재검증 완료"` 배너 대신 명확한 오류 배너 및 실패 원인 안내 카드가 유지되도록 개선했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.9.1 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.9.1 (Auto-Updater Audit & Desktop In-App Installer Handoff — Manual Check Fix, Top-Bar Trigger, SemVer 2.0.0 & HTTPS Allowlist, Tauri Portable Probe, Electron/Tauri `.exe` Download & Handoff)
+- **배포일**: 2026년 12월 13일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. GitHub 자동 업데이트 검사 정밀도·보안·세션 안정화 (`gitHubUpdaterService.ts`, `App.tsx`)
+- **SemVer 2.0.0 완전 비교 및 캐시 우회·중복 요청 병합 (`gitHubUpdaterService.ts`)**: 프리릴리즈(`-alpha`/`-beta` vs 정식 버전) 및 `+build` 메타데이터를 포함한 SemVer 2.0.0 규격 비교를 적용하고, `cache: 'no-store'` 지정 및 `inFlightCheck` 병합으로 수동 재확인 시 구형 HTTP 캐시 응답이나 동시 중복 요청이 발생하지 않도록 수정했습니다.
+- **릴리즈 스키마·HTTPS 호스트 검증 및 Rate-Limit 안내 (`gitHubUpdaterService.ts`)**: `draft`·`prerelease`·비정상 `tag_name` 페이로드를 차단하고, GitHub 공식 릴리즈/CDN 호스트 및 `AhBiYout-all/AhBi_BaroFix` 경로만 신뢰하는 `isTrustedGitHubUrl`을 적용했으며 `403`/`429` API 한도 초과 시 전용 오류 메시지를 제공합니다.
+- **백그라운드 자동 확인 타이머·모달 충돌 방지 (`App.tsx`)**: 언어 전환(`KO`/`EN`) 시 1시간 주기가 재시작되지 않도록 `langRef`로 분리하고, 실행 중에도 `isAutoCheckEnabled()` 토글을 실시간 반영하며, 다른 활성 모달(`activeModal !== null`)이 열려 있을 때 업데이트 모달이 덮어쓰지 않도록 보호하고 `"나중에 하기"` 선택 버전의 세션 내 재알림을 방지했습니다.
+
+### 2. 수동 업데이트 창 빈 상태 결함 수정 · 상단 바 버튼 및 자동 확인 토글 (`GitHubUpdateModal.tsx`, `EngineerMenuBar.tsx`)
+- **수동 열기 시 자동 조회 및 상태 판정 보강 (`GitHubUpdateModal.tsx`)**: `Ctrl+Shift+P` 등에서 `releaseInfo` 없이 모달을 열어도 즉시 `checkForUpdates(true)`를 수행하도록 수정해, 이미 최신 버전인 상태에서 빈 내용과 함께 `"새 업데이트 발견"` 배지가 잘못 표시되던 결함을 제거했습니다.
+- **상단 메뉴 바 업데이트 버튼 & 설정 토글 (`EngineerMenuBar.tsx`, `GitHubUpdateModal.tsx`)**: 상단 바에 현재 버전(`v0.9.1`) 및 업데이트 가용 상태 배지를 표시하는 **업데이트** 버튼을 추가하고, 모달 내 **다시 확인** 버튼, 배포 파일 카드 직접 선택, **시작 시 자동 업데이트 확인** 토글 및 즉시 영구 저장되는 **"이 버전 무시"** 토글(ESC/배경 닫기 시에도 유지)을 구현했습니다.
+
+### 3. Electron · Tauri 데스크톱 인앱 다운로드/설치 핸드오프 & 포터블 판별 수정 (`main.js`, `preload.js`, `lib.rs`, `systemApi.ts`, `types.ts`)
+- **Tauri 포터블 런타임 오인 수정 (`systemApi.ts`, `src-tauri/src/lib.rs`)**: `get_path("portable-file")`가 빈 문자열을 반환할 때 이름이 변경된 Tauri 포터블 EXE가 `Setup`으로 오인되던 문제를 실행 경로 패턴 및 동반 `uninstall*.exe` 빠른 프로브(`detectUpdateRuntime`)로 해결했으며, `run_powershell` 블로킹 실행을 `spawn_blocking`으로 감싸 대용량 다운로드 시 Tokio 워커 정체를 방지했습니다.
+- **데스크톱 자동 다운로드 · MZ PE 헤더 검증 · 종료 후 교체 실행 (`main.js`, `preload.js`, `systemApi.ts`)**: Electron 전용 스트리밍 IPC(`download-and-launch-update`, HTTPS 리다이렉트 5단계 재검증, 실시간 진행률) 및 Tauri 비큐(180초) `HttpClient` 다운로드를 구현하고, `.exe` 확장자 · 최소 크기(100KB) · `'MZ'`(`0x4D 0x5A`) PE 시그니처 검증 후 Setup 자동 실행 또는 Portable 백그라운드 파일 교체 후 앱 재실행(브라우저 다운로드 폴백 포함)을 지원합니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.9.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.9.0 (BSOD Stop-Code Inspection Expansion — 40-Code Catalog, Direct Minidump Header Parser, CrashControl & WHEA Probes, Dedicated Preset & Lookup Drawer)
+- **배포일**: 2026년 12월 13일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 블루스크린(BSOD) 코드 점검 스캔 확장 및 다중 파싱 엔진 (`windowsAutoScanner.ts`, `scanIntelligence.ts`, `remediationBaselineService.ts`)
+- **심층/빠른 점검 프로브 확장 (심층 69개 / 빠른 점검 48개)**: `bsod_driver` 영역(`블루스크린(BSOD) 코드 · 커널 · 드라이버`)에 **블루스크린(BSOD) 코드·미니덤프 자동 기록 설정(`chk_bsod_dump_config`)** 및 **하드웨어 오류 경고(`chk_whea_hardware`, WHEA-Logger Event 17/18/19/20/47 — `0x124` 전조)** 프로브를 신설했습니다.
+- **BSOD 스톱 코드 카탈로그 40종 확장 및 직접 조회(`lookupBsodStopCodes`)**: Windows 10/11 주요 BugCheck 코드 16종(`0x00000001`, `0x00000019`, `0x0000002E`, `0x0000004E`, `0x0000007B`, `0x000000D8`, `0x000000EA`, `0x000000F7`, `0x0000010D`, `0x0000010E`, `0x00000117`, `0x0000013A`, `0x0000014A`, `0x0000019C`, `0xC000021A`, `0xC0000221`)을 추가해 총 **40종**으로 확장했습니다.
+- **Live & WinPE 오프라인 BSOD 추출 다중 폴백**: `BugCheck 1001` XML `<EventData>` 및 무접두사 Hex fallback 파싱, `Kernel-Power 41` XML `BugcheckCode` 추출, 그리고 `$WINDIR\Minidump\*.dmp` 96바이트 바이너리 헤더(`PAGEDU64` / `PAGEDUMP`) 직접 스캔(시간대 중복 제거 및 수정 기준선 반영)을 Live/WinPE 양쪽에 모두 구현해, 이벤트 로그가 소실된 오프라인 볼륨에서도 BSOD 코드를 빠짐없이 식별합니다.
+- **미니덤프 기록 자동 복구 도구 `enableMinidump` 추가 (`fixCommandCatalog.ts`, `helpData.ts`, `scanIntelligence.ts`)**: `CrashControl`(`CrashDumpEnabled=3`, `LogEvent=1`, `MinidumpDir=%SystemRoot%\Minidump`) 설정을 즉시 활성화하는 원클릭 복구 도구(`enableMinidump`, 총 182개 도구)와 도메인 기준선·클러스터 분류를 연동했습니다.
+
+### 2. 블루스크린 코드 점검 프리셋 · 원클릭 시작 및 스톱 코드 조회 서랍 (`AutoDiagnosticsPanel.tsx`, `symptomWizardData.ts`)
+- **전용 스캔 프리셋·즉시 시작 버튼 및 증상 마법사 추가**: 자동 진단 프리셋(`블루스크린 코드 점검`)과 원클릭 즉시 시작 버튼, 그리고 시스템 복구 증상 마법사 항목(`bsod_stop_code`)을 추가해 한 번의 클릭으로 BSOD 코드 정밀 스캔을 시작할 수 있습니다.
+- **인라인 블루스크린 코드 조회 서랍 (`블루스크린 코드 조회` / `코드 직접 조회`)**: 스캔 없이도 `0x116`, `MEMORY_MANAGEMENT`, `CRITICAL_PROCESS_DIED` 등 스톱 코드·이름·원인 키워드로 40종 카탈로그(미등록 Hex 코드 포함)를 즉시 검색하고 추천 원클릭 복구 실행 및 도움말을 확인할 수 있습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.8.4 (PATCH) 노트 (Patch Notes)
 
 ## 📅 패치 개요

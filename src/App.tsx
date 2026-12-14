@@ -319,30 +319,36 @@ const App: React.FC = () => {
   };
 
   // GitHub Releases Live Auto-Updater - Automatic Execution Effect
-  useEffect(() => {
-    if (!gitHubUpdaterService.isAutoCheckEnabled()) return;
+  const autoNotifiedVersionsRef = useRef<Set<string>>(new Set());
+  const langRef = useRef(lang);
+  langRef.current = lang;
 
+  useEffect(() => {
     const performAutoUpdateCheck = async () => {
+      if (!gitHubUpdaterService.isAutoCheckEnabled()) return;
       try {
         const updateRes = await gitHubUpdaterService.checkForUpdates(false);
+        const alreadyNotified = autoNotifiedVersionsRef.current.has(updateRes.latestVersion);
         if (
           updateRes.hasUpdate &&
           !updateRes.isDismissed &&
+          !alreadyNotified &&
           updateRes.releaseInfo &&
-          useModalStore.getState().activeModal !== 'REBOOT_GUIDANCE'
+          useModalStore.getState().activeModal === null
         ) {
+          autoNotifiedVersionsRef.current.add(updateRes.latestVersion);
           openModal('GITHUB_UPDATE', {
             releaseInfo: updateRes.releaseInfo,
             currentVersion: updateRes.currentVersion,
             latestVersion: updateRes.latestVersion
           });
-          addLog(lang === 'KO'
+          addLog(langRef.current === 'KO'
             ? `[자동 업데이트] 새로운 릴리즈가 감지되어 알림 창이 자동 실행되었습니다 (v${updateRes.latestVersion})`
             : `[AUTO-UPDATER] New release detected, popup executed automatically (v${updateRes.latestVersion})`,
             'info'
           );
         }
-      } catch (e) {
+      } catch {
         // Silent background handle
       }
     };
@@ -357,7 +363,7 @@ const App: React.FC = () => {
       clearTimeout(initialTimer);
       clearInterval(intervalTimer);
     };
-  }, [openModal, lang, addLog]);
+  }, [openModal, addLog]);
 
   // Remove the old hasCheckedAdmin effect since we do it inside initPaths now
   useEffect(() => {

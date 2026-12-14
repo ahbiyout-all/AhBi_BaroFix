@@ -100,6 +100,7 @@ const FIX_TO_DOMAINS: Record<string, ScanDomainId[]> = {
   fixDisplayCache: ['bsod_driver', 'perf_power'],
   clearCrashDumps: ['bsod_driver'],
   deleteDumps: ['bsod_driver'],
+  enableMinidump: ['bsod_driver'],
   resetPowerPlans: ['bsod_driver', 'perf_power'],
 
   // Servicing & OS Integrity (system-wide impact across OS, BSOD, Apps, Update)
@@ -329,7 +330,9 @@ const persistBaselineToDisk = async (state: RemediationBaselineState): Promise<v
     const jsonBase64 = btoa(unescape(encodeURIComponent(JSON.stringify(state))));
     const ps = `
       $ErrorActionPreference = 'SilentlyContinue'
-      $dir = Join-Path $env:LOCALAPPDATA 'AhBiYout'
+      $baseDir = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } elseif ($env:ProgramData) { $env:ProgramData } else { $env:TEMP }
+      if (-not $baseDir) { exit 0 }
+      $dir = Join-Path $baseDir 'AhBiYout'
       if (!(Test-Path $dir)) { New-Item -Path $dir -ItemType Directory -Force | Out-Null }
       $file = Join-Path $dir 'remediation_baseline.json'
       $bytes = [Convert]::FromBase64String('${jsonBase64}')
@@ -347,7 +350,9 @@ export const hydrateRemediationBaselineFromDisk = async (): Promise<RemediationB
 
   try {
     const ps = `
-      $file = Join-Path $env:LOCALAPPDATA 'AhBiYout\\remediation_baseline.json'
+      $baseDir = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } elseif ($env:ProgramData) { $env:ProgramData } else { $env:TEMP }
+      if (-not $baseDir) { exit 0 }
+      $file = Join-Path $baseDir 'AhBiYout\\remediation_baseline.json'
       if (Test-Path $file) {
         [System.IO.File]::ReadAllText($file, [System.Text.Encoding]::UTF8)
       }
@@ -499,7 +504,9 @@ export const clearRemediationBaseline = async (): Promise<void> => {
   if (!isDesktopWindowsBridge()) return;
   try {
     const ps = `
-      $file = Join-Path $env:LOCALAPPDATA 'AhBiYout\\remediation_baseline.json'
+      $baseDir = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } elseif ($env:ProgramData) { $env:ProgramData } else { $env:TEMP }
+      if (-not $baseDir) { exit 0 }
+      $file = Join-Path $baseDir 'AhBiYout\\remediation_baseline.json'
       if (Test-Path $file) { Remove-Item -Path $file -Force -ErrorAction SilentlyContinue }
     `.trim();
     await systemApi.runPowerShell(ps, 'Baseline:ClearDisk');

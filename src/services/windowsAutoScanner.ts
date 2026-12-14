@@ -166,10 +166,10 @@ export const SCAN_DOMAINS_META: ScanDomainMeta[] = [
   },
   {
     id: 'bsod_driver',
-    titleKo: 'BSOD · 커널 · 드라이버',
-    titleEn: 'BSOD, Kernel & Drivers',
-    descKo: 'BugCheck 스톱 코드, LiveKernelEvent 141/117, PnP 오류, 덤프, 서명 정책',
-    descEn: 'BugCheck stop codes, LiveKernelEvent 141/117, PnP errors, Dumps & driver signing'
+    titleKo: '블루스크린(BSOD) 코드 · 커널 · 드라이버',
+    titleEn: 'BSOD Stop Codes, Kernel & Drivers',
+    descKo: '블루스크린(BugCheck·덤프) 스톱 코드 점검, WHEA 하드웨어 오류, 덤프 설정, LKE 141/117, PnP 오류',
+    descEn: 'BSOD BugCheck & .dmp stop code inspection, WHEA hardware faults, dump config, LKE 141/117 & PnP'
   },
   {
     id: 'apps_runtime',
@@ -430,12 +430,30 @@ export interface BsodCatalogEntry {
 }
 
 export const BSOD_STOP_CODE_CATALOG: Record<string, BsodCatalogEntry> = {
+  '0x00000001': {
+    symbol: 'APC_INDEX_MISMATCH',
+    causeKo: '커널 비동기 프로시저 호출(APC) 인덱스 불일치(커널 드라이버·보안 모듈 충돌)',
+    causeEn: 'Kernel APC index mismatch triggered by faulty driver or filesystem filter',
+    actionKo: 'SFC 무결성 검사 및 최근 설치한 보안/오디오/가상 드라이버 점검을 권장합니다.',
+    actionEn: 'Run SFC integrity scan and verify recent audio/security filter drivers.',
+    recommendedFixKey: 'sfc',
+    severity: 'critical'
+  },
   '0x0000000A': {
     symbol: 'IRQL_NOT_LESS_OR_EQUAL',
     causeKo: '커널 모드 드라이버 또는 잘못된 메모리 주소 접근(IRQL 충돌)',
     causeEn: 'Kernel driver or invalid memory address access at elevated IRQL',
     actionKo: 'PnP 드라이버 상태 복구 및 손상된 장치 드라이버 재점검이 필요합니다.',
     actionEn: 'Reset faulty PnP hardware flags and update device drivers.',
+    recommendedFixKey: 'fixPnP',
+    severity: 'critical'
+  },
+  '0x00000019': {
+    symbol: 'BAD_POOL_HEADER',
+    causeKo: '커널 메모리 풀 헤더 손상(저장소·네트워크·USB 드라이버 메모리 덮어쓰기)',
+    causeEn: 'Kernel pool header corruption caused by a buggy driver',
+    actionKo: 'PnP 장치 드라이버 재점검 및 손상된 주변장치 드라이버 업데이트를 권장합니다.',
+    actionEn: 'Reset PnP device state and update storage/network/USB drivers.',
     recommendedFixKey: 'fixPnP',
     severity: 'critical'
   },
@@ -466,6 +484,15 @@ export const BSOD_STOP_CODE_CATALOG: Record<string, BsodCatalogEntry> = {
     recommendedFixKey: 'dism',
     severity: 'critical'
   },
+  '0x0000002E': {
+    symbol: 'DATA_BUS_ERROR',
+    causeKo: '시스템 메모리 패리티 오류 또는 L2 캐시/VRAM/RAM 데이터 버스 손상',
+    causeEn: 'Parity error in system memory or hardware bus fault',
+    actionKo: '페이지파일 초기화 설정 및 RAM 모듈/슬롯·BIOS XMP 안정성 점검을 권장합니다.',
+    actionEn: 'Clear pagefile on shutdown and verify RAM modules/XMP stability.',
+    recommendedFixKey: 'clearPagefileOnShutdown',
+    severity: 'critical'
+  },
   '0x0000003B': {
     symbol: 'SYSTEM_SERVICE_EXCEPTION',
     causeKo: '시스템 서비스 루틴 실행 중 예외 발생(그래픽·보안 드라이버 충돌 등)',
@@ -473,6 +500,15 @@ export const BSOD_STOP_CODE_CATALOG: Record<string, BsodCatalogEntry> = {
     actionKo: 'SFC 무결성 검사 및 그래픽·시스템 드라이버 업데이트를 권장합니다.',
     actionEn: 'Run SFC scan and verify GPU or security drivers.',
     recommendedFixKey: 'sfc',
+    severity: 'critical'
+  },
+  '0x0000004E': {
+    symbol: 'PFN_LIST_CORRUPT',
+    causeKo: '메모리 페이지 프레임 번호(PFN) 리스트 손상(드라이버·RAM 불량)',
+    causeEn: 'Page Frame Number (PFN) list corrupted by driver or faulty RAM',
+    actionKo: '페이지파일 정리 설정 활성화 및 Windows 메모리 진단을 권장합니다.',
+    actionEn: 'Enable pagefile clearing on shutdown and test physical RAM.',
+    recommendedFixKey: 'clearPagefileOnShutdown',
     severity: 'critical'
   },
   '0x00000050': {
@@ -490,6 +526,15 @@ export const BSOD_STOP_CODE_CATALOG: Record<string, BsodCatalogEntry> = {
     causeEn: 'Requested kernel data from paging file could not be read from disk',
     actionKo: 'DISM 복구 및 SSD/케이블·SMART 상태를 즉시 점검하세요.',
     actionEn: 'Run DISM health repair and check SSD/cable SMART status.',
+    recommendedFixKey: 'dism',
+    severity: 'critical'
+  },
+  '0x0000007B': {
+    symbol: 'INACCESSIBLE_BOOT_DEVICE',
+    causeKo: '부팅 중 시스템 볼륨 또는 저장소 컨트롤러(NVMe/AHCI/VMD) 접근 불가',
+    causeEn: 'OS lost access to boot partition or storage controller during startup',
+    actionKo: 'DISM 이미지 복구 및 BIOS SATA/NVMe/VMD 모드·BCD 부팅 구성을 점검하세요.',
+    actionEn: 'Run DISM repair and check BIOS storage mode (AHCI/RAID) & BCD config.',
     recommendedFixKey: 'dism',
     severity: 'critical'
   },
@@ -538,6 +583,24 @@ export const BSOD_STOP_CODE_CATALOG: Record<string, BsodCatalogEntry> = {
     recommendedFixKey: 'resetNetwork',
     severity: 'critical'
   },
+  '0x000000D8': {
+    symbol: 'DRIVER_USED_EXCESSIVE_PTES',
+    causeKo: '커널 드라이버가 시스템 페이지 테이블 엔트리(PTE)를 과도하게 고갈시킴',
+    causeEn: 'Kernel driver exhausted available system Page Table Entries (PTEs)',
+    actionKo: '장치 드라이버 업데이트 확인 및 구버전 그래픽/캡처 드라이버 교체를 권장합니다.',
+    actionEn: 'Run driver update check and replace legacy kernel drivers.',
+    recommendedFixKey: 'driverUpdate',
+    severity: 'critical'
+  },
+  '0x000000EA': {
+    symbol: 'THREAD_STUCK_IN_DEVICE_DRIVER',
+    causeKo: '장치 드라이버(주로 디스플레이 GPU) 스레드가 무한 루프에 빠져 응답 중단됨',
+    causeEn: 'Device driver (usually GPU) thread stuck in an infinite wait loop',
+    actionKo: '절전/TDR 타임아웃 가드 보정(TdrDelay) 적용 및 그래픽 드라이버 재설치를 권장합니다.',
+    actionEn: 'Apply TdrDelay guard (Sleep-Wake fix) and reinstall GPU driver.',
+    recommendedFixKey: 'fixSleepWakeBug',
+    severity: 'critical'
+  },
   '0x000000ED': {
     symbol: 'UNMOUNTABLE_BOOT_VOLUME',
     causeKo: '부팅 볼륨(OS 파티션) 마운트 실패 또는 시스템 저장소 손상',
@@ -565,6 +628,15 @@ export const BSOD_STOP_CODE_CATALOG: Record<string, BsodCatalogEntry> = {
     recommendedFixKey: 'dism',
     severity: 'critical'
   },
+  '0x000000F7': {
+    symbol: 'DRIVER_OVERRAN_STACK_BUFFER',
+    causeKo: '커널 드라이버의 스택 버퍼 오버런 감지(/GS 보안 쿠키 손상)',
+    causeEn: 'Driver overran a kernel stack-based buffer (/GS cookie failure)',
+    actionKo: 'SFC 시스템 파일 무결성 검사 및 최근 설치한 타사 커널 드라이버 점검이 필요합니다.',
+    actionEn: 'Run SFC scan and inspect recently updated third-party drivers.',
+    recommendedFixKey: 'sfc',
+    severity: 'critical'
+  },
   '0x00000101': {
     symbol: 'CLOCK_WATCHDOG_TIMEOUT',
     causeKo: '멀티코어 CPU 코어 간 클럭 인터럽트 응답 시간 초과',
@@ -583,6 +655,24 @@ export const BSOD_STOP_CODE_CATALOG: Record<string, BsodCatalogEntry> = {
     recommendedFixKey: 'sfc',
     severity: 'critical'
   },
+  '0x0000010D': {
+    symbol: 'WDF_VIOLATION',
+    causeKo: 'Windows 드라이버 프레임워크(WDF/KMDF) 위반 오류(USB/키보드/터치패드 등)',
+    causeEn: 'Windows Driver Framework (WDF) detected a driver protocol violation',
+    actionKo: '장치 드라이버 업데이트 점검 및 문제 USB/주변장치 드라이버 재설치가 필요합니다.',
+    actionEn: 'Run driver update check and reinstall conflicting WDF drivers.',
+    recommendedFixKey: 'driverUpdate',
+    severity: 'critical'
+  },
+  '0x0000010E': {
+    symbol: 'VIDEO_MEMORY_MANAGEMENT_INTERNAL',
+    causeKo: '비디오 메모리 관리자(VRAM) 내부 구조 위반 또는 DirectX 캐시 충돌',
+    causeEn: 'Video memory manager encountered a fatal internal violation',
+    actionKo: 'DirectX 셰이더 캐시 초기화 및 GPU 드라이버 클린 설치를 권장합니다.',
+    actionEn: 'Clear DirectX shader cache and refresh GPU driver.',
+    recommendedFixKey: 'clearDirectXCache',
+    severity: 'critical'
+  },
   '0x00000113': {
     symbol: 'VIDEO_DXGKRNL_FATAL_ERROR',
     causeKo: 'DirectX 그래픽 커널 서브시스템(dxgkrnl.sys) 치명적 오류',
@@ -598,6 +688,15 @@ export const BSOD_STOP_CODE_CATALOG: Record<string, BsodCatalogEntry> = {
     causeEn: 'Display driver failed to respond and GPU TDR recovery timed out',
     actionKo: 'TdrDelay 타임아웃 가드 보정(절전/복귀 버그 해결) 및 GPU 캐시 정리를 권장합니다.',
     actionEn: 'Apply TdrDelay guard (Sleep-Wake fix) and refresh GPU drivers.',
+    recommendedFixKey: 'fixSleepWakeBug',
+    severity: 'critical'
+  },
+  '0x00000117': {
+    symbol: 'VIDEO_TDR_TIMEOUT_DETECTED',
+    causeKo: '디스플레이 드라이버가 정해진 시간 내 응답하지 않아 TDR 재설정 발생',
+    causeEn: 'Display driver failed to respond in time (TDR timeout)',
+    actionKo: 'TdrDelay 타임아웃 가드 보정(절전/복귀 버그 해결) 및 GPU 드라이버 업데이트를 권장합니다.',
+    actionEn: 'Apply TdrDelay guard (Sleep-Wake fix) and update GPU drivers.',
     recommendedFixKey: 'fixSleepWakeBug',
     severity: 'critical'
   },
@@ -637,6 +736,24 @@ export const BSOD_STOP_CODE_CATALOG: Record<string, BsodCatalogEntry> = {
     recommendedFixKey: 'sfc',
     severity: 'critical'
   },
+  '0x0000013A': {
+    symbol: 'KERNEL_MODE_HEAP_CORRUPTION',
+    causeKo: '커널 모드 힙 메모리 손상(타사 필터·오디오·네트워크 드라이버 버그)',
+    causeEn: 'Kernel mode heap corruption detected by OS memory allocator',
+    actionKo: '장치 드라이버 업데이트 확인 및 최근 설치한 드라이버 롤백을 권장합니다.',
+    actionEn: 'Run driver update check and inspect recent kernel drivers.',
+    recommendedFixKey: 'driverUpdate',
+    severity: 'critical'
+  },
+  '0x0000014A': {
+    symbol: 'IRQL_GT_ZERO_AT_SYSTEM_SERVICE',
+    causeKo: '시스템 서비스 호출 종료 시 IRQL이 0으로 복귀하지 않음(드라이버 락 누수)',
+    causeEn: 'Driver failed to release spinlock / lower IRQL before returning',
+    actionKo: 'SFC 무결성 검사 및 커널 드라이버 업데이트 점검을 권장합니다.',
+    actionEn: 'Run SFC check and update third-party kernel drivers.',
+    recommendedFixKey: 'sfc',
+    severity: 'critical'
+  },
   '0x00000154': {
     symbol: 'UNEXPECTED_STORE_EXCEPTION',
     causeKo: '커널 메모리 압축 저장소(Store) 또는 SSD I/O 읽기 예외 발생',
@@ -644,6 +761,33 @@ export const BSOD_STOP_CODE_CATALOG: Record<string, BsodCatalogEntry> = {
     actionKo: 'DISM 저장소 복구 실행 및 SSD/스토리지 드라이버 상태 점검을 권장합니다.',
     actionEn: 'Run DISM repair and inspect SSD/storage health.',
     recommendedFixKey: 'dism',
+    severity: 'critical'
+  },
+  '0x0000019C': {
+    symbol: 'WIN32K_POWER_WATCHDOG_TIMEOUT',
+    causeKo: '절전/모니터 전환 중 Win32k 그래픽 전원 응답 시간 초과',
+    causeEn: 'Win32k power watchdog timeout during display sleep/wake transition',
+    actionKo: '절전 깨어남 버그 해결(TdrDelay 및 전원 충돌 완화) 적용을 권장합니다.',
+    actionEn: 'Apply Sleep-Wake TdrDelay fix and review display power settings.',
+    recommendedFixKey: 'fixSleepWakeBug',
+    severity: 'critical'
+  },
+  '0xC000021A': {
+    symbol: 'WINLOGON_FATAL_ERROR',
+    causeKo: '핵심 사용자 모드 서브시스템(winlogon.exe 또는 csrss.exe) 손상으로 부팅/세션 중단',
+    causeEn: 'Critical user-mode subsystem (winlogon/csrss) terminated abnormally',
+    actionKo: 'SFC /scannow 및 DISM 복구(부팅 불가 시 WinPE 오프라인 스캔)가 시급합니다.',
+    actionEn: 'Run SFC & DISM repair immediately (or offline WinPE scan if unbootable).',
+    recommendedFixKey: 'sfc',
+    severity: 'critical'
+  },
+  '0xC0000221': {
+    symbol: 'STATUS_IMAGE_CHECKSUM_MISMATCH',
+    causeKo: '핵심 시스템 DLL 또는 드라이버 파일의 체크섬 불일치(파일 손상)',
+    causeEn: 'Header checksum mismatch on critical system DLL or kernel driver',
+    actionKo: 'SFC 시스템 파일 무결성 검사 및 손상 파일 자동 복원을 실행하세요.',
+    actionEn: 'Run SFC /scannow to replace corrupted system binaries.',
+    recommendedFixKey: 'sfc',
     severity: 'critical'
   }
 };
@@ -667,6 +811,37 @@ export const resolveBsodCatalogEntry = (code: string): BsodCatalogEntry => {
       severity: 'warning'
     }
   );
+};
+
+export interface BsodCatalogSearchItem extends BsodCatalogEntry {
+  code: string;
+}
+
+export const lookupBsodStopCodes = (query: string): BsodCatalogSearchItem[] => {
+  const entries = Object.entries(BSOD_STOP_CODE_CATALOG).map(([code, entry]) => ({
+    code,
+    ...entry
+  }));
+  const trimmed = String(query || '').trim();
+  if (!trimmed) {
+    return entries;
+  }
+  const qLower = trimmed.toLowerCase();
+  const maybeHex = trimmed.replace(/^0x/i, '');
+  const normalizedQuery =
+    /^[0-9a-fA-F]{1,8}$/.test(maybeHex) ? normalizeBugCheckCode(maybeHex).toLowerCase() : null;
+
+  const matched = entries.filter((item) => {
+    if (normalizedQuery && item.code.toLowerCase() === normalizedQuery) return true;
+    const hay = `${item.code} ${item.symbol} ${item.causeKo} ${item.causeEn} ${item.actionKo} ${item.actionEn}`.toLowerCase();
+    return hay.includes(qLower);
+  });
+
+  if (matched.length === 0 && normalizedQuery) {
+    const fallback = resolveBsodCatalogEntry(normalizedQuery);
+    return [{ code: normalizeBugCheckCode(normalizedQuery), ...fallback }];
+  }
+  return matched;
 };
 
 const fetchSystemTelemetryLive = async (): Promise<SystemTelemetrySnapshot> => {
@@ -1165,7 +1340,13 @@ const scanNetworkAndDnsLive = async (depth: ScanDepth): Promise<DomainScanResult
         $gatewayIp = [string]$gwRoute.NextHop
         $pingRes = Test-Connection -ComputerName $gatewayIp -Count 1 -ErrorAction SilentlyContinue
         if ($pingRes) {
-          $gatewayLatencyMs = [int]($pingRes.ResponseTime ?? $pingRes.Latency ?? 1)
+          if ($null -ne $pingRes.ResponseTime) {
+            $gatewayLatencyMs = [int]$pingRes.ResponseTime
+          } elseif ($null -ne $pingRes.Latency) {
+            $gatewayLatencyMs = [int]$pingRes.Latency
+          } else {
+            $gatewayLatencyMs = 1
+          }
         } else {
           $gatewayLatencyMs = 9999
         }
@@ -1510,7 +1691,7 @@ const scanNetworkAndDnsLive = async (depth: ScanDepth): Promise<DomainScanResult
           impactKo: '파일/프린터 공유 차단이나 "식별되지 않은 네트워크" 지연을 유발합니다.',
           impactEn: 'Can block local file sharing and delay network identification.',
           recommendedFixKey: 'resetNetworkProfiles',
-          needsReboot: false,
+          needsReboot: doesFixRequireReboot('resetNetworkProfiles'),
           safeToBatch: true,
           estimatedSec: 4
         });
@@ -1567,11 +1748,24 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
     }
     foreach ($evt in $bugEvts) {
       $msg = [string]$evt.Message
+      $normCode = ''
+      $params = ''
+      $dumpPath = ''
       if ($msg -match '(0x[0-9a-fA-F]{1,8})\s*\(([^)]*)\)') {
-        $rawCode = $Matches[1]
+        $normCode = '0x' + $Matches[1].Substring(2).ToUpper().PadLeft(8, '0')
         $params = $Matches[2].Trim()
-        $normCode = '0x' + $rawCode.Substring(2).ToUpper().PadLeft(8, '0')
-        $dumpPath = ''
+      } elseif ($msg -match '(0x[0-9a-fA-F]{1,8})') {
+        $normCode = '0x' + $Matches[1].Substring(2).ToUpper().PadLeft(8, '0')
+      } else {
+        try {
+          $x = [xml]$evt.ToXml()
+          $p1 = ($x.Event.EventData.Data | Select-Object -First 1).'#text'
+          if ($p1 -match '0x([0-9a-fA-F]{1,8})') {
+            $normCode = '0x' + $Matches[1].ToUpper().PadLeft(8, '0')
+          }
+        } catch {}
+      }
+      if ($normCode -and $normCode -ne '0x00000000') {
         if ($msg -match '([A-Za-z]:\\[^\r\n]+?\.dmp)') { $dumpPath = $Matches[1].Trim() }
         [void]$bsodRecords.Add(@{
           code = $normCode
@@ -1626,10 +1820,58 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
         $preFixDumpCount = @($recentDumps | Where-Object { $_.LastWriteTime -le $bsodCutoff }).Count
         $recentDumps = @($recentDumps | Where-Object { $_.LastWriteTime -gt $bsodCutoff })
       }
-      $minidumpFiles = @($recentDumps | Sort-Object LastWriteTime -Descending | Select-Object -First 5 | ForEach-Object {
-        @{ name = $_.Name; path = $_.FullName; timestamp = $_.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss') }
-      })
+      $recentDumpsSorted = @($recentDumps | Sort-Object LastWriteTime -Descending | Select-Object -First 6)
+      foreach ($df in $recentDumpsSorted) {
+        $minidumpFiles += @{ name = $df.Name; path = $df.FullName; timestamp = $df.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss') }
+        try {
+          $fs = [System.IO.File]::OpenRead($df.FullName)
+          try {
+            $buf = New-Object byte[] 96
+            $readLen = $fs.Read($buf, 0, 96)
+            if ($readLen -ge 64) {
+              $sig = [System.Text.Encoding]::ASCII.GetString($buf, 0, 8)
+              if ($sig -eq 'PAGEDU64' -or $sig -eq 'PAGEDUMP') {
+                $bcVal = [BitConverter]::ToUInt32($buf, 0x38)
+                if ($bcVal -ne 0) {
+                  $normCode = ('0x{0:X8}' -f $bcVal)
+                  $dmpParams = ''
+                  if ($sig -eq 'PAGEDU64' -and $readLen -ge 96) {
+                    $dp1 = ('0x{0:X16}' -f [BitConverter]::ToUInt64($buf, 0x40))
+                    $dp2 = ('0x{0:X16}' -f [BitConverter]::ToUInt64($buf, 0x48))
+                    $dp3 = ('0x{0:X16}' -f [BitConverter]::ToUInt64($buf, 0x50))
+                    $dp4 = ('0x{0:X16}' -f [BitConverter]::ToUInt64($buf, 0x58))
+                    $dmpParams = "$dp1, $dp2, $dp3, $dp4"
+                  } elseif ($sig -eq 'PAGEDUMP' -and $readLen -ge 76) {
+                    $dp1 = ('0x{0:X8}' -f [BitConverter]::ToUInt32($buf, 0x3C))
+                    $dp2 = ('0x{0:X8}' -f [BitConverter]::ToUInt32($buf, 0x40))
+                    $dp3 = ('0x{0:X8}' -f [BitConverter]::ToUInt32($buf, 0x44))
+                    $dp4 = ('0x{0:X8}' -f [BitConverter]::ToUInt32($buf, 0x48))
+                    $dmpParams = "$dp1, $dp2, $dp3, $dp4"
+                  }
+                  $dts = $df.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss')
+                  $alreadyDmp = $bsodRecords | Where-Object { $_.code -eq $normCode -and $_.timestamp.Length -ge 13 -and $dts.Length -ge 13 -and $_.timestamp.Substring(0, 13) -eq $dts.Substring(0, 13) }
+                  if (-not $alreadyDmp) {
+                    [void]$bsodRecords.Add(@{
+                      code = $normCode
+                      timestamp = $dts
+                      source = 'Minidump (.dmp Header)'
+                      parameters = $dmpParams
+                      dumpFile = $df.FullName
+                    })
+                  }
+                }
+              }
+            }
+          } finally {
+            $fs.Close()
+          }
+        } catch {}
+      }
     }
+
+    $crashCtrl = Get-ItemProperty "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\CrashControl"
+    $crashDumpEnabled = if ($null -ne $crashCtrl.CrashDumpEnabled) { [int]$crashCtrl.CrashDumpEnabled } else { 3 }
+    $crashLogEvent = if ($null -ne $crashCtrl.LogEvent) { [int]$crashCtrl.LogEvent } else { 1 }
 
     $sinceLke = (Get-Date).AddDays(-14)
     $lkeEvtsAll = @(Get-WinEvent -FilterHashtable @{ LogName='System'; Id=1001; StartTime=$sinceLke } -MaxEvents 25 | Where-Object { $_.Message -match "LiveKernelEvent|LKD|141|117|144|193" })
@@ -1657,6 +1899,10 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
     $eventTopSource = ""
     $bsodCount = 0
     $kp7dExcludedCount = 0
+    $wheaCount = 0
+    $wheaExcludedCount = 0
+    $wheaLatestCode = ""
+    $wheaLatestTs = ""
     $testSigningOn = $false
     if ("${depth}" -eq "deep") {
       $since = (Get-Date).AddHours(-24)
@@ -1681,6 +1927,20 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
         $bsodEvts = $bsodEvtsAll
       }
       $bsodCount = $bsodEvts.Count
+
+      $wheaAll = @(Get-WinEvent -FilterHashtable @{ LogName='System'; ProviderName='Microsoft-Windows-WHEA-Logger'; Id=17,18,19,20,47; StartTime=$sinceLke } -MaxEvents 20)
+      if ($bsodCutoff -ne $null) {
+        $wheaExcludedCount = @($wheaAll | Where-Object { $_.TimeCreated -le $bsodCutoff }).Count
+        $wheaEvts = @($wheaAll | Where-Object { $_.TimeCreated -gt $bsodCutoff })
+      } else {
+        $wheaEvts = $wheaAll
+      }
+      $wheaCount = $wheaEvts.Count
+      if ($wheaCount -gt 0) {
+        $wheaLatestCode = "WHEA Event $($wheaEvts[0].Id)"
+        $wheaLatestTs = $wheaEvts[0].TimeCreated.ToString('yyyy-MM-dd HH:mm:ss')
+      }
+
       $bcdOut = (bcdedit /enum "{current}" | Out-String)
       $testSigningOn = ($bcdOut -match "testsigning\s+Yes")
     }
@@ -1690,6 +1950,8 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
       pnpNames = $pnpNames
       dumpMb = $dumpMb
       dumpCount = $dumpCount
+      crashDumpEnabled = $crashDumpEnabled
+      crashLogEvent = $crashLogEvent
       bsodRecords = @($bsodRecords.ToArray())
       bsodExcludedCount = ($bsodExcludedCount + $preFixDumpCount)
       minidumpFiles = $minidumpFiles
@@ -1700,6 +1962,10 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
       eventTopSource = $eventTopSource
       bsodCount = $bsodCount
       kp7dExcludedCount = $kp7dExcludedCount
+      wheaCount = $wheaCount
+      wheaExcludedCount = $wheaExcludedCount
+      wheaLatestCode = $wheaLatestCode
+      wheaLatestTs = $wheaLatestTs
       testSigningOn = $testSigningOn
     } | ConvertTo-Json -Depth 4 -Compress
   `.trim();
@@ -1932,6 +2198,56 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
       });
     }
 
+    // 4b. CrashControl Dump Recording Configuration
+    const dumpEnabledVal = Number(data.crashDumpEnabled ?? 3);
+    const logEventVal = Number(data.crashLogEvent ?? 1);
+    const dumpConfigDisabled = dumpEnabledVal === 0 || logEventVal === 0;
+    const dumpModeLabelKo =
+      dumpEnabledVal === 0
+        ? '기록 비활성화(0)'
+        : dumpEnabledVal === 3
+        ? '소형 메모리 덤프(3)'
+        : dumpEnabledVal === 7
+        ? '자동 메모리 덤프(7)'
+        : `활성(${dumpEnabledVal})`;
+    const dumpModeLabelEn =
+      dumpEnabledVal === 0
+        ? 'Disabled (0)'
+        : dumpEnabledVal === 3
+        ? 'Small Minidump (3)'
+        : dumpEnabledVal === 7
+        ? 'Automatic Dump (7)'
+        : `Enabled (${dumpEnabledVal})`;
+    checks.push({
+      id: 'chk_bsod_dump_config',
+      labelKo: '블루스크린(BSOD) 코드·미니덤프 자동 기록 설정',
+      labelEn: 'BSOD Stop Code & Minidump Recording Config',
+      measuredKo: dumpConfigDisabled
+        ? `${dumpModeLabelKo} · 이벤트기록=${logEventVal}`
+        : `${dumpModeLabelKo} · 정상`,
+      measuredEn: dumpConfigDisabled
+        ? `${dumpModeLabelEn} · LogEvent=${logEventVal}`
+        : `${dumpModeLabelEn} · Active`,
+      status: dumpConfigDisabled ? 'warning' : 'passed'
+    });
+    if (dumpConfigDisabled) {
+      issues.push({
+        id: 'bsod_dump_logging_disabled',
+        domain: 'bsod_driver',
+        severity: 'warning',
+        titleKo: '블루스크린(BSOD) 코드·미니덤프 자동 기록이 꺼져 있습니다',
+        titleEn: 'BSOD Minidump & Stop Code Event Logging is disabled',
+        evidenceKo: `CrashControl CrashDumpEnabled=${dumpEnabledVal}, LogEvent=${logEventVal}`,
+        evidenceEn: `CrashControl CrashDumpEnabled=${dumpEnabledVal}, LogEvent=${logEventVal}`,
+        impactKo: '블루스크린 발생 시 스톱 코드와 덤프 파일이 남지 않아 정확한 원인 분석이 어려워집니다.',
+        impactEn: 'Future BSODs will not record minidump stop codes or system events for diagnosis.',
+        recommendedFixKey: 'enableMinidump',
+        needsReboot: false,
+        safeToBatch: true,
+        estimatedSec: 3
+      });
+    }
+
     if (depth === 'deep') {
       // 5. 7-day Kernel-Power 41 / BugCheck
       const bsodCount = Number(data.bsodCount || 0);
@@ -2041,6 +2357,59 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
           needsReboot: true,
           safeToBatch: false,
           estimatedSec: 45
+        });
+      }
+
+      // 8. WHEA Hardware Fault Events (0x124 Precursors)
+      const wheaCount = Number(data.wheaCount || 0);
+      const wheaExcludedCount = Number(data.wheaExcludedCount || 0);
+      checks.push({
+        id: 'chk_whea_hardware',
+        labelKo: '하드웨어 오류 경고 (WHEA-Logger · 0x124 전조, 심층)',
+        labelEn: 'Hardware WHEA-Logger Faults (0x124 Precursor, Deep)',
+        measuredKo:
+          wheaCount > 0
+            ? `${wheaCount}건 (${data.wheaLatestCode || 'WHEA'})`
+            : wheaExcludedCount > 0
+            ? `신규 0건 (이전 이력 ${wheaExcludedCount}건 제외)`
+            : '0건 (하드웨어 안정)',
+        measuredEn:
+          wheaCount > 0
+            ? `${wheaCount} fault(s) (${data.wheaLatestCode || 'WHEA'})`
+            : wheaExcludedCount > 0
+            ? `0 new (${wheaExcludedCount} pre-fix excluded)`
+            : '0 hardware errors',
+        status: wheaCount > 0 ? 'failed' : 'passed',
+        deepOnly: true,
+        historicalExcludedCount: wheaExcludedCount > 0 ? wheaExcludedCount : undefined
+      });
+      if (wheaCount > 0) {
+        diagnosticEvents.push({
+          id: 'evt-bsod-whea',
+          kind: 'driver_fault',
+          code: String(data.wheaLatestCode || 'WHEA Hardware'),
+          source: 'Microsoft-Windows-WHEA-Logger',
+          timestamp: String(data.wheaLatestTs || new Date().toISOString().slice(0, 19).replace('T', ' ')),
+          occurrenceCount: wheaCount,
+          detailKo: `CPU/PCIe/메모리/NVMe 하드웨어 WHEA 오류 ${wheaCount}건 감지 (0x124 블루스크린 위험)`,
+          detailEn: `${wheaCount} WHEA hardware bus/CPU/memory warning(s) detected (0x124 BSOD risk)`,
+          recommendedFixKey: 'resetPowerPlans',
+          severity: 'critical'
+        });
+        issues.push({
+          id: 'bsod_whea_hardware_error',
+          domain: 'bsod_driver',
+          severity: 'critical',
+          titleKo: `하드웨어 오류(WHEA-Logger ${wheaCount}건) 감지 — 0x124 블루스크린 전조 증상`,
+          titleEn: `${wheaCount} WHEA-Logger hardware error(s) detected (0x124 BSOD risk)`,
+          evidenceKo: `최근 14일 WHEA-Logger (Event 17/18/19/20/47) ${wheaCount}건 · 최신: ${data.wheaLatestCode || 'WHEA'}`,
+          evidenceEn: `${wheaCount} WHEA-Logger events in last 14 days (${data.wheaLatestCode || 'WHEA'})`,
+          impactKo: 'CPU 전압/오버클럭·PCIe 링크 전원 관리·SSD/RAM 불안정으로 0x00000124 블루스크린이 발생할 수 있습니다.',
+          impactEn: 'Indicates CPU/PCIe/RAM/NVMe hardware instability that often precedes 0x00000124 BSOD.',
+          recommendedFixKey: 'resetPowerPlans',
+          needsReboot: false,
+          safeToBatch: true,
+          estimatedSec: 5
         });
       }
     }
@@ -2367,15 +2736,16 @@ const scanIntegrityAndDiskLive = async (depth: ScanDepth): Promise<DomainScanRes
     $smartTotal = @(Get-PhysicalDisk).Count
     $vss = Get-Service -Name "VSS"
     $sched = Get-Service -Name "Schedule"
+    $sysDrv = if ($env:SystemDrive) { $env:SystemDrive.Substring(0,2) } else { "C:" }
     $winOldGb = 0
-    if (Test-Path "C:\\Windows.old") {
-      $winOldGb = [math]::Round(((Get-ChildItem "C:\\Windows.old" -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1GB, 2)
+    if (Test-Path "$sysDrv\\Windows.old") {
+      $winOldGb = [math]::Round(((Get-ChildItem "$sysDrv\\Windows.old" -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1GB, 2)
     }
-    $disk = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='C:'"
-    $cFreeGb = if ($disk.FreeSpace) { [math]::Round($disk.FreeSpace / 1GB, 1) } else { 999 }
+    $disk = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$sysDrv'"
+    $cFreeGb = if ($disk -and $null -ne $disk.FreeSpace) { [math]::Round($disk.FreeSpace / 1GB, 1) } else { 999 }
     $recycleMb = 0
-    if (Test-Path "C:\\\`$Recycle.Bin") {
-      $recycleMb = [math]::Round(((Get-ChildItem "C:\\\`$Recycle.Bin" -Force -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1MB, 1)
+    if (Test-Path "$sysDrv\\\`$Recycle.Bin") {
+      $recycleMb = [math]::Round(((Get-ChildItem "$sysDrv\\\`$Recycle.Bin" -Force -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1MB, 1)
     }
     $wmiOk = $true
     $dismCorrupt = $false
@@ -2471,7 +2841,7 @@ const scanIntegrityAndDiskLive = async (depth: ScanDepth): Promise<DomainScanRes
         impactKo: '배드섹터 또는 스토리지 컨트롤러 오류로 데이터 유실 위험이 있습니다. 즉시 백업 후 SFC 검사를 실행하세요.',
         impactEn: 'Signals potential drive degradation. Back up data and verify OS files immediately.',
         recommendedFixKey: 'sfc',
-        needsReboot: false,
+        needsReboot: doesFixRequireReboot('sfc'),
         safeToBatch: false,
         estimatedSec: 45
       });
@@ -2669,7 +3039,7 @@ const scanIntegrityAndDiskLive = async (depth: ScanDepth): Promise<DomainScanRes
           impactKo: '시스템 정보 조회, 보안 센터 상태 보고 및 관리 도구 작동이 실패할 수 있습니다.',
           impactEn: 'Breaks system telemetry queries and hardware monitoring utilities.',
           recommendedFixKey: 'resetWMI',
-          needsReboot: false,
+          needsReboot: doesFixRequireReboot('resetWMI'),
           safeToBatch: false,
           estimatedSec: 12
         });
@@ -2698,7 +3068,7 @@ const scanIntegrityAndDiskLive = async (depth: ScanDepth): Promise<DomainScanRes
           impactKo: '시동 복구·안전 모드 진입 및 누적 보안 패치 설치가 실패할 수 있습니다.',
           impactEn: 'Prevents Safe Mode boot recovery and may break BitLocker/WinRE updates.',
           recommendedFixKey: 'fixWinRE',
-          needsReboot: false,
+          needsReboot: doesFixRequireReboot('fixWinRE'),
           safeToBatch: true,
           estimatedSec: 5
         });
@@ -2727,7 +3097,7 @@ const scanIntegrityAndDiskLive = async (depth: ScanDepth): Promise<DomainScanRes
           impactKo: '개인 설정 잠금 및 우측 하단 정품 인증 워터마크가 표시될 수 있습니다.',
           impactEn: 'Blocks personalization features and shows activation notices.',
           recommendedFixKey: 'fixActivation',
-          needsReboot: false,
+          needsReboot: doesFixRequireReboot('fixActivation'),
           safeToBatch: true,
           estimatedSec: 4
         });
@@ -3042,7 +3412,7 @@ const scanPerfAndPowerLive = async (depth: ScanDepth): Promise<DomainScanResult>
         impactKo: '사용하지 않는 최대 절전 이미지를 끄면 즉시 수 GB의 C: SSD 공간을 회수할 수 있습니다.',
         impactEn: 'Disabling unused hibernation immediately reclaims gigabytes on C:.',
         recommendedFixKey: 'disableHibernation',
-        needsReboot: false,
+        needsReboot: doesFixRequireReboot('disableHibernation'),
         safeToBatch: false,
         estimatedSec: 4
       });
@@ -3079,7 +3449,7 @@ const scanPerfAndPowerLive = async (depth: ScanDepth): Promise<DomainScanResult>
         impactKo: '빠른 시작을 비활성화하면 전원 종료 시 드라이버와 커널 상태가 매번 깨끗하게 초기화됩니다.',
         impactEn: 'Disabling Fast Startup ensures clean driver/kernel reinitialization on shutdown.',
         recommendedFixKey: 'disableFastStartup',
-        needsReboot: false,
+        needsReboot: doesFixRequireReboot('disableFastStartup'),
         safeToBatch: true,
         estimatedSec: 3
       });
@@ -3496,7 +3866,7 @@ const scanSecurityAndShellLive = async (depth: ScanDepth): Promise<DomainScanRes
         impactKo: '실시간 악성코드 보호가 비활성화되어 보안 위협에 노출될 수 있습니다.',
         impactEn: 'Leaves the system without active real-time malware protection.',
         recommendedFixKey: 'fixDefender',
-        needsReboot: false,
+        needsReboot: doesFixRequireReboot('fixDefender'),
         safeToBatch: true,
         estimatedSec: 6
       });
@@ -3772,7 +4142,7 @@ const scanSecurityAndShellLive = async (depth: ScanDepth): Promise<DomainScanRes
   };
 };
 
-// Preview simulation probes (full parity across all 8 domains: 67 deep / 47 quick)
+// Preview simulation probes (full parity across all 8 domains: 69 deep / 48 quick)
 interface PreviewProbeSpec {
   domain: ScanDomainId;
   checkId: string;
@@ -3975,12 +4345,12 @@ const PREVIEW_PROBE_SPECS: PreviewProbeSpec[] = [
     deepOnly: true
   },
 
-  // bsod_driver (7 checks)
+  // bsod_driver (9 checks)
   {
     domain: 'bsod_driver',
     checkId: 'chk_bsod_stop_codes',
-    labelKo: 'BSOD 블루스크린 스톱 코드 분석 (BugCheck)',
-    labelEn: 'BSOD BugCheck Stop Code Inspection',
+    labelKo: 'BSOD 블루스크린 스톱 코드 분석 (BugCheck · Minidump)',
+    labelEn: 'BSOD BugCheck & Minidump Stop Code Inspection',
     healthyMeasuredKo: '감지된 코드 없음 (정상)',
     healthyMeasuredEn: 'No stop codes (Clean)',
     issue: {
@@ -4055,6 +4425,14 @@ const PREVIEW_PROBE_SPECS: PreviewProbeSpec[] = [
   },
   {
     domain: 'bsod_driver',
+    checkId: 'chk_bsod_dump_config',
+    labelKo: '블루스크린(BSOD) 코드·미니덤프 자동 기록 설정',
+    labelEn: 'BSOD Stop Code & Minidump Recording Config',
+    healthyMeasuredKo: '소형 메모리 덤프(3) · 정상',
+    healthyMeasuredEn: 'Small Minidump (3) · Active'
+  },
+  {
+    domain: 'bsod_driver',
     checkId: 'chk_bsod_reboot',
     labelKo: '최근 7일 비정상 종료 · BSOD 이벤트 (심층)',
     labelEn: '7-Day Kernel-Power 41 / BSOD Events (Deep)',
@@ -4078,6 +4456,15 @@ const PREVIEW_PROBE_SPECS: PreviewProbeSpec[] = [
     labelEn: 'Kernel Driver Signature Policy (Deep)',
     healthyMeasuredKo: '정상 적용됨',
     healthyMeasuredEn: 'Enforced (Secure)',
+    deepOnly: true
+  },
+  {
+    domain: 'bsod_driver',
+    checkId: 'chk_whea_hardware',
+    labelKo: '하드웨어 오류 경고 (WHEA-Logger · 0x124 전조, 심층)',
+    labelEn: 'Hardware WHEA-Logger Faults (0x124 Precursor, Deep)',
+    healthyMeasuredKo: '0건 (하드웨어 안정)',
+    healthyMeasuredEn: '0 hardware errors',
     deepOnly: true
   },
 
@@ -4799,36 +5186,46 @@ const scanDomainOfflineWinPE = async (
       @{ pendingXml = [bool]$pendingXml; wuMb = $wuMb; catExists = [bool]$catExists } | ConvertTo-Json -Depth 2 -Compress
     `.trim();
     const res = await systemApi.runPowerShell(script, 'AutoScan:WinPE:UpdateStore');
-    const d = extractJson(res.output) || {};
-    const pendingXml = Boolean(d.pendingXml);
-    const wuMb = Number(d.wuMb || 0);
-    checks.push(
-      {
-        id: 'chk_wu_svc',
-        labelKo: `Windows Update 오프라인 상태 (${safeDrive})`,
-        labelEn: `Windows Update Offline (${safeDrive})`,
-        measuredKo: 'WinPE 오프라인 이미지',
-        measuredEn: 'WinPE Offline Image',
-        status: 'passed'
-      },
-      {
-        id: 'chk_wu_cache',
-        labelKo: `${safeDrive}\\Windows\\SoftwareDistribution\\Download`,
-        labelEn: `${safeDrive} WU Download Cache`,
-        measuredKo: `${wuMb} MB`,
-        measuredEn: `${wuMb} MB`,
-        status: wuMb > 1536 ? 'warning' : 'passed'
-      },
-      {
-        id: 'chk_crypt_svc',
-        labelKo: `${safeDrive} Catroot2 서명 캐시 폴더`,
-        labelEn: `${safeDrive} Catroot2 Catalog Folder`,
-        measuredKo: d.catExists ? '확인됨' : '미검출',
-        measuredEn: d.catExists ? 'Present' : 'Missing',
-        status: 'passed'
-      }
-    );
-    if (pendingXml) {
+    const parsed = extractJson(res.output);
+    if (!res.success || !parsed) {
+      checks.push({
+        id: 'chk_winpe_probe_status',
+        labelKo: `Windows Update 오프라인 프로브 (${safeDrive})`,
+        labelEn: `Windows Update Offline Probe (${safeDrive})`,
+        measuredKo: res.error || 'WinPE 오프라인 프로브 응답 파싱 실패',
+        measuredEn: res.error || 'WinPE offline probe parse failed',
+        status: 'warning'
+      });
+    } else {
+      const pendingXml = Boolean(parsed.pendingXml);
+      const wuMb = Number(parsed.wuMb || 0);
+      checks.push(
+        {
+          id: 'chk_wu_svc',
+          labelKo: `Windows Update 오프라인 상태 (${safeDrive})`,
+          labelEn: `Windows Update Offline (${safeDrive})`,
+          measuredKo: 'WinPE 오프라인 이미지',
+          measuredEn: 'WinPE Offline Image',
+          status: 'passed'
+        },
+        {
+          id: 'chk_wu_cache',
+          labelKo: `${safeDrive}\\Windows\\SoftwareDistribution\\Download`,
+          labelEn: `${safeDrive} WU Download Cache`,
+          measuredKo: `${wuMb} MB`,
+          measuredEn: `${wuMb} MB`,
+          status: wuMb > 1536 ? 'warning' : 'passed'
+        },
+        {
+          id: 'chk_crypt_svc',
+          labelKo: `${safeDrive} Catroot2 서명 캐시 폴더`,
+          labelEn: `${safeDrive} Catroot2 Catalog Folder`,
+          measuredKo: parsed.catExists ? '확인됨' : '미검출',
+          measuredEn: parsed.catExists ? 'Present' : 'Missing',
+          status: 'passed'
+        }
+      );
+      if (pendingXml) {
       checks.push({
         id: 'chk_wu_policy',
         labelKo: '오프라인 WinSxS pending.xml 부팅 잠금',
@@ -4866,9 +5263,10 @@ const scanDomainOfflineWinPE = async (
         impactEn: 'Reclaims space and clears corrupt offline patch downloads.',
         recommendedFixKey: 'clearWUCache',
         needsReboot: false,
-        safeToBatch: true,
-        estimatedSec: 5
-      });
+          safeToBatch: true,
+          estimatedSec: 5
+        });
+      }
     }
   } else if (domain === 'network_dns') {
     const script = `
@@ -4880,49 +5278,61 @@ const scanDomainOfflineWinPE = async (
       @{ hostsCustomLines = $hostsLines } | ConvertTo-Json -Depth 2 -Compress
     `.trim();
     const res = await systemApi.runPowerShell(script, 'AutoScan:WinPE:NetworkDns');
-    const d = extractJson(res.output) || {};
-    const hostsLines = Number(d.hostsCustomLines || 0);
-    checks.push(
-      {
-        id: 'chk_nlasvc',
-        labelKo: '네트워크 런타임 서비스 (WinPE 오프라인 대기)',
-        labelEn: 'Network Services (WinPE Offline)',
-        measuredKo: 'WinPE 오프라인 (대상 OS 부팅 시 활성화)',
-        measuredEn: 'Offline in WinPE',
-        status: 'passed'
-      },
-      {
-        id: 'chk_hosts_file',
-        labelKo: `${safeDrive} 오프라인 Hosts 파일 변조 점검`,
-        labelEn: `${safeDrive} Offline Hosts File Check`,
-        measuredKo: `사용자 매핑 ${hostsLines}줄`,
-        measuredEn: `${hostsLines} active host rule(s)`,
-        status: hostsLines > 25 ? 'warning' : 'passed',
-        deepOnly: depth === 'deep'
-      }
-    );
-    if (hostsLines > 25) {
-      issues.push({
-        id: 'net_hosts_bloat',
-        domain: 'network_dns',
-        severity: 'warning',
-        titleKo: `${safeDrive} 오프라인 Hosts 파일에 과도한 사용자 정의 항목(${hostsLines}줄) 감지`,
-        titleEn: `Offline Hosts file on ${safeDrive} contains ${hostsLines} overrides`,
-        evidenceKo: `${safeDrive}\\Windows\\System32\\drivers\\etc\\hosts 유효 라인 ${hostsLines}개`,
-        evidenceEn: `${hostsLines} active lines in ${safeDrive}\\Windows\\System32\\drivers\\etc\\hosts`,
-        impactKo: '변조된 호스트 매핑이 업데이트·보안 서버 접속을 차단할 수 있습니다.',
-        impactEn: 'May block OS update or security endpoints.',
-        recommendedFixKey: 'resetHosts',
-        needsReboot: false,
-        safeToBatch: false,
-        estimatedSec: 3
+    const d = extractJson(res.output);
+    if (!res.success || !d) {
+      checks.push({
+        id: 'chk_winpe_probe_status',
+        labelKo: `네트워크 오프라인 프로브 (${safeDrive})`,
+        labelEn: `Network Offline Probe (${safeDrive})`,
+        measuredKo: res.error || 'WinPE 오프라인 프로브 응답 파싱 실패',
+        measuredEn: res.error || 'WinPE offline probe parse failed',
+        status: 'warning'
       });
+    } else {
+      const hostsLines = Number(d.hostsCustomLines || 0);
+      checks.push(
+        {
+          id: 'chk_nlasvc',
+          labelKo: '네트워크 런타임 서비스 (WinPE 오프라인 대기)',
+          labelEn: 'Network Services (WinPE Offline)',
+          measuredKo: 'WinPE 오프라인 (대상 OS 부팅 시 활성화)',
+          measuredEn: 'Offline in WinPE',
+          status: 'passed'
+        },
+        {
+          id: 'chk_hosts_file',
+          labelKo: `${safeDrive} 오프라인 Hosts 파일 변조 점검`,
+          labelEn: `${safeDrive} Offline Hosts File Check`,
+          measuredKo: `사용자 매핑 ${hostsLines}줄`,
+          measuredEn: `${hostsLines} active host rule(s)`,
+          status: hostsLines > 25 ? 'warning' : 'passed',
+          deepOnly: depth === 'deep'
+        }
+      );
+      if (hostsLines > 25) {
+        issues.push({
+          id: 'net_hosts_bloat',
+          domain: 'network_dns',
+          severity: 'warning',
+          titleKo: `${safeDrive} 오프라인 Hosts 파일에 과도한 사용자 정의 항목(${hostsLines}줄) 감지`,
+          titleEn: `Offline Hosts file on ${safeDrive} contains ${hostsLines} overrides`,
+          evidenceKo: `${safeDrive}\\Windows\\System32\\drivers\\etc\\hosts 유효 라인 ${hostsLines}개`,
+          evidenceEn: `${hostsLines} active lines in ${safeDrive}\\Windows\\System32\\drivers\\etc\\hosts`,
+          impactKo: '변조된 호스트 매핑이 업데이트·보안 서버 접속을 차단할 수 있습니다.',
+          impactEn: 'May block OS update or security endpoints.',
+          recommendedFixKey: 'resetHosts',
+          needsReboot: false,
+          safeToBatch: false,
+          estimatedSec: 3
+        });
+      }
     }
   } else if (domain === 'bsod_driver') {
     const script = `
       $ErrorActionPreference = "SilentlyContinue"
       $drv = "${safeDrive}"
       $dumpCount = 0; $dumpMb = 0
+      $dmps = @()
       if (Test-Path "$drv\\Windows\\Minidump") {
         $dmps = @(Get-ChildItem "$drv\\Windows\\Minidump\\*.dmp" -File)
         $dumpCount = $dmps.Count
@@ -4937,90 +5347,211 @@ const scanDomainOfflineWinPE = async (
       ${psDateFilterPrelude('$winpeBsodCutoff', getEffectiveDomainEventCutoff('bsod_driver').bsodCutoffIso)}
       $winpeBsodExcluded = 0
       if (Test-Path $evtxPath) {
-        $evtsAll = @(Get-WinEvent -Path $evtxPath -MaxEvents 250 | Where-Object { $_.Id -eq 1001 -and $_.Message -match "0x[0-9a-fA-F]{1,8}" })
+        $evtsAll = @(Get-WinEvent -Path $evtxPath -MaxEvents 300 | Where-Object { ($_.Id -eq 1001 -and $_.ProviderName -match "BugCheck|WER-SystemErrorReporting") -or ($_.Id -eq 41 -and $_.ProviderName -match "Kernel-Power") })
         if ($winpeBsodCutoff -ne $null) {
           $winpeBsodExcluded = @($evtsAll | Where-Object { $_.TimeCreated -le $winpeBsodCutoff }).Count
-          $evts = @($evtsAll | Where-Object { $_.TimeCreated -gt $winpeBsodCutoff } | Select-Object -First 8)
+          $evts = @($evtsAll | Where-Object { $_.TimeCreated -gt $winpeBsodCutoff } | Select-Object -First 15)
         } else {
-          $evts = @($evtsAll | Select-Object -First 8)
+          $evts = @($evtsAll | Select-Object -First 15)
         }
         foreach ($e in $evts) {
-          if ($e.Message -match '(0x[0-9a-fA-F]{1,8})') {
-            [void]$bsodRecords.Add(@{
-              code = ('0x' + $Matches[1].Substring(2).ToUpper().PadLeft(8, '0'))
-              timestamp = $e.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss')
-              source = 'Offline System.evtx'
-            })
+          if ($e.Id -eq 1001) {
+            $eMsg = [string]$e.Message
+            $normCode = ''
+            $params = ''
+            $dumpFile = ''
+            if ($eMsg -match '(0x[0-9a-fA-F]{1,8})\s*\(([^)]*)\)') {
+              $normCode = ('0x' + $Matches[1].Substring(2).ToUpper().PadLeft(8, '0'))
+              $params = $Matches[2].Trim()
+            } elseif ($eMsg -match '(0x[0-9a-fA-F]{1,8})') {
+              $normCode = ('0x' + $Matches[1].Substring(2).ToUpper().PadLeft(8, '0'))
+            } else {
+              try {
+                $x = [xml]$e.ToXml()
+                $p1 = ($x.Event.EventData.Data | Select-Object -First 1).'#text'
+                if ($p1 -match '0x([0-9a-fA-F]{1,8})') {
+                  $normCode = ('0x' + $Matches[1].ToUpper().PadLeft(8, '0'))
+                }
+              } catch {}
+            }
+            if ($normCode -and $normCode -ne '0x00000000') {
+              if ($eMsg -match '([A-Za-z]:\\[^\r\n]+?\.dmp)') { $dumpFile = $Matches[1].Trim() }
+              [void]$bsodRecords.Add(@{
+                code = $normCode
+                timestamp = $e.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss')
+                source = 'Offline System.evtx (BugCheck 1001)'
+                parameters = $params
+                dumpFile = $dumpFile
+              })
+            }
+          } elseif ($e.Id -eq 41) {
+            try {
+              $xml = [xml]$e.ToXml()
+              $dataNodes = $xml.Event.EventData.Data
+              $bcNode = $dataNodes | Where-Object { $_.Name -eq 'BugcheckCode' } | Select-Object -First 1
+              if ($bcNode -and [int64]$bcNode.'#text' -ne 0) {
+                $bcInt = [uint32]([int64]$bcNode.'#text')
+                $normCode = ('0x{0:X8}' -f $bcInt)
+                $p1 = ($dataNodes | Where-Object { $_.Name -eq 'BugcheckParameter1' } | Select-Object -First 1).'#text'
+                $p2 = ($dataNodes | Where-Object { $_.Name -eq 'BugcheckParameter2' } | Select-Object -First 1).'#text'
+                $p3 = ($dataNodes | Where-Object { $_.Name -eq 'BugcheckParameter3' } | Select-Object -First 1).'#text'
+                $p4 = ($dataNodes | Where-Object { $_.Name -eq 'BugcheckParameter4' } | Select-Object -First 1).'#text'
+                $params = (@($p1, $p2, $p3, $p4) | Where-Object { $_ }) -join ', '
+                $ts = $e.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss')
+                $already = $bsodRecords | Where-Object { $_.code -eq $normCode -and $_.timestamp.Length -ge 13 -and $ts.Length -ge 13 -and $_.timestamp.Substring(0, 13) -eq $ts.Substring(0, 13) }
+                if (-not $already) {
+                  [void]$bsodRecords.Add(@{
+                    code = $normCode
+                    timestamp = $ts
+                    source = 'Offline System.evtx (Kernel-Power 41)'
+                    parameters = $params
+                    dumpFile = ''
+                  })
+                }
+              }
+            } catch {}
           }
+        }
+      }
+      if ($dmps.Count -gt 0) {
+        $filteredDmps = $dmps
+        if ($winpeBsodCutoff -ne $null) {
+          $winpeBsodExcluded += @($dmps | Where-Object { $_.LastWriteTime -le $winpeBsodCutoff }).Count
+          $filteredDmps = @($dmps | Where-Object { $_.LastWriteTime -gt $winpeBsodCutoff })
+        }
+        foreach ($df in ($filteredDmps | Sort-Object LastWriteTime -Descending | Select-Object -First 6)) {
+          try {
+            $fs = [System.IO.File]::OpenRead($df.FullName)
+            try {
+              $buf = New-Object byte[] 96
+              $readLen = $fs.Read($buf, 0, 96)
+              if ($readLen -ge 64) {
+                $sig = [System.Text.Encoding]::ASCII.GetString($buf, 0, 8)
+                if ($sig -eq 'PAGEDU64' -or $sig -eq 'PAGEDUMP') {
+                  $bcVal = [BitConverter]::ToUInt32($buf, 0x38)
+                  if ($bcVal -ne 0) {
+                    $normCode = ('0x{0:X8}' -f $bcVal)
+                    $dmpParams = ''
+                    if ($sig -eq 'PAGEDU64' -and $readLen -ge 96) {
+                      $dp1 = ('0x{0:X16}' -f [BitConverter]::ToUInt64($buf, 0x40))
+                      $dp2 = ('0x{0:X16}' -f [BitConverter]::ToUInt64($buf, 0x48))
+                      $dp3 = ('0x{0:X16}' -f [BitConverter]::ToUInt64($buf, 0x50))
+                      $dp4 = ('0x{0:X16}' -f [BitConverter]::ToUInt64($buf, 0x58))
+                      $dmpParams = "$dp1, $dp2, $dp3, $dp4"
+                    } elseif ($sig -eq 'PAGEDUMP' -and $readLen -ge 76) {
+                      $dp1 = ('0x{0:X8}' -f [BitConverter]::ToUInt32($buf, 0x3C))
+                      $dp2 = ('0x{0:X8}' -f [BitConverter]::ToUInt32($buf, 0x40))
+                      $dp3 = ('0x{0:X8}' -f [BitConverter]::ToUInt32($buf, 0x44))
+                      $dp4 = ('0x{0:X8}' -f [BitConverter]::ToUInt32($buf, 0x48))
+                      $dmpParams = "$dp1, $dp2, $dp3, $dp4"
+                    }
+                    $dts = $df.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss')
+                    $alreadyDmp = $bsodRecords | Where-Object { $_.code -eq $normCode -and $_.timestamp.Length -ge 13 -and $dts.Length -ge 13 -and $_.timestamp.Substring(0, 13) -eq $dts.Substring(0, 13) }
+                    if (-not $alreadyDmp) {
+                      [void]$bsodRecords.Add(@{
+                        code = $normCode
+                        timestamp = $dts
+                        source = 'Offline Minidump (.dmp Header)'
+                        parameters = $dmpParams
+                        dumpFile = $df.FullName
+                      })
+                    }
+                  }
+                }
+              }
+            } finally {
+              $fs.Close()
+            }
+          } catch {}
         }
       }
       @{ dumpCount = $dumpCount; dumpMb = $dumpMb; bsodRecords = @($bsodRecords.ToArray()); bsodExcludedCount = $winpeBsodExcluded } | ConvertTo-Json -Depth 4 -Compress
     `.trim();
     const res = await systemApi.runPowerShell(script, 'AutoScan:WinPE:BsodDriver');
-    const d = extractJson(res.output) || {};
-    const rawBsod = Array.isArray(d.bsodRecords) ? d.bsodRecords : [];
-    const winpeBsodExcluded = Number(d.bsodExcludedCount || 0);
-    for (const rec of rawBsod) {
-      const code = normalizeBugCheckCode(rec.code);
-      const cat = resolveBsodCatalogEntry(code);
-      bsodEvents.push({
-        code,
-        symbol: cat.symbol,
-        timestamp: String(rec.timestamp || ''),
-        source: String(rec.source || 'Offline System.evtx'),
-        causeKo: cat.causeKo,
-        causeEn: cat.causeEn,
-        actionKo: cat.actionKo,
-        actionEn: cat.actionEn,
-        recommendedFixKey: cat.recommendedFixKey,
-        severity: cat.severity
+    const d = extractJson(res.output);
+    if (!res.success || !d) {
+      checks.push({
+        id: 'chk_winpe_probe_status',
+        labelKo: `BSOD 오프라인 분석 프로브 (${safeDrive})`,
+        labelEn: `BSOD Offline Probe (${safeDrive})`,
+        measuredKo: res.error || 'WinPE 오프라인 BSOD 프로브 응답 파싱 실패',
+        measuredEn: res.error || 'WinPE offline BSOD probe parse failed',
+        status: 'warning'
       });
-    }
-    checks.push(
-      {
-        id: 'chk_bsod_stop_codes',
-        labelKo: `오프라인 ${safeDrive} System.evtx BSOD 스톱 코드 분석`,
-        labelEn: `Offline ${safeDrive} System.evtx BSOD Stop Codes`,
-        measuredKo:
-          bsodEvents.length > 0
-            ? `${bsodEvents[0].code} (${bsodEvents[0].symbol})`
-            : winpeBsodExcluded > 0
-            ? `신규 0건 (이전 이력 ${winpeBsodExcluded}건 제외)`
-            : '감지된 코드 없음',
-        measuredEn:
-          bsodEvents.length > 0
-            ? `${bsodEvents[0].code} (${bsodEvents[0].symbol})`
-            : winpeBsodExcluded > 0
-            ? `0 new (${winpeBsodExcluded} pre-fix excluded)`
-            : 'Clean',
-        status: bsodEvents.length > 0 ? 'failed' : 'passed',
-        historicalExcludedCount: winpeBsodExcluded > 0 ? winpeBsodExcluded : undefined
-      },
-      {
-        id: 'chk_crash_dumps',
-        labelKo: `오프라인 ${safeDrive} 크래시 메모리 덤프`,
-        labelEn: `Offline ${safeDrive} Crash Dumps`,
-        measuredKo: `${Number(d.dumpMb || 0)} MB (${Number(d.dumpCount || 0)}개)`,
-        measuredEn: `${Number(d.dumpMb || 0)} MB (${Number(d.dumpCount || 0)} file(s))`,
-        status: Number(d.dumpMb || 0) > 0 ? 'warning' : 'passed'
+    } else {
+      const rawBsod = Array.isArray(d.bsodRecords) ? d.bsodRecords : d.bsodRecords ? [d.bsodRecords] : [];
+      const winpeBsodExcluded = Number(d.bsodExcludedCount || 0);
+      for (const rec of rawBsod) {
+        if (!rec || !rec.code) continue;
+        const code = normalizeBugCheckCode(rec.code);
+        const cat = resolveBsodCatalogEntry(code);
+        bsodEvents.push({
+          code,
+          symbol: cat.symbol,
+          timestamp: String(rec.timestamp || ''),
+          source: String(rec.source || 'Offline System.evtx'),
+          parameters: rec.parameters ? String(rec.parameters) : undefined,
+          dumpFile: rec.dumpFile ? String(rec.dumpFile) : undefined,
+          causeKo: cat.causeKo,
+          causeEn: cat.causeEn,
+          actionKo: cat.actionKo,
+          actionEn: cat.actionEn,
+          recommendedFixKey: cat.recommendedFixKey,
+          severity: cat.severity
+        });
       }
-    );
-    if (bsodEvents.length > 0) {
-      const first = bsodEvents[0];
-      issues.push({
-        id: `bsod_code_${first.code.toLowerCase()}`,
-        domain: 'bsod_driver',
-        severity: first.severity,
-        titleKo: `오프라인 OS(${safeDrive})에서 BSOD 코드 감지: ${first.code} (${first.symbol})`,
-        titleEn: `Offline OS (${safeDrive}) BSOD code: ${first.code} (${first.symbol})`,
-        evidenceKo: `${first.source} (${first.timestamp})`,
-        evidenceEn: `${first.source} (${first.timestamp})`,
-        impactKo: `${first.causeKo}. ${first.actionKo}`,
-        impactEn: `${first.causeEn}. ${first.actionEn}`,
-        recommendedFixKey: first.recommendedFixKey,
-        needsReboot: doesFixRequireReboot(first.recommendedFixKey),
-        safeToBatch: true,
-        estimatedSec: 15
+      const groupedOfflineBsod = new Map<string, BsodEventRecord[]>();
+      for (const ev of bsodEvents) {
+        const list = groupedOfflineBsod.get(ev.code) || [];
+        list.push(ev);
+        groupedOfflineBsod.set(ev.code, list);
+      }
+      checks.push(
+        {
+          id: 'chk_bsod_stop_codes',
+          labelKo: `오프라인 ${safeDrive} System.evtx · Minidump BSOD 스톱 코드 분석`,
+          labelEn: `Offline ${safeDrive} System.evtx & Minidump BSOD Stop Codes`,
+          measuredKo:
+            bsodEvents.length > 0
+              ? `${bsodEvents[0].code} (${bsodEvents[0].symbol})${bsodEvents.length > 1 ? ` 외 ${bsodEvents.length - 1}건` : ''}`
+              : winpeBsodExcluded > 0
+              ? `신규 0건 (이전 이력 ${winpeBsodExcluded}건 제외)`
+              : '감지된 코드 없음',
+          measuredEn:
+            bsodEvents.length > 0
+              ? `${bsodEvents[0].code} (${bsodEvents[0].symbol})${bsodEvents.length > 1 ? ` +${bsodEvents.length - 1}` : ''}`
+              : winpeBsodExcluded > 0
+              ? `0 new (${winpeBsodExcluded} pre-fix excluded)`
+              : 'Clean',
+          status: bsodEvents.length > 0 ? 'failed' : 'passed',
+          historicalExcludedCount: winpeBsodExcluded > 0 ? winpeBsodExcluded : undefined
+        },
+        {
+          id: 'chk_crash_dumps',
+          labelKo: `오프라인 ${safeDrive} 크래시 메모리 덤프`,
+          labelEn: `Offline ${safeDrive} Crash Dumps`,
+          measuredKo: `${Number(d.dumpMb || 0)} MB (${Number(d.dumpCount || 0)}개)`,
+          measuredEn: `${Number(d.dumpMb || 0)} MB (${Number(d.dumpCount || 0)} file(s))`,
+          status: Number(d.dumpMb || 0) > 0 ? 'warning' : 'passed'
+        }
+      );
+      groupedOfflineBsod.forEach((events, code) => {
+        const first = events[0];
+        issues.push({
+          id: `bsod_code_${code.toLowerCase()}`,
+          domain: 'bsod_driver',
+          severity: first.severity,
+          titleKo: `오프라인 OS(${safeDrive})에서 BSOD 코드 감지: ${code} (${first.symbol})${events.length > 1 ? ` · ${events.length}회` : ''}`,
+          titleEn: `Offline OS (${safeDrive}) BSOD code: ${code} (${first.symbol})${events.length > 1 ? ` (${events.length}x)` : ''}`,
+          evidenceKo: `${first.source} (${first.timestamp})${first.parameters ? ` · 인수: ${first.parameters}` : ''}${first.dumpFile ? ` · 덤프: ${first.dumpFile}` : ''}`,
+          evidenceEn: `${first.source} (${first.timestamp})${first.parameters ? ` · Params: ${first.parameters}` : ''}${first.dumpFile ? ` · Dump: ${first.dumpFile}` : ''}`,
+          impactKo: `${first.causeKo}. ${first.actionKo}`,
+          impactEn: `${first.causeEn}. ${first.actionEn}`,
+          recommendedFixKey: first.recommendedFixKey,
+          needsReboot: doesFixRequireReboot(first.recommendedFixKey),
+          safeToBatch: first.recommendedFixKey !== 'dism' && first.recommendedFixKey !== 'clearPagefileOnShutdown',
+          estimatedSec: first.recommendedFixKey === 'sfc' ? 45 : first.recommendedFixKey === 'dism' ? 90 : 15
+        });
       });
     }
   } else if (domain === 'integrity_disk') {
@@ -5040,9 +5571,15 @@ const scanDomainOfflineWinPE = async (
         $recycleMb = [math]::Round(((Get-ChildItem "$drv\\\`$Recycle.Bin" -Force -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1MB, 1)
       }
       $dismCorrupt = $false
+      $dismChecked = $false
+      $dismExit = 0
       $winreImgExists = Test-Path "$drv\\Windows\\System32\\Recovery\\Winre.wim"
-      if ("${depth}" -eq "deep") {
-        $dismOut = (dism.exe /Image:$drv\\ /Cleanup-Image /CheckHealth 2>&1 | Out-String)
+      if ("${depth}" -eq "deep" -and (Test-Path "$drv\\Windows")) {
+        $scratch = "$drv\\Windows\\Temp"
+        if (-not (Test-Path $scratch)) { New-Item -ItemType Directory -Path $scratch -Force | Out-Null }
+        $dismOut = (dism.exe /Image:$drv\\ /ScratchDir:"$scratch" /Cleanup-Image /CheckHealth 2>&1 | Out-String)
+        $dismExit = $LASTEXITCODE
+        $dismChecked = $true
         $dismCorrupt = ($dismOut -match "repairable" -or $dismOut -match "복구 가능" -or $dismOut -match "corrupted" -or $dismOut -match "손상")
       }
       @{
@@ -5052,104 +5589,132 @@ const scanDomainOfflineWinPE = async (
         winOldGb = $winOldGb
         recycleMb = $recycleMb
         dismCorrupt = $dismCorrupt
+        dismChecked = $dismChecked
+        dismExit = $dismExit
         winreImgExists = [bool]$winreImgExists
       } | ConvertTo-Json -Depth 3 -Compress
     `.trim();
     const res = await systemApi.runPowerShell(script, 'AutoScan:WinPE:IntegrityDisk');
-    const d = extractJson(res.output) || {};
-    const pendingXml = Boolean(d.pendingXml);
-    const smartBad = Number(d.smartBad || 0);
-    const cFreeGb = Number(d.cFreeGb ?? 999);
-    const dismCorrupt = Boolean(d.dismCorrupt);
-    checks.push(
-      {
-        id: 'chk_pending_xml',
-        labelKo: `오프라인 ${safeDrive} WinSxS\\pending.xml 잠금`,
-        labelEn: `Offline ${safeDrive} WinSxS pending.xml`,
-        measuredKo: pendingXml ? '잠금 존재 (복구 필요)' : '없음 (정상)',
-        measuredEn: pendingXml ? 'Lock present' : 'Clean',
-        status: pendingXml ? 'failed' : 'passed'
-      },
-      {
-        id: 'chk_smart_disk',
-        labelKo: '물리 디스크 SMART 하드웨어 상태',
-        labelEn: 'Physical Disk SMART Health',
-        measuredKo: smartBad > 0 ? `경고 ${smartBad}개` : '정상',
-        measuredEn: smartBad > 0 ? `${smartBad} warning` : 'Healthy',
-        status: smartBad > 0 ? 'failed' : 'passed'
-      },
-      {
-        id: 'chk_c_freespace',
-        labelKo: `대상 드라이브(${safeDrive}) 여유 공간`,
-        labelEn: `Target Drive (${safeDrive}) Free Space`,
-        measuredKo: `${cFreeGb} GB 여유`,
-        measuredEn: `${cFreeGb} GB free`,
-        status: cFreeGb < 10 ? 'failed' : cFreeGb < 20 ? 'warning' : 'passed'
-      },
-      {
-        id: 'chk_recycle_bin',
-        labelKo: `${safeDrive} 오프라인 휴지통 점유 용량`,
-        labelEn: `${safeDrive} Offline Recycle Bin`,
-        measuredKo: `${Number(d.recycleMb || 0)} MB`,
-        measuredEn: `${Number(d.recycleMb || 0)} MB`,
-        status: Number(d.recycleMb || 0) > 4096 ? 'warning' : 'passed'
-      }
-    );
-    if (depth === 'deep') {
+    const d = extractJson(res.output);
+    if (!res.success || !d) {
+      checks.push({
+        id: 'chk_winpe_probe_status',
+        labelKo: `디스크·무결성 오프라인 프로브 (${safeDrive})`,
+        labelEn: `Integrity Offline Probe (${safeDrive})`,
+        measuredKo: res.error || 'WinPE 오프라인 무결성 프로브 응답 파싱 실패',
+        measuredEn: res.error || 'WinPE offline integrity probe parse failed',
+        status: 'warning'
+      });
+    } else {
+      const pendingXml = Boolean(d.pendingXml);
+      const smartBad = Number(d.smartBad || 0);
+      const cFreeGb = Number(d.cFreeGb ?? 999);
+      const dismCorrupt = Boolean(d.dismCorrupt);
+      const dismChecked = Boolean(d.dismChecked);
+      const dismExit = Number(d.dismExit || 0);
       checks.push(
         {
-          id: 'chk_dism_health',
-          labelKo: `오프라인 DISM /Image:${safeDrive} 무결성 (심층)`,
-          labelEn: `Offline DISM /Image:${safeDrive} CheckHealth (Deep)`,
-          measuredKo: dismCorrupt ? '복구 가능 손상 감지' : '정상 (Healthy)',
-          measuredEn: dismCorrupt ? 'Repairable corruption' : 'Healthy',
-          status: dismCorrupt ? 'failed' : 'passed',
-          deepOnly: true
+          id: 'chk_pending_xml',
+          labelKo: `오프라인 ${safeDrive} WinSxS\\pending.xml 잠금`,
+          labelEn: `Offline ${safeDrive} WinSxS pending.xml`,
+          measuredKo: pendingXml ? '잠금 존재 (복구 필요)' : '없음 (정상)',
+          measuredEn: pendingXml ? 'Lock present' : 'Clean',
+          status: pendingXml ? 'failed' : 'passed'
         },
         {
-          id: 'chk_winre_status',
-          labelKo: `${safeDrive} WinRE 복구 이미지(Winre.wim) 존재 여부`,
-          labelEn: `${safeDrive} WinRE Recovery Image`,
-          measuredKo: d.winreImgExists === false ? '복구 이미지 미검출' : '확인됨',
-          measuredEn: d.winreImgExists === false ? 'Missing Winre.wim' : 'Present',
-          status: d.winreImgExists === false ? 'warning' : 'passed',
-          deepOnly: true
+          id: 'chk_smart_disk',
+          labelKo: '물리 디스크 SMART 하드웨어 상태',
+          labelEn: 'Physical Disk SMART Health',
+          measuredKo: smartBad > 0 ? `경고 ${smartBad}개` : '정상',
+          measuredEn: smartBad > 0 ? `${smartBad} warning` : 'Healthy',
+          status: smartBad > 0 ? 'failed' : 'passed'
+        },
+        {
+          id: 'chk_c_freespace',
+          labelKo: `대상 드라이브(${safeDrive}) 여유 공간`,
+          labelEn: `Target Drive (${safeDrive}) Free Space`,
+          measuredKo: `${cFreeGb} GB 여유`,
+          measuredEn: `${cFreeGb} GB free`,
+          status: cFreeGb < 10 ? 'failed' : cFreeGb < 20 ? 'warning' : 'passed'
+        },
+        {
+          id: 'chk_recycle_bin',
+          labelKo: `${safeDrive} 오프라인 휴지통 점유 용량`,
+          labelEn: `${safeDrive} Offline Recycle Bin`,
+          measuredKo: `${Number(d.recycleMb || 0)} MB`,
+          measuredEn: `${Number(d.recycleMb || 0)} MB`,
+          status: Number(d.recycleMb || 0) > 4096 ? 'warning' : 'passed'
         }
       );
-    }
-    if (pendingXml) {
-      issues.push({
-        id: 'int_pending_xml',
-        domain: 'integrity_disk',
-        severity: 'critical',
-        titleKo: `${safeDrive} 오프라인 WinSxS\\pending.xml 잠금 파일 제거 권장`,
-        titleEn: `Remove offline WinSxS\\pending.xml on ${safeDrive}`,
-        evidenceKo: `${safeDrive}\\Windows\\WinSxS\\pending.xml 파일 존재`,
-        evidenceEn: `Found ${safeDrive}\\Windows\\WinSxS\\pending.xml`,
-        impactKo: '부팅 롤백 루프를 끊고 정상 부팅을 복원할 수 있습니다.',
-        impactEn: 'Breaks update rollback loops preventing OS boot.',
-        recommendedFixKey: 'deletePendingXml',
-        needsReboot: true,
-        safeToBatch: false,
-        estimatedSec: 4
-      });
-    }
-    if (dismCorrupt) {
-      issues.push({
-        id: 'int_dism_repairable',
-        domain: 'integrity_disk',
-        severity: 'critical',
-        titleKo: `오프라인 OS(${safeDrive}) 구성 요소 저장소(DISM) 손상이 감지되었습니다`,
-        titleEn: `Offline OS (${safeDrive}) DISM component store corruption flagged`,
-        evidenceKo: `DISM /Image:${safeDrive}\\ /CheckHealth 손상 플래그`,
-        evidenceEn: `DISM /Image:${safeDrive}\\ /CheckHealth flagged corruption`,
-        impactKo: '부팅 실패 또는 시스템 파일 손상의 핵심 원인입니다.',
-        impactEn: 'Critical OS corruption causing boot/system instability.',
-        recommendedFixKey: 'dism',
-        needsReboot: true,
-        safeToBatch: false,
-        estimatedSec: 90
-      });
+      if (depth === 'deep') {
+        const dismStatus = dismCorrupt ? 'failed' : !dismChecked || dismExit !== 0 ? 'warning' : 'passed';
+        checks.push(
+          {
+            id: 'chk_dism_health',
+            labelKo: `오프라인 DISM /Image:${safeDrive} 무결성 (심층)`,
+            labelEn: `Offline DISM /Image:${safeDrive} CheckHealth (Deep)`,
+            measuredKo: dismCorrupt
+              ? '복구 가능 손상 감지'
+              : !dismChecked
+              ? '대상 Windows 폴더 없음'
+              : dismExit !== 0
+              ? `DISM 검사 경고 (코드 ${dismExit})`
+              : '정상 (Healthy)',
+            measuredEn: dismCorrupt
+              ? 'Repairable corruption'
+              : !dismChecked
+              ? 'Windows folder missing'
+              : dismExit !== 0
+              ? `DISM check warning (code ${dismExit})`
+              : 'Healthy',
+            status: dismStatus,
+            deepOnly: true
+          },
+          {
+            id: 'chk_winre_status',
+            labelKo: `${safeDrive} WinRE 복구 이미지(Winre.wim) 존재 여부`,
+            labelEn: `${safeDrive} WinRE Recovery Image`,
+            measuredKo: d.winreImgExists === false ? '복구 이미지 미검출' : '확인됨',
+            measuredEn: d.winreImgExists === false ? 'Missing Winre.wim' : 'Present',
+            status: d.winreImgExists === false ? 'warning' : 'passed',
+            deepOnly: true
+          }
+        );
+      }
+      if (pendingXml) {
+        issues.push({
+          id: 'int_pending_xml',
+          domain: 'integrity_disk',
+          severity: 'critical',
+          titleKo: `${safeDrive} 오프라인 WinSxS\\pending.xml 잠금 파일 제거 권장`,
+          titleEn: `Remove offline WinSxS\\pending.xml on ${safeDrive}`,
+          evidenceKo: `${safeDrive}\\Windows\\WinSxS\\pending.xml 파일 존재`,
+          evidenceEn: `Found ${safeDrive}\\Windows\\WinSxS\\pending.xml`,
+          impactKo: '부팅 롤백 루프를 끊고 정상 부팅을 복원할 수 있습니다.',
+          impactEn: 'Breaks update rollback loops preventing OS boot.',
+          recommendedFixKey: 'deletePendingXml',
+          needsReboot: true,
+          safeToBatch: false,
+          estimatedSec: 4
+        });
+      }
+      if (dismCorrupt) {
+        issues.push({
+          id: 'int_dism_repairable',
+          domain: 'integrity_disk',
+          severity: 'critical',
+          titleKo: `오프라인 OS(${safeDrive}) 구성 요소 저장소(DISM) 손상이 감지되었습니다`,
+          titleEn: `Offline OS (${safeDrive}) DISM component store corruption flagged`,
+          evidenceKo: `DISM /Image:${safeDrive}\\ /CheckHealth 손상 플래그`,
+          evidenceEn: `DISM /Image:${safeDrive}\\ /CheckHealth flagged corruption`,
+          impactKo: '부팅 실패 또는 시스템 파일 손상의 핵심 원인입니다.',
+          impactEn: 'Critical OS corruption causing boot/system instability.',
+          recommendedFixKey: 'dism',
+          needsReboot: true,
+          safeToBatch: false,
+          estimatedSec: 90
+        });
+      }
     }
   } else {
     const labelMap: Record<ScanDomainId, string> = {
@@ -5180,8 +5745,17 @@ const scanDomainOfflineWinPE = async (
       @{ winTemp = $winTemp; spoolJobs = $spoolJobs; werMb = $werMb } | ConvertTo-Json -Depth 2 -Compress
     `.trim();
     const res = await systemApi.runPowerShell(script, `AutoScan:WinPE:${domain}`);
-    const d = extractJson(res.output) || {};
-    if (domain === 'perf_power') {
+    const d = extractJson(res.output);
+    if (!res.success || !d) {
+      checks.push({
+        id: 'chk_winpe_probe_status',
+        labelKo: `${labelMap[domain]} (WinPE 오프라인 프로브 ${safeDrive})`,
+        labelEn: `${labelMap[domain]} (WinPE Offline Probe ${safeDrive})`,
+        measuredKo: res.error || 'WinPE 오프라인 프로브 응답 파싱 실패',
+        measuredEn: res.error || 'WinPE offline probe parse failed',
+        status: 'warning'
+      });
+    } else if (domain === 'perf_power') {
       const tempMb = Number(d.winTemp || 0);
       checks.push({
         id: 'chk_temp_mb',

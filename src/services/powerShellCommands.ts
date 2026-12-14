@@ -206,14 +206,15 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
         }
 
         Write-Host "3. Allocating VSS Shadow Storage (10%)..." -ForegroundColor Yellow
-        vssadmin resize shadowstorage /for=C: /on=C: /maxsize=10% 2>$null
+        $sysDrv = if ($env:SystemDrive) { $env:SystemDrive.Substring(0, 2) } else { "C:" }
+        vssadmin resize shadowstorage /for=$sysDrv /on=$sysDrv /maxsize=10% 2>$null
         if ($LASTEXITCODE -ne 0) {
-          vssadmin add shadowstorage /for=C: /on=C: /maxsize=10% 2>$null
+          vssadmin add shadowstorage /for=$sysDrv /on=$sysDrv /maxsize=10% 2>$null
         }
 
-        Write-Host "4. Binding System Protection on drive C:..." -ForegroundColor Yellow
-        try { Enable-ComputerRestore -Drive "C:\\" -ErrorAction Stop } catch {
-          try { Enable-ComputerRestore -Drive "$env:SystemDrive" -ErrorAction SilentlyContinue } catch {}
+        Write-Host "4. Binding System Protection on drive $sysDrv..." -ForegroundColor Yellow
+        try { Enable-ComputerRestore -Drive "$sysDrv\\" -ErrorAction Stop } catch {
+          try { Enable-ComputerRestore -Drive $sysDrv -ErrorAction SilentlyContinue } catch {}
         }
 
         Write-Host "SUCCESS: System Restore enabled and verified successfully." -ForegroundColor Green
@@ -250,13 +251,14 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
         Start-Service -Name swprv -ErrorAction SilentlyContinue
 
         Write-Host "5. Configuring VSS Shadow Storage (10%)..." -ForegroundColor Yellow
-        vssadmin resize shadowstorage /for=C: /on=C: /maxsize=10% 2>$null
+        $sysDrv = if ($env:SystemDrive) { $env:SystemDrive.Substring(0, 2) } else { "C:" }
+        vssadmin resize shadowstorage /for=$sysDrv /on=$sysDrv /maxsize=10% 2>$null
         if ($LASTEXITCODE -ne 0) {
-          vssadmin add shadowstorage /for=C: /on=C: /maxsize=10% 2>$null
+          vssadmin add shadowstorage /for=$sysDrv /on=$sysDrv /maxsize=10% 2>$null
         }
 
-        Write-Host "6. Enabling Protection on C:..." -ForegroundColor Yellow
-        try { Enable-ComputerRestore -Drive "C:\\" -ErrorAction SilentlyContinue } catch {}
+        Write-Host "6. Enabling Protection on $sysDrv..." -ForegroundColor Yellow
+        try { Enable-ComputerRestore -Drive "$sysDrv\\" -ErrorAction SilentlyContinue } catch {}
 
         Write-Host "SUCCESS: Full System Protection reset completed." -ForegroundColor Green
       `.trim();
@@ -286,7 +288,8 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
           Set-ItemProperty -Path $regPath -Name "SystemRestorePointCreationFrequency" -Value 0 -PropertyType DWORD -Force -ErrorAction SilentlyContinue
           Set-ItemProperty -Path $regPath -Name "DisableSR" -Value 0 -PropertyType DWORD -Force -ErrorAction SilentlyContinue
         }
-        try { Enable-ComputerRestore -Drive "C:\\" -ErrorAction SilentlyContinue } catch {}
+        $sysDrv = if ($env:SystemDrive) { $env:SystemDrive.Substring(0, 2) } else { "C:" }
+        try { Enable-ComputerRestore -Drive "$sysDrv\\" -ErrorAction SilentlyContinue } catch {}
         $created = $null
         try {
           if (Get-Command Checkpoint-Computer -ErrorAction SilentlyContinue) {
@@ -354,7 +357,11 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
         }
         
         # Recycle Bin size
-        $recycle = (Get-ChildItem "C:\\\`$Recycle.Bin" -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+        $sysDrv = if ($env:SystemDrive) { $env:SystemDrive.Substring(0, 2) } else { "C:" }
+        $recycle = 0
+        if (Test-Path "$sysDrv\\\`$Recycle.Bin") {
+          $recycle = (Get-ChildItem "$sysDrv\\\`$Recycle.Bin" -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+        }
         if ($recycle) { $totalSize += $recycle }
 
         $res = [math]::Round($totalSize / 1MB, 2)
@@ -363,15 +370,24 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
     case 'get-health-report':
       return `
         $ErrorActionPreference = "SilentlyContinue"
+        $wuSvc = Get-Service -Name "wuauserv" -ErrorAction SilentlyContinue
+        $wuStatus = if ($wuSvc -and $wuSvc.Status) { $wuSvc.Status.ToString() } else { "Unknown" }
+        $relVal = (Get-ItemProperty "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Reliability" -Name "LastSuccess" -ErrorAction SilentlyContinue).LastSuccess
+        $sfcNeeded = if ($relVal) { [int64]$relVal -lt (Get-Date).AddDays(-30).ToFileTime() } else { $false }
+        $sysLetter = if ($env:SystemDrive) { $env:SystemDrive.Substring(0, 1) } else { "C" }
+        $psDrv = Get-PSDrive -Name $sysLetter -ErrorAction SilentlyContinue
+        $diskSpaceGb = if ($psDrv -and $null -ne $psDrv.Free) { $psDrv.Free / 1GB } else { 0 }
+        $critSvcCount = @(Get-Service -Name "WinHttpAutoProxySvc", "DnsCache", "eventlog" -ErrorAction SilentlyContinue | Where-Object { $_.Status -ne "Running" }).Count
+        $wuIssues = @(Get-EventLog -LogName System -Source "Microsoft-Windows-WindowsUpdateClient" -EntryType Error -Newest 5 -ErrorAction SilentlyContinue).Count
         $report = @{
-          wu = (Get-Service wuauserv).Status.ToString();
+          wu = $wuStatus;
           pendingReboot = (Test-Path "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\Auto Update\\RebootRequired");
-          sfcNeeded = (Get-ItemProperty "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Reliability" -Name "LastSuccess" -ErrorAction SilentlyContinue).LastSuccess -lt (Get-Date).AddDays(-30).ToFileTime();
-          diskSpace = (Get-PSDrive C).Free / 1GB;
-          criticalServices = (Get-Service -Name "WinHttpAutoProxySvc", "DnsCache", "eventlog" | Where-Object { $_.Status -ne "Running" }).Count -eq 0;
-          winUpdateIssues = (Get-EventLog -LogName System -Source "Microsoft-Windows-WindowsUpdateClient" -EntryType Error -Newest 5).Count;
+          sfcNeeded = [bool]$sfcNeeded;
+          diskSpace = $diskSpaceGb;
+          criticalServices = ($critSvcCount -eq 0);
+          winUpdateIssues = $wuIssues;
         }
-        $report | ConvertTo-Json
+        $report | ConvertTo-Json -Compress
       `.trim();
     case 'clean-uwp-purge':
       return `Get-ChildItem "$env:LOCALAPPDATA\\Packages\\*\\LocalState\\*" -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force -Recurse -ErrorAction SilentlyContinue; Get-ChildItem "$env:LOCALAPPDATA\\Packages\\*\\LocalCache\\*" -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force -Recurse -ErrorAction SilentlyContinue`;
@@ -382,15 +398,15 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
         case 'kill_proc':
           return 'taskkill /f /im MicrosoftEdge.exe /t 2>$null; taskkill /f /im WinStore.App.exe /t 2>$null; taskkill /f /im ApplicationFrameHost.exe /t 2>$null';
         case 'wsreset':
-          return 'Get-AppxPackage -AllUsers *WindowsStore* | Reset-AppxPackage -ErrorAction SilentlyContinue; Start-Process wsreset.exe -NoNewWindow -ErrorAction SilentlyContinue';
+          return 'Get-AppxPackage -AllUsers *WindowsStore* -ErrorAction SilentlyContinue | Reset-AppxPackage -ErrorAction SilentlyContinue; Start-Process wsreset.exe -NoNewWindow -ErrorAction SilentlyContinue';
         case 'take_ownership':
-          return 'takeown /f "$env:ProgramData\\Microsoft\\Windows\\AppRepository" /d y; icacls "$env:ProgramData\\Microsoft\\Windows\\AppRepository" /grant Administrators:F; Set-Service -Name AppXSvc -StartupType Manual -ErrorAction SilentlyContinue; Restart-Service -Name AppXSvc -Force -ErrorAction SilentlyContinue';
+          return '$repoPath = "$env:ProgramData\\Microsoft\\Windows\\AppRepository"; if (Test-Path $repoPath) { takeown /f $repoPath /d y 2>$null | Out-Null; icacls $repoPath /grant "*S-1-5-32-544:F" 2>$null | Out-Null }; Set-Service -Name AppXSvc -StartupType Manual -ErrorAction SilentlyContinue; Restart-Service -Name AppXSvc -Force -ErrorAction SilentlyContinue';
         case 'core_apps':
-          return 'Get-AppxPackage -AllUsers *windowscalculator* | Reset-AppxPackage -ErrorAction SilentlyContinue; Get-AppxPackage -AllUsers *windowsphotos* | Reset-AppxPackage -ErrorAction SilentlyContinue; Get-AppxPackage -AllUsers *SnippingTool* | Reset-AppxPackage -ErrorAction SilentlyContinue; Get-AppxProvisionedPackage -Online | Where-Object { $_.DisplayName -match "calculator|photos|screenclip|sketch" } | ForEach-Object { Add-AppxPackage -DisableDevelopmentMode -Register "$($_.InstallLocation)\\AppXManifest.xml" -ErrorAction SilentlyContinue }';
+          return 'Get-AppxPackage -AllUsers *windowscalculator* -ErrorAction SilentlyContinue | Reset-AppxPackage -ErrorAction SilentlyContinue; Get-AppxPackage -AllUsers *windowsphotos* -ErrorAction SilentlyContinue | Reset-AppxPackage -ErrorAction SilentlyContinue; Get-AppxPackage -AllUsers *SnippingTool* -ErrorAction SilentlyContinue | Reset-AppxPackage -ErrorAction SilentlyContinue; Get-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match "calculator|photos|screenclip|sketch" -and $_.InstallLocation -and (Test-Path "$($_.InstallLocation)\\AppXManifest.xml") } | ForEach-Object { Add-AppxPackage -DisableDevelopmentMode -Register "$($_.InstallLocation)\\AppXManifest.xml" -ErrorAction SilentlyContinue }';
         case 'license_sync':
-          return 'Set-Service -Name ClipSVC -StartupType Manual -ErrorAction SilentlyContinue; Stop-Service -Name ClipSVC -Force -ErrorAction SilentlyContinue; $clipSvcPath = "$env:ALLUSERSPROFILE\\Microsoft\\Windows\\ClipSVC"; if (Test-Path $clipSvcPath) { Get-ChildItem -Path $clipSvcPath -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue }; Start-Service -Name ClipSVC -ErrorAction SilentlyContinue; Get-AppxPackage -AllUsers *WindowsStore* | Foreach {Add-AppxPackage -DisableDevelopmentMode -Register "$($_.InstallLocation)\\AppXManifest.xml" -ForceApplicationShutdown -ErrorAction SilentlyContinue}';
+          return 'Set-Service -Name ClipSVC -StartupType Manual -ErrorAction SilentlyContinue; Stop-Service -Name ClipSVC -Force -ErrorAction SilentlyContinue; $clipSvcPath = "$env:ALLUSERSPROFILE\\Microsoft\\Windows\\ClipSVC"; if (Test-Path $clipSvcPath) { Get-ChildItem -Path $clipSvcPath -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue }; Start-Service -Name ClipSVC -ErrorAction SilentlyContinue; Get-AppxPackage -AllUsers *WindowsStore* -ErrorAction SilentlyContinue | Where-Object { $_.InstallLocation -and (Test-Path "$($_.InstallLocation)\\AppXManifest.xml") } | ForEach-Object { Add-AppxPackage -DisableDevelopmentMode -Register "$($_.InstallLocation)\\AppXManifest.xml" -ForceApplicationShutdown -ErrorAction SilentlyContinue }';
         case 'reregister':
-          return 'Get-AppXPackage -AllUsers | Where-Object { $_.InstallLocation } | ForEach-Object { Add-AppxPackage -DisableDevelopmentMode -Register "$($_.InstallLocation)\\AppXManifest.xml" -ErrorAction SilentlyContinue }; Get-AppxProvisionedPackage -Online | ForEach-Object { Add-AppxPackage -DisableDevelopmentMode -Register "$($_.InstallLocation)\\AppXManifest.xml" -ErrorAction SilentlyContinue }';
+          return 'Get-AppXPackage -AllUsers -ErrorAction SilentlyContinue | Where-Object { $_.InstallLocation -and (Test-Path "$($_.InstallLocation)\\AppXManifest.xml") } | ForEach-Object { Add-AppxPackage -DisableDevelopmentMode -Register "$($_.InstallLocation)\\AppXManifest.xml" -ErrorAction SilentlyContinue }; Get-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Where-Object { $_.InstallLocation -and (Test-Path "$($_.InstallLocation)\\AppXManifest.xml") } | ForEach-Object { Add-AppxPackage -DisableDevelopmentMode -Register "$($_.InstallLocation)\\AppXManifest.xml" -ErrorAction SilentlyContinue }';
         case 'services':
           return 'Set-Service -Name AppXSvc -StartupType Manual -ErrorAction SilentlyContinue; Set-Service -Name ClipSVC -StartupType Manual -ErrorAction SilentlyContinue; Start-Service -Name AppXSvc -ErrorAction SilentlyContinue; Start-Service -Name ClipSVC -ErrorAction SilentlyContinue';
         case 'scrub_cache':
@@ -405,9 +421,9 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
     case 'app-health-finish':
       return payload.cmd;
     case 'sharing-switch-private':
-      return `Set-NetConnectionProfile -InterfaceAlias "${payload.alias}" -NetworkCategory Private`;
+      return `Set-NetConnectionProfile -InterfaceAlias "${escapePsString(payload?.alias || '')}" -NetworkCategory Private`;
     case 'sharing-fix-ntfs':
-      return `icacls "${payload.safePaths}" /grant Everyone:(OI)(CI)F /T`;
+      return `icacls "${escapePsString(payload?.safePaths || '')}" /grant "*S-1-1-0:(OI)(CI)F" /T /C /Q`;
     case 'sharing-auth-deep-fix':
       return 'cmdkey /list | ForEach-Object{if($_ -match "target="){$t=($_ -split ": ", 2)[1].Trim(); cmdkey /del:$t}}; net use * /delete /y; Get-Service -Name "LanmanWorkstation" | Restart-Service -Force -PassThru';
     case 'sharing-logon-fix':
@@ -417,9 +433,9 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
     case 'sharing-firewall-deep-fix':
       return 'netsh advfirewall reset';
     case 'sharing-change-workgroup':
-      return `(Get-CimInstance Win32_ComputerSystem).JoinDomainOrWorkgroup("${payload.safeName}")`;
+      return `(Get-CimInstance Win32_ComputerSystem).JoinDomainOrWorkgroup("${escapePsString(payload?.safeName || '')}")`;
     case 'sharing-set-static-ip':
-      return `New-NetIPAddress -InterfaceAlias "${payload.data.Adapter}" -IPAddress "${payload.data.IP}" -PrefixLength ${payload.data.Prefix} -DefaultGateway "${payload.data.Gateway}"; Set-DnsClientServerAddress -InterfaceAlias "${payload.data.Adapter}" -ServerAddresses ("${payload.data.DNS}".Split(","))`;
+      return `New-NetIPAddress -InterfaceAlias "${escapePsString(payload?.data?.Adapter || '')}" -IPAddress "${escapePsString(payload?.data?.IP || '')}" -PrefixLength ${Number(payload?.data?.Prefix) || 24} -DefaultGateway "${escapePsString(payload?.data?.Gateway || '')}"; Set-DnsClientServerAddress -InterfaceAlias "${escapePsString(payload?.data?.Adapter || '')}" -ServerAddresses ("${escapePsString(payload?.data?.DNS || '')}".Split(","))`;
     case 'sharing-guest-enable':
       return 'net user guest /active:yes';
     case 'sharing-smb-direct-enable':
@@ -645,9 +661,10 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
     case 'accounts-clone-default-profile': {
       return `
         $ErrorActionPreference = "SilentlyContinue";
-        $DefaultPath = "C:\\Users\\Default";
+        $sysDrv = if ($env:SystemDrive) { $env:SystemDrive.Substring(0, 2) } else { "C:" };
+        $DefaultPath = "$sysDrv\\Users\\Default";
         $TempDump = "$env:TEMP\\ahbiyout_ntuser_snapshot.dat";
-        $BackupPath = "C:\\Users\\Default_Backup_AhBiYout";
+        $BackupPath = "$sysDrv\\Users\\Default_Backup_AhBiYout";
 
         Write-Host "[1/6] 백업 보존: 기존 Default 프로필 안전 백업 확인..." -ForegroundColor Cyan;
         if (-not (Test-Path $BackupPath)) {
@@ -660,11 +677,11 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
         Write-Host "[2/6] 메모리 하이브 스냅샷: reg save HKCU 덤프 실행..." -ForegroundColor Cyan;
         Remove-Item $TempDump -Force -ErrorAction SilentlyContinue;
         $regRes = & reg.exe save HKCU "$TempDump" /y 2>&1;
-        if (-not (Test-Path $TempDump)) {
-            throw "레지스트리 하이브 스냅샷 덤프 실패: $regRes";
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path $TempDump)) {
+            throw "레지스트리 하이브 스냅샷 덤프 실패: $($regRes -join ' ')";
         }
 
-        Write-Host "[3/6] C:\\Users\\Default\\NTUSER.DAT 파일 안전 치환..." -ForegroundColor Cyan;
+        Write-Host "[3/6] $DefaultPath\\NTUSER.DAT 파일 안전 치환..." -ForegroundColor Cyan;
         & attrib -h -s -r "$DefaultPath\\NTUSER.DAT" 2>$null;
         Copy-Item $TempDump "$DefaultPath\\NTUSER.DAT" -Force;
         & attrib +h +s "$DefaultPath\\NTUSER.DAT";
@@ -676,8 +693,8 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
         }
 
         Write-Host "[5/6] 신규 계정을 위한 ACL 권한 상속 부여 (임시 프로필 방지)..." -ForegroundColor Cyan;
-        & icacls "$DefaultPath" /grant "Everyone:(OI)(CI)F" /grant "BUILTIN\\Users:(OI)(CI)RX" /inheritance:e /T /C /Q | Out-Null;
-        & icacls "$DefaultPath\\NTUSER.DAT" /grant "Everyone:F" /grant "BUILTIN\\Users:R" /inheritance:e /C /Q | Out-Null;
+        & icacls "$DefaultPath" /grant "*S-1-1-0:(OI)(CI)F" /grant "*S-1-5-32-545:(OI)(CI)RX" /inheritance:e /T /C /Q 2>$null | Out-Null;
+        & icacls "$DefaultPath\\NTUSER.DAT" /grant "*S-1-1-0:F" /grant "*S-1-5-32-545:R" /inheritance:e /C /Q 2>$null | Out-Null;
 
         Write-Host "[6/6] 완료: 현재 사용자 설정이 기본 프로필(Default)로 성공적으로 복제되었습니다!" -ForegroundColor Green;
         Write-Output "SUCCESS_CLONED";
@@ -686,8 +703,9 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
     case 'accounts-restore-default-profile': {
       return `
         $ErrorActionPreference = "SilentlyContinue";
-        $DefaultPath = "C:\\Users\\Default";
-        $BackupPath = "C:\\Users\\Default_Backup_AhBiYout";
+        $sysDrv = if ($env:SystemDrive) { $env:SystemDrive.Substring(0, 2) } else { "C:" };
+        $DefaultPath = "$sysDrv\\Users\\Default";
+        $BackupPath = "$sysDrv\\Users\\Default_Backup_AhBiYout";
 
         if (-not (Test-Path $BackupPath)) {
             throw "백업된 Default 프로필($BackupPath)이 존재하지 않습니다.";
@@ -704,8 +722,8 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
         }
 
         Write-Host "[3/3] 기본 프로필 ACL 권한 재상속 설정..." -ForegroundColor Cyan;
-        & icacls "$DefaultPath" /grant "Everyone:(OI)(CI)F" /grant "BUILTIN\\Users:(OI)(CI)RX" /inheritance:e /T /C /Q | Out-Null;
-        & icacls "$DefaultPath\\NTUSER.DAT" /grant "Everyone:F" /grant "BUILTIN\\Users:R" /inheritance:e /C /Q | Out-Null;
+        & icacls "$DefaultPath" /grant "*S-1-1-0:(OI)(CI)F" /grant "*S-1-5-32-545:(OI)(CI)RX" /inheritance:e /T /C /Q 2>$null | Out-Null;
+        & icacls "$DefaultPath\\NTUSER.DAT" /grant "*S-1-1-0:F" /grant "*S-1-5-32-545:R" /inheritance:e /C /Q 2>$null | Out-Null;
 
         Write-Host "롤백 완료: 원본 Windows 기본 프로필로 정상 복원되었습니다." -ForegroundColor Green;
         Write-Output "SUCCESS_RESTORED";
@@ -753,24 +771,29 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
         } catch {}
 
         if (-not $executed -and (Test-Path "$samPath")) {
-          try {
-            reg load HKLM\\OFFLINE_SAM "$samPath" | Out-Null;
-            $nameKey = "HKLM:\\OFFLINE_SAM\\SAM\\Domains\\Account\\Users\\Names\\$username";
-            if (Test-Path $nameKey) {
-              $val = (Get-ItemProperty $nameKey).'(default)';
-              $ridHex = "{0:X8}" -f $val.Type;
-              $userKey = "HKLM:\\OFFLINE_SAM\\SAM\\Domains\\Account\\Users\\$ridHex";
-              if (Test-Path $userKey) {
-                $fVal = (Get-ItemProperty $userKey).F;
-                if ($action -eq 'unlock' -and $fVal -and $fVal.Length -ge 57) {
-                  $fVal[56] = $fVal[56] -band 0xFE;
-                  Set-ItemProperty $userKey -Name F -Value $fVal;
-                  Write-Output "Successfully unlocked offline account $username via SAM registry hive";
+          & reg.exe unload HKLM\\OFFLINE_SAM 2>&1 | Out-Null
+          $loadRes = & reg.exe load HKLM\\OFFLINE_SAM "$samPath" 2>&1
+          if ($LASTEXITCODE -eq 0) {
+            try {
+              $nameKey = "HKLM:\\OFFLINE_SAM\\SAM\\Domains\\Account\\Users\\Names\\$username";
+              if (Test-Path $nameKey) {
+                $val = (Get-ItemProperty $nameKey -ErrorAction SilentlyContinue).'(default)';
+                if ($val -and $null -ne $val.Type) {
+                  $ridHex = "{0:X8}" -f $val.Type;
+                  $userKey = "HKLM:\\OFFLINE_SAM\\SAM\\Domains\\Account\\Users\\$ridHex";
+                  if (Test-Path $userKey) {
+                    $fVal = (Get-ItemProperty $userKey -ErrorAction SilentlyContinue).F;
+                    if ($action -eq 'unlock' -and $fVal -and $fVal.Length -ge 57) {
+                      $fVal[56] = $fVal[56] -band 0xFE;
+                      Set-ItemProperty $userKey -Name F -Value $fVal -ErrorAction SilentlyContinue;
+                      Write-Output "Successfully unlocked offline account $username via SAM registry hive";
+                    }
+                  }
                 }
               }
+            } finally {
+              & reg.exe unload HKLM\\OFFLINE_SAM 2>&1 | Out-Null;
             }
-          } finally {
-            reg unload HKLM\\OFFLINE_SAM | Out-Null;
           }
         }
       `.trim();
@@ -781,11 +804,23 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
         $ErrorActionPreference = "SilentlyContinue";
         $samPath = "${samPath}";
         if (Test-Path "$samPath") {
+          & reg.exe unload HKLM\\OFFLINE_SAM 2>&1 | Out-Null
+          $loadRes = & reg.exe load HKLM\\OFFLINE_SAM "$samPath" 2>&1
+          if ($LASTEXITCODE -ne 0) {
+            throw "Failed to load offline SAM hive: $($loadRes -join ' ')"
+          }
           try {
-            reg load HKLM\\OFFLINE_SAM "$samPath" | Out-Null;
+            $adminPath = "HKLM:\\OFFLINE_SAM\\SAM\\Domains\\Account\\Users\\000001F4"
+            if (Test-Path $adminPath) {
+              $f = Get-ItemProperty -Path $adminPath -Name "F" -ErrorAction SilentlyContinue
+              if ($f -and $f.F -and $f.F.Length -gt 0x38) {
+                $f.F[0x38] = $f.F[0x38] -band 0xFE
+                Set-ItemProperty -Path $adminPath -Name "F" -Value $f.F -ErrorAction SilentlyContinue
+              }
+            }
             Write-Output "Loaded SAM hive successfully from $samPath";
           } finally {
-            reg unload HKLM\\OFFLINE_SAM | Out-Null;
+            & reg.exe unload HKLM\\OFFLINE_SAM 2>&1 | Out-Null;
           }
         } else {
           Write-Output "SAM file not found at $samPath";
@@ -1056,7 +1091,9 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
         $task = Get-ScheduledTask -TaskName "AhBiYoutShutdownTimer" -ErrorAction SilentlyContinue
         if ($task) {
             $scheduleActive = $true
-            $scheduleTime = $task.Triggers[0].StartBoundary
+            if ($task.Triggers -and $task.Triggers.Count -gt 0 -and $task.Triggers[0].StartBoundary) {
+                $scheduleTime = [string]$task.Triggers[0].StartBoundary
+            }
         }
 
         $hibernate = $false
@@ -1068,7 +1105,7 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
         if ($hiberFileSize -eq 1) { 
             $hibernate = $true 
         } else {
-            $avail = powercfg /a
+            $avail = powercfg /a 2>$null
             if ($avail -match "(?i)(Hibernate|최대 절전 모드)" -and $avail -notmatch "(?i)(Hibernate has not been enabled|최대 절전 모드를 사용할 수 없습니다|사용하도록 설정되지 않았습니다)") {
                 $hibernate = $true
             }
@@ -1077,11 +1114,14 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
         $monitor = 0
         $sleep = 0
         if ($activeGuid) {
-            $monitorStr = (powercfg /q $activeGuid 7516b95f-f776-4464-8c53-06167f40cc99 3c0bc021-c8a8-4e07-a973-6b14cbcb2b7e | Select-String "0x([0-9a-fA-F]+)")
-            if ($monitorStr -match "0x([0-9a-fA-F]+)") { $monitor = [math]::Round([Convert]::ToInt32($matches[1], 16) / 60) }
-            
-            $sleepStr = (powercfg /q $activeGuid 238c9fa8-0aad-41ed-83f4-97be242c8f20 29f6c1db-86da-48c5-9fdb-f2b67b1f44da | Select-String "0x([0-9a-fA-F]+)")
-            if ($sleepStr -match "0x([0-9a-fA-F]+)") { $sleep = [math]::Round([Convert]::ToInt32($matches[1], 16) / 60) }
+            try {
+                $monitorLine = powercfg /q $activeGuid 7516b95f-f776-4464-8c53-06167f40cc99 3c0bc021-c8a8-4e07-a973-6b14cbcb2b7e 2>$null | Select-String "0x([0-9a-fA-F]+)" | Select-Object -First 1
+                if ($monitorLine -and $monitorLine.Line -match "0x([0-9a-fA-F]+)") { $monitor = [math]::Round([Convert]::ToInt32($matches[1], 16) / 60) }
+            } catch {}
+            try {
+                $sleepLine = powercfg /q $activeGuid 238c9fa8-0aad-41ed-83f4-97be242c8f20 29f6c1db-86da-48c5-9fdb-f2b67b1f44da 2>$null | Select-String "0x([0-9a-fA-F]+)" | Select-Object -First 1
+                if ($sleepLine -and $sleepLine.Line -match "0x([0-9a-fA-F]+)") { $sleep = [math]::Round([Convert]::ToInt32($matches[1], 16) / 60) }
+            } catch {}
         }
 
         @{ ultimate = [bool]$ultimate; hwOpt = [bool]$hwOpt; nicOpt = [bool]$nicOpt; wolOpt = [bool]$wolOpt; gamingActive = [bool]$gamingActive; scheduleActive = [bool]$scheduleActive; scheduleTime = $scheduleTime; hibernate = [bool]$hibernate; fastStartup = [bool]$fastStartup; monitorTimeout = $monitor; sleepTimeout = $sleep } | ConvertTo-Json -Compress

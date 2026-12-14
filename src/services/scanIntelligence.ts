@@ -1,4 +1,5 @@
 import { safeStorage } from '@/utils/safeStorage';
+import { doesFixRequireReboot } from '@/services/rebootResumeService';
 import type {
   BsodEventRecord,
   FullScanReport,
@@ -156,8 +157,16 @@ export const BUILTIN_SCAN_PROFILE_PRESETS: ScanProfile[] = [
     isPreset: true
   },
   {
+    id: 'preset-bsod-code',
+    nameKo: '블루스크린 코드 점검',
+    nameEn: 'BSOD Stop Code Check',
+    depth: 'deep',
+    domains: ['bsod_driver'],
+    isPreset: true
+  },
+  {
     id: 'preset-bsod-crash',
-    nameKo: 'BSOD · 드라이버 · 앱 충돌',
+    nameKo: '블루스크린 · 드라이버 · 앱 충돌',
     nameEn: 'BSOD, Drivers & App Crashes',
     depth: 'deep',
     domains: ['bsod_driver', 'apps_runtime', 'integrity_disk'],
@@ -278,6 +287,7 @@ const classifyIssueCluster = (issue: ScanIssue): RootCauseCategoryKey => {
     id.includes('0x0000009f') ||
     id.includes('0x00000133') ||
     id.includes('0x00000124') ||
+    id.includes('whea') ||
     id.includes('driver_lke') ||
     key === 'fixSleepWakeBug' ||
     key === 'disableUsbSelectiveSuspend' ||
@@ -368,7 +378,8 @@ const classifyIssueCluster = (issue: ScanIssue): RootCauseCategoryKey => {
     key === 'killMsiExec' ||
     key === 'clearPagefileOnShutdown' ||
     key === 'restartTaskScheduler' ||
-    key === 'restartVSS'
+    key === 'restartVSS' ||
+    key === 'enableMinidump'
   ) {
     return 'os_driver_crash';
   }
@@ -444,7 +455,7 @@ const CLUSTER_METADATA: Record<
 };
 
 const computeStageForIssue = (issue: ScanIssue): 1 | 2 | 3 => {
-  if (!issue.safeToBatch || issue.needsReboot) return 3;
+  if (!issue.safeToBatch || issue.needsReboot || doesFixRequireReboot(issue.recommendedFixKey)) return 3;
   if ((issue.estimatedSec || 5) <= 6) return 1;
   return 2;
 };
@@ -555,7 +566,7 @@ export const buildRootCauseClusters = (
           labelEn: iss.titleEn,
           issueId: iss.id,
           safeToBatch: iss.safeToBatch,
-          needsReboot: iss.needsReboot,
+          needsReboot: Boolean(iss.needsReboot || doesFixRequireReboot(iss.recommendedFixKey)),
           estimatedSec: iss.estimatedSec || 5
         });
       }
@@ -571,14 +582,15 @@ export const buildRootCauseClusters = (
       matchingEvts.slice(0, 2).forEach((evt) => {
         if (!seenKeys.has(evt.recommendedFixKey)) {
           seenKeys.add(evt.recommendedFixKey);
+          const evtNeedsReboot = doesFixRequireReboot(evt.recommendedFixKey);
           orderedFixSteps.push({
             order: orderedFixSteps.length + 1,
-            stage: 2,
+            stage: evtNeedsReboot ? 3 : 2,
             fixKey: evt.recommendedFixKey,
             labelKo: `${evt.source} (${evt.code}) 복구`,
             labelEn: `Remediate ${evt.source} (${evt.code})`,
-            safeToBatch: true,
-            needsReboot: false,
+            safeToBatch: !evtNeedsReboot,
+            needsReboot: evtNeedsReboot,
             estimatedSec: 6
           });
         }

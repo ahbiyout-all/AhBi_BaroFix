@@ -233,7 +233,9 @@ export const persistResumeSessionToDisk = async (session: RebootResumeSession): 
     const jsonBase64 = btoa(unescape(encodeURIComponent(JSON.stringify(session))));
     const ps = `
       $ErrorActionPreference = 'SilentlyContinue'
-      $dir = Join-Path $env:LOCALAPPDATA 'AhBiYout'
+      $baseDir = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } elseif ($env:ProgramData) { $env:ProgramData } else { $env:TEMP }
+      if (-not $baseDir) { exit 0 }
+      $dir = Join-Path $baseDir 'AhBiYout'
       if (!(Test-Path $dir)) { New-Item -Path $dir -ItemType Directory -Force | Out-Null }
       $file = Join-Path $dir 'reboot_resume.json'
       $bytes = [Convert]::FromBase64String('${jsonBase64}')
@@ -251,7 +253,9 @@ export const clearDiskResumeSession = async (): Promise<void> => {
 
   try {
     const ps = `
-      $file = Join-Path $env:LOCALAPPDATA 'AhBiYout\\reboot_resume.json'
+      $baseDir = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } elseif ($env:ProgramData) { $env:ProgramData } else { $env:TEMP }
+      if (-not $baseDir) { exit 0 }
+      $file = Join-Path $baseDir 'AhBiYout\\reboot_resume.json'
       if (Test-Path $file) { Remove-Item -Path $file -Force -ErrorAction SilentlyContinue }
     `.trim();
     await systemApi.runPowerShell(ps, 'RebootResume:ClearDisk');
@@ -267,7 +271,9 @@ export const readDiskResumeSession = async (): Promise<RebootResumeSession | nul
 
   try {
     const ps = `
-      $file = Join-Path $env:LOCALAPPDATA 'AhBiYout\\reboot_resume.json'
+      $baseDir = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } elseif ($env:ProgramData) { $env:ProgramData } else { $env:TEMP }
+      if (-not $baseDir) { exit 0 }
+      $file = Join-Path $baseDir 'AhBiYout\\reboot_resume.json'
       if (Test-Path $file) {
         [System.IO.File]::ReadAllText($file, [System.Text.Encoding]::UTF8)
       }

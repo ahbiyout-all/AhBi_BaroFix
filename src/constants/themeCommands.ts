@@ -93,8 +93,8 @@ export const THEME_COMMANDS: Record<string, any> = {
     reboot: true
   },
   tcpPing: {
-    on: '$keys = Get-ChildItem "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces"; foreach($k in $keys){ reg add "$($k.PSPath)" /v TcpAckFrequency /t REG_DWORD /d 1 /f; reg add "$($k.PSPath)" /v TCPNoDelay /t REG_DWORD /d 1 /f }; Write-Output "TCP Optimization Applied"',
-    off: '$keys = Get-ChildItem "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces"; foreach($k in $keys){ reg delete "$($k.PSPath)" /v TcpAckFrequency /f; reg delete "$($k.PSPath)" /v TCPNoDelay /f }; Write-Output "TCP Optimization Removed"',
+    on: '$keys = Get-ChildItem "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces" -ErrorAction SilentlyContinue; foreach($k in $keys){ Set-ItemProperty -Path $k.PSPath -Name "TcpAckFrequency" -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue; Set-ItemProperty -Path $k.PSPath -Name "TCPNoDelay" -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue }; Write-Output "TCP Optimization Applied"',
+    off: '$keys = Get-ChildItem "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces" -ErrorAction SilentlyContinue; foreach($k in $keys){ Remove-ItemProperty -Path $k.PSPath -Name "TcpAckFrequency" -Force -ErrorAction SilentlyContinue; Remove-ItemProperty -Path $k.PSPath -Name "TCPNoDelay" -Force -ErrorAction SilentlyContinue }; Write-Output "TCP Optimization Removed"',
     reboot: true
   },
   lockSpotlight: {

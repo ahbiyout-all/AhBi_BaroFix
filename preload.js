@@ -24,5 +24,11 @@ contextBridge.exposeInMainWorld('electron', {
   getNativeDiskInfo: () => ipcRenderer.invoke('get-native-disk-info'),
   runCmd: (cmd) => ipcRenderer.invoke('run-cmd', cmd),
   openExternal: (url) => ipcRenderer.invoke('open-external-url', url),
+  downloadAndLaunchUpdate: (payload) => ipcRenderer.invoke('download-and-launch-update', payload),
+  onUpdateDownloadProgress: (callback) => {
+    const listener = (_event, progress) => callback(progress);
+    ipcRenderer.on('update-download-progress', listener);
+    return () => ipcRenderer.removeListener('update-download-progress', listener);
+  },
   platform: process.platform
 });

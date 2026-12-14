@@ -25,11 +25,14 @@ import {
   getProbeCountSummary,
   estimateScanDurationRange,
   getRuntimeScanContext,
-  isLiveWindowsRuntime
+  RuntimeScanContext,
+  isLiveWindowsRuntime,
+  lookupBsodStopCodes,
+  BSOD_STOP_CODE_CATALOG
 } from '@/services/windowsAutoScanner';
 import { refreshDetectedWindowsDrives } from '@/services/systemBootstrapper';
 import {
-  getFixCommandSpec,
+  getContextualFixCommandSpec,
   extractRegistryKeysFromCommand,
   buildRegistryBackupScript
 } from '@/services/fixCommandCatalog';
@@ -303,6 +306,8 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
   const [report, setReport] = useState<FullScanReport | null>(null);
   const [scanHistory, setScanHistory] = useState<ScanHistoryEntry[]>(() => getScanHistory());
   const [showHistory, setShowHistory] = useState<boolean>(false);
+  const [showBsodLookup, setShowBsodLookup] = useState<boolean>(false);
+  const [bsodLookupQuery, setBsodLookupQuery] = useState<string>('');
 
   const [scanProfiles, setScanProfiles] = useState<ScanProfile[]>(() => getScanProfiles());
   const [activeProfileId, setActiveProfileId] = useState<string>('preset-full-deep');
@@ -346,6 +351,20 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     () => getRuntimeScanContext(targetDrive),
     [targetDrive, bootDrive, isWinPE]
   );
+  const activeSpecCtx = useMemo(
+    () =>
+      report
+        ? {
+            isLive: report.isLiveRuntime,
+            isWinPE: Boolean(report.isWinPE),
+            isOfflineTarget: Boolean(report.isOfflineTarget ?? report.isWinPE),
+            targetDrive: report.targetDrive || runtimeCtx.targetDrive
+          }
+        : runtimeCtx,
+    [report, runtimeCtx]
+  );
+  const isIssueRebootRequired = (issue: Pick<ScanIssue, 'needsReboot' | 'recommendedFixKey'>): boolean =>
+    Boolean(issue.needsReboot || doesFixRequireReboot(issue.recommendedFixKey));
   const durationEstimate = useMemo(
     () =>
       estimateScanDurationRange(
@@ -700,7 +719,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
             titleKo: rem.titleKo,
             titleEn: rem.titleEn,
             succeeded: ok,
-            needsReboot: Boolean(rem.needsReboot),
+            needsReboot: Boolean(rem.needsReboot || doesFixRequireReboot(rem.recommendedFixKey)),
             finishedAt: new Date().toISOString()
           });
           if (ok) {
@@ -713,7 +732,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
             setIssueStates((prev) => ({ ...prev, [rem.id]: 'failed' }));
             setFailedReasons((prev) => ({
               ...prev,
-              [rem.id]: getFailureGuidanceReason(false)
+              [rem.id]: getFailureGuidanceReason(getRuntimeScanContext(effectiveDrive))
             }));
           }
         }
@@ -883,6 +902,34 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
         Boolean(report.isOfflineTarget ?? report.isWinPE)
       );
       const nextHistory = appendScanHistory(nextReport);
+      const oldDomainIssueIds = new Set(
+        (report.domainSummaries.find((d) => d.domain === domainId)?.issues || []).map((i) => i.id)
+      );
+      const nextValidIds = new Set(nextReport.issues.map((i) => i.id));
+      const nextNewDomainSafeIds = updatedDom.issues
+        .filter((i) => i.safeToBatch && !ignoredIssueIds.includes(i.id) && !oldDomainIssueIds.has(i.id))
+        .map((i) => i.id);
+
+      setSelectedIssueIds((prev) => {
+        const retained = prev.filter((id) => nextValidIds.has(id) && !oldDomainIssueIds.has(id));
+        const merged = new Set([...retained, ...nextNewDomainSafeIds]);
+        return Array.from(merged);
+      });
+      setIssueStates((prev) => {
+        const next = { ...prev };
+        oldDomainIssueIds.forEach((id) => {
+          delete next[id];
+        });
+        return next;
+      });
+      setFailedReasons((prev) => {
+        const next = { ...prev };
+        oldDomainIssueIds.forEach((id) => {
+          delete next[id];
+        });
+        return next;
+      });
+
       setReport(nextReport);
       setScanHistory(nextHistory);
 
@@ -1029,16 +1076,30 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     setSelectedIssueIds([]);
   };
 
-  const getFailureGuidanceReason = (winpeMode?: boolean): string => {
+  const getFailureGuidanceReason = (
+    ctxOrWinpe?: boolean | Partial<RuntimeScanContext>
+  ): string => {
+    const isWinpeFlag = typeof ctxOrWinpe === 'boolean' ? ctxOrWinpe : Boolean(ctxOrWinpe?.isWinPE);
+    const isOfflineFlag =
+      typeof ctxOrWinpe === 'boolean'
+        ? ctxOrWinpe
+        : Boolean(ctxOrWinpe?.isOfflineTarget ?? ctxOrWinpe?.isWinPE);
+    const drvLabel = typeof ctxOrWinpe === 'object' && ctxOrWinpe?.targetDrive ? ctxOrWinpe.targetDrive : runtimeCtx.targetDrive;
+
     if (isLiveWindowsRuntime() && isAdmin === false) {
       return isKo
         ? '관리자 권한이 없거나 UAC 승인이 취소되었습니다. 프로그램을 관리자 권한으로 재실행한 뒤 다시 적용하거나, 아래 명령어를 관리자 PowerShell에 붙여넣어 실행하세요.'
         : 'Requires Administrator elevation or UAC prompt was declined. Re-launch as Administrator or copy the script below into an elevated PowerShell.';
     }
-    if (winpeMode) {
+    if (isWinpeFlag) {
       return isKo
-        ? 'WinPE 오프라인 환경에서는 실행 중인 서비스 재시작·스토어·WMI 명령이 제한됩니다. 정상 Windows 부팅 후 적용하거나 아래 수집 가이드를 참고하세요.'
-        : 'Live service/WMI/Store commands are restricted in WinPE offline mode. Apply inside booted Windows or follow the guide below.';
+        ? `WinPE 오프라인 환경에서는 파일·DISM·SFC 복구만 ${drvLabel} 대상으로 적용되며, 실행 중 서비스·레지스트리·스토어 명령은 제한됩니다. 정상 Windows 부팅 후 적용하거나 아래 가이드를 참고하세요.`
+        : `In WinPE offline mode, only file/DISM/SFC repairs target ${drvLabel}; live service, registry, and Store fixes require booting into ${drvLabel}.`;
+    }
+    if (isOfflineFlag) {
+      return isKo
+        ? `멀티 부팅 오프라인 대상(${drvLabel})에서는 파일·DISM·SFC 복구만 가능하며, 실행 중 Windows 서비스·정책 변경은 현재 부팅 OS 보호를 위해 차단됩니다. ${drvLabel} Windows로 부팅한 뒤 실행해 주세요.`
+        : `On offline Multi-Boot target ${drvLabel}, live OS service/registry fixes are blocked to protect the running host. Boot into ${drvLabel} to apply them.`;
     }
     return isKo
       ? '관련 시스템 서비스/파일이 사용 중이거나 보안 정책·백신에 의해 차단되었을 수 있습니다. 안전 모드에서 재시도하거나 아래 가이드·수동 명령을 이용하세요.'
@@ -1057,12 +1118,12 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
   };
 
   const runRegistryBackupIfRequested = async (issues: ScanIssue[], shouldBackup: boolean) => {
-    if (!shouldBackup || !isLiveWindowsRuntime()) return;
+    if (!shouldBackup || !isLiveWindowsRuntime() || activeSpecCtx.isOfflineTarget) return;
     const keySet = new Set<string>();
     const regKeys: string[] = [];
     for (const iss of issues) {
-      const spec = getFixCommandSpec(iss.recommendedFixKey);
-      if (!spec?.cmd) continue;
+      const spec = getContextualFixCommandSpec(iss.recommendedFixKey, activeSpecCtx);
+      if (!spec?.cmd || !spec.offlineSupported) continue;
       for (const k of extractRegistryKeysFromCommand(spec.cmd)) {
         const upper = k.toUpperCase();
         if (!keySet.has(upper)) {
@@ -1111,12 +1172,12 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     } else {
       setFailedReasons((prev) => ({
         ...prev,
-        [issue.id]: getFailureGuidanceReason(report?.isWinPE)
+        [issue.id]: getFailureGuidanceReason(activeSpecCtx)
       }));
     }
     setIssueStates((prev) => ({ ...prev, [issue.id]: ok ? 'applied' : 'failed' }));
 
-    const requiresReboot = ok && (issue.needsReboot || doesFixRequireReboot(issue.recommendedFixKey));
+    const requiresReboot = ok && isIssueRebootRequired(issue);
     if (requiresReboot) {
       const session = createRebootResumeSession({
         source: 'auto_scan',
@@ -1162,7 +1223,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
 
   const applySingleIssue = async (issue: ScanIssue) => {
     if (isBusy || isExecuting) return;
-    if (!issue.safeToBatch || issue.needsReboot) {
+    if (!issue.safeToBatch || isIssueRebootRequired(issue)) {
       setPreviewCommandModal({
         mode: 'single',
         issues: [issue],
@@ -1201,7 +1262,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
 
     await runRegistryBackupIfRequested(orderedIssues, shouldBackupRegistry);
 
-    if (createRestoreBeforeApply && onCreateRestorePoint) {
+    if (createRestoreBeforeApply && onCreateRestorePoint && !report.isOfflineTarget && !report.isWinPE) {
       setRestorePointState('creating');
       setStatusBanner({
         id: `autoscan-rp-${Date.now()}`,
@@ -1268,7 +1329,11 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
         setIssueStates((prev) => ({ ...prev, [issue.id]: 'failed' }));
         setFailedReasons((prev) => ({
           ...prev,
-          [issue.id]: getFailureGuidanceReason(report?.isWinPE)
+          [issue.id]: getFailureGuidanceReason({
+            isWinPE: report.isWinPE,
+            isOfflineTarget: report.isOfflineTarget,
+            targetDrive: report.targetDrive
+          })
         }));
       }
     }
@@ -1312,6 +1377,20 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
         needsReboot: true
       });
       openModal('REBOOT_GUIDANCE', { session });
+      return;
+    }
+
+    if (appliedCount === 0 && failedCount > 0) {
+      setPhase('diagnosed');
+      setStatusBanner({
+        id: `autoscan-all-failed-${Date.now()}`,
+        title: isKo ? '일괄 복구 실행 실패' : 'Batch Remediation Failed',
+        message: isKo
+          ? `선택한 ${failedCount}개 항목을 적용하지 못했습니다. 각 항목 아래의 실패 원인 안내(권한·오프라인 대상·수동 PowerShell 명령)를 확인하세요.`
+          : `All ${failedCount} selected fix(es) failed to apply. Check the guidance and manual PowerShell scripts under each item.`,
+        type: 'error',
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      });
       return;
     }
 
@@ -1394,7 +1473,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     if (!report || issuesToApply.length === 0 || isBusy) {
       return;
     }
-    if (issuesToApply.some((i) => !i.safeToBatch || i.needsReboot)) {
+    if (issuesToApply.some((i) => !i.safeToBatch || isIssueRebootRequired(i))) {
       setPreviewCommandModal({
         mode: 'batch',
         issues: issuesToApply,
@@ -1460,6 +1539,12 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
   const issueDeltaFromPrevious =
     report && previousHistoryEntry ? report.issues.length - previousHistoryEntry.issueCount : null;
 
+  const bsodLookupResults = useMemo(
+    () => lookupBsodStopCodes(bsodLookupQuery),
+    [bsodLookupQuery]
+  );
+  const bsodCatalogCount = useMemo(() => Object.keys(BSOD_STOP_CODE_CATALOG).length, []);
+
   const totalEstimatedSec = selectedIssues.reduce((acc, i) => acc + (i.estimatedSec || 5), 0);
 
   return (
@@ -1506,8 +1591,8 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
               </div>
               <p className={`text-xs mt-1 leading-relaxed break-keep ${mutedText}`}>
                 {isKo
-                  ? `업데이트·네트워크·BSOD·앱 충돌·무결성·성능·주변장치·보안 8개 영역 심층 ${probeCounts.deep}항목(빠름 ${probeCounts.quick}항목)을 병렬 분석해 근본 원인별 복구 순서를 제안합니다.`
-                  : `Runs ${probeCounts.deep} deep (${probeCounts.quick} quick) parallel probes across 8 Windows domains with root-cause repair roadmaps and offline WinPE support.`}
+                  ? `업데이트·네트워크·블루스크린(BSOD) 코드·앱 충돌·무결성·성능·주변장치·보안 8개 영역 심층 ${probeCounts.deep}항목(빠름 ${probeCounts.quick}항목)을 병렬 분석해 근본 원인별 복구 순서를 제안합니다.`
+                  : `Runs ${probeCounts.deep} deep (${probeCounts.quick} quick) parallel probes across 8 Windows domains (including BSOD stop codes & Minidumps) with root-cause repair roadmaps.`}
               </p>
             </div>
           </div>
@@ -1612,6 +1697,22 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
                 <span className="font-mono tabular-nums opacity-80">({scanHistory.length})</span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => setShowBsodLookup((prev) => !prev)}
+              aria-expanded={showBsodLookup}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-xl border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                showBsodLookup
+                  ? 'bg-rose-600 border-rose-500 text-white'
+                  : isLight
+                  ? 'bg-slate-50 border-slate-300 text-slate-800 hover:bg-slate-100'
+                  : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
+              }`}
+            >
+              <ShieldAlert className="w-3.5 h-3.5" />
+              <span>{isKo ? '블루스크린 코드 조회' : 'BSOD Code Lookup'}</span>
+            </button>
           </div>
 
           {report && phase !== 'scanning' && (
@@ -1898,6 +1999,25 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
               onClick={() =>
                 void handleStartScan({
                   depth: 'deep',
+                  domains: ['bsod_driver'],
+                  profileId: 'preset-bsod-code'
+                })
+              }
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[34px] rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+                isLight
+                  ? 'bg-rose-50 border-rose-300 text-rose-900 hover:bg-rose-100'
+                  : 'bg-rose-500/15 border-rose-500/35 text-rose-200 hover:bg-rose-500/25'
+              }`}
+            >
+              <ShieldAlert className="w-3.5 h-3.5" />
+              <span>{isKo ? '블루스크린 코드 점검' : 'BSOD Code Check'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={isBusy || isExecuting}
+              onClick={() =>
+                void handleStartScan({
+                  depth: 'deep',
                   domains: ['update_store', 'bsod_driver', 'apps_runtime', 'integrity_disk'],
                   profileId: 'custom'
                 })
@@ -1909,7 +2029,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
               }`}
             >
               <ShieldAlert className="w-3.5 h-3.5" />
-              <span>{isKo ? '업데이트·BSOD·부팅 긴급 시작' : 'Critical Update/BSOD Now'}</span>
+              <span>{isKo ? '블루스크린·업데이트·부팅 긴급' : 'BSOD, Update & Boot Now'}</span>
             </button>
           </div>
         </div>
@@ -2064,6 +2184,128 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
           </div>
         )}
 
+        {/* Collapsible BSOD Stop Code Lookup Drawer */}
+        {showBsodLookup && (
+          <div
+            aria-label={isKo ? '블루스크린 스톱 코드 직접 조회' : 'BSOD Stop Code Lookup'}
+            className={`p-4 rounded-xl border space-y-3 ${
+              isLight ? 'bg-rose-50/40 border-rose-200' : 'bg-slate-950/65 border-rose-500/30'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <ShieldAlert className={`w-4 h-4 shrink-0 ${isLight ? 'text-rose-700' : 'text-rose-400'}`} />
+                <h3 className="text-xs font-bold">
+                  {isKo
+                    ? `블루스크린(BSOD) 스톱 코드 직접 조회 · 원인 & 복구 매핑 (${bsodCatalogCount}종 수록)`
+                    : `BSOD Stop Code Lookup & Quick Fix Mapper (${bsodCatalogCount} codes)`}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowBsodLookup(false)}
+                className={`p-1 rounded-lg border text-xs cursor-pointer ${
+                  isLight ? 'bg-white border-slate-300 text-slate-600 hover:bg-slate-100' : 'bg-white/5 border-white/15 text-slate-300 hover:bg-white/10'
+                }`}
+                aria-label={isKo ? '블루스크린 코드 조회 닫기' : 'Close BSOD lookup'}
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={bsodLookupQuery}
+                onChange={(e) => setBsodLookupQuery(e.target.value)}
+                placeholder={
+                  isKo
+                    ? '스톱 코드 또는 심볼 검색 (예: 0x00000116, 124, CRITICAL_PROCESS_DIED, MEMORY, 0xC000021A)...'
+                    : 'Search BSOD hex code or symbol (e.g. 0x00000116, 124, CRITICAL_PROCESS_DIED)...'
+                }
+                aria-label={isKo ? '블루스크린 스톱 코드 검색어' : 'BSOD Stop Code search query'}
+                className={`w-full pl-8 pr-8 py-2 min-h-[36px] rounded-lg border text-xs outline-none ${
+                  isLight
+                    ? 'bg-white border-rose-200 text-slate-900 placeholder:text-slate-400 focus:border-rose-400'
+                    : 'bg-slate-900 border-white/15 text-slate-100 placeholder:text-slate-500 focus:border-rose-400'
+                }`}
+              />
+              {bsodLookupQuery && (
+                <button
+                  type="button"
+                  onClick={() => setBsodLookupQuery('')}
+                  aria-label={isKo ? '검색어 지우기' : 'Clear query'}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-200 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
+              {bsodLookupResults.length === 0 ? (
+                <div className={`text-xs py-4 text-center ${mutedText}`}>
+                  {isKo ? '일치하는 블루스크린 스톱 코드가 없습니다.' : 'No matching BSOD stop code found.'}
+                </div>
+              ) : (
+                bsodLookupResults.slice(0, bsodLookupQuery.trim() ? 20 : 8).map((entry) => {
+                  const mappedFix = helpMap[entry.recommendedFixKey];
+                  return (
+                    <div
+                      key={entry.code}
+                      className={`p-3 rounded-lg border flex flex-col md:flex-row md:items-center justify-between gap-2.5 ${
+                        isLight ? 'bg-white border-slate-200' : 'bg-slate-900/80 border-white/10'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                          <span className={`font-mono font-bold tabular-nums ${isLight ? 'text-rose-700' : 'text-rose-300'}`}>
+                            {entry.code}
+                          </span>
+                          <span className="font-mono font-semibold">{entry.symbol}</span>
+                        </div>
+                        <p className={`text-xs ${mutedText}`}>
+                          {isKo ? `${entry.causeKo} — ${entry.actionKo}` : `${entry.causeEn} — ${entry.actionEn}`}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        {onShowHelp && mappedFix && (
+                          <button
+                            type="button"
+                            onClick={() => onShowHelp(entry.recommendedFixKey, mappedFix.title, mappedFix.description)}
+                            aria-label={isKo ? `${mappedFix.title} 가이드 보기` : `Guide for ${mappedFix.title}`}
+                            className={`p-1.5 min-w-[32px] min-h-[32px] rounded-lg border flex items-center justify-center cursor-pointer ${
+                              isLight
+                                ? 'bg-slate-50 border-slate-300 text-slate-600 hover:text-indigo-700'
+                                : 'bg-white/5 border-white/15 text-slate-300 hover:text-indigo-300'
+                            }`}
+                          >
+                            <HelpCircle className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={isBusy || isExecuting}
+                          onClick={() => void onExecuteFixRef.current(entry.recommendedFixKey)}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[32px] rounded-lg border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50 ${
+                            isLight
+                              ? 'bg-rose-50 border-rose-300 text-rose-800 hover:bg-rose-100'
+                              : 'bg-rose-500/20 border-rose-500/40 text-rose-200 hover:bg-rose-500/30'
+                          }`}
+                        >
+                          <Play className="w-3 h-3" />
+                          <span>{mappedFix ? mappedFix.title : entry.recommendedFixKey}</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Scan Profiles Bar (Built-in Presets & Custom User Profiles) */}
         <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2176,11 +2418,11 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
               <span className={`ml-2 font-normal ${mutedText}`}>
                 · {scanDepth === 'deep'
                   ? (isKo
-                      ? `심층(${probeCounts.deep}항목): 8개 영역 전체 · DISM · WMI · NDIS · WinRE · 부팅/네트워크/보안 정밀 점검`
-                      : `Deep (${probeCounts.deep} probes): All 8 areas including DISM, WMI, NDIS, WinRE, boot & shell diagnostics`)
+                      ? `심층(${probeCounts.deep}항목): 8개 영역 전체 · 블루스크린(BSOD) 코드·덤프 · DISM · WMI · NDIS · WinRE 정밀 점검`
+                      : `Deep (${probeCounts.deep} probes): All 8 areas including BSOD stop codes, DISM, WMI, NDIS, WinRE & shell diagnostics`)
                   : (isKo
-                      ? `빠른 점검(${probeCounts.quick}항목): 업데이트 · 게이트웨이 · BSOD · 앱 충돌 · 디스크 · 빠른 시작 · 주변장치 · 보안`
-                      : `Quick (${probeCounts.quick} probes): Update, Gateway, BSOD, App crashes, Disk, Fast Startup, Peripherals & Security`)}
+                      ? `빠른 점검(${probeCounts.quick}항목): 업데이트 · 게이트웨이 · 블루스크린(BSOD) 코드 · 앱 충돌 · 디스크 · 빠른 시작 · 주변장치 · 보안`
+                      : `Quick (${probeCounts.quick} probes): Update, Gateway, BSOD stop codes, App crashes, Disk, Fast Startup, Peripherals & Security`)}
               </span>
             </span>
             <div className="flex items-center gap-2.5 shrink-0">
@@ -2803,17 +3045,32 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
                     )}
                     <span className="text-xs font-bold">
                       {isKo
-                        ? '블루스크린(BSOD) · 업데이트 · 앱 · 드라이버 오류 코드 분석'
+                        ? '블루스크린(BSOD) 스톱 코드 · 업데이트 · 앱 · 드라이버 오류 코드 분석'
                         : 'BSOD Stop Codes & Extracted Event Fault Analysis'}
                     </span>
                   </div>
-                  <span className={`text-[11px] font-mono tabular-nums ${mutedText}`}>
-                    {report.bsodEvents.length > 0 || report.diagnosticEvents.length > 0
-                      ? (isKo
-                          ? `BSOD ${report.bsodEvents.length}건 · 이벤트 코드 ${report.diagnosticEvents.length}건`
-                          : `${report.bsodEvents.length} BSOD · ${report.diagnosticEvents.length} event code(s)`)
-                      : (isKo ? '최근 감지된 코드 없음 (정상)' : 'No error codes detected')}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className={`text-[11px] font-mono tabular-nums ${mutedText}`}>
+                      {report.bsodEvents.length > 0 || report.diagnosticEvents.length > 0
+                        ? (isKo
+                            ? `BSOD 코드 ${report.bsodEvents.length}건 · 이벤트 코드 ${report.diagnosticEvents.length}건`
+                            : `${report.bsodEvents.length} BSOD · ${report.diagnosticEvents.length} event code(s)`)
+                        : (isKo
+                            ? 'BugCheck·Kernel-Power 41·.dmp 헤더·WHEA 점검 완료 (이상 없음)'
+                            : 'BugCheck, KP41, .dmp header & WHEA clean')}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowBsodLookup(true)}
+                      className={`px-2 py-0.5 rounded border text-[11px] font-semibold cursor-pointer transition-colors ${
+                        isLight
+                          ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                          : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
+                      }`}
+                    >
+                      {isKo ? '코드 직접 조회' : 'Lookup Code'}
+                    </button>
+                  </div>
                 </div>
 
                 {report.bsodEvents.length > 0 && (
@@ -3335,16 +3592,28 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
                     }`}
                   >
                     <div className="flex flex-wrap items-center gap-3">
-                      <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                      <label
+                        className={`inline-flex items-center gap-2 text-xs font-semibold ${
+                          activeSpecCtx.isOfflineTarget ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'
+                        }`}
+                      >
                         <input
                           type="checkbox"
-                          checked={createRestoreBeforeApply}
-                          disabled={isBusy}
+                          checked={createRestoreBeforeApply && !activeSpecCtx.isOfflineTarget}
+                          disabled={isBusy || activeSpecCtx.isOfflineTarget}
                           onChange={(e) => setCreateRestoreBeforeApply(e.target.checked)}
-                          className="w-4 h-4 accent-indigo-600 rounded cursor-pointer"
+                          className="w-4 h-4 accent-indigo-600 rounded cursor-pointer disabled:cursor-not-allowed"
                         />
                         <ShieldCheck className={`w-4 h-4 ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`} />
-                        <span>{isKo ? '적용 전 시스템 복원 지점 자동 생성 (권장)' : 'Create system restore point before applying'}</span>
+                        <span>
+                          {activeSpecCtx.isOfflineTarget
+                            ? (isKo
+                                ? `오프라인 대상(${activeSpecCtx.targetDrive}) 복원 지점 자동 생략`
+                                : `Restore point skipped for offline target (${activeSpecCtx.targetDrive})`)
+                            : (isKo
+                                ? '적용 전 시스템 복원 지점 자동 생성 (권장)'
+                                : 'Create system restore point before applying')}
+                        </span>
                       </label>
                       {restorePointState === 'creating' && (
                         <span className="text-xs text-indigo-400 inline-flex items-center gap-1">
@@ -3669,7 +3938,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
                                   )}
                                   <span aria-hidden="true" className={mutedText}>·</span>
                                   <span className={mutedText}>
-                                    {issue.needsReboot
+                                    {isIssueRebootRequired(issue)
                                       ? (isKo ? '재부팅 권장' : 'Reboot recommended')
                                       : (isKo ? '재부팅 없이 즉시 적용' : 'No reboot needed')}
                                   </span>
@@ -3824,7 +4093,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
 
                           {/* Failure Action Guidance + Wizard Fallback */}
                           {itemState === 'failed' && (() => {
-                            const cmdSpec = getFixCommandSpec(issue.recommendedFixKey);
+                            const cmdSpec = getContextualFixCommandSpec(issue.recommendedFixKey, activeSpecCtx);
                             return (
                               <div
                                 role="alert"
@@ -3841,7 +4110,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
                                       {isKo ? '자동 복구 실패 안내 및 수동 대처 방법' : 'Remediation Failed — Recommended Next Steps'}
                                     </div>
                                     <p className={isLight ? 'text-rose-900' : 'text-rose-200/90'}>
-                                      {failedReasons[issue.id] || getFailureGuidanceReason(report?.isWinPE)}
+                                      {failedReasons[issue.id] || getFailureGuidanceReason(activeSpecCtx)}
                                     </p>
                                   </div>
                                 </div>
@@ -3913,8 +4182,10 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
 
                           {/* Technical Specification & Live PowerShell Preview Drawer */}
                           {isTechExpanded && fixInfo && (() => {
-                            const cmdSpec = getFixCommandSpec(issue.recommendedFixKey);
-                            const regKeys = cmdSpec?.cmd ? extractRegistryKeysFromCommand(cmdSpec.cmd) : [];
+                            const cmdSpec = getContextualFixCommandSpec(issue.recommendedFixKey, activeSpecCtx);
+                            const regKeys = cmdSpec?.cmd && !activeSpecCtx.isOfflineTarget
+                              ? extractRegistryKeysFromCommand(cmdSpec.cmd)
+                              : [];
                             return (
                               <div
                                 className={`p-3 rounded-lg border text-xs space-y-2 ${
@@ -3993,15 +4264,17 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
       {/* Pre-Execution Command Preview & Registry Backup Confirmation Modal */}
       {previewCommandModal && (() => {
         const modalIssues = previewCommandModal.issues;
-        const allRegKeys = Array.from(
-          new Set(
-            modalIssues.flatMap((iss) => {
-              const spec = getFixCommandSpec(iss.recommendedFixKey);
-              return spec?.cmd ? extractRegistryKeysFromCommand(spec.cmd) : [];
-            })
-          )
-        );
-        const hasCautionItems = modalIssues.some((i) => !i.safeToBatch || i.needsReboot);
+        const allRegKeys = activeSpecCtx.isOfflineTarget
+          ? []
+          : Array.from(
+              new Set(
+                modalIssues.flatMap((iss) => {
+                  const spec = getContextualFixCommandSpec(iss.recommendedFixKey, activeSpecCtx);
+                  return spec?.cmd ? extractRegistryKeysFromCommand(spec.cmd) : [];
+                })
+              )
+            );
+        const hasCautionItems = modalIssues.some((i) => !i.safeToBatch || isIssueRebootRequired(i));
         const isInspectOnly = previewCommandModal.mode === 'inspect';
 
         return (
@@ -4030,10 +4303,12 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
                             : `Confirm Fix Execution (${modalIssues.length} item(s))`)}
                     </h3>
                     <p className={`text-[11px] font-mono ${mutedText}`}>
-                      {runtimeCtx.isLive && runtimeCtx.isWinPE
-                        ? (isKo ? `실행 대상: WinPE 오프라인 (${runtimeCtx.targetDrive})` : `Target: WinPE Offline (${runtimeCtx.targetDrive})`)
-                        : runtimeCtx.isLive
-                        ? (isKo ? '실행 대상: 실시간 Windows OS' : 'Target: Live Windows OS')
+                      {activeSpecCtx.isLive && activeSpecCtx.isWinPE
+                        ? (isKo ? `실행 대상: WinPE 오프라인 (${activeSpecCtx.targetDrive})` : `Target: WinPE Offline (${activeSpecCtx.targetDrive})`)
+                        : activeSpecCtx.isLive && activeSpecCtx.isOfflineTarget
+                        ? (isKo ? `실행 대상: 멀티 부팅 오프라인 (${activeSpecCtx.targetDrive})` : `Target: Multi-Boot Offline (${activeSpecCtx.targetDrive})`)
+                        : activeSpecCtx.isLive
+                        ? (isKo ? `실행 대상: 실시간 Windows OS (${activeSpecCtx.targetDrive})` : `Target: Live Windows OS (${activeSpecCtx.targetDrive})`)
                         : (isKo ? '실행 환경: 미리보기 시뮬레이션' : 'Target: Preview Simulation')}
                     </p>
                   </div>
@@ -4092,8 +4367,9 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
 
                 <div className="space-y-3">
                   {modalIssues.map((iss, idx) => {
-                    const spec = getFixCommandSpec(iss.recommendedFixKey);
+                    const spec = getContextualFixCommandSpec(iss.recommendedFixKey, activeSpecCtx);
                     const helpEntry = helpMap[iss.recommendedFixKey];
+                    const offlineBlocked = activeSpecCtx.isOfflineTarget && spec && !spec.offlineSupported;
                     return (
                       <div
                         key={`modal-${iss.id}-${idx}`}
@@ -4110,7 +4386,12 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
                             <div className={`text-[11px] font-mono tabular-nums ${mutedText}`}>
                               {iss.recommendedFixKey}
                               {!iss.safeToBatch ? (isKo ? ' · 주의 필요' : ' · Caution') : ''}
-                              {iss.needsReboot ? (isKo ? ' · 재부팅 권장' : ' · Reboot recommended') : ''}
+                              {isIssueRebootRequired(iss) ? (isKo ? ' · 재부팅 권장' : ' · Reboot recommended') : ''}
+                              {spec?.isOfflineAdapted
+                                ? (isKo ? ` · ${spec.targetDrive} 오프라인 전용 명령` : ` · Offline ${spec.targetDrive}`)
+                                : offlineBlocked
+                                ? (isKo ? ` · 부팅 후 실행 필요` : ` · Requires live OS`)
+                                : ''}
                             </div>
                           </div>
                           {spec?.cmd && (
