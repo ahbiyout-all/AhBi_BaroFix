@@ -1,3 +1,20 @@
+# 🛠 AhBi_BaroFix v0.9.5 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.9.5 (Auto-Update Popup Trigger Refinement, Global Action Lock & Enhanced Task Progress Animations)
+- **배포일**: 2026년 12월 14일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 자동 업데이트 팝업 트리거 개편 · 상단 우측 깜빡이는 아이콘 클릭 연동 (`App.tsx`, `EngineerMenuBar.tsx`)
+- **자동 팝업 해제 및 상단 우측 깜빡임 아이콘 도입**: 앱 실행 시 팝업이 자동으로 뜨지 않도록 개편하고, 최신 릴리즈가 감지되면 상단 우측의 **업데이트** 버튼 아이콘이 깜빡이며(Glow & Pulsing Badge), 사용자가 직접 클릭할 때만 업데이트 모달(`GITHUB_UPDATE`)이 열리도록 UX를 개선했습니다.
+
+### 2. 전역 작업 실행 잠금(Action Lock) 및 강화된 진행 애니메이션 (`App.tsx`, `App.css`)
+- **동시 작업 방지 전역 백드롭 오버레이**: 시스템 복구 또는 커널 명령 실행 중(`isExecuting === true`)에는 투명 백드롭 오버레이가 활성화되어 다른 중복 클릭이나 충돌 작업을 원천 방지합니다.
+- **다중 링 회전 및 Shimmer 진행 애니메이션 강화**: 우측 상단 플로팅 진행 지표에 이중 링 회전 스피너, 웨이브 핑 이펙트, 은은한 Shimmer 그라데이션 및 명확한 상태 안내 문구를 적용해 작업 진행 상태 시인성을 극대화했습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.9.4 (PATCH) 노트 (Patch Notes)
 
 ## 📅 패치 개요

@@ -327,27 +327,7 @@ const App: React.FC = () => {
     const performAutoUpdateCheck = async () => {
       if (!gitHubUpdaterService.isAutoCheckEnabled()) return;
       try {
-        const updateRes = await gitHubUpdaterService.checkForUpdates(false);
-        const alreadyNotified = autoNotifiedVersionsRef.current.has(updateRes.latestVersion);
-        if (
-          updateRes.hasUpdate &&
-          !updateRes.isDismissed &&
-          !alreadyNotified &&
-          updateRes.releaseInfo &&
-          useModalStore.getState().activeModal === null
-        ) {
-          autoNotifiedVersionsRef.current.add(updateRes.latestVersion);
-          openModal('GITHUB_UPDATE', {
-            releaseInfo: updateRes.releaseInfo,
-            currentVersion: updateRes.currentVersion,
-            latestVersion: updateRes.latestVersion
-          });
-          addLog(langRef.current === 'KO'
-            ? `[자동 업데이트] 새로운 릴리즈가 감지되어 알림 창이 자동 실행되었습니다 (v${updateRes.latestVersion})`
-            : `[AUTO-UPDATER] New release detected, popup executed automatically (v${updateRes.latestVersion})`,
-            'info'
-          );
-        }
+        await gitHubUpdaterService.checkForUpdates(false);
       } catch {
         // Silent background handle
       }
@@ -593,19 +573,30 @@ ${exePath}
           <div className={`${isStandalone ? 'max-w-full' : 'max-w-6xl'} mx-auto space-y-6 pb-8 relative z-10`}>
             <div className="min-h-[400px] relative">
               {isExecuting && (
-                <div className="fixed top-12 right-8 z-[200] flex items-center gap-4 px-6 py-3 bg-blue-600/90 backdrop-blur-xl text-white rounded-[24px] shadow-[0_20px_50px_rgba(37,99,235,0.4)] border border-white/20 animate-in fade-in slide-in-from-right-8 duration-500">
-                  <div className="relative">
-                    <div className="w-6 h-6 border-2 border-white/20 rounded-full"></div>
-                    <div className="absolute inset-0 w-6 h-6 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                    <div className="absolute inset-0 flex items-center justify-center">
-                      <div className="w-1 h-1 bg-white rounded-full animate-pulse" />
+                <>
+                  {/* Global action lock backdrop overlay preventing other concurrent user actions */}
+                  <div className="fixed inset-0 z-[185] bg-slate-950/30 backdrop-blur-[1.5px] cursor-wait pointer-events-auto transition-opacity duration-300 animate-in fade-in" />
+                  
+                  {/* Enhanced Task Progress Floating Indicator with multi-ring animation and shimmer */}
+                  <div className="fixed top-12 right-8 z-[200] flex items-center gap-4 px-6 py-3.5 bg-gradient-to-r from-blue-600/95 via-indigo-600/95 to-purple-600/95 backdrop-blur-2xl text-white rounded-[24px] shadow-[0_20px_60px_rgba(37,99,235,0.6)] border border-white/30 animate-in fade-in slide-in-from-right-8 duration-500 overflow-hidden before:absolute before:inset-0 before:bg-[linear-gradient(90deg,transparent,rgba(255,255,255,0.25),transparent)] before:animate-[shimmer_2s_infinite]">
+                    <div className="relative flex items-center justify-center">
+                      <div className="absolute w-8 h-8 rounded-full border-2 border-white/30 animate-ping" />
+                      <div className="w-7 h-7 border-2 border-white/20 rounded-full"></div>
+                      <div className="absolute inset-0 w-7 h-7 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
+                      <div className="absolute inset-0 flex items-center justify-center">
+                        <div className="w-2 h-2 bg-white rounded-full animate-pulse shadow-[0_0_10px_#ffffff]" />
+                      </div>
+                    </div>
+                    <div className="flex flex-col relative z-10">
+                      <span className="text-[11px] font-black uppercase tracking-[0.2em] leading-none mb-1 text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.3)]">
+                        {lang === 'KO' ? '시스템 명령 실행 및 잠금 중' : 'EXECUTING KERNEL & LOCKED'}
+                      </span>
+                      <span className="text-[9px] font-bold text-indigo-100/80 uppercase tracking-widest animate-pulse">
+                        {lang === 'KO' ? '다른 작업이 제한됩니다 · 진행 중...' : 'OTHER ACTIONS BLOCKED · PROCESSING...'}
+                      </span>
                     </div>
                   </div>
-                  <div className="flex flex-col">
-                    <span className="text-[11px] font-black uppercase tracking-[0.2em] leading-none mb-1">{lang === 'KO' ? '시스템 명령 실행 중' : 'EXECUTING SYSTEM KERNEL'}</span>
-                    <span className="text-[9px] font-bold text-white/60 uppercase tracking-widest animate-pulse">{lang === 'KO' ? '데이터 동기화 대기...' : 'WAITING FOR SYNC...'}</span>
-                  </div>
-                </div>
+                </>
               )}
               <React.Suspense fallback={<LazyFallback message={lang === 'KO' ? '기타 오류 해결 (원클릭) 모듈 로딩 중...' : 'Loading One-Click Misc Fixes Module...'} />}>
                 <MicroAppErrorBoundary moduleId="extra" moduleName="ExtraFixesModule">

@@ -145,26 +145,32 @@ export const EngineerMenuBar: React.FC<EngineerMenuBarProps> = ({ lang, onQuit }
           </button>
         </div>
 
-        {/* GitHub Update Check Button */}
+        {/* GitHub Update Check Button (Blinking when update available) */}
         <button
           type="button"
           onClick={() => openModal('GITHUB_UPDATE')}
-          aria-label={isKo ? '업데이트 확인' : 'Check for Updates'}
+          aria-label={isKo ? '새 버전 업데이트 확인' : 'Check for Updates'}
           title={
             updateSnapshot.hasUpdate
               ? (isKo
-                  ? `새 버전 v${updateSnapshot.latestVersion} 확인됨 (클릭하여 업데이트)`
-                  : `New release v${updateSnapshot.latestVersion} available`)
+                  ? `새 버전 v${updateSnapshot.latestVersion} 사용 가능 (클릭하여 팝업 열기)`
+                  : `New release v${updateSnapshot.latestVersion} available (Click to open popup)`)
               : (isKo ? 'GitHub Releases 업데이트 확인' : 'Check for Updates')
           }
-          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 border whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+          className={`relative px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 border whitespace-nowrap shrink-0 cursor-pointer transition-all ${
             updateSnapshot.hasUpdate
               ? isLight
-                ? 'border-emerald-400 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                : 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                ? 'border-emerald-500 bg-emerald-100/90 text-emerald-900 shadow-[0_0_15px_rgba(16,185,129,0.4)] animate-pulse'
+                : 'border-emerald-400 bg-emerald-500/25 text-emerald-200 shadow-[0_0_20px_rgba(52,211,153,0.5)] animate-pulse'
               : menuControlClass
           }`}
         >
+          {updateSnapshot.hasUpdate && (
+            <span className="absolute -top-1 -right-1 flex h-2.5 w-2.5">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
+            </span>
+          )}
           <Download className={`w-3.5 h-3.5 ${updateSnapshot.hasUpdate ? 'text-emerald-500 animate-bounce' : 'text-indigo-400'}`} />
           <span className="hidden md:inline">
             {updateSnapshot.hasUpdate
