@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { SYSTEM_ICONS } from '@/constants';
 import { Language } from '@/types';
 import { systemApi } from '@/services/systemApi';
+import { useModalStore } from '@/store/useModalStore';
 import {
   CURRENT_APP_VERSION,
   GitHubReleaseInfo,
@@ -83,6 +84,12 @@ export const GitHubUpdateModal: React.FC<GitHubUpdateModalProps> = ({
     percent: number | null;
   } | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const setModalCloseLocked = useModalStore((s) => s.setModalCloseLocked);
+
+  useEffect(() => {
+    setModalCloseLocked(isOpen && (downloadState === 'downloading' || downloadState === 'launching'));
+    return () => setModalCloseLocked(false);
+  }, [isOpen, downloadState, setModalCloseLocked]);
 
   const runCheck = useCallback(
     async (force: boolean) => {

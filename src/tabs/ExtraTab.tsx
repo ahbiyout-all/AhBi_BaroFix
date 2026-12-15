@@ -225,9 +225,10 @@ const ExtraTab: React.FC<MiscTabProps> = ({
     DISK: false
   });
 
-  // '/' shortcut switches to catalog tab and focuses search bar
+  // '/' shortcut switches to catalog tab and focuses search bar (disabled during active task lock)
   React.useEffect(() => {
     const handleKeyShortcut = (e: KeyboardEvent) => {
+      if (useAppStore.getState().activeTaskLock || actionLockRef.current) return;
       if (e.key === '/' && !['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement)?.tagName || '')) {
         e.preventDefault();
         handleSelectFeatureTab('catalog');

@@ -16,6 +16,16 @@ export interface WinpeDriveInfo {
   version: string;
 }
 
+export interface ActiveTaskLock {
+  source: 'system' | 'diagnostics';
+  labelKo: string;
+  labelEn: string;
+  detailKo?: string;
+  detailEn?: string;
+  progress?: number | null;
+  cancellable?: boolean;
+}
+
 interface AppState {
   lang: Language;
   setLang: (lang: Language) => void;
@@ -78,6 +88,8 @@ interface AppState {
   setPostRebootContinueRequest: (session: RebootResumeSession | null) => void;
   simulatedRebootOverlay: { active: boolean; session: RebootResumeSession | null };
   setSimulatedRebootOverlay: (overlay: { active: boolean; session: RebootResumeSession | null }) => void;
+  activeTaskLock: ActiveTaskLock | null;
+  setActiveTaskLock: (lock: ActiveTaskLock | null) => void;
 }
 
 const getInitialTabData = () => {
@@ -257,4 +269,6 @@ export const useAppStore = create<AppState>((set) => ({
   setPostRebootContinueRequest: (postRebootContinueRequest) => set({ postRebootContinueRequest }),
   simulatedRebootOverlay: { active: false, session: null },
   setSimulatedRebootOverlay: (simulatedRebootOverlay) => set({ simulatedRebootOverlay }),
+  activeTaskLock: null,
+  setActiveTaskLock: (activeTaskLock) => set({ activeTaskLock }),
 }));

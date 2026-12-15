@@ -29,9 +29,11 @@ export const EngineerMenuBar: React.FC<EngineerMenuBarProps> = ({ lang, onQuit }
     themeId,
     setThemeId,
     uiScale,
-    setUiScale
+    setUiScale,
+    activeTaskLock
   } = useAppStore();
   const { openModal } = useModalStore();
+  const isActionLocked = Boolean(activeTaskLock);
 
   const isElectron = typeof window !== 'undefined' && Boolean(window.electron);
   const [isWindowMaximized, setIsWindowMaximized] = useState(false);
@@ -86,7 +88,7 @@ export const EngineerMenuBar: React.FC<EngineerMenuBarProps> = ({ lang, onQuit }
           void systemApi.maximizeApp();
         }
       }}
-      className={`w-full border-b pl-4 ${isElectron ? 'pr-2 drag' : 'pr-4'} py-1.5 flex items-center justify-between gap-4 text-xs shrink-0 select-none z-50 transition-colors ${
+      className={`w-full border-b pl-4 ${isElectron ? 'pr-2 drag' : 'pr-4'} py-1.5 flex items-center justify-between gap-4 text-xs shrink-0 select-none z-[195] transition-colors ${
         isLight
           ? 'bg-slate-50/95 border-slate-200 text-slate-800'
           : 'bg-slate-950/95 border-slate-800/80 text-slate-200'
@@ -145,39 +147,51 @@ export const EngineerMenuBar: React.FC<EngineerMenuBarProps> = ({ lang, onQuit }
           </button>
         </div>
 
-        {/* GitHub Update Check Button (Blinking when update available) */}
-        <button
-          type="button"
-          onClick={() => openModal('GITHUB_UPDATE')}
-          aria-label={isKo ? '새 버전 업데이트 확인' : 'Check for Updates'}
-          title={
-            updateSnapshot.hasUpdate
-              ? (isKo
-                  ? `새 버전 v${updateSnapshot.latestVersion} 사용 가능 (클릭하여 팝업 열기)`
-                  : `New release v${updateSnapshot.latestVersion} available (Click to open popup)`)
-              : (isKo ? 'GitHub Releases 업데이트 확인' : 'Check for Updates')
-          }
-          className={`relative px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 border whitespace-nowrap shrink-0 cursor-pointer transition-all ${
-            updateSnapshot.hasUpdate
-              ? isLight
-                ? 'border-emerald-500 bg-emerald-100/90 text-emerald-900 shadow-[0_0_15px_rgba(16,185,129,0.4)] animate-pulse'
-                : 'border-emerald-400 bg-emerald-500/25 text-emerald-200 shadow-[0_0_20px_rgba(52,211,153,0.5)] animate-pulse'
-              : menuControlClass
-          }`}
-        >
-          {updateSnapshot.hasUpdate && (
-            <span className="absolute -top-1 -right-1 flex h-2.5 w-2.5">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
-            </span>
-          )}
-          <Download className={`w-3.5 h-3.5 ${updateSnapshot.hasUpdate ? 'text-emerald-500 animate-bounce' : 'text-indigo-400'}`} />
-          <span className="hidden md:inline">
-            {updateSnapshot.hasUpdate
-              ? `v${updateSnapshot.latestVersion}`
-              : (isKo ? '업데이트' : 'Updates')}
-          </span>
-        </button>
+        {/* GitHub Update Check Button (Blinking when un-dismissed update is available) */}
+        {(() => {
+          const shouldBlink = updateSnapshot.hasUpdate && !updateSnapshot.isDismissed;
+          return (
+            <button
+              type="button"
+              disabled={isActionLocked}
+              onClick={() => openModal('GITHUB_UPDATE')}
+              aria-label={isKo ? '새 버전 업데이트 확인' : 'Check for Updates'}
+              title={
+                isActionLocked
+                  ? (isKo ? '작업 진행 중에는 업데이트 창을 열 수 없습니다' : 'Blocked while task is running')
+                  : updateSnapshot.hasUpdate
+                  ? (isKo
+                      ? `새 버전 v${updateSnapshot.latestVersion} 사용 가능 (클릭하여 팝업 열기)`
+                      : `New release v${updateSnapshot.latestVersion} available (Click to open popup)`)
+                  : (isKo ? 'GitHub Releases 업데이트 확인' : 'Check for Updates')
+              }
+              className={`relative px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 border whitespace-nowrap shrink-0 transition-all disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer ${
+                shouldBlink
+                  ? isLight
+                    ? 'border-emerald-500 bg-emerald-100/90 text-emerald-900 shadow-[0_0_15px_rgba(16,185,129,0.4)] animate-pulse'
+                    : 'border-emerald-400 bg-emerald-500/25 text-emerald-200 shadow-[0_0_20px_rgba(52,211,153,0.5)] animate-pulse'
+                  : updateSnapshot.hasUpdate
+                  ? isLight
+                    ? 'border-emerald-400 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                    : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                  : menuControlClass
+              }`}
+            >
+              {shouldBlink && (
+                <span className="absolute -top-1 -right-1 flex h-2.5 w-2.5">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
+                </span>
+              )}
+              <Download className={`w-3.5 h-3.5 ${shouldBlink ? 'text-emerald-500 animate-bounce' : updateSnapshot.hasUpdate ? 'text-emerald-400' : 'text-indigo-400'}`} />
+              <span className="hidden md:inline">
+                {updateSnapshot.hasUpdate
+                  ? `v${updateSnapshot.latestVersion}`
+                  : (isKo ? '업데이트' : 'Updates')}
+              </span>
+            </button>
+          );
+        })()}
 
         {/* Light / Dark Quick Switch */}
         <button

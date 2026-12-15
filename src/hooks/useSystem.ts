@@ -17,6 +17,7 @@ export const useSystem = (lang: 'KO' | 'EN') => {
   const [currentUser, setCurrentUser] = useState('');
   const [showRebootToast, setShowRebootToast] = useState(false);
   const [isExecuting, setIsExecuting] = useState(false);
+  const activeExecCountRef = useRef(0);
   const [hasPowerShell, setHasPowerShell] = useState<boolean | null>(null);
   const [autoRestore, setAutoRestore] = useState(() => {
     return safeStorage.getItem('ahbiyout_auto_restore') === 'true';
@@ -272,7 +273,20 @@ export const useSystem = (lang: 'KO' | 'EN') => {
     }
 
     if (!silence) {
+      activeExecCountRef.current += 1;
       setIsExecuting(true);
+      const store = useAppStore.getState();
+      if (store.activeTaskLock?.source !== 'diagnostics') {
+        store.setActiveTaskLock({
+          source: 'system',
+          labelKo: description || '시스템 명령 실행 중',
+          labelEn: description || 'Executing System Kernel',
+          detailKo: '다른 작업이 제한됩니다 · 명령 처리 중...',
+          detailEn: 'Other actions blocked · Processing...',
+          progress: null,
+          cancellable: false
+        });
+      }
     }
 
     try {
@@ -375,7 +389,14 @@ export const useSystem = (lang: 'KO' | 'EN') => {
       return allSuccess;
     } finally {
       if (!silence) {
-        setIsExecuting(false);
+        activeExecCountRef.current = Math.max(0, activeExecCountRef.current - 1);
+        if (activeExecCountRef.current === 0) {
+          setIsExecuting(false);
+          const store = useAppStore.getState();
+          if (store.activeTaskLock?.source === 'system') {
+            store.setActiveTaskLock(null);
+          }
+        }
       }
     }
   }, [lang, addLog, hasPowerShell, checkPowerShell, autoRestore, createRestorePoint]);
@@ -393,7 +414,20 @@ export const useSystem = (lang: 'KO' | 'EN') => {
     }
 
     if (!silence) {
+      activeExecCountRef.current += 1;
       setIsExecuting(true);
+      const store = useAppStore.getState();
+      if (store.activeTaskLock?.source !== 'diagnostics') {
+        store.setActiveTaskLock({
+          source: 'system',
+          labelKo: description || `${action} 실행 중`,
+          labelEn: description || `Executing ${action}`,
+          detailKo: '다른 작업이 제한됩니다 · 안전 복구 처리 중...',
+          detailEn: 'Other actions blocked · Applying system fix...',
+          progress: null,
+          cancellable: false
+        });
+      }
     }
     
     try {
@@ -424,7 +458,14 @@ export const useSystem = (lang: 'KO' | 'EN') => {
       return result;
     } finally {
       if (!silence) {
-        setIsExecuting(false);
+        activeExecCountRef.current = Math.max(0, activeExecCountRef.current - 1);
+        if (activeExecCountRef.current === 0) {
+          setIsExecuting(false);
+          const store = useAppStore.getState();
+          if (store.activeTaskLock?.source === 'system') {
+            store.setActiveTaskLock(null);
+          }
+        }
       }
     }
   }, [lang, addLog, hasPowerShell, checkPowerShell, autoRestore, createRestorePoint]);

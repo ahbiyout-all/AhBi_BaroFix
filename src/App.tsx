@@ -52,7 +52,8 @@ const App: React.FC = () => {
     pendingRebootNotice,
     setPendingRebootNotice,
     setPostRebootContinueRequest,
-    simulatedRebootOverlay
+    simulatedRebootOverlay,
+    activeTaskLock
   } = useAppStore();
 
   const { 
@@ -74,6 +75,19 @@ const App: React.FC = () => {
     hasPowerShell,
     loadTodayLogs
   } = useSystem(lang);
+
+  const isActionLocked = isExecuting || Boolean(activeTaskLock);
+  const mainRef = useRef<HTMLElement>(null);
+  const footerContainerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const toggleInert = (el: HTMLElement | null) => {
+      if (!el) return;
+      (el as unknown as { inert: boolean }).inert = isActionLocked;
+    };
+    toggleInert(mainRef.current);
+    toggleInert(footerContainerRef.current);
+  }, [isActionLocked]);
 
   const theme = THEMES[themeId] || THEMES.black;
   const t = I18N[lang] || I18N.KO;
@@ -318,8 +332,7 @@ const App: React.FC = () => {
     height: scaleFactor > 0 ? `${100 / scaleFactor}vh` : '100vh',
   };
 
-  // GitHub Releases Live Auto-Updater - Automatic Execution Effect
-  const autoNotifiedVersionsRef = useRef<Set<string>>(new Set());
+  // GitHub Releases Live Auto-Updater - Silent Background Check (Manual Blinking Header Trigger)
   const langRef = useRef(lang);
   langRef.current = lang;
 
@@ -333,17 +346,26 @@ const App: React.FC = () => {
       }
     };
 
+    const handleOnlineCheck = () => {
+      if (!gitHubUpdaterService.getUpdateSnapshot().checkedAt) {
+        void performAutoUpdateCheck();
+      }
+    };
+
     // Initial check 2.5s after launch
     const initialTimer = setTimeout(performAutoUpdateCheck, 2500);
 
     // Periodic check every 30 minutes
     const intervalTimer = setInterval(performAutoUpdateCheck, 30 * 60 * 1000);
 
+    window.addEventListener('online', handleOnlineCheck);
+
     return () => {
       clearTimeout(initialTimer);
       clearInterval(intervalTimer);
+      window.removeEventListener('online', handleOnlineCheck);
     };
-  }, [openModal, addLog]);
+  }, []);
 
   // Windows Fix Wizard Knowledge Base: log offline deferred standby and automatic recovery sync once
   const loggedKbOfflineRef = useRef<boolean>(false);
@@ -397,25 +419,38 @@ const App: React.FC = () => {
     };
   }, [addLog]);
 
-  // Remove the old hasCheckedAdmin effect since we do it inside initPaths now
+  // Keyboard shortcuts with lock & modal close protection
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Toggle help mode with '?' key (only when not typing in an input)
-      if (e.key === '?' && !['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement).tagName)) {
+      const targetEl = e.target as HTMLElement | null;
+      const isEditable =
+        targetEl &&
+        (['INPUT', 'TEXTAREA', 'SELECT'].includes(targetEl.tagName) || targetEl.isContentEditable);
+
+      // Toggle help mode with '?' key (blocked during active system lock or while typing)
+      if (e.key === '?' && !isEditable) {
+        if (useAppStore.getState().activeTaskLock) return;
         e.preventDefault();
         setIsHelpMode(prev => !prev);
       }
-      
+
       // Reset zoom with Ctrl + 0
       if (e.key === '0' && e.ctrlKey) {
         e.preventDefault();
         setUiScale(100);
       }
-      
-      // ESC key to close modals or exit help mode
+
+      // ESC key to close dismissible modals or exit help mode
       if (e.key === 'Escape') {
+        const modalState = useModalStore.getState();
+        if (modalState.activeModal) {
+          if (modalState.modalCloseLocked || modalState.activeModal === 'REBOOT_GUIDANCE') {
+            return;
+          }
+          modalState.closeModal();
+          return;
+        }
         setIsHelpMode(false);
-        closeModal();
       }
     };
 
@@ -565,35 +600,79 @@ ${exePath}
         </div>
       )}
 
-      <main className={`flex-1 flex flex-col overflow-hidden relative ${isStandalone ? 'standalone-main' : ''}`}>
+      <main ref={mainRef} className={`flex-1 flex flex-col overflow-hidden relative ${isStandalone ? 'standalone-main' : ''}`}>
         <div id="main-scroll-container" className={`flex-1 overflow-y-auto ${isStandalone ? 'p-2 lg:p-3' : 'p-3 sm:p-4 lg:p-6'} custom-scrollbar bg-gradient-to-b ${theme.bgFrom} to-transparent relative overflow-x-hidden`}>
           {/* Subtle Grid Background for Content */}
           <div className="absolute inset-0 opacity-[0.02] pointer-events-none bg-[linear-gradient(to_right,#80808012_1px,transparent_1px),linear-gradient(to_bottom,#80808012_1px,transparent_1px)] bg-[size:40px_40px]" />
 
           <div className={`${isStandalone ? 'max-w-full' : 'max-w-6xl'} mx-auto space-y-6 pb-8 relative z-10`}>
             <div className="min-h-[400px] relative">
-              {isExecuting && (
+              {isActionLocked && (
                 <>
-                  {/* Global action lock backdrop overlay preventing other concurrent user actions */}
-                  <div className="fixed inset-0 z-[185] bg-slate-950/30 backdrop-blur-[1.5px] cursor-wait pointer-events-auto transition-opacity duration-300 animate-in fade-in" />
-                  
-                  {/* Enhanced Task Progress Floating Indicator with multi-ring animation and shimmer */}
-                  <div className="fixed top-12 right-8 z-[200] flex items-center gap-4 px-6 py-3.5 bg-gradient-to-r from-blue-600/95 via-indigo-600/95 to-purple-600/95 backdrop-blur-2xl text-white rounded-[24px] shadow-[0_20px_60px_rgba(37,99,235,0.6)] border border-white/30 animate-in fade-in slide-in-from-right-8 duration-500 overflow-hidden before:absolute before:inset-0 before:bg-[linear-gradient(90deg,transparent,rgba(255,255,255,0.25),transparent)] before:animate-[shimmer_2s_infinite]">
-                    <div className="relative flex items-center justify-center">
-                      <div className="absolute w-8 h-8 rounded-full border-2 border-white/30 animate-ping" />
-                      <div className="w-7 h-7 border-2 border-white/20 rounded-full"></div>
-                      <div className="absolute inset-0 w-7 h-7 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                      <div className="absolute inset-0 flex items-center justify-center">
+                  {/* Global action lock backdrop overlay preventing concurrent user actions while preserving top window controls */}
+                  <div
+                    aria-hidden="true"
+                    className="fixed inset-0 z-[185] bg-slate-950/35 backdrop-blur-[1.5px] cursor-wait pointer-events-auto transition-opacity duration-300"
+                  />
+
+                  {/* Enhanced Task Progress Floating Indicator with multi-ring orbital spinner, shimmer & live task bar */}
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="fixed top-14 right-6 z-[200] w-[min(360px,calc(100vw-2rem))] rounded-2xl bg-gradient-to-br from-blue-600/95 via-indigo-600/95 to-purple-700/95 backdrop-blur-2xl text-white shadow-[0_20px_50px_rgba(37,99,235,0.55)] border border-white/25 px-4 py-3 overflow-hidden before:pointer-events-none before:absolute before:inset-0 before:bg-[linear-gradient(100deg,transparent,rgba(255,255,255,0.22),transparent)] before:animate-[shimmer_2.2s_infinite]"
+                  >
+                    <div className="relative z-10 flex items-center gap-3.5">
+                      <div className="relative flex items-center justify-center shrink-0 w-9 h-9">
+                        <div className="absolute inset-0 rounded-full border-2 border-white/30 animate-ping" />
+                        <div className="w-8 h-8 border-2 border-white/25 rounded-full" />
+                        <div className="absolute w-8 h-8 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                        <div className="absolute w-5 h-5 border-2 border-cyan-200/80 border-b-transparent rounded-full animate-[spin_1.2s_linear_infinite_reverse]" />
                         <div className="w-2 h-2 bg-white rounded-full animate-pulse shadow-[0_0_10px_#ffffff]" />
                       </div>
+
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-black tracking-wide text-white truncate drop-shadow-[0_1px_2px_rgba(0,0,0,0.3)]">
+                            {activeTaskLock
+                              ? (lang === 'KO' ? activeTaskLock.labelKo : activeTaskLock.labelEn)
+                              : (lang === 'KO' ? '시스템 작업 실행 중 (잠금)' : 'EXECUTING SYSTEM TASK (LOCKED)')}
+                          </span>
+                          {typeof activeTaskLock?.progress === 'number' && (
+                            <span className="text-[10px] font-mono tabular-nums font-bold px-1.5 py-0.5 rounded bg-white/15 text-white shrink-0">
+                              {Math.min(100, Math.max(0, Math.round(activeTaskLock.progress)))}%
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 text-[10px] font-semibold text-indigo-100/90 truncate">
+                          {activeTaskLock
+                            ? (lang === 'KO'
+                                ? (activeTaskLock.detailKo || '다른 작업이 제한됩니다 · 완료 시 자동 해제')
+                                : (activeTaskLock.detailEn || 'Other actions blocked · Unlocks automatically'))
+                            : (lang === 'KO' ? '다른 작업이 제한됩니다 · 진행 중...' : 'OTHER ACTIONS BLOCKED · PROCESSING...')}
+                        </p>
+                      </div>
+
+                      {activeTaskLock?.cancellable && (
+                        <button
+                          type="button"
+                          onClick={() => window.dispatchEvent(new CustomEvent('ahbi-cancel-active-scan'))}
+                          className="shrink-0 px-2.5 py-1 rounded-lg bg-white/15 hover:bg-rose-500/80 border border-white/25 text-[10px] font-bold text-white transition-colors cursor-pointer"
+                        >
+                          {lang === 'KO' ? '중지' : 'Stop'}
+                        </button>
+                      )}
                     </div>
-                    <div className="flex flex-col relative z-10">
-                      <span className="text-[11px] font-black uppercase tracking-[0.2em] leading-none mb-1 text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.3)]">
-                        {lang === 'KO' ? '시스템 명령 실행 및 잠금 중' : 'EXECUTING KERNEL & LOCKED'}
-                      </span>
-                      <span className="text-[9px] font-bold text-indigo-100/80 uppercase tracking-widest animate-pulse">
-                        {lang === 'KO' ? '다른 작업이 제한됩니다 · 진행 중...' : 'OTHER ACTIONS BLOCKED · PROCESSING...'}
-                      </span>
+
+                    {/* Progress bar track */}
+                    <div className="relative z-10 mt-2.5 h-1.5 w-full rounded-full bg-slate-950/35 overflow-hidden">
+                      {typeof activeTaskLock?.progress === 'number' ? (
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-cyan-300 via-white to-emerald-300 transition-[width] duration-300 ease-out"
+                          style={{ width: `${Math.min(100, Math.max(4, activeTaskLock.progress))}%` }}
+                        />
+                      ) : (
+                        <div className="h-full w-1/3 rounded-full bg-gradient-to-r from-cyan-300 via-white to-indigo-200 animate-loading-bar" />
+                      )}
                     </div>
                   </div>
                 </>
@@ -622,7 +701,9 @@ ${exePath}
       </main>
 
       <AccessibleStatusBanner />
-      {!isStandalone && <Footer theme={theme} />}
+      <div ref={footerContainerRef}>
+        {!isStandalone && <Footer theme={theme} />}
+      </div>
 
       <style>{`
         .drag { -webkit-app-region: drag; }

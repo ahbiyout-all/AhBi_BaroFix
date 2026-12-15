@@ -1,4 +1,4 @@
-# 📝 AhBi_BaroFix - 구글 블로거(Blogger) 공식 배포 문서 (`v0.9.5`)
+# 📝 AhBi_BaroFix - 구글 블로거(Blogger) 공식 배포 문서 (`v0.9.6`)
 
 > 이 문서는 구글 블로그([https://ahbiyoutvibe.blogspot.com/](https://ahbiyoutvibe.blogspot.com/)) 게시 시 그대로 복사하여 사용할 수 있도록 **[작성 모드 (서식 있는 텍스트)]**와 **[HTML 편집 모드]** 두 가지 형식으로 구성되어 있습니다.  
 > 구성 순서: **제목 → 본문 → 업데이트 → 앱 그림 → 다운로드 → 버전정보 → 시스템 요구 사항 → 제작자 및 공식 채널 안내 → 전체 업데이트 → 추천 태그**
@@ -8,7 +8,7 @@
 ## 1️⃣ [작성 모드 (서식 있는 텍스트)]
 
 ### 1. 제목
-`[공식 배포] AhBi_BaroFix v0.9.5 - Windows 자동 오류 진단 및 182개 원클릭 시스템 복구 스위트 (WinPE · 멀티부팅 지원)`
+`[공식 배포] AhBi_BaroFix v0.9.6 - Windows 자동 오류 진단 및 182개 원클릭 시스템 복구 스위트 (WinPE · 멀티부팅 지원)`
 
 ---
 
@@ -21,7 +21,9 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 
 ---
 
-### 3. 업데이트 (`v0.9.5` 최신 주요 변경 사항)
+### 3. 업데이트 (`v0.9.6` 최신 주요 변경 사항)
+- **심층 자가 점검 감사 · 동시 실행 잠금 카운터 & 안전한 ESC/업데이터 보호 (`v0.9.6`)**: 중첩 시스템 작업의 조기 잠금 해제 레이스를 `activeExecCountRef` 카운터로 해결하고, 자동 스캔·일괄 복구·커널 명령을 통합 `activeTaskLock`과 DOM `inert` 격리로 일원화해 단축키(`Ctrl+Shift+P`·`/`·`?`) 우회를 차단했습니다. 상단 창 제어(`z-[195]`)는 유지하면서 실시간 진행률 바·스캔 중지 버튼을 플로팅 카드에 추가했고, 다운로드·재부팅 모달의 `Escape` 강제 종료 방지, 무시된 버전(`isDismissed`) 업데이트 깜빡임 억제 및 오프라인 시작 후 온라인 복구 시 자동 업데이트 확인을 보강했습니다.
+- **상단 깜빡임 업데이트 아이콘 트리거 · 전역 작업 잠금 및 진행 애니메이션 강화 (`v0.9.5`)**: 시작 시 자동 업데이트 팝업을 띄우지 않고 상단 우측 업데이트 아이콘이 깜빡이며 클릭 시 열리도록 개편하고, 작업 진행 중 전역 백드롭 잠금과 다중 링 회전·Shimmer 플로팅 진행 지표를 적용했습니다.
 - **Windows Fix Wizard 지식베이스 동기화 강화 · 오프라인 지연 자동 재동기화 (`v0.9.4`)**: GitHub Raw 및 GitHub Pages **이중 미러 폴백**, ID 중복 제거 및 신규·갱신 변경분 추적(`+N`)을 추가하고, 앱 실행 직후 인터넷 미연결 상태에서도 시드·로컬 캐시로 즉시 동작한 뒤 `online` 이벤트·창 활성화·`15초~5분` 지수 백오프 및 네트워크 복구 도구 성공 직후 자동으로 최신 가이드를 재동기화하도록 강화했습니다.
 - **WinPE · 표준 PowerShell 5.1 구문 안전성 및 예외 처리 전면 감사 (`v0.9.3`)**: WinPE 관리자 권한 판정 수정(`net session` 우회), 모든 오프라인 레지스트리 하이브(`reg load`) `try/finally` 자동 언로드 보장, PS7 연산자·`reg add .PSPath`·0나눗셈·빈 배열 구문 오류 제거, 다국어 표준 SID(`*S-1-5-32-544`/`*S-1-1-0`) 및 동적 `%SystemDrive%` 통일, WinPE 프로브 실패 은폐 차단(`chk_winpe_probe_status`), 오프라인 DISM `/ScratchDir` 격리, `$env:LOCALAPPDATA` 폴백 및 WinPE RAM·CMD·업데이터 폴백(`-ErrorAction Stop`)을 전수 보강했습니다.
 - **윈도우 자동 오류 스캔 · 정밀 해결 파이프라인 감사 (`v0.9.2`)**: 네트워크 게이트웨이 프로브 PowerShell 5.1 `??` 오류 수정, `needsReboot`·클러스터 단계·182개 핸들러 정합성 일원화, `.reg` 백업 단일 인용부호 보호, WinPE/멀티부팅 대상 드라이브 전용 19종 오프라인 복구·호스트 가드 및 재검증 UI 보완을 반영했습니다.
@@ -52,18 +54,18 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 - **공식 GitHub Releases 최신 설치 · 포터블 파일 다운로드**:  
   [https://github.com/AhBiYout-all/AhBi_BaroFix/releases/latest](https://github.com/AhBiYout-all/AhBi_BaroFix/releases/latest)
 - **배포 파일명 (설치판 & 포터블)**:
-  - Electron 설치판: `AhBi_BaroFix-Setup-v0.9.5.exe` *(Windows NSIS Unpacked Multi-File 인스톨러)*
-  - Electron 포터블: `AhBi_BaroFix-Portable-v0.9.5.exe` *(무설치 단일 실행 파일)*
-  - Tauri v2 설치판: `AhBi_BaroFix-Tauri-Setup-v0.9.5.exe` *(WebView2 기반 초경량 NSIS 인스톨러)*
-  - Tauri v2 포터블: `AhBi_BaroFix-Tauri-Portable-v0.9.5.exe` *(WebView2 기반 초경량 단일 실행 파일)*
+  - Electron 설치판: `AhBi_BaroFix-Setup-v0.9.6.exe` *(Windows NSIS Unpacked Multi-File 인스톨러)*
+  - Electron 포터블: `AhBi_BaroFix-Portable-v0.9.6.exe` *(무설치 단일 실행 파일)*
+  - Tauri v2 설치판: `AhBi_BaroFix-Tauri-Setup-v0.9.6.exe` *(WebView2 기반 초경량 NSIS 인스톨러)*
+  - Tauri v2 포터블: `AhBi_BaroFix-Tauri-Portable-v0.9.6.exe` *(WebView2 기반 초경량 단일 실행 파일)*
 - **무인(자동) 설치 명령 옵션**:  
-  `AhBi_BaroFix-Setup-v0.9.5.exe /S` 또는 `AhBi_BaroFix-Tauri-Setup-v0.9.5.exe /S`
+  `AhBi_BaroFix-Setup-v0.9.6.exe /S` 또는 `AhBi_BaroFix-Tauri-Setup-v0.9.6.exe /S`
 
 ---
 
 ### 6. 버전정보
 - **앱 이름**: AhBi_BaroFix
-- **최신 버전**: `v0.9.5` (Semantic Versioning 2.0.0)
+- **최신 버전**: `v0.9.6` (Semantic Versioning 2.0.0)
 - **배포 형태**: Windows NSIS Setup 2종 + Single-File Portable 2종 (Electron / Tauri v2)
 - **자동 업데이트**: GitHub Releases API 실시간 SemVer 비교, 환경별(Setup/Portable) 자동 추천 및 데스크톱 인앱 PE 검증 자동 다운로드·설치 지원
 
@@ -89,6 +91,8 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 ---
 
 ### 9. 전체 업데이트 (이전 기록 포함 · 기능 개선 내역)
+- **v0.9.6**: 심층 자가 점검 감사 및 오류 수정(`activeExecCountRef` 동시 실행 카운터, 통합 `activeTaskLock` + `inert` 단축키 우회 차단, 상단 창 제어 `z-[195]` 유지, 실시간 진행 바·스캔 중지 버튼, 다운로드/재부팅 모달 `ESC` 보호, 무시된 업데이트 깜빡임 억제 및 `online` 복구 재조회)
+- **v0.9.5**: 상단 우측 깜빡이는 업데이트 아이콘 클릭 트리거 개편, 작업 중 중복 실행 방지 전역 백드롭 잠금 및 다중 링·Shimmer 진행 애니메이션 강화
 - **v0.9.4**: Windows Fix Wizard 지식베이스 동기화 강화 및 실행 직후 오프라인 지연 자동 재동기화(GitHub Raw/Pages 이중 미러 폴백, ID 중복 제거·변경분 추적, `15초~5분` 지수 백오프·`online`/포커스·네트워크 복구 도구 완료 후 자동 재시도 및 섹션 헤더 동기화 UI 보강)
 - **v0.9.3**: WinPE 및 표준 PowerShell 5.1 전체 스크립트 구문 안전성·예외 처리 감사(WinPE 관리자 판별 수정, 오프라인 하이브 `finally reg unload` 보장, PS7·`.PSPath`·빈 배열 제거, 표준 SID·동적 `%SystemDrive%`·ASCII Hosts, WinPE 프로브 오류 표출·DISM `/ScratchDir`·`LOCALAPPDATA` 가드 및 RAM/CMD/업데이터 폴백 보강)
 - **v0.9.2**: 윈도우 자동 오류 스캔 & 정밀 해결 전체 파이프라인 검증·보강(네트워크 프로브 PowerShell 5.1 `??` 오류 수정, `needsReboot`·클러스터 단계 기준 통일, `enableMinidump` 핸들러 182/182 완비, `fixNightLight`/`fixRecycleBin` `$` 이스케이프 및 `.reg` 백업 단일 인용부호 보호, WinPE/멀티부팅 대상 드라이브 전용 19종 오프라인 복구 라우팅·호스트 보호 가드, 개별 영역 재스캔·일괄 실패 검증 UI 보완)
@@ -130,7 +134,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 ## 2️⃣ [HTML 편집 모드]
 
 > 구글 블로거 글쓰기 화면 상단 좌측의 **연필 아이콘 ➔ HTML 보기**로 전환한 뒤 아래 코드를 전체 복사하여 붙여넣기 하세요.  
-> **제목 입력란**에는 `[공식 배포] AhBi_BaroFix v0.9.5 - Windows 자동 오류 진단 및 182개 원클릭 복구 스위트` 를 입력하세요.
+> **제목 입력란**에는 `[공식 배포] AhBi_BaroFix v0.9.6 - Windows 자동 오류 진단 및 182개 원클릭 복구 스위트` 를 입력하세요.
 
 ```html
 <div style="font-family:'Pretendard','Malgun Gothic',-apple-system,BlinkMacSystemFont,sans-serif;max-width:860px;margin:0 auto;color:#1e293b;line-height:1.75;font-size:15px;">
@@ -138,10 +142,10 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   <!-- 1. 제목 배너 -->
   <div style="background:linear-gradient(135deg,#0f172a 0%,#1e1b4b 55%,#312e81 100%);color:#f8fafc;padding:28px 26px;border-radius:16px;margin-bottom:24px;box-shadow:0 12px 30px rgba(15,23,42,0.18);">
     <div style="display:inline-block;background:rgba(99,102,241,0.28);border:1px solid rgba(129,140,248,0.45);color:#c7d2fe;font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;letter-spacing:0.6px;margin-bottom:10px;">
-      OFFICIAL RELEASE · v0.9.5
+      OFFICIAL RELEASE · v0.9.6
     </div>
     <h1 style="margin:0 0 8px 0;font-size:24px;line-height:1.35;color:#ffffff;font-weight:800;">
-      AhBi_BaroFix v0.9.5 — Windows 자동 오류 진단 &amp; 182개 원클릭 복구 스위트
+      AhBi_BaroFix v0.9.6 — Windows 자동 오류 진단 &amp; 182개 원클릭 복구 스위트
     </h1>
     <p style="margin:0;color:#cbd5e1;font-size:14px;">
       Windows 10/11 실시간 환경과 WinPE · 멀티부팅 오프라인 환경까지 완벽 지원하는 통합 진단 및 자동 복구 도구
@@ -159,12 +163,14 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
     일반 부팅 상태뿐 아니라 <strong>WinPE 응급 복구 환경 및 멀티부팅 보조 OS 드라이브</strong>까지 자동으로 식별해 오프라인 DISM/이벤트 로그 진단을 수행하며, 명령어 미리보기 및 레지스트리 자동 <code>.reg</code> 백업을 통해 안전하게 복구할 수 있습니다.
   </p>
 
-  <!-- 3. 업데이트 (최신 v0.9.0 하이라이트) -->
+  <!-- 3. 업데이트 (최신 v0.9.6 하이라이트) -->
   <h2 style="font-size:19px;color:#0f172a;border-left:4px solid #4f46e5;padding-left:12px;margin:26px 0 12px 0;">
-    2. 최신 업데이트 핵심 요약 (v0.9.5)
+    2. 최신 업데이트 핵심 요약 (v0.9.6)
   </h2>
   <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:18px 20px;margin-bottom:20px;">
     <ul style="margin:0;padding-left:20px;">
+      <li style="margin-bottom:8px;"><strong>심층 자가 점검 감사 · 실행 잠금 레이스 및 모달/업데이터 안정화 (v0.9.6)</strong>: 동시 실행 카운터(<code>activeExecCountRef</code>)로 조기 잠금 해제 레이스를 해결하고, 자동 스캔·일괄 복구·커널 명령을 통합 <code>activeTaskLock</code> 및 DOM <code>inert</code> 격리로 묶어 단축키 우회를 차단했습니다. 상단 창 제어는 그대로 유지하면서 실시간 진행률 바·스캔 중지 버튼을 추가하고, 다운로드/재부팅 모달 <code>ESC</code> 차단, 무시된 버전 깜빡임 억제 및 <code>online</code> 복구 시 자동 업데이트 확인을 보강했습니다.</li>
+      <li style="margin-bottom:8px;"><strong>깜빡이는 업데이트 아이콘 트리거 · 전역 작업 잠금 및 진행 애니메이션 (v0.9.5)</strong>: 시작 시 자동 업데이트 팝업을 띄우지 않고 상단 우측 업데이트 아이콘이 깜빡여 클릭 시 열리도록 개편했으며, 작업 진행 중 전역 백드롭 잠금과 다중 링·Shimmer 플로팅 지표를 도입했습니다.</li>
       <li style="margin-bottom:8px;"><strong>Windows Fix Wizard 지식베이스 동기화 강화 · 오프라인 지연 자동 재동기화 (v0.9.4)</strong>: GitHub Raw/Pages 이중 미러 폴백 및 ID 중복 제거·신규 건수 추적을 도입하고, 실행 직후 오프라인/네트워크 지연 환경에서도 시드·캐시로 우선 동작한 뒤 인터넷 복구(<code>online</code>·지수 백오프·네트워크 복구 도구 성공 직후) 시 자동으로 재동기화합니다.</li>
       <li style="margin-bottom:8px;"><strong>WinPE &amp; PowerShell 5.1 구문 안전성 · 예외 처리 전수 감사 (v0.9.3)</strong>: WinPE 관리자 권한 판별(<code>MiniNT</code>) 수정, 오프라인 레지스트리 하이브 <code>try/finally reg unload</code> 보장, PS7·<code>reg add .PSPath</code>·0나눗셈 제거, 다국어 표준 SID(<code>*S-1-5-32-544</code>/<code>*S-1-1-0</code>) 및 동적 <code>%SystemDrive%</code> 적용, WinPE 프로브 실패 경고 표출·DISM <code>/ScratchDir</code>·<code>LOCALAPPDATA</code> 폴백 및 RAM/CMD/업데이터 예외 폴백을 보강했습니다.</li>
       <li style="margin-bottom:8px;"><strong>자동 스캔 · 정밀 해결 파이프라인 감사 &amp; WinPE/오프라인 복구 보강 (v0.9.2)</strong>: 네트워크 지연 프로브 PowerShell 5.1 호환성 수정, <code>needsReboot</code>·클러스터 단계·182개 핸들러 정합성 일원화, 레지스트리 <code>.reg</code> 백업 단일 인용부호 안전화, WinPE·멀티부팅 대상 드라이브 전용 19종 오프라인 복구(<code>DISM /Image:</code>·<code>SFC /OFFWINDIR=</code> 등) 및 일괄 실패 재검증 가드를 적용했습니다.</li>
@@ -187,7 +193,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   </h2>
   <div style="background:#0f172a;border:1px solid #334155;border-radius:14px;padding:18px;color:#e2e8f0;margin-bottom:20px;">
     <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1e293b;padding-bottom:10px;margin-bottom:14px;font-size:12px;">
-      <span style="font-weight:800;color:#ffffff;">AhBi_BaroFix v0.9.5 — Auto-Diagnostics &amp; One-Click Fix Suite</span>
+      <span style="font-weight:800;color:#ffffff;">AhBi_BaroFix v0.9.6 — Auto-Diagnostics &amp; One-Click Fix Suite</span>
       <span style="background:#10b981;color:#022c22;font-weight:700;padding:2px 8px;border-radius:6px;font-size:11px;">ADMIN READY · WinPE/Live</span>
     </div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;font-size:12px;">
@@ -222,8 +228,8 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
       AhBi_BaroFix Setup &amp; Portable 다운로드 (GitHub Releases)
     </a>
     <p style="margin:12px 0 0 0;font-size:12px;color:#475569;">
-      설치판: <code>AhBi_BaroFix-Setup-v0.9.5.exe</code> · <code>AhBi_BaroFix-Tauri-Setup-v0.9.5.exe</code> (무인 설치 <code>/S</code>)<br/>
-      포터블: <code>AhBi_BaroFix-Portable-v0.9.5.exe</code> · <code>AhBi_BaroFix-Tauri-Portable-v0.9.5.exe</code>
+      설치판: <code>AhBi_BaroFix-Setup-v0.9.6.exe</code> · <code>AhBi_BaroFix-Tauri-Setup-v0.9.6.exe</code> (무인 설치 <code>/S</code>)<br/>
+      포터블: <code>AhBi_BaroFix-Portable-v0.9.6.exe</code> · <code>AhBi_BaroFix-Tauri-Portable-v0.9.6.exe</code>
     </p>
   </div>
 
@@ -239,7 +245,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
       </tr>
       <tr>
         <th style="text-align:left;padding:10px 12px;border:1px solid #e2e8f0;">현재 버전</th>
-        <td style="padding:10px 12px;border:1px solid #e2e8f0;"><strong>v0.9.5</strong> (SemVer 2.0.0)</td>
+        <td style="padding:10px 12px;border:1px solid #e2e8f0;"><strong>v0.9.6</strong> (SemVer 2.0.0)</td>
       </tr>
       <tr style="background:#f8fafc;">
         <th style="text-align:left;padding:10px 12px;border:1px solid #e2e8f0;">패키징 방식</th>
@@ -284,6 +290,8 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   </h2>
   <div style="border:1px solid #e2e8f0;border-radius:12px;padding:16px 20px;margin-bottom:22px;font-size:14px;">
     <ul style="margin:0;padding-left:20px;">
+      <li style="margin-bottom:8px;"><strong>v0.9.6</strong> — 심층 자가 점검 감사 및 오류 수정(<code>activeExecCountRef</code> 동시 실행 카운터, 통합 <code>activeTaskLock</code>·<code>inert</code> 단축키 우회 차단, 상단 창 제어 <code>z-[195]</code> 유지, 실시간 진행 바·스캔 중지 버튼, 다운로드/재부팅 모달 <code>ESC</code> 보호, 무시된 업데이트 깜빡임 억제 및 <code>online</code> 복구 재조회)</li>
+      <li style="margin-bottom:8px;"><strong>v0.9.5</strong> — 상단 우측 깜빡이는 업데이트 아이콘 클릭 트리거 개편, 작업 중 중복 실행 방지 전역 백드롭 잠금 및 다중 링·Shimmer 진행 애니메이션 강화</li>
       <li style="margin-bottom:8px;"><strong>v0.9.4</strong> — Windows Fix Wizard 지식베이스 동기화 강화 및 실행 직후 오프라인 지연 자동 재동기화(GitHub Raw/Pages 이중 미러 폴백, ID 중복 제거·변경분 추적, <code>15초~5분</code> 지수 백오프·<code>online</code>·네트워크 복구 도구 완료 후 자동 재시도 및 섹션 헤더 재동기화 UI)</li>
       <li style="margin-bottom:8px;"><strong>v0.9.3</strong> — WinPE 및 표준 PowerShell 5.1 스크립트 구문 안전성·예외 처리 감사(WinPE 관리자 판별 수정, 오프라인 하이브 <code>finally reg unload</code> 보장, PS7·<code>.PSPath</code>·빈 배열 제거, 표준 SID·동적 드라이브·ASCII Hosts, WinPE 프로브 오류 표출·DISM <code>/ScratchDir</code>·<code>LOCALAPPDATA</code> 가드 및 RAM/CMD/업데이터 폴백 보강)</li>
       <li style="margin-bottom:8px;"><strong>v0.9.2</strong> — 윈도우 자동 오류 스캔 &amp; 정밀 해결 파이프라인 감사(PowerShell 5.1 <code>??</code> 제거, <code>needsReboot</code>·클러스터·182개 핸들러 정합성 일원화, <code>.reg</code> 백업 단일 인용부호 보호, WinPE/멀티부팅 대상 드라이브 전용 19종 오프라인 복구·호스트 가드 및 재검증 UI 보완)</li>

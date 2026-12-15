@@ -1,3 +1,22 @@
+# 🛠 AhBi_BaroFix v0.9.6 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.9.6 (Deep Self-Audit Hardening — Concurrent Execution Lock Counter, Unified ActiveTaskLock & Inert Isolation, Electron Caption Layer Accessibility, Live Progress Bar & Scan Cancel, Safe ESC & Dismissed Update Handling, Online Recovery Update Check)
+- **배포일**: 2026년 12월 15일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 작업 실행 잠금·동시성 레이스 및 백그라운드 단축키 우회 전수 수정 (`useSystem.ts`, `useAppStore.ts`, `AutoDiagnosticsPanel.tsx`, `App.tsx`, `EngineerMenuBar.tsx`, `ModalRenderer.tsx`, `ExtraTab.tsx`)
+- **동시 실행 카운터(`activeExecCountRef`) 도입 (`useSystem.ts`)**: `runOnSystem`과 `runSystemAction`이 중첩 호출될 때 선행 호출 종료 시 `isExecuting`과 잠금이 조기 해제되던 불리언 덮어쓰기 결함을 카운터 기반으로 해결했습니다.
+- **통합 작업 잠금(`activeTaskLock`) 및 배경 DOM `inert` 격리 (`useAppStore.ts`, `AutoDiagnosticsPanel.tsx`, `App.tsx`)**: 자동 스캔(`scanning` · `verifying`), 일괄 복구 루프(`applying`), 단일 영역 재스캔 중에도 작업 잠금이 끊기지 않도록 일원화하고, 작업 중 `<main>`·`<Footer>` 영역에 `inert` 속성과 전역 백드롭을 함께 적용해 `Tab`·`Enter`·`Space`·`Ctrl+Shift+P`·`/`·`?` 단축키 우회를 차단했습니다.
+- **Electron 창 제어 보존 및 플로팅 진행 바·스캔 중지 제어 (`EngineerMenuBar.tsx`, `App.tsx`, `AutoDiagnosticsPanel.tsx`)**: 상단 바를 `z-[195]`로 배치해 작업 잠금 중에도 최소화·최대화·닫기 창 제어는 그대로 동작하게 유지했으며, 플로팅 진행 카드(`top-14 right-6`, `role="status"`)에 실시간 작업명·상세 메시지·확정/불확정 프로그레스 바 및 스캔 중 취소 버튼(`ahbi-cancel-active-scan`)을 추가했습니다.
+
+### 2. 모달 ESC 강제 종료 차단 및 자동 업데이트 아이콘·오프라인 복구 점검 보강 (`useModalStore.ts`, `GitHubUpdateModal.tsx`, `EngineerMenuBar.tsx`, `App.tsx`)
+- **다운로드/재부팅 모달 ESC 보호 (`useModalStore.ts`, `GitHubUpdateModal.tsx`, `App.tsx`)**: `modalCloseLocked` 상태를 추가해 인앱 업데이트 바이너리 다운로드·설치 실행 중이거나 `REBOOT_GUIDANCE` 모달이 활성화된 상태에서 `Escape` 키로 강제 닫히지 않도록 보호했습니다.
+- **업데이트 버튼 무시 버전 존중 및 오프라인 복구 재조회 (`EngineerMenuBar.tsx`, `App.tsx`)**: 상단 우측 업데이트 아이콘이 `isDismissed`가 아닌 새 버전이 있을 때만 깜빡이도록 수정해 *"이 버전 알림 다시 보지 않기"* 설정을 존중하며, 미사용 `autoNotifiedVersionsRef`를 정리하고 실행 직후 오프라인이었다가 온라인으로 복구되면(`online`) 미조회 상태일 때 1회 자동 업데이트 확인을 수행하도록 보강했습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.9.5 (PATCH) 노트 (Patch Notes)
 
 ## 📅 패치 개요

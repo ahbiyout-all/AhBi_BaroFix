@@ -25,19 +25,27 @@ interface ModalRendererProps {
 
 const ModalRenderer: React.FC<ModalRendererProps> = ({ addLog }) => {
   const { activeModal, closeModal, modalData } = useModalStore();
-  const { lang } = useAppStore();
+  const { lang, activeTaskLock } = useAppStore();
   const [isQuickLauncherOpen, setIsQuickLauncherOpen] = useState(false);
 
   useEffect(() => {
+    if (activeTaskLock) {
+      setIsQuickLauncherOpen(false);
+    }
+  }, [activeTaskLock]);
+
+  useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Ctrl+Shift+P or Cmd+Shift+P to toggle Quick Modal Launcher
+      // Ctrl+Shift+P or Cmd+Shift+P to toggle Quick Modal Launcher (disabled during active task lock)
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'p') {
         e.preventDefault();
+        if (useAppStore.getState().activeTaskLock) return;
         setIsQuickLauncherOpen((prev) => !prev);
       }
     };
 
     const handleCustomTrigger = () => {
+      if (useAppStore.getState().activeTaskLock) return;
       setIsQuickLauncherOpen(true);
     };
 

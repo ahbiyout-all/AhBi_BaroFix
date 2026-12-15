@@ -279,7 +279,8 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     pendingRebootNotice,
     setPendingRebootNotice,
     postRebootContinueRequest,
-    setPostRebootContinueRequest
+    setPostRebootContinueRequest,
+    setActiveTaskLock
   } = useAppStore();
   const wizardIssues = useKnowledgeStore((s) => s.issues);
   const openModal = useModalStore((s) => s.openModal);
@@ -414,6 +415,99 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
   const handledResumeSessionIdRef = useRef<string | null>(null);
 
   const isBusy = phase === 'scanning' || phase === 'applying' || phase === 'verifying' || rescanningDomainId !== null;
+
+  useEffect(() => {
+    const onCancelEvent = () => {
+      cancelRequestedRef.current = true;
+    };
+    window.addEventListener('ahbi-cancel-active-scan', onCancelEvent);
+    return () => window.removeEventListener('ahbi-cancel-active-scan', onCancelEvent);
+  }, []);
+
+  useEffect(() => {
+    if (!isBusy) {
+      if (useAppStore.getState().activeTaskLock?.source === 'diagnostics') {
+        setActiveTaskLock(null);
+      }
+      return;
+    }
+
+    if (rescanningDomainId) {
+      const domMeta = SCAN_DOMAINS_META.find((d) => d.id === rescanningDomainId);
+      setActiveTaskLock({
+        source: 'diagnostics',
+        labelKo: `${domMeta?.titleKo || rescanningDomainId} 재스캔 중`,
+        labelEn: `Rescanning ${domMeta?.titleEn || rescanningDomainId}`,
+        detailKo: '해당 영역 정밀 재점검 진행 중...',
+        detailEn: 'Re-auditing selected diagnostic area...',
+        progress: null,
+        cancellable: false
+      });
+      return;
+    }
+
+    if (phase === 'scanning') {
+      const pct = Math.max(0, Math.min(100, Math.round(scanProgress.percent)));
+      setActiveTaskLock({
+        source: 'diagnostics',
+        labelKo: scanDepth === 'deep' ? '8대 영역 정밀 심층 스캔 중' : '시스템 빠른 점검 스캔 중',
+        labelEn: scanDepth === 'deep' ? 'Deep System Diagnostics Scan' : 'Quick Diagnostics Triage',
+        detailKo: `${pct}% 완료 · ${scanProgress.completedCount}/${scanProgress.totalCount} 영역 점검`,
+        detailEn: `${pct}% complete · ${scanProgress.completedCount}/${scanProgress.totalCount} areas`,
+        progress: pct,
+        cancellable: true
+      });
+      return;
+    }
+
+    if (phase === 'applying') {
+      const pct =
+        applyProgress && applyProgress.totalCount > 0
+          ? Math.max(0, Math.min(100, Math.round(((applyProgress.currentIndex - 1) / applyProgress.totalCount) * 100)))
+          : null;
+      setActiveTaskLock({
+        source: 'diagnostics',
+        labelKo: applyProgress ? `자동 복구 실행 중 (${applyProgress.currentIndex}/${applyProgress.totalCount})` : '일괄 안전 복구 준비 중',
+        labelEn: applyProgress ? `Applying Fixes (${applyProgress.currentIndex}/${applyProgress.totalCount})` : 'Preparing Batch Fixes',
+        detailKo: applyProgress?.currentTitle || '사전 백업 및 안전 검사 진행 중...',
+        detailEn: applyProgress?.currentTitle || 'Preparing restore point and safe fixes...',
+        progress: pct,
+        cancellable: false
+      });
+      return;
+    }
+
+    if (phase === 'verifying') {
+      const pct = Math.max(0, Math.min(100, Math.round(scanProgress.percent)));
+      setActiveTaskLock({
+        source: 'diagnostics',
+        labelKo: '복구 후 해결 검증 재스캔 중',
+        labelEn: 'Post-Fix Verification Rescan',
+        detailKo: `${pct}% 완료 · 문제 해결 여부 확인 중`,
+        detailEn: `${pct}% complete · Verifying resolution`,
+        progress: pct,
+        cancellable: false
+      });
+    }
+  }, [
+    isBusy,
+    phase,
+    rescanningDomainId,
+    scanDepth,
+    scanProgress.percent,
+    scanProgress.completedCount,
+    scanProgress.totalCount,
+    applyProgress,
+    setActiveTaskLock
+  ]);
+
+  useEffect(() => {
+    return () => {
+      if (useAppStore.getState().activeTaskLock?.source === 'diagnostics') {
+        useAppStore.getState().setActiveTaskLock(null);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     setBaselineState(readRemediationBaseline());

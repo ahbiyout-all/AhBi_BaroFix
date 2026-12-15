@@ -1,6 +1,6 @@
 {
   "name": "ahbi-barofix",
-  "version": "0.9.5",
+  "version": "0.9.6",
   "main": "main.js",
   "description": "AhBi_BaroFix - Windows Auto-Diagnostics, System Repair & Precision One-Click Fix Suite",
   "engines": {
