@@ -59,6 +59,11 @@ export class PathManager {
     return this.targetOSDrive;
   }
 
+  static setTargetOSDrive(drive: string) {
+    const letter = String(drive || 'C').trim().replace(/[^A-Za-z]/g, '').toUpperCase();
+    this.targetOSDrive = letter ? `${letter[0]}:` : 'C:';
+  }
+
   static getLocalizedPathDesc(lang: Language): string {
     const path = this.getConfig().base;
     return lang === 'KO' 

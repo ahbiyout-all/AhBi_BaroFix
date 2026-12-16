@@ -1,3 +1,112 @@
+# 🛠 AhBi_BaroFix v0.12.1 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.12.1 (Self-Audit Regex Hardening, WinPE Offline Catalog Parity 27종, Clustering & Hive Unload Fix)
+- **배포일**: 2026년 12월 16일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. PowerShell 5.1 정규식 백슬래시 이스케이프 전수 감사·수정 (`windowsAutoScanner.ts`, `powerShellCommands.ts`)
+- **JS 템플릿 리터럴 내 단일 이스케이프 누락 43개소 일괄 복원**: `windowsAutoScanner.ts`의 Live/오프라인 스캔 스크립트 전반에서 JS 문자열 단계에 소실되던 `\s`, `\d`, `\S`, `\.`, `\(`, `\)`, `\[`, `\r`, `\n` 토큰을 `\\`로 정상화했습니다.
+  - `Win32_Processor.Name` 공백 정리(`-replace '\s+'`가 CPU 모델명 영문 `'s'`를 삭제하던 오류), `manage-bde` BitLocker 보호/잠금 상태, `WindowsUpdateClient`/`w32tm`/`CBS.log`, `netsh int tcp show global` Auto-Tuning, `BugCheck 1001`/`.dmp`/`LiveKernelEvent`, `bcdedit` 플래그·`setupapi.dev.log`·`fltMC` 미니필터, `Application` 충돌 이벤트 파싱을 모두 정상화했습니다.
+  - `powercfg /lastwake`·`/requests`의 잘못된 미완성 정규식(`^\["`)과 Defender `ExclusionPath` 광범위 경로 정규식(`\?`, `\u`, `\w`, `\a`, `\t` 구문 예외로 탐지 실패)을 수정했으며, 오프라인 `BCD` ESP 탐색 시 `[System.IO.File]::Exists`로 `\\?\Volume{...}\` 경로 호환성을 보강하고, 오프라인 `Winlogon\Shell` 빈 값·누락 탐지를 추가했습니다.
+- **전원 관리 옵션 파싱 정확도 개선 (`powerShellCommands.ts`)**: `get-power-plans`의 `powercfg /l` GUID·플랜명 정규식(`\\s+\\((.*?)\\)`)과 `get-startup-apps`의 `StartupApproved\\Run` 경로 이스케이프를 수정했습니다.
+
+### 2. WinPE 오프라인 복구 27종 완비 · 클러스터링 · 하이브 언로드 보강 (`fixCommandCatalog.ts`, `scanIntelligence.ts`, `offlineHiveDiagnostics.ts`)
+- **오프라인 복구 지원 카탈로그 확장 (`OFFLINE_SUPPORTED_FIX_KEYS` 24종 → 27종)**: `fixWinRE`(오프라인 BCD 또는 EFI ESP 스토어 `recoveryenabled Yes` 복구), `fixPnP`(오프라인 `SYSTEM` 하이브 `PlugPlay` `Start=2` 활성화 및 `INFCACHE.1` 캐시 정리), `defenderScan`(오프라인 `SOFTWARE` 하이브 위험 예외 경로·비활성 정책 정리 및 `MpCmdRun.exe` 오프라인 검사)을 WinPE/멀티부팅 오프라인 경로에 정식 추가했습니다.
+- **근본 원인 클러스터 오분류 해소 (`scanIntelligence.ts`)**: 광범위하던 `profile` 매칭을 `net_profile` 기준으로 좁혀 방화벽 프로필 비활성(`sec_firewall_profile_disabled`)·임시 프로필(`.bak`) 오류가 `network_dns` 그룹으로 오분류되던 현상을 수정하고, GPU/덤프 정리 키(`fixDisplayCache`, `clearCrashDumps`)의 클러스터 소속을 정합화했습니다.
+- **하이브 안전 언로드 & 동적 `ControlSet` 보강 (`offlineHiveDiagnostics.ts`)**: `SAM` 파일 점검 시 단발성 `reg.exe unload` 대신 `[gc]::Collect()`·3회 재시도 검증 `Invoke-VerifiedHiveUnload`를 적용하고, Live 환경 `repairSystemSelect`가 `1` 고정 대신 실제 존재하는 `ControlSet001..003` 번호를 동적으로 선택하도록 보강했습니다.
+
+### 3. 공식 문서·프로브 집계·버전 체계 정합성 일원화 (`docs/*`, `README.md`)
+- `README.md`, `docs/INDEX.md`, `docs/USER_GUIDE.md`, `docs/GOOGLE_BLOG_POST.md`, `docs/PATCH_NOTES.md` 전반의 점검 프로브 수(심층 92개 / 빠른 점검 49개), 오프라인 복구 지원 수(27종), 확장 텔레메트리 및 `v0.10.1`~`v0.12.1` 패치 이력을 최신 코드 기준으로 동기화했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.12.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.12.0 (CPU/GPU/KB/UBR Telemetry, BCD/EFI/Profile/Minifilter/Firewall Deep Probes & WinPE Offline Extensions)
+- **배포일**: 2026년 12월 16일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. CPU · GPU · OS DisplayVersion/UBR · KB · 복원 지점 텔레메트리 확장 (`windowsAutoScanner.ts`, `AutoDiagnosticsPanel.tsx`)
+- **Live 및 WinPE/오프라인 텔레메트리 보강**: `Win32_Processor`(CPU 모델), `Win32_VideoController`(GPU 모델), `DisplayVersion`/`UBR`(예: `23H2`, `Build 22631.4460`), 최근 `Get-HotFix` KB 3건, `Win32_ShadowCopy` 시스템 복원 지점 개수를 수집하여 상단 요약 스트립 및 Markdown/HTML 내보내기 리포트에 표시합니다.
+
+### 2. 부팅(BCD/ESP) · 프로필(.bak) · 보안(예외/방화벽) · 전원/인쇄 심층 프로브 확대 (`windowsAutoScanner.ts`)
+- **업데이트·부팅·복원 안전망 (총 92개 심층 / 49개 빠른 점검)**: EFI 시스템 파티션(ESP) 여유 용량(`15MB` 미만 `0x800f0922` 경고), `bcdedit /enum {current}`(`testsigning`/`nointegritychecks`/`recoveryenabled No`), `Win32_ShadowCopy` 복원 지점 부재를 정밀 탐지합니다.
+- **프로필·드라이버·네트워크·전원·인쇄·보안 심층 점검**: `ProfileList\*.bak` 및 Event `1511/1515` 임시 프로필 오류, `fltMC` 미니필터 드라이버 수, `Win32_VideoController` GPU 상태 이상, 활성 DNS 서버 및 `netsh int tcp show global` Auto-Tuning 비활성, `powercfg /lastwake`·`/requests` 절전 방해 요청, `PrintService/Admin` 인쇄 오류 로그, `Get-MpPreference` 광범위 위험 예외 경로 및 `Get-NetFirewallProfile` 비활성 프로필을 검사합니다.
+- **WinPE/오프라인 하이브·부팅 스토어 확장**: 오프라인 `SOFTWARE` 하이브에서 `ProductName`/`DisplayVersion`/`UBR`, `ProfileList\*.bak`, `Defender\Exclusions\Paths`, `Run`/`RunOnce` 스크립트를 검사하고, 오프라인 `BCD` 스토어 플래그 및 EFI ESP 여유 공간을 함께 진단합니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.11.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.11.0 (Extended Hardware/Security Telemetry, Deep Log Parsers & Offline BitLocker/NVMe Probes)
+- **배포일**: 2026년 12월 16일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 하드웨어·펌웨어·보안 자세·신뢰성 텔레메트리 확장 (`windowsAutoScanner.ts`, `AutoDiagnosticsPanel.tsx`)
+- **시스템 요약 스트립 & 리포트 보강**: Live 및 WinPE/오프라인 스캔에서 메인보드(`Win32_BaseBoard`), BIOS 버전·릴리즈 날짜(`Win32_BIOS`), RAM DIMM 구성·클럭(`Win32_PhysicalMemory`), Secure Boot(`Confirm-SecureBootUEFI`), TPM 2.0(`Get-Tpm`), BitLocker 보호/잠금 상태(`manage-bde -status`), VBS 메모리 무결성(`Win32_DeviceGuard`), Windows 안정성 모니터 지수(`Win32_ReliabilityStabilityMetrics`), 노트북 배터리 잔여 수명(`BatteryStaticData`/`BatteryFullChargedCapacity`)을 수집하여 진단 상단 언박스 스트립 및 Markdown/HTML 내보내기 리포트에 표시합니다.
+
+### 2. 8대 영역 심층 진단 프로브·오프라인 WinPE 로그/잠금 탐지 확대 (`windowsAutoScanner.ts`)
+- **업데이트·네트워크·BSOD 심층 로그/시간 점검**: `w32tm /query /status` 시간 비동기화(`TLS 0x80072F8F` 예방), `CBS.log`·`Panther\setuperr.log` 테일 오류 파싱, 사용자 WinInet 프록시(`HKCU\...\Internet Settings\ProxyEnable`), `LiveKernelReports\*.dmp` 커널 워치독 덤프, `setupapi.dev.log` 장치 드라이버 설치 실패, `Win32_PageFileUsage` 덤프 생성 가능 여부를 추가했습니다(총 81개 심층 / 49개 빠른 점검).
+- **디스크·성능·보안 & WinPE 오프라인 탐지 강화**: `fsutil dirty query` NTFS Dirty 비트, `Get-StorageReliabilityCounter` SSD/NVMe 수명(Wear)·온도·I/O 오류, `Ntfs`/`disk`/`stornvme`/`storahci` 컨트롤러 이벤트, 비표준 스크립트 예약 작업(`ScheduledTask`/오프라인 `Tasks` XML), WinPE 환경 BitLocker 볼륨 잠금 경고를 Live 및 오프라인 스캔 전반에 통합했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.10.1 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.10.1 (Offline Registry Hive Corruption Diagnostics, Safety Backup & Bulk Key Repair Hardening)
+- **배포일**: 2026년 12월 15일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 손상 레지스트리 키 정밀 진단·복구 확장 및 안전 언로드 고도화 (`offlineHiveDiagnostics.ts`)
+- **`SYSTEM`·`SOFTWARE` 손상 레지스트리 키 진단·복구 6종 추가**: `SYSTEM\Select`(`Current`/`Default`/`LastKnownGood`) 및 활성 `ControlSet` 구조 손상(`repairSystemSelect`), `Session Manager\BootExecute`·`KnownDlls` 누락/손상(`repairBootExecute`), `Classes\.exe`·`exefile\shell\open\command` 실행 연결 손상(`repairExeAssoc`), `Image File Execution Options(IFEO)` 주요 시스템 실행 파일 `Debugger` 하이재킹(`clearIfeoHijacks`), `AppInit_DLLs` 전역 DLL 주입 키(`clearAppInitDlls`), 하이브 본체 마운트 실패 시 `RegBack` 백업 복원(`restoreHiveFromRegBack`)을 추가했습니다.
+- **`Winlogon` 키 누락 미탐 버그 수정 및 고아 키·재시도 언로드 보강**: `Winlogon\Shell` 또는 `Userinit` 값이 비어 있거나 삭제된 경우 정상으로 통과하던 조건식을 수정하여 누락·변조 모두 탐지하고 키 재생성까지 복구하도록 개선했으며, 마운트 전 잔여 고아 키(`AhBiDiag_*`/`AhBiFix_*`) 자동 정리 및 `[gc]::Collect()`·3회 재시도 검증 `reg.exe unload`(`Invoke-VerifiedHiveUnload`)를 적용했습니다.
+
+### 2. 하이브 안전 스냅샷 백업 및 이상 키 일괄 복구 UI (`OfflineHiveAuditDrawer.tsx`, `AutoDiagnosticsPanel.tsx`)
+- **수정 전 하이브 안전 백업 (`backupOfflineHives`) 및 일괄 복구**: 진단 패널 상단의 **하이브 안전 백업** 버튼으로 `AhBiBackup_<timestamp>` 폴더에 `SYSTEM`·`SOFTWARE`·`SAM`(및 로그 파일) 스냅샷을 생성하고, **백업 후 이상 키 일괄 복구** 버튼으로 감지된 복구 가능 키를 백업과 함께 순차 복구한 뒤 재검증하도록 구현했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.10.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.10.0 (Offline Windows Drive Selector & Registry Hive Mount Diagnostics Suite)
+- **배포일**: 2026년 12월 15일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 오프라인 Windows 드라이브 선택 고도화 (`systemBootstrapper.ts`, `useAppStore.ts`, `pathManager.ts`)
+- **볼륨 메타데이터·외장/이동식 볼륨 탐지 확장**: `Fixed`뿐 아니라 외장 USB/VHD(`Removable`) Windows 설치 볼륨까지 자동 스캔하고, 볼륨 레이블·버스 유형·여유/전체 용량·하이브 준비 상태(`SYSTEM`·`SOFTWARE` 존재 여부)를 수집하며 `PathManager.setTargetOSDrive`와 Zustand `targetDrive`를 동기화했습니다.
+- **부팅 OS 하이브 잠금 충돌 회피 & 수동 드라이브 지정(`probeManualWindowsDrive`)**: 실행 중인 부팅 드라이브(`$env:SystemDrive`)는 `HKLM` 직접 조회로 불필요한 `reg load` 충돌을 방지하고, 오프라인 드라이브만 `[gc]::Collect()`·`WaitForPendingFinalizers()` 후 `reg.exe unload`를 보장하며, 미탐지 드라이브 문자(`A:`–`Z:`)도 수동 지정·검증할 수 있도록 확장했습니다.
+
+### 2. 오프라인 레지스트리 하이브 마운트 정밀 진단 및 복구 엔진 신설 (`offlineHiveDiagnostics.ts`, `windowsAutoScanner.ts`, `fixCommandCatalog.ts`, `OfflineHiveAuditDrawer.tsx`, `AutoDiagnosticsPanel.tsx`)
+- **임시 하이브 마운트 정밀 감사 (`runOfflineHiveMountDiagnostics`)**: 선택한 대상 드라이브의 `Windows\System32\config\{SYSTEM, SOFTWARE, SAM, SECURITY, DEFAULT}` 파일·트랜잭션 로그(`.LOG1/.LOG2`)·`RegBack` 상태를 검증하고 `SYSTEM`/`SOFTWARE`를 임시 마운트(`reg load` -> `[Microsoft.Win32.RegistryKey]` 조회/즉시 `.Dispose()` -> `reg unload`)하여 Active `ControlSet`, 부팅 저장소 드라이버(`storahci`·`stornvme` `Start=4` `0x0000007B` 위험), `SafeBoot` 강제 부팅 잠금, 핵심 서비스 13종 비활성(`Start=4`), `CBS\RebootPending`, `CrashControl`, `Winlogon` 셸/Userinit 변조, WU/Defender/UAC 정책 잠금, `TdrDelay`를 정밀 진단합니다.
+- **WinPE/멀티부팅 자동 스캔 & 오프라인 복구 24종 확장**: 8대 영역 오프라인 스캔(`update_store`, `network_dns`, `bsod_driver`, `integrity_disk`, `peripherals_audio`, `security_shell`)에 영역별 병렬 안전 하이브 마운트 프로브를 통합하고, `enableMinidump`·`fixWUPolicies`·`fixDefender`·`fixWindowsUpdate`·`repairServices` 오프라인 하이브 복구 및 전용 UI 서랍(`오프라인 하이브 마운트 진단`)의 1클릭 복구(`fixBootStorageDrivers`, `fixSafeBootLock`, `fixWinlogonShell`, `enableOfflineUac`, `enableDisabledCoreServices`)를 추가했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.9.7 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.9.7 (Tauri Portable Win32 Admin Token Check & Native `ShellExecuteW` UAC Elevation Fix)
+- **배포일**: 2026년 12월 15일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. Tauri 포터블 관리자 권한 판정 오탐 및 UAC 승격 실패 전수 수정 (`main.rs`, `lib.rs`, `systemApi.ts`, `Footer.tsx`, `main.js`)
+- **Win32 네이티브 관리자 토큰/SID 검증 전환 (`main.rs`, `lib.rs`)**: 기존 `cmd /c net session` 호출이 Windows `LanmanServer`("Server") 서비스가 중지·비활성화된 환경에서 실제 관리자 권한인데도 실패(비관리자)로 오탐하던 문제를 해결하기 위해 `AllocateAndInitializeSid(S-1-5-32-544)` + `CheckTokenMembership`, `OpenProcessToken`/`GetTokenInformation(TokenElevation)`, `fltmc.exe` 3단계 Win32 검증으로 교체하고 `X:\Windows\System32\winpe.bmp` 기반 WinPE 감지 보강을 추가했습니다.
+- **네이티브 Win32 `ShellExecuteW("runas")` 승격 및 `__COMPAT_LAYER` 정리 (`main.rs`, `lib.rs`, `main.js`)**: 포터블 실행 시 부모 프로세스로부터 상속될 수 있는 `__COMPAT_LAYER=RunAsInvoker` 환경 변수를 제거하고, `\\?\` Verbatim 경로 접두사를 정리한 뒤 포그라운드 창 핸들(`GetForegroundWindow()`)에 연결된 네이티브 `ShellExecuteW("runas")`로 직접 UAC 승격을 요청하도록 전면 개편했습니다.
+- **비종료(Non-Terminating) PowerShell 폴백·오류 전파 차단 (`lib.rs`, `systemApi.ts`, `Footer.tsx`)**: Tauri `restart_as_admin` 호출이 거절/실패(`{ success: false }`)했을 때 `systemApi.ts`가 잘못된 PowerShell 폴백으로 흘러 창을 닫아버리던 분기 결함을 제거하고, 폴백 경로에도 `-ErrorAction Stop`·`ELEVATED_OK` 검증을 적용했으며, 푸터 `일반 권한 (승격)` 버튼에서도 실패/취소 시 안내 대화상자를 표시하도록 보완했습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.9.6 (PATCH) 노트 (Patch Notes)
 
 ## 📅 패치 개요

@@ -4,6 +4,12 @@ export interface WinpeDriveInfo {
   drive: string;
   name: string;
   version: string;
+  volumeLabel?: string;
+  busType?: string;
+  freeGb?: number;
+  totalGb?: number;
+  hiveReady?: boolean;
+  isBooted?: boolean;
 }
 
 export interface SystemBootstrapData {
@@ -23,43 +29,70 @@ export interface SystemBootstrapData {
 const DETECT_WIN_DRIVES_PS_BLOCK = `
   $target = "C:"
   $drivesList = @()
+  $curSysDrv = if ($env:SystemDrive) { $env:SystemDrive.Substring(0, 2).ToUpper() } else { "C:" }
+  $isWinPeEnv = (Test-Path "HKLM:\\System\\CurrentControlSet\\Control\\MiniNT") -or (Test-Path "X:\\Windows\\System32\\winpe.bmp")
   try {
-    $allDrives = [System.IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'Fixed' -and $_.Name -ne 'X:\\' }
+    $allDrives = [System.IO.DriveInfo]::GetDrives() | Where-Object {
+      ($_.DriveType -eq 'Fixed' -or $_.DriveType -eq 'Removable') -and $_.IsReady -and $_.Name -ne 'X:\\'
+    }
     foreach ($disk in $allDrives) {
       $dl = $disk.Name.Substring(0, 2)
       if (Test-Path "$dl\\Windows\\System32") {
-        $driveLetter = $dl.Substring(0, 1)
+        $driveLetter = $dl.Substring(0, 1).ToUpper()
         $osName = "Windows"
         $osVer = ""
         $detectedBuild = 0
-        
-        $regPath = "$dl\\Windows\\System32\\config\\SOFTWARE"
-        if (Test-Path $regPath) {
+        $isBootedDrv = (-not $isWinPeEnv) -and ($dl.ToUpper() -eq $curSysDrv)
+        $sysHivePath = "$dl\\Windows\\System32\\config\\SYSTEM"
+        $swHivePath = "$dl\\Windows\\System32\\config\\SOFTWARE"
+        $hiveReady = (Test-Path $sysHivePath) -and (Test-Path $swHivePath)
+        $volLabel = ""
+        try { $volLabel = ([string]$disk.VolumeLabel).Replace('|', ' ').Replace(';', ' ').Trim() } catch {}
+        $busType = [string]$disk.DriveType
+        $freeGb = 0
+        $totalGb = 0
+        try {
+          $totalGb = [math]::Round($disk.TotalSize / 1GB, 1)
+          $freeGb = [math]::Round($disk.AvailableFreeSpace / 1GB, 1)
+        } catch {}
+
+        if ($isBootedDrv) {
           try {
-            & reg.exe unload "HKLM\\TempOffline_$driveLetter" 2>&1 | Out-Null
-            $loadRes = & reg.exe load "HKLM\\TempOffline_$driveLetter" "$regPath" 2>&1
+            $cv = Get-ItemProperty "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion" -ErrorAction SilentlyContinue
+            if ($cv) {
+              if ($cv.ProductName) { $osName = [string]$cv.ProductName }
+              if ($cv.DisplayVersion) { $osVer = [string]$cv.DisplayVersion } elseif ($cv.ReleaseId) { $osVer = [string]$cv.ReleaseId }
+              $regBuild = if ($cv.CurrentBuild) { $cv.CurrentBuild } else { $cv.CurrentBuildNumber }
+              $parsedBuild = 0
+              if ($regBuild -and [int]::TryParse([string]$regBuild, [ref]$parsedBuild)) { $detectedBuild = $parsedBuild }
+            }
+          } catch {}
+        } elseif (Test-Path $swHivePath) {
+          $tempMount = "TempOffline_\${driveLetter}_$(Get-Random -Minimum 1000 -Maximum 9999)"
+          try {
+            $loadRes = & reg.exe load "HKLM\\$tempMount" "$swHivePath" 2>&1
             if ($LASTEXITCODE -eq 0) {
               try {
-                $prodName = (Get-ItemProperty "HKLM:\\TempOffline_$driveLetter\\Microsoft\\Windows NT\\CurrentVersion" -Name ProductName -ErrorAction SilentlyContinue).ProductName
-                $dispVer = (Get-ItemProperty "HKLM:\\TempOffline_$driveLetter\\Microsoft\\Windows NT\\CurrentVersion" -Name DisplayVersion -ErrorAction SilentlyContinue).DisplayVersion
-                $regBuild = (Get-ItemProperty "HKLM:\\TempOffline_$driveLetter\\Microsoft\\Windows NT\\CurrentVersion" -Name CurrentBuild -ErrorAction SilentlyContinue).CurrentBuild
-                if (!$regBuild) {
-                  $regBuild = (Get-ItemProperty "HKLM:\\TempOffline_$driveLetter\\Microsoft\\Windows NT\\CurrentVersion" -Name CurrentBuildNumber -ErrorAction SilentlyContinue).CurrentBuildNumber
+                $cv = Get-ItemProperty "HKLM:\\$tempMount\\Microsoft\\Windows NT\\CurrentVersion" -ErrorAction SilentlyContinue
+                if ($cv) {
+                  $prodName = $cv.ProductName
+                  $dispVer = $cv.DisplayVersion
+                  $regBuild = if ($cv.CurrentBuild) { $cv.CurrentBuild } else { $cv.CurrentBuildNumber }
+                  $parsedBuild = 0
+                  if ($regBuild -and [int]::TryParse([string]$regBuild, [ref]$parsedBuild)) { $detectedBuild = $parsedBuild }
+                  if (!$dispVer) { $dispVer = $cv.ReleaseId }
+                  if ($prodName) { $osName = [string]$prodName }
+                  if ($dispVer) { $osVer = [string]$dispVer }
                 }
-                $parsedBuild = 0
-                if ($regBuild -and [int]::TryParse([string]$regBuild, [ref]$parsedBuild)) { $detectedBuild = $parsedBuild }
-                if (!$dispVer) {
-                  $dispVer = (Get-ItemProperty "HKLM:\\TempOffline_$driveLetter\\Microsoft\\Windows NT\\CurrentVersion" -Name ReleaseId -ErrorAction SilentlyContinue).ReleaseId
-                }
-                if ($prodName) { $osName = $prodName }
-                if ($dispVer) { $osVer = $dispVer }
               } finally {
-                & reg.exe unload "HKLM\\TempOffline_$driveLetter" 2>&1 | Out-Null
+                [gc]::Collect()
+                [gc]::WaitForPendingFinalizers()
+                & reg.exe unload "HKLM\\$tempMount" 2>&1 | Out-Null
               }
             }
           } catch {}
         }
-        
+
         try {
           $kernelPath = "$dl\\Windows\\System32\\ntoskrnl.exe"
           if (Test-Path $kernelPath) {
@@ -78,7 +111,7 @@ const DETECT_WIN_DRIVES_PS_BLOCK = `
             }
           }
         } catch {}
-        
+
         if ($detectedBuild -ge 22000) {
           if ($osName -eq "Windows" -or $osName -match "Windows 10/11") {
             $osName = "Windows 11"
@@ -107,8 +140,12 @@ const DETECT_WIN_DRIVES_PS_BLOCK = `
             }
           }
         }
-        
-        $drivesList += "$driveLetter|$osName|$osVer"
+
+        $safeName = ($osName -replace '[|;]', ' ').Trim()
+        $safeVer = ($osVer -replace '[|;]', ' ').Trim()
+        $hiveFlag = if ($hiveReady) { "1" } else { "0" }
+        $bootFlag = if ($isBootedDrv) { "1" } else { "0" }
+        $drivesList += "$driveLetter|$safeName|$safeVer|$volLabel|$busType|$freeGb|$totalGb|$hiveFlag|$bootFlag"
       }
     }
   } catch {}
@@ -120,7 +157,8 @@ const parseWinDrivesString = (drStr: string): WinpeDriveInfo[] => {
   const drivesList: WinpeDriveInfo[] = [];
   for (const part of parts) {
     if (!part) continue;
-    const [drive, name, version] = part.split('|');
+    const cols = part.split('|');
+    const [drive, name, version, volumeLabel, busType, freeGbRaw, totalGbRaw, hiveFlag, bootFlag] = cols;
     if (drive) {
       let resolvedName = name || 'Windows';
       const verStr = version || 'Active';
@@ -137,10 +175,19 @@ const parseWinDrivesString = (drStr: string): WinpeDriveInfo[] => {
         }
       }
 
+      const parsedFree = freeGbRaw !== undefined && freeGbRaw !== '' ? Number(freeGbRaw) : undefined;
+      const parsedTotal = totalGbRaw !== undefined && totalGbRaw !== '' ? Number(totalGbRaw) : undefined;
+
       drivesList.push({
         drive: drive.replace(/[^A-Za-z]/g, '').toUpperCase() || 'C',
         name: resolvedName,
-        version: verStr
+        version: verStr,
+        volumeLabel: volumeLabel ? volumeLabel.trim() : undefined,
+        busType: busType ? busType.trim() : undefined,
+        freeGb: parsedFree !== undefined && !Number.isNaN(parsedFree) ? parsedFree : undefined,
+        totalGb: parsedTotal !== undefined && !Number.isNaN(parsedTotal) ? parsedTotal : undefined,
+        hiveReady: hiveFlag !== undefined ? hiveFlag === '1' : undefined,
+        isBooted: bootFlag !== undefined ? bootFlag === '1' : undefined
       });
     }
   }
@@ -187,6 +234,150 @@ export const refreshDetectedWindowsDrives = async (): Promise<WinpeDriveInfo[]> 
   return cachedBootstrap?.winDrives && cachedBootstrap.winDrives.length > 0
     ? cachedBootstrap.winDrives
     : [{ drive: 'C', name: 'Windows 10/11', version: 'Active' }];
+};
+
+export interface ManualDriveProbeResult {
+  found: boolean;
+  hasWindowsDir: boolean;
+  hiveReady: boolean;
+  driveInfo: WinpeDriveInfo | null;
+  reason?: string;
+}
+
+export const probeManualWindowsDrive = async (
+  rawDriveLetter: string
+): Promise<ManualDriveProbeResult> => {
+  const letter = String(rawDriveLetter || '').trim().replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 1);
+  if (!letter || letter === 'X') {
+    return {
+      found: false,
+      hasWindowsDir: false,
+      hiveReady: false,
+      driveInfo: null,
+      reason: letter === 'X' ? 'X: WinPE RAM volume cannot be selected as target OS.' : 'Invalid drive letter.'
+    };
+  }
+
+  const isLive = typeof window !== 'undefined' && Boolean((window as any).__TAURI_INTERNALS__ || window.electron);
+  if (!isLive) {
+    return {
+      found: true,
+      hasWindowsDir: true,
+      hiveReady: true,
+      driveInfo: {
+        drive: letter,
+        name: 'Windows 11 Pro (Offline Preview)',
+        version: '24H2',
+        volumeLabel: `OS_${letter}`,
+        busType: 'Fixed',
+        freeGb: 84.2,
+        totalGb: 238.5,
+        hiveReady: true,
+        isBooted: letter === 'C'
+      }
+    };
+  }
+
+  const script = `
+    $ErrorActionPreference = "SilentlyContinue"
+    $dl = "${letter}:"
+    if (-not (Test-Path "$dl\\")) {
+      Write-Output "PROBE_ERR=Drive $dl not accessible"
+      exit 0
+    }
+    $hasWin = Test-Path "$dl\\Windows\\System32"
+    $sysHive = "$dl\\Windows\\System32\\config\\SYSTEM"
+    $swHive = "$dl\\Windows\\System32\\config\\SOFTWARE"
+    $hiveOk = (Test-Path $sysHive) -and (Test-Path $swHive)
+    $dInfo = [System.IO.DriveInfo]::GetDrives() | Where-Object { $_.Name -eq "$dl\\" } | Select-Object -First 1
+    $vol = if ($dInfo) { ([string]$dInfo.VolumeLabel).Replace('|', ' ').Replace(';', ' ').Trim() } else { "" }
+    $bus = if ($dInfo) { [string]$dInfo.DriveType } else { "Fixed" }
+    $freeGb = if ($dInfo -and $dInfo.IsReady) { [math]::Round($dInfo.AvailableFreeSpace / 1GB, 1) } else { 0 }
+    $totalGb = if ($dInfo -and $dInfo.IsReady) { [math]::Round($dInfo.TotalSize / 1GB, 1) } else { 0 }
+    $curSys = if ($env:SystemDrive) { $env:SystemDrive.Substring(0, 2).ToUpper() } else { "C:" }
+    $isPe = (Test-Path "HKLM:\\System\\CurrentControlSet\\Control\\MiniNT") -or (Test-Path "X:\\Windows\\System32\\winpe.bmp")
+    $isBoot = (-not $isPe) -and ($dl -eq $curSys)
+    $osName = "Windows"
+    $osVer = ""
+    if ($isBoot) {
+      $cv = Get-ItemProperty "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion" -ErrorAction SilentlyContinue
+      if ($cv) {
+        if ($cv.ProductName) { $osName = [string]$cv.ProductName }
+        if ($cv.DisplayVersion) { $osVer = [string]$cv.DisplayVersion } elseif ($cv.ReleaseId) { $osVer = [string]$cv.ReleaseId }
+      }
+    } elseif (Test-Path $swHive) {
+      $tmpKey = "TempManual_${letter}_$(Get-Random -Minimum 1000 -Maximum 9999)"
+      $null = & reg.exe load "HKLM\\$tmpKey" "$swHive" 2>&1
+      if ($LASTEXITCODE -eq 0) {
+        try {
+          $cv = Get-ItemProperty "HKLM:\\$tmpKey\\Microsoft\\Windows NT\\CurrentVersion" -ErrorAction SilentlyContinue
+          if ($cv) {
+            if ($cv.ProductName) { $osName = [string]$cv.ProductName }
+            if ($cv.DisplayVersion) { $osVer = [string]$cv.DisplayVersion } elseif ($cv.ReleaseId) { $osVer = [string]$cv.ReleaseId }
+          }
+        } finally {
+          [gc]::Collect()
+          [gc]::WaitForPendingFinalizers()
+          & reg.exe unload "HKLM\\$tmpKey" 2>&1 | Out-Null
+        }
+      }
+    }
+    $hiveFlag = if ($hiveOk) { "1" } else { "0" }
+    $bootFlag = if ($isBoot) { "1" } else { "0" }
+    $safeName = ($osName -replace '[|;]', ' ').Trim()
+    $safeVer = ($osVer -replace '[|;]', ' ').Trim()
+    Write-Output "PROBE_WIN=$(if ($hasWin) { '1' } else { '0' })"
+    Write-Output "PROBE_HIVE=$hiveFlag"
+    Write-Output "PROBE_INFO=${letter}|$safeName|$safeVer|$vol|$bus|$freeGb|$totalGb|$hiveFlag|$bootFlag"
+  `.trim();
+
+  try {
+    const res = await systemApi.runPowerShell(script, 'ProbeManualWinDrive');
+    const out = String(res?.output || '');
+    const errLine = out.split(/\r?\n/).find((l) => l.trim().startsWith('PROBE_ERR='));
+    if (errLine) {
+      return {
+        found: false,
+        hasWindowsDir: false,
+        hiveReady: false,
+        driveInfo: null,
+        reason: errLine.split('=').slice(1).join('=').trim()
+      };
+    }
+    const hasWin = out.includes('PROBE_WIN=1');
+    const hiveReady = out.includes('PROBE_HIVE=1');
+    const infoLine = out.split(/\r?\n/).find((l) => l.trim().startsWith('PROBE_INFO='));
+    if (infoLine) {
+      const parsed = parseWinDrivesString(infoLine.split('=').slice(1).join('=').trim());
+      if (parsed[0]) {
+        if (cachedBootstrap && hasWin) {
+          const existing = cachedBootstrap.winDrives || [];
+          cachedBootstrap.winDrives = [parsed[0], ...existing.filter((d) => d.drive !== parsed[0].drive)];
+        }
+        return {
+          found: true,
+          hasWindowsDir: hasWin,
+          hiveReady,
+          driveInfo: parsed[0]
+        };
+      }
+    }
+    return {
+      found: false,
+      hasWindowsDir: false,
+      hiveReady: false,
+      driveInfo: null,
+      reason: res?.error || 'Could not inspect target drive.'
+    };
+  } catch (e: any) {
+    return {
+      found: false,
+      hasWindowsDir: false,
+      hiveReady: false,
+      driveInfo: null,
+      reason: e?.message || 'Drive inspection failed.'
+    };
+  }
 };
 
 export const bootstrapSystemEnv = async (): Promise<SystemBootstrapData> => {

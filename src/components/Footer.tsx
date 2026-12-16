@@ -158,7 +158,7 @@ try {
       {/* Left: Version and Title */}
       <div className="flex gap-3 items-center shrink-0">
         <span className={`${theme.isLight ? 'text-slate-800' : 'text-white'} font-black italic tracking-tighter text-xs`}>
-          AhBi_BaroFix v0.9.6
+          AhBi_BaroFix v0.12.1
         </span>
         <span className="hidden xl:inline text-slate-500 text-[10px]">
           © AhBiYout · <span className={theme.isLight ? 'text-indigo-600' : 'text-indigo-400'}>(주)청운정보시스템</span>
@@ -191,7 +191,14 @@ try {
                   : "Administrator privileges are required for system modifications.\nRestart with Administrator privileges (UAC)?"
               );
               if (ok) {
-                await systemApi.restartAsAdmin();
+                const elevated = await systemApi.restartAsAdmin();
+                if (!elevated) {
+                  await WinpeDialog.alert(
+                    lang === 'KO'
+                      ? '관리자 권한 요청에 실패했거나 취소되었습니다. 실행 파일을 마우스 우클릭한 뒤 [관리자 권한으로 실행]을 선택해 주세요.'
+                      : 'Failed to elevate privileges or UAC was canceled. Please right-click the executable and choose [Run as Administrator].'
+                  );
+                }
               }
             }}
             data-tooltip-title={lang === 'KO' ? '일반 권한 실행 중 (클릭하여 승격)' : 'Standard User (Click to Elevate)'}

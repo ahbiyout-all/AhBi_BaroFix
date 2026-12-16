@@ -289,10 +289,12 @@ const classifyIssueCluster = (issue: ScanIssue): RootCauseCategoryKey => {
     id.includes('0x00000124') ||
     id.includes('whea') ||
     id.includes('driver_lke') ||
+    id.includes('gpu') ||
     key === 'fixSleepWakeBug' ||
     key === 'disableUsbSelectiveSuspend' ||
     key === 'disableFastStartup' ||
     key === 'clearDirectXCache' ||
+    key === 'fixDisplayCache' ||
     key === 'restartDWM' ||
     key === 'resetPowerPlans'
   ) {
@@ -307,7 +309,8 @@ const classifyIssueCluster = (issue: ScanIssue): RootCauseCategoryKey => {
     id.includes('nla') ||
     id.includes('wlan') ||
     id.includes('gateway') ||
-    id.includes('profile') ||
+    id === 'chk_net_profile' ||
+    id.includes('net_profile') ||
     id.includes('0x000000d1') ||
     key === 'flushDNS' ||
     key === 'clearARP' ||
@@ -379,7 +382,8 @@ const classifyIssueCluster = (issue: ScanIssue): RootCauseCategoryKey => {
     key === 'clearPagefileOnShutdown' ||
     key === 'restartTaskScheduler' ||
     key === 'restartVSS' ||
-    key === 'enableMinidump'
+    key === 'enableMinidump' ||
+    key === 'clearCrashDumps'
   ) {
     return 'os_driver_crash';
   }

@@ -1,25 +1,26 @@
-# 📘 AhBi_BaroFix v0.9.6 사용자 가이드 (User Guide)
-**문서 식별자**: `DOC-AHBI-USER-GUIDE-v0.9.6`  
-**기준 버전**: AhBi_BaroFix v0.9.6  
+# 📘 AhBi_BaroFix v0.12.1 사용자 가이드 (User Guide)
+**문서 식별자**: `DOC-AHBI-USER-GUIDE-v0.12.1`  
+**기준 버전**: AhBi_BaroFix v0.12.1  
 **저작권**: Copyright © 1998-2026 AhBiYout. All Rights Reserved. ((주)청운정보시스템 / [cisnet.co.kr](https://www.cisnet.co.kr))  
 
 ---
 
 ## 📌 1. 개요
 
-**AhBi_BaroFix**는 Windows 10/11 및 WinPE 오프라인 환경에서 블루스크린(BSOD) 코드, 업데이트 오류, 응용프로그램/드라이버 충돌, 네트워크 및 셸 오류를 **8대 영역(심층 69개 / 빠른 점검 48개 프로브)**으로 자동 스캔해 근본 원인을 분석하고 **182개 원클릭 복구 도구**로 수리하는 통합 진단·수리 스위트입니다.
+**AhBi_BaroFix**는 Windows 10/11 및 WinPE 오프라인 환경에서 블루스크린(BSOD) 코드, 업데이트 오류, 응용프로그램/드라이버 충돌, 네트워크 및 셸 오류를 **8대 영역(심층 92개 / 빠른 점검 49개 프로브)**으로 자동 스캔해 근본 원인을 분석하고 **182개 원클릭 복구 도구**로 수리하는 통합 진단·수리 스위트입니다.
 
 ---
 
 ## 🔍 2. 주요 사용 흐름
 
 1. **자동 오류 스캔 (`AutoDiagnosticsPanel`)**:
-   - 상단 **사전 점검 스트립**에서 실행 환경·관리자 권한·엔진 준비 상태를 확인하고, WinPE 또는 멀티부팅 환경에서는 **대상 OS 드라이브 선택기(`볼륨 재탐색` 지원)**로 점검할 Windows 볼륨을 지정할 수 있습니다.
+   - 상단 **사전 점검 스트립**에서 실행 환경·관리자 권한·엔진 준비 상태를 확인하고, 스캔 완료 시 OS 에디션·`DisplayVersion`·`UBR` 빌드와 함께 **CPU·GPU·메인보드·BIOS·RAM 구성·최근 KB·복원 지점 수·Secure Boot·TPM·BitLocker·VBS·안정성 지수·배터리 잔여 수명** 텔레메트리를 한눈에 확인할 수 있으며, WinPE·멀티부팅·외장 USB 연결 환경에서는 **대상 OS 드라이브 선택기(`볼륨 재탐색` · 수동 드라이브 지정 지원)**로 점검할 Windows 볼륨을 지정하거나 **오프라인 하이브 마운트 진단** 서랍을 열어 `SYSTEM`·`SOFTWARE`·`SAM` 하이브 파일 상태와 레지스트리 설정을 바로 검증할 수 있습니다.
+   - **오프라인 레지스트리 하이브 마운트 진단 (`OfflineHiveAuditDrawer`)**: 선택한 드라이브의 `Windows\System32\config` 하이브를 임시 마운트(`reg load` -> 점검/복구 -> 3회 검증 `reg unload`)하여 `SYSTEM\Select`·`ControlSet`, `BootExecute`, 부팅 저장소 드라이버(`storahci`/`stornvme`), `SafeBoot` 잠금, 핵심 OS 서비스 13종 비활성(`Start=4`), `CBS\RebootPending`, `CrashControl` 덤프, `Winlogon` 셸 누락/변조, `.exe` 실행 연결 손상, `IFEO` 디버거 하이재킹, `AppInit_DLLs`, WU/Defender/UAC 정책을 정밀 진단하며, **하이브 안전 백업**·**RegBack 복원**·**백업 후 이상 키 일괄 복구**를 지원합니다.
    - 선택한 영역과 깊이에 따른 **예상 소요 시간**을 확인하고 **원클릭 즉시 시작 프리셋(지금 빠른 점검 / 전체 심층 정밀 / 업데이트·BSOD·부팅 긴급 / 블루스크린 코드 점검)**이나 **앱 실행 시 빠른 점검 자동 시작** 토글을 활용할 수 있습니다.
-   - **블루스크린(BSOD) 코드 정밀 점검 & 직접 조회**: `BugCheck 1001`·`Kernel-Power 41` 이벤트 로그, `Minidump(*.dmp)` 바이너리 헤더 직접 파싱, `CrashControl` 덤프 기록 설정(`enableMinidump`) 및 `WHEA-Logger` 하드웨어 전조를 함께 점검하며, **블루스크린 코드 조회** 버튼으로 40종 BSOD 스톱 코드를 즉시 검색해 원클릭 해결을 실행할 수 있습니다.
+   - **블루스크린(BSOD) · 심층 로그 · 부팅·보안 정밀 점검**: `BugCheck 1001`·`Kernel-Power 41` 이벤트 로그, `Minidump(*.dmp)` 바이너리 헤더, `LiveKernelReports` 덤프, `setupapi.dev.log`, `fltMC` 미니필터·GPU 컨트롤러 상태, `WHEA-Logger` 전조, `CBS.log`·`Panther\setuperr.log`, 최근 KB·EFI ESP 여유 공간·`bcdedit` 부트 플래그·VSS 복원 지점 수, `ProfileList\*.bak` 임시 프로필 오류, DNS/TCP Auto-Tuning, `powercfg /lastwake`·`/requests` 절전 방해 요청, `PrintService/Admin` 인쇄 오류, NTFS Dirty 비트(`fsutil`), SSD/NVMe `StorageReliabilityCounter`(Wear/온도), `Defender` 위험 예외 경로·방화벽 프로필 및 비표준 예약 작업을 통합 점검하며 **블루스크린 코드 조회**로 40종 BSOD 스톱 코드를 즉시 검색·수리할 수 있습니다.
    - 스캔 진행 중에는 **경과 시간 타이머**와 함께 병렬 실행 중인 모든 영역의 상태(`대기 · 점검 중 · 완료`)가 실시간으로 표시되며, 스캔·일괄 복구·커널 명령 실행 중에는 **전역 작업 잠금 및 진행률 카드(우측 상단)**가 표시되어 다른 중복 조작·단축키 실행을 방지합니다(자동 스캔 진행 중에는 카드의 **중지** 버튼으로 언제든 안전 취소 가능).
    - 스캔 결과는 근본 원인 그룹별로 정리되며 **1단계 안전 즉시 → 2단계 심층·드라이버 → 3단계 수동·재부팅** 순서의 권장 복구 로드맵과 **안전 일괄 복구**를 제공합니다.
-   - WinPE 또는 멀티부팅 오프라인 볼륨 선택 시 `DISM /Image: /ScratchDir:`, `SFC /OFFBOOTDIR=/OFFWINDIR=`, `pending.xml`, 캐시·덤프 정리 등 **19종 오프라인 지원 복구 명령**이 대상 드라이브 경로로 자동 전환 실행되며(하이브 `try/finally` 자동 언로드 · 다국어 표준 SID · 오프라인 프로브 실패 시 경고 표출 적용), 실행 중 서비스·레지스트리 변경 항목은 호스트 OS 보호를 위해 차단 안내합니다.
+   - WinPE 또는 멀티부팅 오프라인 볼륨 선택 시 `DISM /Image: /ScratchDir:`, `SFC /OFFBOOTDIR=/OFFWINDIR=`, `pending.xml`, 캐시·덤프 정리에 더해 오프라인 하이브 마운트·부트 복구(`enableMinidump`, `fixWUPolicies`, `fixDefender`, `fixWindowsUpdate`, `repairServices`, `fixWinRE`, `fixPnP`, `defenderScan`) 등 **27종 오프라인 지원 복구 명령**이 대상 드라이브 경로로 자동 전환 실행되며(하이브 `try/finally` 안전 언로드 · 다국어 표준 SID · 오프라인 프로브 실패 시 경고 표출 · PowerShell 5.1 정규식 무결성 적용), 실행 중 서비스 제어·스토어 명령은 호스트 OS 보호를 위해 차단 안내합니다.
    - 주의가 필요한 복구 항목 실행 전 **명령 미리보기, 복사 및 변경 레지스트리 자동 `.reg` 백업 확인 창**이 표시되며, 실행 실패 시 원인별 대처 안내와 **가이드 마법사/스크립트 복사** 도구가 제공됩니다.
    - 스캔 프로필을 저장/전환하거나, 이전 스캔 결과와 비교해 **해소됨·신규·재발** 상태를 추적하고 **Markdown / JSON / 인쇄용 HTML** 리포트로 내보낼 수 있습니다.
 2. **가이드 자동 재부팅 · 1회성 자동 복귀 · 사후 해결 검증**:
@@ -41,7 +42,7 @@
 ## 📦 3. 설치, 포터블, 창 제어 및 배포 안내 (Unpacked Multi-File · Tauri v2 · Portable · 방화벽)
 
 - **상단 우측 창 제어**: Electron 데스크톱 앱과 Tauri v2 데스크톱 앱 모두 상단 우측에서 **최소화 · 최대화/복원 · 닫기**를 바로 사용할 수 있습니다.
-- **설치판 및 포터블(무설치) 지원**: 표준 Electron 설치판(`AhBi_BaroFix-Setup-v0.9.6.exe`) · 포터블(`AhBi_BaroFix-Portable-v0.9.6.exe`)과 WebView2 기반 Tauri v2 설치판(`AhBi_BaroFix-Tauri-Setup-v0.9.6.exe`) · 포터블(`AhBi_BaroFix-Tauri-Portable-v0.9.6.exe`) 중 환경에 맞는 버전을 선택해 실행할 수 있습니다.
+- **설치판 및 포터블(무설치) 지원**: 표준 Electron 설치판(`AhBi_BaroFix-Setup-v0.12.1.exe`) · 포터블(`AhBi_BaroFix-Portable-v0.12.1.exe`)과 WebView2 기반 Tauri v2 설치판(`AhBi_BaroFix-Tauri-Setup-v0.12.1.exe`) · 포터블(`AhBi_BaroFix-Tauri-Portable-v0.12.1.exe`) 중 환경에 맞는 버전을 선택해 실행할 수 있으며, Win32 토큰 기반 관리자 판별과 네이티브 UAC 승격(`ShellExecuteW`)을 지원합니다.
 - **기존 설치 감지**: 설치판 실행 시 이미 설치된 버전이 발견되면 **기존 버전 삭제 후 새로 설치 / 덮어쓰기 / 설치 중단** 중 선택해 진행할 수 있습니다.
-- **무인 설치(Silent Install)**: `AhBi_BaroFix-Setup-v0.9.6.exe /S` (또는 `AhBi_BaroFix-Tauri-Setup-v0.9.6.exe /S`, `install.bat /S`) 실행 시 확인 창 없이 자동으로 설치됩니다.
-- **방화벽 사전 등록**: 설치 중 Windows 방화벽에 **기본 이름(`AhBi_BaroFix`)**과 **버전 포함 이름(`AhBi_BaroFix v0.9.6`)** 규칙을 조용히 등록하며, 프로그램 제거 시 자동으로 정리됩니다.
+- **무인 설치(Silent Install)**: `AhBi_BaroFix-Setup-v0.12.1.exe /S` (또는 `AhBi_BaroFix-Tauri-Setup-v0.12.1.exe /S`, `install.bat /S`) 실행 시 확인 창 없이 자동으로 설치됩니다.
+- **방화벽 사전 등록**: 설치 중 Windows 방화벽에 **기본 이름(`AhBi_BaroFix`)**과 **버전 포함 이름(`AhBi_BaroFix v0.12.1`)** 규칙을 조용히 등록하며, 프로그램 제거 시 자동으로 정리됩니다.

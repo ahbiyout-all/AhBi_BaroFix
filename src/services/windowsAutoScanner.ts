@@ -82,6 +82,22 @@ export interface SystemTelemetrySnapshot {
   cTotalGb: number;
   cFreePercent: number;
   pendingReboot?: boolean;
+  boardModel?: string;
+  biosVersion?: string;
+  biosDate?: string;
+  ramSummary?: string;
+  secureBoot?: string;
+  tpmSummary?: string;
+  bitLockerStatus?: string;
+  vbsStatus?: string;
+  reliabilityScore?: number | null;
+  batteryHealthPct?: number | null;
+  cpuModel?: string;
+  gpuSummary?: string;
+  osDisplayVersion?: string;
+  osUbr?: string;
+  recentHotfixes?: string[];
+  shadowCopyCount?: number | null;
 }
 
 export interface BsodEventRecord {
@@ -848,7 +864,8 @@ const fetchSystemTelemetryLive = async (): Promise<SystemTelemetrySnapshot> => {
   const script = `
     $ErrorActionPreference = "SilentlyContinue"
     $os = Get-CimInstance Win32_OperatingSystem
-    $disk = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='C:'"
+    $sysDrv = if ($env:SystemDrive) { $env:SystemDrive.Substring(0,2) } else { "C:" }
+    $disk = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$sysDrv'"
     $uptime = if ($os.LastBootUpTime) { [math]::Round(((Get-Date) - $os.LastBootUpTime).TotalHours, 1) } else { 0 }
     $ramTotal = if ($os.TotalVisibleMemorySize) { [math]::Round($os.TotalVisibleMemorySize / 1MB, 1) } else { 0 }
     $ramFree = if ($os.FreePhysicalMemory) { [math]::Round($os.FreePhysicalMemory / 1MB, 1) } else { 0 }
@@ -858,6 +875,125 @@ const fetchSystemTelemetryLive = async (): Promise<SystemTelemetrySnapshot> => {
     $cFreePct = if ($cTotal -gt 0) { [math]::Round(($cFree / $cTotal) * 100, 0) } else { 0 }
     $pendingReboot = (Test-Path "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\RebootPending") -or
                      (Test-Path "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\Auto Update\\RebootRequired")
+
+    $boardModel = ""
+    $biosVer = ""
+    $biosDate = ""
+    $ramSummary = ""
+    try {
+      $bb = Get-CimInstance Win32_BaseBoard | Select-Object -First 1
+      if ($bb) { $boardModel = ("$($bb.Manufacturer) $($bb.Product)").Trim() }
+      $bios = Get-CimInstance Win32_BIOS | Select-Object -First 1
+      if ($bios) {
+        $biosVer = ([string]$bios.SMBIOSBIOSVersion).Trim()
+        if ($bios.ReleaseDate) { $biosDate = ([datetime]$bios.ReleaseDate).ToString('yyyy-MM') }
+      }
+      $dimms = @(Get-CimInstance Win32_PhysicalMemory)
+      if ($dimms.Count -gt 0) {
+        $spd = ($dimms | Where-Object { $_.Speed -gt 0 } | Select-Object -First 1).Speed
+        $ramSummary = if ($spd) { "$($dimms.Count) DIMM · $($spd)MT/s" } else { "$($dimms.Count) DIMM" }
+      }
+    } catch {}
+
+    $secBoot = "Unknown"
+    try {
+      if (Get-Command Confirm-SecureBootUEFI -ErrorAction SilentlyContinue) {
+        $sbVal = Confirm-SecureBootUEFI
+        $secBoot = if ($sbVal) { "Enabled" } else { "Disabled" }
+      }
+    } catch { $secBoot = "Unsupported" }
+
+    $tpmSum = ""
+    try {
+      $tpm = Get-Tpm
+      if ($tpm -and $tpm.TpmPresent) {
+        $tpmSum = if ($tpm.TpmReady) { "TPM Ready" } else { "TPM Present (Not Ready)" }
+      } elseif ($tpm) {
+        $tpmSum = "No TPM"
+      }
+    } catch {}
+
+    $blState = "Unknown"
+    try {
+      $blOut = (manage-bde -status $sysDrv 2>&1 | Out-String)
+      if ($blOut -match "Conversion Status:\\s*(.+)") {
+        $conv = $Matches[1].Trim()
+        if ($blOut -match "Protection Status:\\s*Protection On") { $blState = "Protected ($conv)" }
+        elseif ($conv -match "Fully Decrypted") { $blState = "Off" }
+        else { $blState = $conv }
+      }
+    } catch {}
+
+    $vbsState = ""
+    try {
+      $dg = Get-CimInstance -Namespace "root\\Microsoft\\Windows\\DeviceGuard" -ClassName Win32_DeviceGuard | Select-Object -First 1
+      if ($dg) {
+        $vbsState = if ($dg.VirtualizationBasedSecurityStatus -eq 2) { "Running" } elseif ($dg.VirtualizationBasedSecurityStatus -eq 1) { "Configured" } else { "Off" }
+      }
+    } catch {}
+
+    $relScore = $null
+    try {
+      $rel = Get-CimInstance Win32_ReliabilityStabilityMetrics | Sort-Object TimeGenerated -Descending | Select-Object -First 1
+      if ($rel -and $null -ne $rel.SystemStabilityIndex) {
+        $relScore = [math]::Round([double]$rel.SystemStabilityIndex, 1)
+      }
+    } catch {}
+
+    $batPct = $null
+    try {
+      if (@(Get-CimInstance Win32_Battery).Count -gt 0) {
+        $bDes = (Get-CimInstance -Namespace "root\\WMI" -ClassName BatteryStaticData | Select-Object -First 1).DesignedCapacity
+        $bFull = (Get-CimInstance -Namespace "root\\WMI" -ClassName BatteryFullChargedCapacity | Select-Object -First 1).FullChargedCapacity
+        if ($bDes -gt 0 -and $bFull -gt 0) {
+          $batPct = [math]::Min(100, [math]::Round(($bFull / $bDes) * 100, 0))
+        }
+      }
+    } catch {}
+
+    $cpuModel = ""
+    $gpuSummary = ""
+    try {
+      $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+      if ($cpu) {
+        $cName = ([string]$cpu.Name -replace '\\s+', ' ').Trim()
+        $cpuModel = "$cName ($($cpu.NumberOfCores)C/$($cpu.NumberOfLogicalProcessors)T)"
+      }
+      $gpus = @(Get-CimInstance Win32_VideoController)
+      $primaryGpu = $gpus | Where-Object { $_.Name -match "NVIDIA|AMD|Radeon|GeForce|Arc" } | Select-Object -First 1
+      if (-not $primaryGpu) { $primaryGpu = $gpus | Select-Object -First 1 }
+      if ($primaryGpu) {
+        $gDate = ""
+        if ($primaryGpu.DriverDate) {
+          try { $gDate = ([datetime]$primaryGpu.DriverDate).ToString('yyyy-MM') } catch {}
+        }
+        $gpuSummary = if ($primaryGpu.DriverVersion) {
+          "$($primaryGpu.Name) ($($primaryGpu.DriverVersion)$(if ($gDate) { " · $gDate" }))"
+        } else { [string]$primaryGpu.Name }
+      }
+    } catch {}
+
+    $osDispVer = ""
+    $osUbr = ""
+    try {
+      $cv = Get-ItemProperty "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"
+      if ($cv.DisplayVersion) { $osDispVer = [string]$cv.DisplayVersion }
+      if ($null -ne $cv.UBR) { $osUbr = [string]$cv.UBR }
+    } catch {}
+
+    $hotfixes = @()
+    try {
+      $hfs = @(Get-HotFix | Where-Object { $_.InstalledOn } | Sort-Object InstalledOn -Descending | Select-Object -First 3)
+      foreach ($hf in $hfs) {
+        $hotfixes += "$($hf.HotFixID) ($($hf.InstalledOn.ToString('yyyy-MM-dd')))"
+      }
+    } catch {}
+
+    $shadowCnt = $null
+    try {
+      $shadowCnt = @(Get-CimInstance Win32_ShadowCopy).Count
+    } catch {}
+
     @{
       osCaption = [string]$os.Caption
       osBuild = [string]$os.BuildNumber
@@ -868,6 +1004,22 @@ const fetchSystemTelemetryLive = async (): Promise<SystemTelemetrySnapshot> => {
       cTotalGb = $cTotal
       cFreePercent = $cFreePct
       pendingReboot = [bool]$pendingReboot
+      boardModel = $boardModel
+      biosVersion = $biosVer
+      biosDate = $biosDate
+      ramSummary = $ramSummary
+      secureBoot = $secBoot
+      tpmSummary = $tpmSum
+      bitLockerStatus = $blState
+      vbsStatus = $vbsState
+      reliabilityScore = $relScore
+      batteryHealthPct = $batPct
+      cpuModel = $cpuModel
+      gpuSummary = $gpuSummary
+      osDisplayVersion = $osDispVer
+      osUbr = $osUbr
+      recentHotfixes = @($hotfixes)
+      shadowCopyCount = $shadowCnt
     } | ConvertTo-Json -Depth 2 -Compress
   `.trim();
 
@@ -883,7 +1035,34 @@ const fetchSystemTelemetryLive = async (): Promise<SystemTelemetrySnapshot> => {
       cFreeGb: Number(data.cFreeGb || 0),
       cTotalGb: Number(data.cTotalGb || 0),
       cFreePercent: Number(data.cFreePercent || 0),
-      pendingReboot: Boolean(data.pendingReboot)
+      pendingReboot: Boolean(data.pendingReboot),
+      boardModel: data.boardModel ? String(data.boardModel) : undefined,
+      biosVersion: data.biosVersion ? String(data.biosVersion) : undefined,
+      biosDate: data.biosDate ? String(data.biosDate) : undefined,
+      ramSummary: data.ramSummary ? String(data.ramSummary) : undefined,
+      secureBoot: data.secureBoot ? String(data.secureBoot) : undefined,
+      tpmSummary: data.tpmSummary ? String(data.tpmSummary) : undefined,
+      bitLockerStatus: data.bitLockerStatus ? String(data.bitLockerStatus) : undefined,
+      vbsStatus: data.vbsStatus ? String(data.vbsStatus) : undefined,
+      reliabilityScore:
+        data.reliabilityScore !== null && data.reliabilityScore !== undefined
+          ? Number(data.reliabilityScore)
+          : null,
+      batteryHealthPct:
+        data.batteryHealthPct !== null && data.batteryHealthPct !== undefined
+          ? Number(data.batteryHealthPct)
+          : null,
+      cpuModel: data.cpuModel ? String(data.cpuModel) : undefined,
+      gpuSummary: data.gpuSummary ? String(data.gpuSummary) : undefined,
+      osDisplayVersion: data.osDisplayVersion ? String(data.osDisplayVersion) : undefined,
+      osUbr: data.osUbr ? String(data.osUbr) : undefined,
+      recentHotfixes: Array.isArray(data.recentHotfixes)
+        ? data.recentHotfixes.map((x: unknown) => String(x)).filter(Boolean)
+        : undefined,
+      shadowCopyCount:
+        data.shadowCopyCount !== null && data.shadowCopyCount !== undefined
+          ? Number(data.shadowCopyCount)
+          : null
     };
   }
   return {
@@ -940,7 +1119,7 @@ const scanUpdateAndStoreLive = async (depth: ScanDepth): Promise<DomainScanResul
       $msg = [string]$we.Message
       if ($msg -match '(0x80[0-9a-fA-F]{6})') {
         $wCode = ('0x' + $Matches[1].Substring(2).ToUpper())
-        $pkgTitle = ($msg -split "[\r\n]+" | Select-Object -First 1).Trim()
+        $pkgTitle = ($msg -split "[\\r\\n]+" | Select-Object -First 1).Trim()
         if ($pkgTitle.Length -gt 85) { $pkgTitle = $pkgTitle.Substring(0, 85) + '...' }
         [void]$wuFailCodes.Add(@{
           code = $wCode
@@ -951,8 +1130,27 @@ const scanUpdateAndStoreLive = async (depth: ScanDepth): Promise<DomainScanResul
     }
 
     $msiProcs = @(Get-Process -Name "msiexec" | Where-Object { ((Get-Date) - $_.StartTime).TotalMinutes -gt 20 }).Count
+    $timeSyncWarn = $false
+    $timeSource = "Synced"
+    try {
+      $w32Out = (w32tm /query /status 2>&1 | Out-String)
+      if ($w32Out -match "Source:\\s*(.+)") {
+        $src = $Matches[1].Trim()
+        $timeSource = $src
+        if ($src -match "Local CMOS Clock|Free-running") { $timeSyncWarn = $true }
+      }
+      if ($w32Out -match "Phase Offset:\\s*([-+]?[\\d\\.]+)s") {
+        $offSec = [math]::Abs([double]$Matches[1])
+        if ($offSec -gt 120) { $timeSyncWarn = $true; $timeSource = "Offset $($offSec)s" }
+      }
+    } catch {}
+
     $doMb = 0
     $storeMb = 0
+    $cbsLogErrCount = 0
+    $cbsLogSample = ""
+    $pantherErrCount = 0
+    $pantherSample = ""
     if ("${depth}" -eq "deep") {
       if (Test-Path "$env:WINDIR\\ServiceProfiles\\NetworkService\\AppData\\Local\\Microsoft\\Windows\\DeliveryOptimization\\Cache") {
         $doMb = [math]::Round(((Get-ChildItem "$env:WINDIR\\ServiceProfiles\\NetworkService\\AppData\\Local\\Microsoft\\Windows\\DeliveryOptimization\\Cache" -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1MB, 1)
@@ -961,6 +1159,44 @@ const scanUpdateAndStoreLive = async (depth: ScanDepth): Promise<DomainScanResul
       if (Test-Path $storePath) {
         $storeMb = [math]::Round(((Get-ChildItem $storePath -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1MB, 1)
       }
+      $cbsLogPath = "$env:WINDIR\\Logs\\CBS\\CBS.log"
+      if (Test-Path $cbsLogPath) {
+        $cbsLines = @(Get-Content $cbsLogPath -Tail 250 -ErrorAction SilentlyContinue | Where-Object { $_ -match "Failed|HRESULT\\s*=\\s*0x800|ERROR_" -and $_ -notmatch "0x00000000" })
+        $cbsLogErrCount = $cbsLines.Count
+        if ($cbsLogErrCount -gt 0) {
+          $lastCbs = [string]$cbsLines[-1]
+          $cbsLogSample = if ($lastCbs.Length -gt 95) { $lastCbs.Substring(0, 95) + '...' } else { $lastCbs }
+        }
+      }
+      foreach ($pPath in @("$env:SystemDrive\\\`$WINDOWS.~BT\\Sources\\Panther\\setuperr.log", "$env:WINDIR\\Panther\\setuperr.log")) {
+        if (Test-Path $pPath) {
+          $pLines = @(Get-Content $pPath -Tail 80 -ErrorAction SilentlyContinue | Where-Object { $_.Trim().Length -gt 0 })
+          if ($pLines.Count -gt 0) {
+            $pantherErrCount += $pLines.Count
+            if (-not $pantherSample) {
+              $psL = [string]$pLines[-1]
+              $pantherSample = if ($psL.Length -gt 95) { $psL.Substring(0, 95) + '...' } else { $psL }
+            }
+          }
+        }
+      }
+      $hotfixSummary = ""
+      $espFreeMb = -1
+      try {
+        $hfs = @(Get-HotFix | Where-Object { $_.InstalledOn } | Sort-Object InstalledOn -Descending | Select-Object -First 3)
+        if ($hfs.Count -gt 0) {
+          $hotfixSummary = ($hfs | ForEach-Object { "$($_.HotFixID) ($($_.InstalledOn.ToString('MM-dd')))" }) -join ", "
+        }
+      } catch {}
+      try {
+        $espPart = Get-Partition | Where-Object { $_.GptType -eq '{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}' } | Select-Object -First 1
+        if ($espPart) {
+          $espVol = Get-CimInstance Win32_Volume | Where-Object { $_.DeviceID -and $espPart.AccessPaths -contains $_.DeviceID } | Select-Object -First 1
+          if ($espVol -and $null -ne $espVol.FreeSpace) {
+            $espFreeMb = [math]::Round($espVol.FreeSpace / 1MB, 1)
+          }
+        }
+      } catch {}
     }
 
     @{
@@ -972,8 +1208,16 @@ const scanUpdateAndStoreLive = async (depth: ScanDepth): Promise<DomainScanResul
       wuFailCodes = @($wuFailCodes.ToArray())
       wuExcludedCount = $wuExcludedCount
       msiStuck = $msiProcs
+      timeSyncWarn = $timeSyncWarn
+      timeSource = $timeSource
       doMb = $doMb
       storeMb = $storeMb
+      cbsLogErrCount = $cbsLogErrCount
+      cbsLogSample = $cbsLogSample
+      pantherErrCount = $pantherErrCount
+      pantherSample = $pantherSample
+      hotfixSummary = $hotfixSummary
+      espFreeMb = $espFreeMb
     } | ConvertTo-Json -Depth 4 -Compress
   `.trim();
 
@@ -1293,6 +1537,118 @@ const scanUpdateAndStoreLive = async (depth: ScanDepth): Promise<DomainScanResul
           estimatedSec: 5
         });
       }
+
+      // 10. CBS / DISM / Panther Upgrade Setup Error Logs
+      const cbsErrCnt = Number(data.cbsLogErrCount || 0);
+      const pantherCnt = Number(data.pantherErrCount || 0);
+      const totalLogErrs = cbsErrCnt + pantherCnt;
+      checks.push({
+        id: 'chk_cbs_panther_logs',
+        labelKo: 'CBS · Panther 업그레이드 오류 로그 (심층)',
+        labelEn: 'CBS.log & Panther Upgrade Error Logs (Deep)',
+        measuredKo:
+          totalLogErrs > 0
+            ? `CBS ${cbsErrCnt}건 · Panther ${pantherCnt}건`
+            : '오류 기록 없음',
+        measuredEn:
+          totalLogErrs > 0
+            ? `CBS ${cbsErrCnt} · Panther ${pantherCnt}`
+            : 'No servicing errors',
+        status: cbsErrCnt >= 6 || pantherCnt > 0 ? 'warning' : 'passed',
+        deepOnly: true
+      });
+      if (cbsErrCnt >= 6 || pantherCnt > 0) {
+        issues.push({
+          id: 'wu_cbs_panther_errors',
+          domain: 'update_store',
+          severity: 'warning',
+          titleKo: `CBS 또는 기능 업그레이드(Panther) 로그에 최근 오류(${totalLogErrs}건)가 기록되었습니다`,
+          titleEn: `CBS / Panther upgrade logs contain ${totalLogErrs} recent servicing error(s)`,
+          evidenceKo: data.pantherSample
+            ? `Panther setuperr.log: ${data.pantherSample}`
+            : `CBS.log 최근 오류: ${data.cbsLogSample || `${cbsErrCnt}건`}`,
+          evidenceEn: data.pantherSample
+            ? `Panther: ${data.pantherSample}`
+            : `CBS.log: ${data.cbsLogSample || `${cbsErrCnt} error lines`}`,
+          impactKo: '누적 업데이트 롤백·DISM 컴포넌트 불일치 또는 기능 업데이트 실패의 직접적인 단서입니다.',
+          impactEn: 'Indicates component store mismatch or feature upgrade rollback failures.',
+          recommendedFixKey: 'dism',
+          needsReboot: true,
+          safeToBatch: false,
+          estimatedSec: 90
+        });
+      }
+
+      // 11. Recent Installed KB Hotfixes
+      const hfStr = String(data.hotfixSummary || '');
+      checks.push({
+        id: 'chk_recent_hotfixes',
+        labelKo: '최근 설치된 Windows 업데이트 (KB 이력, 심층)',
+        labelEn: 'Recent Installed Windows KB Hotfixes (Deep)',
+        measuredKo: hfStr || '이력 미확인',
+        measuredEn: hfStr || 'No recent KB found',
+        status: 'passed',
+        deepOnly: true
+      });
+
+      // 12. EFI System Partition (ESP) Free Space
+      const espFree = Number(data.espFreeMb ?? -1);
+      if (espFree >= 0) {
+        checks.push({
+          id: 'chk_efi_esp_space',
+          labelKo: 'EFI 시스템 파티션(ESP) 여유 공간 (심층)',
+          labelEn: 'EFI System Partition (ESP) Free Space (Deep)',
+          measuredKo: `${espFree} MB 여유`,
+          measuredEn: `${espFree} MB free`,
+          status: espFree < 15 ? 'warning' : 'passed',
+          deepOnly: true
+        });
+        if (espFree < 15) {
+          issues.push({
+            id: 'wu_efi_esp_low_space',
+            domain: 'update_store',
+            severity: 'warning',
+            titleKo: `EFI 시스템 파티션(ESP) 여유 공간이 ${espFree} MB로 부족해 업데이트 실패(0x800f0922) 위험이 있습니다`,
+            titleEn: `Low EFI System Partition space (${espFree} MB) risks update 0x800f0922 errors`,
+            evidenceKo: `EFI ESP 남은 용량: ${espFree} MB (권장 15 MB 이상)`,
+            evidenceEn: `EFI ESP free space: ${espFree} MB (< 15 MB threshold)`,
+            impactKo: '누적 업데이트나 부트로더·BIOS 펌웨어 업데이트 시 저장 공간 부족으로 롤백될 수 있습니다.',
+            impactEn: 'Insufficient EFI partition space causes 0x800f0922 update rollbacks.',
+            recommendedFixKey: 'dism',
+            needsReboot: true,
+            safeToBatch: false,
+            estimatedSec: 45
+          });
+        }
+      }
+    }
+
+    // Time Sync Check (TLS / WU 0x80072F8F prevention)
+    const timeWarn = Boolean(data.timeSyncWarn);
+    checks.push({
+      id: 'chk_time_sync',
+      labelKo: 'Windows 시간 동기화 (W32Time · TLS 인증)',
+      labelEn: 'Windows Time Sync (W32Time · TLS)',
+      measuredKo: timeWarn ? `동기화 필요 (${data.timeSource || 'CMOS'})` : `정상 (${data.timeSource || 'NTP'})`,
+      measuredEn: timeWarn ? `Desynced (${data.timeSource || 'CMOS'})` : `Synced (${data.timeSource || 'NTP'})`,
+      status: timeWarn ? 'warning' : 'passed'
+    });
+    if (timeWarn) {
+      issues.push({
+        id: 'wu_time_desync',
+        domain: 'update_store',
+        severity: 'warning',
+        titleKo: '시스템 시간 동기화(W32Time)가 NTP 서버와 어긋나 있습니다',
+        titleEn: 'Windows system time sync (W32Time) is out of sync',
+        evidenceKo: `w32tm 상태: ${data.timeSource || 'Local CMOS Clock'}`,
+        evidenceEn: `w32tm status: ${data.timeSource || 'Local CMOS Clock'}`,
+        impactKo: '보안 인증서(TLS) 검증 실패로 Windows Update(0x80072F8F)·스토어·웹 접속 오류가 발생할 수 있습니다.',
+        impactEn: 'Breaks HTTPS/TLS certificates and triggers 0x80072F8F Windows Update failures.',
+        recommendedFixKey: 'fixTimeSync',
+        needsReboot: false,
+        safeToBatch: true,
+        estimatedSec: 4
+      });
     }
   }
 
@@ -1326,6 +1682,8 @@ const scanNetworkAndDnsLive = async (depth: ScanDepth): Promise<DomainScanResult
     }
     $proxyOut = (netsh winhttp show proxy | Out-String)
     $hasDirectAccess = ($proxyOut -match "Direct access" -or $proxyOut -match "직접 액세스")
+    $userProxy = (Get-ItemProperty "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings" -Name "ProxyEnable").ProxyEnable
+    $hasUserProxy = ($null -ne $userProxy -and [int]$userProxy -eq 1)
     $dnsOk = $false
     try {
       $res = [System.Net.Dns]::GetHostAddresses("dns.msftncsi.com")
@@ -1381,10 +1739,23 @@ const scanNetworkAndDnsLive = async (depth: ScanDepth): Promise<DomainScanResult
       }
       $profiles = @(Get-NetConnectionProfile)
       $publicProfileOnEthernet = @($profiles | Where-Object { $_.NetworkCategory -eq "Public" -and $_.InterfaceAlias -match "Ethernet|이더넷" }).Count -gt 0
+      $activeDnsServers = ""
+      try {
+        $dnsAddrs = @(Get-DnsClientServerAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.ServerAddresses.Count -gt 0 } | Select-Object -First 2 | ForEach-Object { $_.ServerAddresses } | Select-Object -Unique -First 3)
+        $activeDnsServers = $dnsAddrs -join ", "
+      } catch {}
+      $tcpAutoTuning = "normal"
+      try {
+        $tcpOut = (netsh int tcp show global 2>&1 | Out-String)
+        if ($tcpOut -match "Receive Window Auto-Tuning Level\\s*:\\s*(\\S+)" -or $tcpOut -match "수신 창 자동 튜닝 수준\\s*:\\s*(\\S+)") {
+          $tcpAutoTuning = $Matches[1].Trim().ToLower()
+        }
+      } catch {}
     }
     @{
       services = $svcReport
-      hasProxy = (-not $hasDirectAccess)
+      hasProxy = ((-not $hasDirectAccess) -or $hasUserProxy)
+      hasUserProxy = $hasUserProxy
       dnsOk = $dnsOk
       wlanAdapters = $wlanAdapters
       gatewayIp = $gatewayIp
@@ -1395,6 +1766,8 @@ const scanNetworkAndDnsLive = async (depth: ScanDepth): Promise<DomainScanResult
       netErrName = $netErrName
       netProfileCount = $netProfileCount
       publicProfileOnEthernet = $publicProfileOnEthernet
+      activeDnsServers = $activeDnsServers
+      tcpAutoTuning = $tcpAutoTuning
     } | ConvertTo-Json -Depth 4 -Compress
   `.trim();
 
@@ -1696,6 +2069,37 @@ const scanNetworkAndDnsLive = async (depth: ScanDepth): Promise<DomainScanResult
           estimatedSec: 4
         });
       }
+
+      // 9. Active DNS Servers & TCP Receive Window Auto-Tuning
+      const dnsList = String(data.activeDnsServers || '');
+      const autoTune = String(data.tcpAutoTuning || 'normal');
+      const autoTuneDisabled = autoTune.includes('disabled') || autoTune.includes('사용 안 함');
+      checks.push({
+        id: 'chk_dns_servers_and_tcp',
+        labelKo: '활성 DNS 서버 · TCP 자동 튜닝 수준 (심층)',
+        labelEn: 'Active DNS Servers & TCP Auto-Tuning (Deep)',
+        measuredKo: `${dnsList || '자동(DHCP)'} · TCP ${autoTune}`,
+        measuredEn: `${dnsList || 'DHCP Auto'} · TCP ${autoTune}`,
+        status: autoTuneDisabled ? 'warning' : 'passed',
+        deepOnly: true
+      });
+      if (autoTuneDisabled) {
+        issues.push({
+          id: 'net_tcp_autotuning_off',
+          domain: 'network_dns',
+          severity: 'info',
+          titleKo: 'TCP 수신 창 자동 튜닝(Auto-Tuning)이 비활성화되어 다운로드 속도가 저하될 수 있습니다',
+          titleEn: 'TCP Receive Window Auto-Tuning is disabled',
+          evidenceKo: `netsh int tcp show global -> ${autoTune} (권장: normal)`,
+          evidenceEn: `TCP Auto-Tuning Level: ${autoTune} (expected: normal)`,
+          impactKo: '기가비트 인터넷 환경이나 대용량 업데이트 다운로드 시 전송 속도가 크게 제한될 수 있습니다.',
+          impactEn: 'Limits throughput on broadband downloads and Windows Update.',
+          recommendedFixKey: 'fixAutoTuning',
+          needsReboot: false,
+          safeToBatch: true,
+          estimatedSec: 3
+        });
+      }
     }
   }
 
@@ -1751,7 +2155,7 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
       $normCode = ''
       $params = ''
       $dumpPath = ''
-      if ($msg -match '(0x[0-9a-fA-F]{1,8})\s*\(([^)]*)\)') {
+      if ($msg -match '(0x[0-9a-fA-F]{1,8})\\s*\\(([^)]*)\\)') {
         $normCode = '0x' + $Matches[1].Substring(2).ToUpper().PadLeft(8, '0')
         $params = $Matches[2].Trim()
       } elseif ($msg -match '(0x[0-9a-fA-F]{1,8})') {
@@ -1766,7 +2170,7 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
         } catch {}
       }
       if ($normCode -and $normCode -ne '0x00000000') {
-        if ($msg -match '([A-Za-z]:\\[^\r\n]+?\.dmp)') { $dumpPath = $Matches[1].Trim() }
+        if ($msg -match '([A-Za-z]:\\\\[^\\r\\n]+?\\.dmp)') { $dumpPath = $Matches[1].Trim() }
         [void]$bsodRecords.Add(@{
           code = $normCode
           timestamp = $evt.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss')
@@ -1885,11 +2289,11 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
     $lkeRecords = New-Object System.Collections.ArrayList
     foreach ($le in $lkeEvts) {
       $lMsg = [string]$le.Message
-      if ($lMsg -match '(?:LiveKernelEvent|P1:?)\s*(141|117|144|193|1a8|1b8)') {
+      if ($lMsg -match '(?:LiveKernelEvent|P1:?)\\s*(141|117|144|193|1a8|1b8)') {
         [void]$lkeRecords.Add(@{
           code = "LiveKernelEvent $($Matches[1].ToUpper())"
           timestamp = $le.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss')
-          detail = ($lMsg -split "[\r\n]+" | Select-Object -First 1).Trim()
+          detail = ($lMsg -split "[\\r\\n]+" | Select-Object -First 1).Trim()
         })
       }
     }
@@ -1904,6 +2308,17 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
     $wheaLatestCode = ""
     $wheaLatestTs = ""
     $testSigningOn = $false
+    $lkdCount = 0
+    $lkdMb = 0
+    if (Test-Path "$env:WINDIR\\LiveKernelReports") {
+      $lkdFiles = @(Get-ChildItem "$env:WINDIR\\LiveKernelReports" -Filter "*.dmp" -Recurse -File)
+      $lkdCount = $lkdFiles.Count
+      if ($lkdCount -gt 0) { $lkdMb = [math]::Round((($lkdFiles | Measure-Object -Property Length -Sum).Sum) / 1MB, 1) }
+    }
+    $setupApiFailCount = 0
+    $setupApiSample = ""
+    $pageFileMb = 0
+    $unsignedDrivers = 0
     if ("${depth}" -eq "deep") {
       $since = (Get-Date).AddHours(-24)
       $evtsAll = @(Get-WinEvent -FilterHashtable @{ LogName='System'; Level=1,2; StartTime=$since } -MaxEvents 45)
@@ -1942,7 +2357,38 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
       }
 
       $bcdOut = (bcdedit /enum "{current}" | Out-String)
-      $testSigningOn = ($bcdOut -match "testsigning\s+Yes")
+      $testSigningOn = ($bcdOut -match "testsigning\\s+Yes")
+
+      $setupApiPath = "$env:WINDIR\\INF\\setupapi.dev.log"
+      if (Test-Path $setupApiPath) {
+        $saErrs = @(Get-Content $setupApiPath -Tail 260 -ErrorAction SilentlyContinue | Where-Object { $_ -match "!!!\\s+Error|Exit status: FAILURE" })
+        $setupApiFailCount = $saErrs.Count
+        if ($setupApiFailCount -gt 0) {
+          $saLast = [string]$saErrs[-1]
+          $setupApiSample = if ($saLast.Length -gt 85) { $saLast.Substring(0, 85) + '...' } else { $saLast }
+        }
+      }
+      try {
+        $pf = @(Get-CimInstance Win32_PageFileUsage)
+        if ($pf.Count -gt 0) {
+          $pageFileMb = [int](($pf | Measure-Object -Property AllocatedBaseSize -Sum).Sum)
+        }
+      } catch {}
+      try {
+        $unsignedDrivers = @(Get-CimInstance Win32_PnPSignedDriver -Filter "IsSigned = false and DeviceName != null" | Select-Object -First 20).Count
+      } catch {}
+      $minifilterCount = 0
+      $gpuStatusBad = ""
+      try {
+        $fltLines = @((fltMC.exe 2>&1 | Out-String) -split "[\\r\\n]+" | Where-Object { $_ -match "\\s+\\d+\\s+\\d+\\.\\d+\\s+" })
+        $minifilterCount = $fltLines.Count
+      } catch {}
+      try {
+        $badGpus = @(Get-CimInstance Win32_VideoController | Where-Object { $_.Status -and $_.Status -ne "OK" })
+        if ($badGpus.Count -gt 0) {
+          $gpuStatusBad = "$($badGpus[0].Name) ($($badGpus[0].Status))"
+        }
+      } catch {}
     }
 
     @{
@@ -1950,6 +2396,8 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
       pnpNames = $pnpNames
       dumpMb = $dumpMb
       dumpCount = $dumpCount
+      lkdCount = $lkdCount
+      lkdMb = $lkdMb
       crashDumpEnabled = $crashDumpEnabled
       crashLogEvent = $crashLogEvent
       bsodRecords = @($bsodRecords.ToArray())
@@ -1967,6 +2415,12 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
       wheaLatestCode = $wheaLatestCode
       wheaLatestTs = $wheaLatestTs
       testSigningOn = $testSigningOn
+      setupApiFailCount = $setupApiFailCount
+      setupApiSample = $setupApiSample
+      pageFileMb = $pageFileMb
+      unsignedDrivers = $unsignedDrivers
+      minifilterCount = $minifilterCount
+      gpuStatusBad = $gpuStatusBad
     } | ConvertTo-Json -Depth 4 -Compress
   `.trim();
 
@@ -2412,6 +2866,137 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
           estimatedSec: 5
         });
       }
+
+      // 9. setupapi.dev.log Driver Installation Failures
+      const setupFail = Number(data.setupApiFailCount || 0);
+      checks.push({
+        id: 'chk_setupapi_log',
+        labelKo: 'PnP 드라이버 설치 오류 로그 (setupapi.dev.log, 심층)',
+        labelEn: 'PnP SetupAPI Driver Log Failures (Deep)',
+        measuredKo: setupFail > 0 ? `최근 설치 실패 ${setupFail}건` : '최근 오류 없음',
+        measuredEn: setupFail > 0 ? `${setupFail} recent failure(s)` : 'Clean',
+        status: setupFail >= 4 ? 'warning' : 'passed',
+        deepOnly: true
+      });
+      if (setupFail >= 4) {
+        issues.push({
+          id: 'drv_setupapi_failures',
+          domain: 'bsod_driver',
+          severity: 'info',
+          titleKo: `드라이버 설치 로그(setupapi.dev.log)에 실패 기록 ${setupFail}건이 확인되었습니다`,
+          titleEn: `${setupFail} PnP driver installation failures logged in setupapi.dev.log`,
+          evidenceKo: data.setupApiSample ? `setupapi.dev.log: ${data.setupApiSample}` : `최근 설치 실패 ${setupFail}건`,
+          evidenceEn: data.setupApiSample ? `setupapi.dev.log: ${data.setupApiSample}` : `${setupFail} failure lines`,
+          impactKo: '하드웨어 장치 드라이버 재설치·서명 실패로 장치 인식 오류가 반복될 수 있습니다.',
+          impactEn: 'Recurring driver setup errors can leave PnP devices malfunctioning.',
+          recommendedFixKey: 'fixPnP',
+          needsReboot: false,
+          safeToBatch: true,
+          estimatedSec: 5
+        });
+      }
+
+      // 10. Active Pagefile (for Minidump generation) & Unsigned Drivers
+      const pfMb = Number(data.pageFileMb || 0);
+      const unsignedCnt = Number(data.unsignedDrivers || 0);
+      checks.push({
+        id: 'chk_pagefile_dump_ready',
+        labelKo: '페이지파일 기반 크래시 덤프 기록 준비 상태 (심층)',
+        labelEn: 'Pagefile Crash Dump Readiness (Deep)',
+        measuredKo: pfMb > 0 ? `활성 (${pfMb} MB) · 비서명 드라이버 ${unsignedCnt}개` : `페이지파일 미할당 (덤프 누락 주의)`,
+        measuredEn: pfMb > 0 ? `Active (${pfMb} MB) · ${unsignedCnt} unsigned drv` : `No active pagefile (dumps may fail)`,
+        status: pfMb === 0 ? 'warning' : 'passed',
+        deepOnly: true
+      });
+      if (pfMb === 0) {
+        issues.push({
+          id: 'bsod_no_pagefile_dump',
+          domain: 'bsod_driver',
+          severity: 'info',
+          titleKo: '시스템 페이지파일이 꺼져 있어 블루스크린 덤프(.dmp)가 생성되지 않을 수 있습니다',
+          titleEn: 'No active pagefile detected — BSOD crash dumps may fail to write',
+          evidenceKo: 'Win32_PageFileUsage 할당 크기 = 0 MB',
+          evidenceEn: 'Win32_PageFileUsage allocated size = 0 MB',
+          impactKo: '블루스크린 발생 시 원인 분석에 필요한 미니덤프 기록이 남지 않을 수 있습니다.',
+          impactEn: 'Windows requires an active pagefile on the OS volume to save crash dumps.',
+          recommendedFixKey: 'enableMinidump',
+          needsReboot: true,
+          safeToBatch: true,
+          estimatedSec: 3
+        });
+      }
+    }
+
+    // LiveKernelReports real-time kernel dumps (WATCHDOG / NDIS / USB)
+    const lkdCnt = Number(data.lkdCount || 0);
+    const lkdMb = Number(data.lkdMb || 0);
+    checks.push({
+      id: 'chk_livekernel_dumps',
+      labelKo: '실시간 커널 덤프 아카이브 (LiveKernelReports)',
+      labelEn: 'LiveKernelReports Watchdog Dumps',
+      measuredKo: lkdCnt > 0 ? `${lkdCnt}개 (${lkdMb} MB)` : '0개 (안정)',
+      measuredEn: lkdCnt > 0 ? `${lkdCnt} dump(s) (${lkdMb} MB)` : 'Clean',
+      status: lkdMb > 40 || lkdCnt >= 5 ? 'warning' : 'passed'
+    });
+    if (lkdMb > 40 || lkdCnt >= 5) {
+      issues.push({
+        id: 'bsod_livekernel_reports',
+        domain: 'bsod_driver',
+        severity: 'info',
+        titleKo: `실시간 커널 오류 덤프(LiveKernelReports ${lkdCnt}개 · ${lkdMb} MB)가 누적되었습니다`,
+        titleEn: `${lkdCnt} LiveKernelReports watchdog dumps (${lkdMb} MB) accumulated`,
+        evidenceKo: `C:\\Windows\\LiveKernelReports\\*.dmp (${lkdCnt}개 / ${lkdMb} MB)`,
+        evidenceEn: `${lkdCnt} LiveKernelReports dumps (${lkdMb} MB)`,
+        impactKo: 'GPU TDR·USB·네트워크 드라이버 일시 복구 기록으로, 누적 시 디스크 용량을 점유합니다.',
+        impactEn: 'Indicates transient kernel driver resets and consumes OS drive space.',
+        recommendedFixKey: 'clearCrashDumps',
+        needsReboot: false,
+        safeToBatch: true,
+        estimatedSec: 4
+      });
+    }
+
+    if (depth === 'deep') {
+      // 11. Kernel Filesystem Minifilter Drivers (fltMC)
+      const mfCnt = Number(data.minifilterCount || 0);
+      checks.push({
+        id: 'chk_minifilter_drivers',
+        labelKo: '커널 파일시스템 미니필터 드라이버 (fltMC, 심층)',
+        labelEn: 'Kernel Filesystem Minifilter Drivers (fltMC, Deep)',
+        measuredKo: mfCnt > 0 ? `${mfCnt}개 활성` : '확인됨',
+        measuredEn: mfCnt > 0 ? `${mfCnt} loaded` : 'Checked',
+        status: mfCnt > 20 ? 'warning' : 'passed',
+        deepOnly: true
+      });
+
+      // 12. Display / GPU Controller Status (Win32_VideoController)
+      const gpuBad = String(data.gpuStatusBad || '');
+      checks.push({
+        id: 'chk_gpu_driver_status',
+        labelKo: '디스플레이 · GPU 컨트롤러 드라이버 상태 (심층)',
+        labelEn: 'Display & GPU Driver Status (Deep)',
+        measuredKo: gpuBad || '정상 (OK)',
+        measuredEn: gpuBad || 'OK',
+        status: gpuBad ? 'failed' : 'passed',
+        deepOnly: true
+      });
+      if (gpuBad) {
+        issues.push({
+          id: 'drv_gpu_controller_error',
+          domain: 'bsod_driver',
+          severity: 'warning',
+          titleKo: `디스플레이 어댑터(${gpuBad}) 상태 이상이 감지되었습니다`,
+          titleEn: `Display adapter reported non-OK status: ${gpuBad}`,
+          evidenceKo: `Win32_VideoController Status: ${gpuBad}`,
+          evidenceEn: `Win32_VideoController: ${gpuBad}`,
+          impactKo: '화면 주사율 저하, 절전 복귀 블랙스크린 또는 DXGI 오류의 원인이 됩니다.',
+          impactEn: 'Causes display glitches, TDR black screens, or DirectX initialization errors.',
+          recommendedFixKey: 'fixDisplayCache',
+          needsReboot: false,
+          safeToBatch: true,
+          estimatedSec: 5
+        });
+      }
     }
   }
 
@@ -2441,7 +3026,7 @@ const scanAppsAndRuntimeLive = async (depth: ScanDepth): Promise<DomainScanResul
     }
     $fontSvc = Get-Service -Name "FontCache"
     $sinceApp = (Get-Date).AddDays(-7)
-    $appCrashEvtsAll = @(Get-WinEvent -FilterHashtable @{ LogName='Application'; Id=1000,1002,1026; StartTime=$sinceApp } -MaxEvents 35 | Where-Object { $_.ProviderName -match "Application Error|Application Hang|\.NET Runtime" })
+    $appCrashEvtsAll = @(Get-WinEvent -FilterHashtable @{ LogName='Application'; Id=1000,1002,1026; StartTime=$sinceApp } -MaxEvents 35 | Where-Object { $_.ProviderName -match "Application Error|Application Hang|\\.NET Runtime" })
     $appExcludedCount = 0
     if ($appCutoff -ne $null) {
       $appExcludedCount = @($appCrashEvtsAll | Where-Object { $_.TimeCreated -le $appCutoff }).Count
@@ -2453,7 +3038,7 @@ const scanAppsAndRuntimeLive = async (depth: ScanDepth): Promise<DomainScanResul
     foreach ($ae in $appCrashEvts) {
       $aMsg = [string]$ae.Message
       $appName = "Application"
-      if ($aMsg -match '([A-Za-z0-9_.\-]+\.exe)') { $appName = $Matches[1] }
+      if ($aMsg -match '([A-Za-z0-9_.\\-]+\\.exe)') { $appName = $Matches[1] }
       $exCode = "Event $($ae.Id)"
       if ($aMsg -match '(0x[0-9a-fA-F]{8})') { $exCode = "Event $($ae.Id) ($($Matches[1].ToLower()))" }
       [void]$appCrashList.Add(@{
@@ -2466,19 +3051,27 @@ const scanAppsAndRuntimeLive = async (depth: ScanDepth): Promise<DomainScanResul
     $startPkgOk = $true
     $shellCrashCount = 0
     $shellExcludedCount = 0
+    $profileBakCount = 0
+    $profileEvtCount = 0
     if ("${depth}" -eq "deep") {
       $pkg = Get-AppxPackage -Name "*ShellExperienceHost*"
       if (-not $pkg) {
         $pkg2 = Get-AppxPackage -Name "*Windows.StartMenuExperienceHost*"
         if (-not $pkg2) { $startPkgOk = $false }
       }
-      $shellEvtsAll = @(Get-WinEvent -FilterHashtable @{ LogName='Application'; Id=1000,1002; StartTime=$sinceApp } -MaxEvents 40 | Where-Object { $_.Message -match "explorer\.exe|ShellExperienceHost|StartMenuExperienceHost" })
+      $shellEvtsAll = @(Get-WinEvent -FilterHashtable @{ LogName='Application'; Id=1000,1002; StartTime=$sinceApp } -MaxEvents 40 | Where-Object { $_.Message -match "explorer\\.exe|ShellExperienceHost|StartMenuExperienceHost" })
       if ($appCutoff -ne $null) {
         $shellExcludedCount = @($shellEvtsAll | Where-Object { $_.TimeCreated -le $appCutoff }).Count
         $shellCrashCount = @($shellEvtsAll | Where-Object { $_.TimeCreated -gt $appCutoff }).Count
       } else {
         $shellCrashCount = $shellEvtsAll.Count
       }
+      try {
+        $profileBakCount = @(Get-ChildItem "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList" -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -like "*.bak" }).Count
+      } catch {}
+      try {
+        $profileEvtCount = @(Get-WinEvent -FilterHashtable @{ LogName='Application'; Id=1511,1515; StartTime=$sinceApp } -MaxEvents 15 -ErrorAction SilentlyContinue).Count
+      } catch {}
     }
 
     @{
@@ -2489,6 +3082,8 @@ const scanAppsAndRuntimeLive = async (depth: ScanDepth): Promise<DomainScanResul
       startPkgOk = $startPkgOk
       shellCrashCount = $shellCrashCount
       shellExcludedCount = $shellExcludedCount
+      profileBakCount = $profileBakCount
+      profileEvtCount = $profileEvtCount
     } | ConvertTo-Json -Depth 4 -Compress
   `.trim();
 
@@ -2711,6 +3306,37 @@ const scanAppsAndRuntimeLive = async (depth: ScanDepth): Promise<DomainScanResul
           estimatedSec: 6
         });
       }
+
+      // 6. Temporary User Profile (.bak) & Event 1511/1515
+      const bakCnt = Number(data.profileBakCount || 0);
+      const profEvts = Number(data.profileEvtCount || 0);
+      const profileCorrupt = bakCnt > 0 || profEvts > 0;
+      checks.push({
+        id: 'chk_profile_list_bak',
+        labelKo: '사용자 프로필(.bak) 및 임시 프로필 로그인 오류 (심층)',
+        labelEn: 'User Profile (.bak) & Temp Logon Faults (Deep)',
+        measuredKo: profileCorrupt ? `.bak ${bakCnt}개 · 오류 이벤트 ${profEvts}건` : '정상 (임시 프로필 없음)',
+        measuredEn: profileCorrupt ? `${bakCnt} .bak · ${profEvts} fault event(s)` : 'Clean',
+        status: profileCorrupt ? 'failed' : 'passed',
+        deepOnly: true
+      });
+      if (profileCorrupt) {
+        issues.push({
+          id: 'app_temp_profile_bak',
+          domain: 'apps_runtime',
+          severity: 'warning',
+          titleKo: `임시 사용자 프로필(.bak ${bakCnt}개) 또는 프로필 로드 오류(${profEvts}건)가 감지되었습니다`,
+          titleEn: `Temporary Windows user profile (.bak=${bakCnt}, Events=${profEvts}) detected`,
+          evidenceKo: `ProfileList\\*.bak: ${bakCnt}개 · User Profile Service 1511/1515: ${profEvts}건`,
+          evidenceEn: `ProfileList\\*.bak count=${bakCnt} · Event 1511/1515 count=${profEvts}`,
+          impactKo: '바탕화면·문서·앱 설정이 초기화되어 보이는 임시 계정 로그인 증상의 직접 원인입니다.',
+          impactEn: 'Causes Windows to log into a temporary profile hiding desktop files and app settings.',
+          recommendedFixKey: 'repairServices',
+          needsReboot: true,
+          safeToBatch: false,
+          estimatedSec: 8
+        });
+      }
     }
   }
 
@@ -2751,6 +3377,20 @@ const scanIntegrityAndDiskLive = async (depth: ScanDepth): Promise<DomainScanRes
     $dismCorrupt = $false
     $winreEnabled = $true
     $osLicensed = $true
+    $diskWearMax = -1
+    $diskErrTotal = 0
+    $diskTempMax = 0
+    $ntfsDirty = $false
+    $ntfsCtrlEvtCount = 0
+    $ntfsCtrlSample = ""
+    $bcdTestSigning = $false
+    $bcdNoIntegrity = $false
+    $bcdRecoveryOff = $false
+    $shadowCopyCnt = 0
+    try {
+      $dirtyOut = (fsutil dirty query $sysDrv 2>&1 | Out-String)
+      if ($dirtyOut -match "is Dirty|더티 상태") { $ntfsDirty = $true }
+    } catch {}
     if ("${depth}" -eq "deep") {
       try {
         $wmiRes = (winmgmt /verifyrepository 2>&1 | Out-String)
@@ -2765,6 +3405,37 @@ const scanIntegrityAndDiskLive = async (depth: ScanDepth): Promise<DomainScanRes
       try {
         $lic = Get-CimInstance SoftwareLicensingProduct -Filter "ApplicationID='55c92734-d682-4d71-983e-d6ec3f16059f' and PartialProductKey != null" | Select-Object -First 1
         if ($lic -and $lic.LicenseStatus -ne 1) { $osLicensed = $false }
+      } catch {}
+      try {
+        foreach ($pd in @(Get-PhysicalDisk)) {
+          $rel = Get-StorageReliabilityCounter -PhysicalDisk $pd -ErrorAction SilentlyContinue
+          if ($rel) {
+            if ($null -ne $rel.Wear -and [int]$rel.Wear -gt $diskWearMax) { $diskWearMax = [int]$rel.Wear }
+            if ($null -ne $rel.Temperature -and [int]$rel.Temperature -gt $diskTempMax) { $diskTempMax = [int]$rel.Temperature }
+            $diskErrTotal += ([int64]($rel.ReadErrorsTotal) + [int64]($rel.WriteErrorsTotal))
+          }
+        }
+      } catch {}
+      try {
+        $sinceDisk = (Get-Date).AddDays(-14)
+        $dEvts = @(Get-WinEvent -FilterHashtable @{ LogName='System'; StartTime=$sinceDisk } -MaxEvents 80 | Where-Object {
+          ($_.ProviderName -match "Ntfs" -and $_.Id -in 55,98) -or
+          ($_.ProviderName -match "^disk$" -and $_.Id -in 7,11,15) -or
+          ($_.ProviderName -match "stornvme|storahci" -and $_.Id -in 129,153)
+        })
+        $ntfsCtrlEvtCount = $dEvts.Count
+        if ($ntfsCtrlEvtCount -gt 0) {
+          $ntfsCtrlSample = "$($dEvts[0].ProviderName) ID $($dEvts[0].Id)"
+        }
+      } catch {}
+      try {
+        $bcdOut = (bcdedit.exe /enum "{current}" 2>&1 | Out-String)
+        if ($bcdOut -match "(?im)testsigning\\s+Yes") { $bcdTestSigning = $true }
+        if ($bcdOut -match "(?im)nointegritychecks\\s+Yes") { $bcdNoIntegrity = $true }
+        if ($bcdOut -match "(?im)recoveryenabled\\s+No") { $bcdRecoveryOff = $true }
+      } catch {}
+      try {
+        $shadowCopyCnt = @(Get-CimInstance Win32_ShadowCopy -ErrorAction SilentlyContinue).Count
       } catch {}
     }
     @{
@@ -2781,6 +3452,16 @@ const scanIntegrityAndDiskLive = async (depth: ScanDepth): Promise<DomainScanRes
       dismCorrupt = $dismCorrupt
       winreEnabled = $winreEnabled
       osLicensed = $osLicensed
+      diskWearMax = $diskWearMax
+      diskErrTotal = $diskErrTotal
+      diskTempMax = $diskTempMax
+      ntfsDirty = $ntfsDirty
+      ntfsCtrlEvtCount = $ntfsCtrlEvtCount
+      ntfsCtrlSample = $ntfsCtrlSample
+      bcdTestSigning = $bcdTestSigning
+      bcdNoIntegrity = $bcdNoIntegrity
+      bcdRecoveryOff = $bcdRecoveryOff
+      shadowCopyCnt = $shadowCopyCnt
     } | ConvertTo-Json -Depth 3 -Compress
   `.trim();
 
@@ -3102,6 +3783,185 @@ const scanIntegrityAndDiskLive = async (depth: ScanDepth): Promise<DomainScanRes
           estimatedSec: 4
         });
       }
+
+      // 12. SSD/NVMe Wear, Temperature & Media Errors (Get-StorageReliabilityCounter)
+      const wear = Number(data.diskWearMax ?? -1);
+      const errTot = Number(data.diskErrTotal || 0);
+      const tempMax = Number(data.diskTempMax || 0);
+      const storageDegraded = wear >= 85 || errTot > 0 || tempMax >= 70;
+      checks.push({
+        id: 'chk_storage_reliability',
+        labelKo: 'SSD/NVMe 마모도 · 온도 · 미디어 오류 카운터 (심층)',
+        labelEn: 'SSD/NVMe Wear, Temperature & Media Errors (Deep)',
+        measuredKo:
+          wear >= 0
+            ? `마모 ${wear}%${tempMax > 0 ? ` · ${tempMax}°C` : ''}${errTot > 0 ? ` · 오류 ${errTot}건` : ''}`
+            : errTot > 0
+            ? `미디어 오류 ${errTot}건`
+            : '정상 (카운터 양호)',
+        measuredEn:
+          wear >= 0
+            ? `Wear ${wear}%${tempMax > 0 ? ` · ${tempMax}°C` : ''}${errTot > 0 ? ` · ${errTot} errors` : ''}`
+            : errTot > 0
+            ? `${errTot} media error(s)`
+            : 'Healthy',
+        status: storageDegraded ? 'warning' : 'passed',
+        deepOnly: true
+      });
+      if (storageDegraded) {
+        issues.push({
+          id: 'int_storage_wear_or_err',
+          domain: 'integrity_disk',
+          severity: wear >= 92 || errTot > 5 ? 'critical' : 'warning',
+          titleKo: '저장장치 SSD 마모도/온도 상승 또는 읽기·쓰기 미디어 오류가 감지되었습니다',
+          titleEn: 'Storage drive wear/temperature elevation or media errors detected',
+          evidenceKo: `Wear=${wear >= 0 ? `${wear}%` : 'N/A'}, Temp=${tempMax}°C, R/W Errors=${errTot}`,
+          evidenceEn: `Wear=${wear >= 0 ? `${wear}%` : 'N/A'}, Temp=${tempMax}°C, Errors=${errTot}`,
+          impactKo: '저장장치 노후화·발열이나 미디어 오류는 OS 파일 손상과 데이터 유실로 이어질 수 있습니다.',
+          impactEn: 'Degraded flash blocks or controller errors risk OS file corruption.',
+          recommendedFixKey: 'sfc',
+          needsReboot: doesFixRequireReboot('sfc'),
+          safeToBatch: false,
+          estimatedSec: 45
+        });
+      }
+
+      // 13. NTFS / Disk / Storage Controller Error Events
+      const ctrlEvts = Number(data.ntfsCtrlEvtCount || 0);
+      checks.push({
+        id: 'chk_ntfs_controller_evts',
+        labelKo: 'NTFS 파일시스템 · 스토리지 컨트롤러 오류 이벤트 (심층)',
+        labelEn: 'NTFS & Storage Controller Fault Events (Deep)',
+        measuredKo: ctrlEvts > 0 ? `${ctrlEvts}건 (${data.ntfsCtrlSample || 'NTFS/Disk'})` : '0건 (안정)',
+        measuredEn: ctrlEvts > 0 ? `${ctrlEvts} event(s) (${data.ntfsCtrlSample || 'Disk'})` : '0 errors',
+        status: ctrlEvts > 0 ? 'warning' : 'passed',
+        deepOnly: true
+      });
+      if (ctrlEvts > 0) {
+        issues.push({
+          id: 'int_ntfs_controller_faults',
+          domain: 'integrity_disk',
+          severity: 'warning',
+          titleKo: `NTFS/디스크/NVMe 컨트롤러 오류 이벤트(${ctrlEvts}건)가 기록되었습니다`,
+          titleEn: `${ctrlEvts} NTFS/disk/storage controller error(s) logged in last 14 days`,
+          evidenceKo: `${data.ntfsCtrlSample || 'Ntfs/Disk'} 포함 ${ctrlEvts}건`,
+          evidenceEn: `${ctrlEvts} storage/NTFS errors (${data.ntfsCtrlSample || 'Disk'})`,
+          impactKo: '디스크 케이블 접촉 불량, NVMe 타임아웃 또는 NTFS 구조 손상의 신호일 수 있습니다.',
+          impactEn: 'Indicates potential NTFS corruption, bad blocks, or NVMe bus timeouts.',
+          recommendedFixKey: 'sfc',
+          needsReboot: true,
+          safeToBatch: false,
+          estimatedSec: 45
+        });
+      }
+
+      // 14. BCD Boot Loader Flags (testsigning / nointegritychecks / recoveryenabled)
+      const bcdTestSign = Boolean(data.bcdTestSigning);
+      const bcdNoInteg = Boolean(data.bcdNoIntegrity);
+      const bcdRecOff = Boolean(data.bcdRecoveryOff);
+      const bcdFlags: string[] = [];
+      if (bcdTestSign) bcdFlags.push('testsigning=Yes');
+      if (bcdNoInteg) bcdFlags.push('nointegritychecks=Yes');
+      if (bcdRecOff) bcdFlags.push('recoveryenabled=No');
+      checks.push({
+        id: 'chk_bcd_boot_config',
+        labelKo: 'BCD 부트로더 보안 · 자동 복구 플래그 (심층)',
+        labelEn: 'BCD Boot Loader Security & Recovery Flags (Deep)',
+        measuredKo: bcdFlags.length > 0 ? bcdFlags.join(', ') : '정상 (표준 부팅 플래그)',
+        measuredEn: bcdFlags.length > 0 ? bcdFlags.join(', ') : 'Standard Boot Flags',
+        status: bcdFlags.length > 0 ? 'warning' : 'passed',
+        deepOnly: true
+      });
+      if (bcdRecOff) {
+        issues.push({
+          id: 'int_bcd_recovery_disabled',
+          domain: 'integrity_disk',
+          severity: 'warning',
+          titleKo: 'BCD 부트 구성에서 시동 자동 복구(recoveryenabled)가 비활성화되어 있습니다',
+          titleEn: 'Windows boot auto-recovery (recoveryenabled=No) is disabled in BCD',
+          evidenceKo: 'bcdedit /enum {current} -> recoveryenabled = No',
+          evidenceEn: 'bcdedit /enum {current} reported recoveryenabled No',
+          impactKo: '연속 부팅 실패 시 자동 복구 화면(WinRE) 진입이 차단됩니다.',
+          impactEn: 'Prevents automatic recovery menu entry after boot failures.',
+          recommendedFixKey: 'fixWinRE',
+          needsReboot: false,
+          safeToBatch: true,
+          estimatedSec: 5
+        });
+      } else if (bcdTestSign || bcdNoInteg) {
+        issues.push({
+          id: 'int_bcd_security_relaxed',
+          domain: 'integrity_disk',
+          severity: 'warning',
+          titleKo: `BCD 커널 무결성/테스트 서명 플래그(${bcdFlags.join(', ')})가 완화되어 있습니다`,
+          titleEn: `BCD integrity/testsigning flag enabled (${bcdFlags.join(', ')})`,
+          evidenceKo: `bcdedit /enum {current}: ${bcdFlags.join(', ')}`,
+          evidenceEn: `bcdedit flags: ${bcdFlags.join(', ')}`,
+          impactKo: '미서명 드라이버 로드 허용 상태로 보안 게임(안티치트) 실행 차단 또는 커널 불안정을 유발할 수 있습니다.',
+          impactEn: 'Allows unsigned kernel drivers and can trigger anti-cheat or boot blocks.',
+          recommendedFixKey: 'sfc',
+          needsReboot: true,
+          safeToBatch: false,
+          estimatedSec: 45
+        });
+      }
+
+      // 15. System Restore Shadow Copies (Win32_ShadowCopy)
+      const scCount = Number(data.shadowCopyCnt || 0);
+      checks.push({
+        id: 'chk_shadow_restore_points',
+        labelKo: '시스템 복원 지점(VSS 섀도 복사본, 심층)',
+        labelEn: 'System Restore Points (Win32_ShadowCopy, Deep)',
+        measuredKo: scCount > 0 ? `복원 지점 ${scCount}개 확보됨` : '0개 (복원 지점 없음)',
+        measuredEn: scCount > 0 ? `${scCount} snapshot(s)` : '0 snapshots',
+        status: scCount === 0 ? 'warning' : 'passed',
+        deepOnly: true
+      });
+      if (scCount === 0) {
+        issues.push({
+          id: 'int_no_restore_points',
+          domain: 'integrity_disk',
+          severity: 'info',
+          titleKo: '현재 생성된 시스템 복원 지점(VSS 섀도 복사본)이 0개입니다',
+          titleEn: 'No System Restore points (VSS snapshots) are available',
+          evidenceKo: 'Win32_ShadowCopy 조회 결과: 0개',
+          evidenceEn: 'Win32_ShadowCopy returned 0 snapshots',
+          impactKo: '드라이버나 레지스트리 복구 작업 전 문제 발생 시 이전 정상 상태로 되돌릴 안전망이 없습니다.',
+          impactEn: 'Leaves no rollback safety net prior to system or driver repairs.',
+          recommendedFixKey: 'createRestorePoint',
+          needsReboot: false,
+          safeToBatch: false,
+          estimatedSec: 12
+        });
+      }
+    }
+
+    // NTFS Volume Dirty Bit Check
+    const isDirty = Boolean(data.ntfsDirty);
+    checks.push({
+      id: 'chk_ntfs_dirty_bit',
+      labelKo: '시스템 볼륨 NTFS Dirty 비트 상태',
+      labelEn: 'OS Volume NTFS Dirty Bit',
+      measuredKo: isDirty ? 'Dirty 플래그 설정됨 (무결성 검사 필요)' : 'Clean (정상)',
+      measuredEn: isDirty ? 'Dirty bit set' : 'Clean',
+      status: isDirty ? 'failed' : 'passed'
+    });
+    if (isDirty) {
+      issues.push({
+        id: 'int_ntfs_dirty_flag',
+        domain: 'integrity_disk',
+        severity: 'critical',
+        titleKo: '시스템 드라이브에 NTFS Dirty 플래그가 설정되어 파일시스템 복구가 필요합니다',
+        titleEn: 'NTFS Dirty Bit is set on the Windows volume',
+        evidenceKo: 'fsutil dirty query 결과: Volume is Dirty',
+        evidenceEn: 'fsutil dirty query reported Volume is Dirty',
+        impactKo: '비정상 종료 후 파일 시스템 인덱스가 손상된 상태로, 부팅 시 chkdsk가 요구됩니다.',
+        impactEn: 'Indicates unclean filesystem metadata requiring SFC/DISM and CHKDSK.',
+        recommendedFixKey: 'dism',
+        needsReboot: true,
+        safeToBatch: false,
+        estimatedSec: 90
+      });
     }
   }
 
@@ -3190,9 +4050,45 @@ const scanPerfAndPowerLive = async (depth: ScanDepth): Promise<DomainScanResult>
         } catch {}
       }
       if ($degEvts.Count -gt 0) {
-        $bootSlowApp = ($degEvts[0].Message -split "[\r\n]+" | Select-Object -First 1).Trim()
+        $bootSlowApp = ($degEvts[0].Message -split "[\\r\\n]+" | Select-Object -First 1).Trim()
         if ($bootSlowApp.Length -gt 75) { $bootSlowApp = $bootSlowApp.Substring(0, 75) + '...' }
       }
+      $relScore = $null
+      try {
+        $relRow = Get-CimInstance Win32_ReliabilityStabilityMetrics | Sort-Object TimeGenerated -Descending | Select-Object -First 1
+        if ($relRow -and $null -ne $relRow.SystemStabilityIndex) {
+          $relScore = [math]::Round([double]$relRow.SystemStabilityIndex, 1)
+        }
+      } catch {}
+      $batteryWearPct = $null
+      if ($hasBattery) {
+        try {
+          $bDes = (Get-CimInstance -Namespace "root\\WMI" -ClassName BatteryStaticData | Select-Object -First 1).DesignedCapacity
+          $bFull = (Get-CimInstance -Namespace "root\\WMI" -ClassName BatteryFullChargedCapacity | Select-Object -First 1).FullChargedCapacity
+          if ($bDes -gt 0 -and $bFull -gt 0) {
+            $batteryWearPct = [math]::Min(100, [math]::Round(($bFull / $bDes) * 100, 0))
+          }
+        } catch {}
+      }
+      $lastWakeSrc = ""
+      $powerReqBlockers = 0
+      $powerReqSample = ""
+      try {
+        $lw = (powercfg /lastwake 2>&1 | Out-String)
+        $lwLine = ($lw -split "[\\r\\n]+" | Where-Object { $_ -match "Description|설명|Friendly Name|친숙한 이름" } | Select-Object -First 1)
+        if ($lwLine) { $lastWakeSrc = ($lwLine -replace '^[^:：]+[:：]\\s*', '').Trim() }
+        $pr = (powercfg /requests 2>&1 | Out-String)
+        $inSec = ""
+        foreach ($pl in ($pr -split "[\\r\\n]+")) {
+          $pt = $pl.Trim()
+          if ($pt -match "^(DISPLAY|SYSTEM|AWAYMODE):$") { $inSec = $Matches[1]; continue }
+          if ($pt -match "^(EXECUTION|PERFBOOST|ACTIVELOCKSCREEN):$") { $inSec = ""; continue }
+          if (($inSec -eq "DISPLAY" -or $inSec -eq "SYSTEM") -and $pt -and $pt -notmatch "^(None\\.?|없음\\.?)$" -and $pt -notmatch "^\\[") {
+            $powerReqBlockers += 1
+            if (-not $powerReqSample) { $powerReqSample = "$($inSec): $pt" }
+          }
+        }
+      } catch {}
     }
 
     @{
@@ -3214,6 +4110,11 @@ const scanPerfAndPowerLive = async (depth: ScanDepth): Promise<DomainScanResult>
       bootDelayMs = $bootDelayMs
       bootSlowApp = $bootSlowApp
       bootExcludedCount = $bootExcludedCount
+      relScore = $relScore
+      batteryWearPct = $batteryWearPct
+      lastWakeSrc = $lastWakeSrc
+      powerReqBlockers = $powerReqBlockers
+      powerReqSample = $powerReqSample
     } | ConvertTo-Json -Depth 3 -Compress
   `.trim();
 
@@ -3586,6 +4487,88 @@ const scanPerfAndPowerLive = async (depth: ScanDepth): Promise<DomainScanResult>
           estimatedSec: 4
         });
       }
+
+      // 12. Windows Reliability Stability Index & Battery Health
+      const relScore = data.relScore !== null && data.relScore !== undefined ? Number(data.relScore) : null;
+      if (relScore !== null) {
+        checks.push({
+          id: 'chk_reliability_index',
+          labelKo: 'Windows 안정성 모니터 지수 (Reliability Index, 심층)',
+          labelEn: 'Windows Reliability Stability Index (Deep)',
+          measuredKo: `${relScore} / 10.0`,
+          measuredEn: `${relScore} / 10.0`,
+          status: relScore < 5.0 ? 'warning' : 'passed',
+          deepOnly: true
+        });
+      }
+      const batHealth = data.batteryWearPct !== null && data.batteryWearPct !== undefined ? Number(data.batteryWearPct) : null;
+      if (data.hasBattery && batHealth !== null) {
+        checks.push({
+          id: 'chk_battery_health',
+          labelKo: '노트북 배터리 잔여 수명 (설계 대비 충전 용량, 심층)',
+          labelEn: 'Battery Health vs Design Capacity (Deep)',
+          measuredKo: `${batHealth}%`,
+          measuredEn: `${batHealth}%`,
+          status: batHealth < 60 ? 'warning' : 'passed',
+          deepOnly: true
+        });
+        if (batHealth < 60) {
+          issues.push({
+            id: 'perf_battery_wear',
+            domain: 'perf_power',
+            severity: 'info',
+            titleKo: `배터리 최대 충전 용량이 설계치 대비 ${batHealth}%로 저하되었습니다`,
+            titleEn: `Battery capacity degraded to ${batHealth}% of original design`,
+            evidenceKo: `FullChargedCapacity / DesignedCapacity = ${batHealth}%`,
+            evidenceEn: `Battery health measured at ${batHealth}%`,
+            impactKo: '실사용 시간 급감 및 고부하 시 예기치 않은 전원 차단이 발생할 수 있습니다.',
+            impactEn: 'Degraded battery cells shorten runtime and can trigger sudden power-off.',
+            recommendedFixKey: 'generateBatteryReport',
+            needsReboot: false,
+            safeToBatch: false,
+            estimatedSec: 4
+          });
+        }
+      }
+
+      // 13. Powercfg LastWake & Active Sleep Blockers
+      const wakeBlockers = Number(data.powerReqBlockers || 0);
+      const lastWake = String(data.lastWakeSrc || '');
+      const blockerSample = String(data.powerReqSample || '');
+      checks.push({
+        id: 'chk_powercfg_wake_requests',
+        labelKo: '절전 해제 원인 · 활성 절전 방해 요청 (powercfg, 심층)',
+        labelEn: 'Powercfg LastWake & Sleep Blockers (Deep)',
+        measuredKo: wakeBlockers > 0
+          ? `절전 차단 ${wakeBlockers}건 (${blockerSample.slice(0, 42)})`
+          : lastWake
+          ? `차단 0건 · 최근 깨움: ${lastWake.slice(0, 36)}`
+          : '절전 차단 요청 0건',
+        measuredEn: wakeBlockers > 0
+          ? `${wakeBlockers} sleep blocker(s) (${blockerSample.slice(0, 42)})`
+          : lastWake
+          ? `0 blockers · Last wake: ${lastWake.slice(0, 36)}`
+          : '0 sleep blockers',
+        status: wakeBlockers > 0 ? 'warning' : 'passed',
+        deepOnly: true
+      });
+      if (wakeBlockers > 0) {
+        issues.push({
+          id: 'perf_sleep_wake_blocker',
+          domain: 'perf_power',
+          severity: 'info',
+          titleKo: `절전 모드 진입을 막는 활성 전원 요청(${wakeBlockers}건)이 감지되었습니다`,
+          titleEn: `${wakeBlockers} active powercfg sleep-blocking request(s) detected`,
+          evidenceKo: `powercfg /requests -> ${blockerSample || `${wakeBlockers}건`}`,
+          evidenceEn: `powercfg /requests -> ${blockerSample || `${wakeBlockers} active`}`,
+          impactKo: '화면 꺼짐·절전 모드 진입이 지연되거나 절전 중 배터리가 빠르게 소모될 수 있습니다.',
+          impactEn: 'Prevents display sleep or standby and drains laptop battery.',
+          recommendedFixKey: 'fixSleepWakeBug',
+          needsReboot: false,
+          safeToBatch: true,
+          estimatedSec: 5
+        });
+      }
     }
   }
 
@@ -3601,7 +4584,7 @@ const scanPerfAndPowerLive = async (depth: ScanDepth): Promise<DomainScanResult>
 };
 
 // 7. Audio, Bluetooth, Printer & Time
-const scanPeripheralsAndAudioLive = async (_depth: ScanDepth): Promise<DomainScanResult> => {
+const scanPeripheralsAndAudioLive = async (depth: ScanDepth): Promise<DomainScanResult> => {
   const startedAt = Date.now();
   const script = `
     $ErrorActionPreference = "SilentlyContinue"
@@ -3621,10 +4604,18 @@ const scanPeripheralsAndAudioLive = async (_depth: ScanDepth): Promise<DomainSca
     if (Test-Path "$env:windir\\System32\\spool\\PRINTERS") {
       $spoolJobs = @(Get-ChildItem "$env:windir\\System32\\spool\\PRINTERS" -File).Count
     }
+    $printAdminErrors = 0
+    if ("${depth}" -eq "deep") {
+      try {
+        $sincePrint = (Get-Date).AddDays(-7)
+        $printAdminErrors = @(Get-WinEvent -FilterHashtable @{ LogName='Microsoft-Windows-PrintService/Admin'; Level=1,2; StartTime=$sincePrint } -MaxEvents 20 -ErrorAction SilentlyContinue).Count
+      } catch {}
+    }
     @{
       services = $svcReport
       btAdapters = $btAdapters
       spoolJobs = $spoolJobs
+      printAdminErrors = $printAdminErrors
     } | ConvertTo-Json -Depth 4 -Compress
   `.trim();
 
@@ -3782,6 +4773,36 @@ const scanPeripheralsAndAudioLive = async (_depth: ScanDepth): Promise<DomainSca
         estimatedSec: 4
       });
     }
+
+    if (depth === 'deep') {
+      const printErrCnt = Number(data.printAdminErrors || 0);
+      checks.push({
+        id: 'chk_printservice_errors',
+        labelKo: 'PrintService/Admin 인쇄 오류 이벤트 로그 (심층)',
+        labelEn: 'PrintService/Admin Error Event Log (Deep)',
+        measuredKo: printErrCnt > 0 ? `최근 7일 오류 ${printErrCnt}건` : '0건 (정상)',
+        measuredEn: printErrCnt > 0 ? `${printErrCnt} error(s) in 7d` : '0 errors',
+        status: printErrCnt >= 3 ? 'warning' : 'passed',
+        deepOnly: true
+      });
+      if (printErrCnt >= 3) {
+        issues.push({
+          id: 'periph_print_admin_errors',
+          domain: 'peripherals_audio',
+          severity: 'warning',
+          titleKo: `PrintService/Admin 로그에 인쇄 오류 이벤트 ${printErrCnt}건이 반복 기록되었습니다`,
+          titleEn: `${printErrCnt} recurring print error(s) in PrintService/Admin log`,
+          evidenceKo: `최근 7일 Microsoft-Windows-PrintService/Admin Level 1,2 오류 ${printErrCnt}건`,
+          evidenceEn: `${printErrCnt} PrintService/Admin critical/error events in 7d`,
+          impactKo: '프린터 드라이버 충돌이나 정체된 스풀 작업으로 인쇄 실패가 발생할 수 있습니다.',
+          impactEn: 'Stalled print jobs or driver mismatches are interrupting printing.',
+          recommendedFixKey: 'fixPrintSpooler',
+          needsReboot: false,
+          safeToBatch: true,
+          estimatedSec: 4
+        });
+      }
+    }
   }
 
   return {
@@ -3814,6 +4835,12 @@ const scanSecurityAndShellLive = async (depth: ScanDepth): Promise<DomainScanRes
     $thumbMb = 0
     $defRealtimeOk = $true
     $sigAgeDays = 0
+    $secBoot = "Unknown"
+    $tpmReady = $false
+    $vbsRunning = $false
+    $suspiciousTaskCount = 0
+    $riskyExclusions = @()
+    $disabledFwProfiles = @()
     if ("${depth}" -eq "deep") {
       if (Test-Path "$env:localappdata\\Microsoft\\Windows\\Explorer") {
         $thumbMb = [math]::Round(((Get-ChildItem "$env:localappdata\\Microsoft\\Windows\\Explorer" -Filter "thumbcache_*.db" -File | Measure-Object -Property Length -Sum).Sum) / 1MB, 1)
@@ -3823,6 +4850,47 @@ const scanSecurityAndShellLive = async (depth: ScanDepth): Promise<DomainScanRes
         $defRealtimeOk = [bool]$mp.RealTimeProtectionEnabled
         $sigAgeDays = [int]$mp.AntivirusSignatureAge
       }
+      try {
+        if (Get-Command Confirm-SecureBootUEFI -ErrorAction SilentlyContinue) {
+          $secBoot = if (Confirm-SecureBootUEFI) { "Enabled" } else { "Disabled" }
+        }
+      } catch { $secBoot = "Unsupported" }
+      try {
+        $tpm = Get-Tpm
+        if ($tpm -and $tpm.TpmReady) { $tpmReady = $true }
+      } catch {}
+      try {
+        $dg = Get-CimInstance -Namespace "root\\Microsoft\\Windows\\DeviceGuard" -ClassName Win32_DeviceGuard | Select-Object -First 1
+        if ($dg -and $dg.VirtualizationBasedSecurityStatus -eq 2) { $vbsRunning = $true }
+      } catch {}
+      try {
+        $suspTasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object {
+          $_.TaskPath -notlike "\\Microsoft\\*" -and $_.State -ne "Disabled" -and
+          ($_.Actions | Where-Object { $_.Execute -match "powershell|cmd\\.exe|wscript|cscript|mshta" -and $_.Arguments -match "\\\\Temp\\\\|\\\\AppData\\\\|-enc" })
+        })
+        $suspiciousTaskCount = $suspTasks.Count
+      } catch {}
+      try {
+        $pref = Get-MpPreference -ErrorAction SilentlyContinue
+        if ($pref) {
+          foreach ($ep in @($pref.ExclusionPath)) {
+            $s = ([string]$ep).Trim()
+            if ($s -match '(?i)^([a-z]:\\\\?$|[a-z]:\\\\users\\\\?$|[a-z]:\\\\windows\\\\temp|\\\\appdata\\\\|\\\\temp\\\\?)') {
+              $riskyExclusions += $s
+            }
+          }
+          foreach ($eproc in @($pref.ExclusionProcess)) {
+            $sp = ([string]$eproc).Trim()
+            if ($sp -match '(?i)^(powershell(\\.exe)?|cmd(\\.exe)?|wscript(\\.exe)?|mshta(\\.exe)?|rundll32(\\.exe)?)$') {
+              $riskyExclusions += $sp
+            }
+          }
+        }
+      } catch {}
+      try {
+        $fwProfs = @(Get-NetFirewallProfile -ErrorAction SilentlyContinue | Where-Object { -not $_.Enabled })
+        foreach ($fp in $fwProfs) { $disabledFwProfiles += [string]$fp.Name }
+      } catch {}
     }
     @{
       winDefend = if ($def) { [string]$def.Status } else { "Missing" }
@@ -3836,6 +4904,12 @@ const scanSecurityAndShellLive = async (depth: ScanDepth): Promise<DomainScanRes
       thumbMb = $thumbMb
       defRealtimeOk = $defRealtimeOk
       sigAgeDays = $sigAgeDays
+      secBoot = $secBoot
+      tpmReady = $tpmReady
+      vbsRunning = $vbsRunning
+      suspiciousTaskCount = $suspiciousTaskCount
+      riskyExclusions = @($riskyExclusions | Select-Object -Unique)
+      disabledFwProfiles = @($disabledFwProfiles)
     } | ConvertTo-Json -Depth 3 -Compress
   `.trim();
 
@@ -4128,6 +5202,119 @@ const scanSecurityAndShellLive = async (depth: ScanDepth): Promise<DomainScanRes
           estimatedSec: 4
         });
       }
+
+      // 11. Secure Boot, TPM & VBS Security Posture
+      const sbStr = String(data.secBoot || 'Unknown');
+      const tpmReady = Boolean(data.tpmReady);
+      const vbsRunning = Boolean(data.vbsRunning);
+      checks.push({
+        id: 'chk_tpm_secureboot_vbs',
+        labelKo: 'Secure Boot · TPM 2.0 · VBS 메모리 무결성 (심층)',
+        labelEn: 'Secure Boot, TPM & VBS Posture (Deep)',
+        measuredKo: `SecureBoot=${sbStr} · ${tpmReady ? 'TPM 준비' : 'TPM 미준비'} · VBS=${vbsRunning ? '실행 중' : '비활성'}`,
+        measuredEn: `SecureBoot=${sbStr} · ${tpmReady ? 'TPM Ready' : 'TPM Not Ready'} · VBS=${vbsRunning ? 'Running' : 'Off'}`,
+        status: 'passed',
+        deepOnly: true
+      });
+
+      // 12. Suspicious Script Scheduled Tasks
+      const suspTaskCnt = Number(data.suspiciousTaskCount || 0);
+      checks.push({
+        id: 'chk_scheduled_tasks',
+        labelKo: '비표준 스크립트 실행 예약 작업 점검 (심층)',
+        labelEn: 'Suspicious Script Scheduled Tasks (Deep)',
+        measuredKo: suspTaskCnt > 0 ? `주의 대상 ${suspTaskCnt}건` : '이상 없음',
+        measuredEn: suspTaskCnt > 0 ? `${suspTaskCnt} suspicious task(s)` : 'Clean',
+        status: suspTaskCnt > 0 ? 'warning' : 'passed',
+        deepOnly: true
+      });
+      if (suspTaskCnt > 0) {
+        issues.push({
+          id: 'sec_suspicious_scheduled_tasks',
+          domain: 'security_shell',
+          severity: 'warning',
+          titleKo: `Temp/AppData 경로에서 스크립트를 실행하는 예약 작업 ${suspTaskCnt}건이 감지되었습니다`,
+          titleEn: `${suspTaskCnt} scheduled task(s) invoking scripts from Temp/AppData`,
+          evidenceKo: `사용자 예약 작업 중 powershell/wscript/mshta 실행 항목 ${suspTaskCnt}개`,
+          evidenceEn: `${suspTaskCnt} non-Microsoft task(s) running script interpreters`,
+          impactKo: '애드웨어·백그라운드 스크립트 자동 실행이나 Defender 경고의 원인이 될 수 있습니다.',
+          impactEn: 'May persist adware scripts or unwanted background shells.',
+          recommendedFixKey: 'defenderScan',
+          needsReboot: false,
+          safeToBatch: false,
+          estimatedSec: 25
+        });
+      }
+
+      // 13. Defender Broad Exclusions & Firewall Profile State
+      const riskyExcl: string[] = Array.isArray(data.riskyExclusions)
+        ? data.riskyExclusions.map((v: unknown) => String(v))
+        : data.riskyExclusions
+        ? [String(data.riskyExclusions)]
+        : [];
+      const disabledFw: string[] = Array.isArray(data.disabledFwProfiles)
+        ? data.disabledFwProfiles.map((v: unknown) => String(v))
+        : data.disabledFwProfiles
+        ? [String(data.disabledFwProfiles)]
+        : [];
+      const exclOrFwIssue = riskyExcl.length > 0 || disabledFw.length > 0;
+      checks.push({
+        id: 'chk_defender_exclusions_firewall',
+        labelKo: 'Defender 위험 예외 경로 · 방화벽 프로필 상태 (심층)',
+        labelEn: 'Defender Broad Exclusions & Firewall Profiles (Deep)',
+        measuredKo: exclOrFwIssue
+          ? [
+              riskyExcl.length > 0 ? `위험 예외 ${riskyExcl.length}건` : '',
+              disabledFw.length > 0 ? `방화벽 꺼짐(${disabledFw.join('/')})` : ''
+            ]
+              .filter(Boolean)
+              .join(' · ')
+          : '위험 예외 없음 · 방화벽 전 프로필 활성',
+        measuredEn: exclOrFwIssue
+          ? [
+              riskyExcl.length > 0 ? `${riskyExcl.length} broad exclusion(s)` : '',
+              disabledFw.length > 0 ? `FW off (${disabledFw.join('/')})` : ''
+            ]
+              .filter(Boolean)
+              .join(' · ')
+          : 'No broad exclusions · Firewall active',
+        status: exclOrFwIssue ? 'warning' : 'passed',
+        deepOnly: true
+      });
+      if (riskyExcl.length > 0) {
+        issues.push({
+          id: 'sec_defender_risky_exclusions',
+          domain: 'security_shell',
+          severity: 'warning',
+          titleKo: `Defender 예외 목록에 광범위 위험 경로/프로세스(${riskyExcl.slice(0, 2).join(', ')})가 등록되어 있습니다`,
+          titleEn: `Broad or risky Defender exclusions registered (${riskyExcl.slice(0, 2).join(', ')})`,
+          evidenceKo: `Get-MpPreference 예외 감지: ${riskyExcl.join(', ')}`,
+          evidenceEn: `MpPreference risky exclusions: ${riskyExcl.join(', ')}`,
+          impactKo: 'C:\\·Users·AppData·Temp 또는 스크립트 엔진 예외는 악성코드 은신처로 악용될 수 있습니다.',
+          impactEn: 'Broad folder or interpreter exclusions create a malware blind spot.',
+          recommendedFixKey: 'defenderScan',
+          needsReboot: false,
+          safeToBatch: false,
+          estimatedSec: 25
+        });
+      }
+      if (disabledFw.length > 0) {
+        issues.push({
+          id: 'sec_firewall_profile_disabled',
+          domain: 'security_shell',
+          severity: 'warning',
+          titleKo: `Windows 방화벽 프로필(${disabledFw.join(', ')})이 꺼져 있습니다`,
+          titleEn: `Windows Firewall profile(s) disabled: ${disabledFw.join(', ')}`,
+          evidenceKo: `Get-NetFirewallProfile Enabled=False -> ${disabledFw.join(', ')}`,
+          evidenceEn: `Disabled firewall profiles: ${disabledFw.join(', ')}`,
+          impactKo: '공용/개인 네트워크에서 인바운드 포트 보호가 작동하지 않습니다.',
+          impactEn: 'Leaves inbound network traffic unprotected on disabled profiles.',
+          recommendedFixKey: 'fixFirewall',
+          needsReboot: false,
+          safeToBatch: true,
+          estimatedSec: 4
+        });
+      }
     }
   }
 
@@ -4142,7 +5329,7 @@ const scanSecurityAndShellLive = async (depth: ScanDepth): Promise<DomainScanRes
   };
 };
 
-// Preview simulation probes (full parity across all 8 domains: 69 deep / 48 quick)
+// Preview simulation probes (full parity across all 8 domains: 92 deep / 49 quick)
 interface PreviewProbeSpec {
   domain: ScanDomainId;
   checkId: string;
@@ -4244,6 +5431,14 @@ const PREVIEW_PROBE_SPECS: PreviewProbeSpec[] = [
   },
   {
     domain: 'update_store',
+    checkId: 'chk_wu_time_sync',
+    labelKo: 'Windows 시간 동기화 (W32Time · TLS 인증)',
+    labelEn: 'Windows Time Sync (W32Time · TLS)',
+    healthyMeasuredKo: '정상 (NTP)',
+    healthyMeasuredEn: 'Synced (NTP)'
+  },
+  {
+    domain: 'update_store',
     checkId: 'chk_do_cache',
     labelKo: '배달 최적화(DO) P2P 캐시 (심층)',
     labelEn: 'Delivery Optimization Cache (Deep)',
@@ -4258,6 +5453,33 @@ const PREVIEW_PROBE_SPECS: PreviewProbeSpec[] = [
     labelEn: 'Microsoft Store LocalCache (Deep)',
     healthyMeasuredKo: '18.2 MB',
     healthyMeasuredEn: '18.2 MB',
+    deepOnly: true
+  },
+  {
+    domain: 'update_store',
+    checkId: 'chk_cbs_panther_logs',
+    labelKo: 'CBS · Panther 업그레이드 오류 로그 (심층)',
+    labelEn: 'CBS.log & Panther Upgrade Error Logs (Deep)',
+    healthyMeasuredKo: '오류 기록 없음',
+    healthyMeasuredEn: 'No servicing errors',
+    deepOnly: true
+  },
+  {
+    domain: 'update_store',
+    checkId: 'chk_recent_hotfixes',
+    labelKo: '최근 설치된 Windows 업데이트 (KB 이력, 심층)',
+    labelEn: 'Recent Installed Windows KB Hotfixes (Deep)',
+    healthyMeasuredKo: 'KB5046633 (2026-11-12) 외 2건',
+    healthyMeasuredEn: 'KB5046633 (2026-11-12) + 2',
+    deepOnly: true
+  },
+  {
+    domain: 'update_store',
+    checkId: 'chk_efi_esp_space',
+    labelKo: 'EFI 시스템 파티션(ESP) 여유 공간 (심층)',
+    labelEn: 'EFI System Partition (ESP) Free Space (Deep)',
+    healthyMeasuredKo: '64.5 MB 여유',
+    healthyMeasuredEn: '64.5 MB free',
     deepOnly: true
   },
 
@@ -4342,6 +5564,15 @@ const PREVIEW_PROBE_SPECS: PreviewProbeSpec[] = [
     labelEn: 'Network Profile Category & Bloat (Deep)',
     healthyMeasuredKo: '정상 · 저장 프로필 2개',
     healthyMeasuredEn: 'Clean · 2 saved profiles',
+    deepOnly: true
+  },
+  {
+    domain: 'network_dns',
+    checkId: 'chk_dns_servers_and_tcp',
+    labelKo: '활성 DNS 서버 · TCP 자동 튜닝 수준 (심층)',
+    labelEn: 'Active DNS Servers & TCP Auto-Tuning (Deep)',
+    healthyMeasuredKo: '1.1.1.1, 8.8.8.8 · TCP normal',
+    healthyMeasuredEn: '1.1.1.1, 8.8.8.8 · TCP normal',
     deepOnly: true
   },
 
@@ -4467,6 +5698,51 @@ const PREVIEW_PROBE_SPECS: PreviewProbeSpec[] = [
     healthyMeasuredEn: '0 hardware errors',
     deepOnly: true
   },
+  {
+    domain: 'bsod_driver',
+    checkId: 'chk_livekernel_dumps',
+    labelKo: '실시간 커널 덤프 아카이브 (LiveKernelReports, 심층)',
+    labelEn: 'LiveKernelReports Watchdog Dumps (Deep)',
+    healthyMeasuredKo: '0개 (안정)',
+    healthyMeasuredEn: 'Clean',
+    deepOnly: true
+  },
+  {
+    domain: 'bsod_driver',
+    checkId: 'chk_setupapi_log',
+    labelKo: 'SetupAPI 장치 드라이버 설치 오류 로그 (심층)',
+    labelEn: 'SetupAPI Device Driver Install Failures (Deep)',
+    healthyMeasuredKo: '실패 기록 없음',
+    healthyMeasuredEn: 'Clean',
+    deepOnly: true
+  },
+  {
+    domain: 'bsod_driver',
+    checkId: 'chk_pagefile_dump_ready',
+    labelKo: '크래시 덤프용 페이지파일 할당 상태 (심층)',
+    labelEn: 'Pagefile Crash Dump Readiness (Deep)',
+    healthyMeasuredKo: '할당 정상 (덤프 기록 가능)',
+    healthyMeasuredEn: 'Ready',
+    deepOnly: true
+  },
+  {
+    domain: 'bsod_driver',
+    checkId: 'chk_minifilter_drivers',
+    labelKo: '커널 파일시스템 미니필터 드라이버 (fltMC, 심층)',
+    labelEn: 'Kernel Filesystem Minifilter Drivers (fltMC, Deep)',
+    healthyMeasuredKo: '8개 활성',
+    healthyMeasuredEn: '8 loaded',
+    deepOnly: true
+  },
+  {
+    domain: 'bsod_driver',
+    checkId: 'chk_gpu_driver_status',
+    labelKo: '디스플레이 · GPU 컨트롤러 드라이버 상태 (심층)',
+    labelEn: 'Display & GPU Driver Status (Deep)',
+    healthyMeasuredKo: '정상 (OK)',
+    healthyMeasuredEn: 'OK',
+    deepOnly: true
+  },
 
   // apps_runtime (5 checks)
   {
@@ -4524,6 +5800,15 @@ const PREVIEW_PROBE_SPECS: PreviewProbeSpec[] = [
     labelEn: 'Explorer & Shell Crash Frequency (Deep)',
     healthyMeasuredKo: '0건 (안정)',
     healthyMeasuredEn: '0 crashes',
+    deepOnly: true
+  },
+  {
+    domain: 'apps_runtime',
+    checkId: 'chk_profile_list_bak',
+    labelKo: '사용자 프로필(.bak) 및 임시 프로필 로그인 오류 (심층)',
+    labelEn: 'User Profile (.bak) & Temp Logon Faults (Deep)',
+    healthyMeasuredKo: '정상 (임시 프로필 없음)',
+    healthyMeasuredEn: 'Clean',
     deepOnly: true
   },
 
@@ -4618,6 +5903,51 @@ const PREVIEW_PROBE_SPECS: PreviewProbeSpec[] = [
     labelEn: 'Windows Activation & License Status (Deep)',
     healthyMeasuredKo: '정품 인증됨 (Licensed)',
     healthyMeasuredEn: 'Licensed',
+    deepOnly: true
+  },
+  {
+    domain: 'integrity_disk',
+    checkId: 'chk_ntfs_dirty_bit',
+    labelKo: '시스템 볼륨 NTFS Dirty 비트 상태 (심층)',
+    labelEn: 'OS Volume NTFS Dirty Bit (Deep)',
+    healthyMeasuredKo: 'Clean (정상)',
+    healthyMeasuredEn: 'Clean',
+    deepOnly: true
+  },
+  {
+    domain: 'integrity_disk',
+    checkId: 'chk_storage_reliability',
+    labelKo: 'SSD · NVMe 수명(Wear) · 온도 · I/O 오류 카운터 (심층)',
+    labelEn: 'Storage Reliability Counter (Wear · Temp · Errors, Deep)',
+    healthyMeasuredKo: 'Wear 2% · 36°C · 오류 0건',
+    healthyMeasuredEn: 'Wear 2% · 36°C · 0 errors',
+    deepOnly: true
+  },
+  {
+    domain: 'integrity_disk',
+    checkId: 'chk_ntfs_controller_evts',
+    labelKo: 'NTFS · Disk · NVMe 컨트롤러 I/O 오류 이벤트 (심층)',
+    labelEn: 'NTFS / Disk / NVMe Controller Fault Events (Deep)',
+    healthyMeasuredKo: '최근 14일 오류 0건',
+    healthyMeasuredEn: '0 errors in 14d',
+    deepOnly: true
+  },
+  {
+    domain: 'integrity_disk',
+    checkId: 'chk_bcd_boot_config',
+    labelKo: 'BCD 부트로더 보안 · 자동 복구 플래그 (심층)',
+    labelEn: 'BCD Boot Loader Security & Recovery Flags (Deep)',
+    healthyMeasuredKo: '정상 (표준 부팅 플래그)',
+    healthyMeasuredEn: 'Standard Boot Flags',
+    deepOnly: true
+  },
+  {
+    domain: 'integrity_disk',
+    checkId: 'chk_shadow_restore_points',
+    labelKo: '시스템 복원 지점(VSS 섀도 복사본, 심층)',
+    labelEn: 'System Restore Points (Win32_ShadowCopy, Deep)',
+    healthyMeasuredKo: '복원 지점 2개 확보됨',
+    healthyMeasuredEn: '2 snapshots',
     deepOnly: true
   },
 
@@ -4767,6 +6097,33 @@ const PREVIEW_PROBE_SPECS: PreviewProbeSpec[] = [
     healthyMeasuredEn: 'Last boot 16.4s (Nominal)',
     deepOnly: true
   },
+  {
+    domain: 'perf_power',
+    checkId: 'chk_reliability_index',
+    labelKo: 'Windows 안정성 모니터 지수 (Reliability Index, 심층)',
+    labelEn: 'Windows Reliability Stability Index (Deep)',
+    healthyMeasuredKo: '9.4 / 10.0',
+    healthyMeasuredEn: '9.4 / 10.0',
+    deepOnly: true
+  },
+  {
+    domain: 'perf_power',
+    checkId: 'chk_battery_health',
+    labelKo: '노트북 배터리 잔여 수명 (설계 대비 충전 용량, 심층)',
+    labelEn: 'Battery Health vs Design Capacity (Deep)',
+    healthyMeasuredKo: '92%',
+    healthyMeasuredEn: '92%',
+    deepOnly: true
+  },
+  {
+    domain: 'perf_power',
+    checkId: 'chk_powercfg_wake_requests',
+    labelKo: '절전 해제 원인 · 활성 절전 방해 요청 (powercfg, 심층)',
+    labelEn: 'Powercfg LastWake & Sleep Blockers (Deep)',
+    healthyMeasuredKo: '절전 차단 요청 0건',
+    healthyMeasuredEn: '0 sleep blockers',
+    deepOnly: true
+  },
 
   // peripherals_audio (5 checks)
   {
@@ -4808,6 +6165,15 @@ const PREVIEW_PROBE_SPECS: PreviewProbeSpec[] = [
     labelEn: 'IME & Text Input Service',
     healthyMeasuredKo: '최신 Windows 입력 서비스 사용',
     healthyMeasuredEn: 'Modern TextInput Active'
+  },
+  {
+    domain: 'peripherals_audio',
+    checkId: 'chk_printservice_errors',
+    labelKo: 'PrintService/Admin 인쇄 오류 이벤트 로그 (심층)',
+    labelEn: 'PrintService/Admin Error Event Log (Deep)',
+    healthyMeasuredKo: '0건 (정상)',
+    healthyMeasuredEn: '0 errors',
+    deepOnly: true
   },
 
   // security_shell (10 checks)
@@ -4906,6 +6272,33 @@ const PREVIEW_PROBE_SPECS: PreviewProbeSpec[] = [
     labelEn: 'Explorer Thumbnail Cache (Deep)',
     healthyMeasuredKo: '28.5 MB',
     healthyMeasuredEn: '28.5 MB',
+    deepOnly: true
+  },
+  {
+    domain: 'security_shell',
+    checkId: 'chk_tpm_secureboot_vbs',
+    labelKo: 'Secure Boot · TPM 2.0 · VBS 메모리 무결성 (심층)',
+    labelEn: 'Secure Boot, TPM & VBS Posture (Deep)',
+    healthyMeasuredKo: 'SecureBoot=Enabled · TPM 준비 · VBS=실행 중',
+    healthyMeasuredEn: 'SecureBoot=Enabled · TPM Ready · VBS=Running',
+    deepOnly: true
+  },
+  {
+    domain: 'security_shell',
+    checkId: 'chk_scheduled_tasks',
+    labelKo: '비표준 스크립트 실행 예약 작업 점검 (심층)',
+    labelEn: 'Suspicious Script Scheduled Tasks (Deep)',
+    healthyMeasuredKo: '이상 없음',
+    healthyMeasuredEn: 'Clean',
+    deepOnly: true
+  },
+  {
+    domain: 'security_shell',
+    checkId: 'chk_defender_exclusions_firewall',
+    labelKo: 'Defender 위험 예외 경로 · 방화벽 프로필 상태 (심층)',
+    labelEn: 'Defender Broad Exclusions & Firewall Profiles (Deep)',
+    healthyMeasuredKo: '위험 예외 없음 · 방화벽 전 프로필 활성',
+    healthyMeasuredEn: 'No broad exclusions · Firewall active',
     deepOnly: true
   }
 ];
@@ -5118,6 +6511,7 @@ const fetchSystemTelemetryOfflineWinPE = async (
   isWinPE: boolean = true
 ): Promise<SystemTelemetrySnapshot> => {
   const safeDrive = normalizeTargetDrive(targetDrive);
+  const telRand = `${Date.now().toString(36).slice(-4)}_${Math.floor(1000 + Math.random() * 8999)}`;
   const script = `
     $ErrorActionPreference = "SilentlyContinue"
     $drv = "${safeDrive}"
@@ -5134,30 +6528,145 @@ const fetchSystemTelemetryOfflineWinPE = async (
       if ($vi.ProductBuildPart) { $build = [string]$vi.ProductBuildPart }
     }
     $pending = Test-Path "$drv\\Windows\\WinSxS\\pending.xml"
+
+    $boardModel = ""
+    $biosVer = ""
+    $biosDate = ""
+    $ramSummary = ""
+    $cpuModel = ""
+    $gpuSummary = ""
+    try {
+      $bb = Get-CimInstance Win32_BaseBoard | Select-Object -First 1
+      if ($bb) { $boardModel = ("$($bb.Manufacturer) $($bb.Product)").Trim() }
+      $bios = Get-CimInstance Win32_BIOS | Select-Object -First 1
+      if ($bios) {
+        $biosVer = ([string]$bios.SMBIOSBIOSVersion).Trim()
+        if ($bios.ReleaseDate) { $biosDate = ([datetime]$bios.ReleaseDate).ToString('yyyy-MM') }
+      }
+      $dimms = @(Get-CimInstance Win32_PhysicalMemory)
+      if ($dimms.Count -gt 0) {
+        $spd = ($dimms | Where-Object { $_.Speed -gt 0 } | Select-Object -First 1).Speed
+        $ramSummary = if ($spd) { "$($dimms.Count) DIMM · $($spd)MT/s" } else { "$($dimms.Count) DIMM" }
+      }
+      $cpuObj = Get-CimInstance Win32_Processor | Select-Object -First 1
+      if ($cpuObj -and $cpuObj.Name) { $cpuModel = ([string]$cpuObj.Name -replace '\\s+', ' ').Trim() }
+      $gpuObj = Get-CimInstance Win32_VideoController | Select-Object -First 1
+      if ($gpuObj -and $gpuObj.Name) { $gpuSummary = ([string]$gpuObj.Name).Trim() }
+    } catch {}
+
+    $osProductName = ""
+    $osDisplayVer = ""
+    $osUbr = ""
+    $swTelKey = "AhBiTEL_SW_${telRand}"
+    $swTelLoaded = $false
+    try {
+      $swHivePath = "$drv\\Windows\\System32\\config\\SOFTWARE"
+      if (Test-Path $swHivePath) {
+        $null = & reg.exe load "HKLM\\$swTelKey" "$swHivePath" 2>&1
+        if ($LASTEXITCODE -eq 0) {
+          $swTelLoaded = $true
+          $rk = $null
+          try {
+            $rk = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("$swTelKey\\Microsoft\\Windows NT\\CurrentVersion", $false)
+            if ($null -ne $rk) {
+              $pn = $rk.GetValue("ProductName", $null)
+              $dv = $rk.GetValue("DisplayVersion", $null)
+              $cb = $rk.GetValue("CurrentBuild", $null)
+              $ub = $rk.GetValue("UBR", $null)
+              if ($pn) { $osProductName = [string]$pn }
+              if ($dv) { $osDisplayVer = [string]$dv }
+              if ($cb -and $build -eq "Offline") { $build = [string]$cb }
+              if ($null -ne $ub) { $osUbr = [string]$ub }
+            }
+          } finally { if ($null -ne $rk) { $rk.Dispose() } }
+        }
+      }
+    } catch {} finally {
+      [gc]::Collect(); [gc]::WaitForPendingFinalizers()
+      if ($swTelLoaded) { & reg.exe unload "HKLM\\$swTelKey" 2>&1 | Out-Null }
+    }
+
+    $secBoot = "Unknown"
+    try {
+      if (Get-Command Confirm-SecureBootUEFI -ErrorAction SilentlyContinue) {
+        $sbVal = Confirm-SecureBootUEFI
+        $secBoot = if ($sbVal) { "Enabled" } else { "Disabled" }
+      }
+    } catch { $secBoot = "Unsupported" }
+
+    $tpmSum = ""
+    try {
+      $tpm = Get-Tpm
+      if ($tpm -and $tpm.TpmPresent) {
+        $tpmSum = if ($tpm.TpmReady) { "TPM Ready" } else { "TPM Present" }
+      } elseif ($tpm) {
+        $tpmSum = "No TPM"
+      }
+    } catch {}
+
+    $blState = "Unknown"
+    try {
+      $blOut = (manage-bde -status $drv 2>&1 | Out-String)
+      if ($blOut -match "Lock Status:\\s*Locked") {
+        $blState = "Locked"
+      } elseif ($blOut -match "Conversion Status:\\s*(.+)") {
+        $conv = $Matches[1].Trim()
+        if ($blOut -match "Protection Status:\\s*Protection On") { $blState = "Protected ($conv)" }
+        elseif ($conv -match "Fully Decrypted") { $blState = "Off" }
+        else { $blState = $conv }
+      }
+    } catch {}
+
     @{
       osBuild = $build
+      osProductName = $osProductName
+      osDisplayVersion = $osDisplayVer
+      osUbr = $osUbr
+      cpuModel = $cpuModel
+      gpuSummary = $gpuSummary
       ramTotalGb = $ramTotal
       cFreeGb = $cFree
       cTotalGb = $cTotal
       cFreePercent = $cFreePct
       pendingReboot = [bool]$pending
+      boardModel = $boardModel
+      biosVersion = $biosVer
+      biosDate = $biosDate
+      ramSummary = $ramSummary
+      secureBoot = $secBoot
+      tpmSummary = $tpmSum
+      bitLockerStatus = $blState
     } | ConvertTo-Json -Depth 2 -Compress
   `.trim();
 
   const res = await systemApi.runPowerShell(script, 'AutoScan:WinPETelemetry');
   const data = extractJson(res.output);
+  const offName = data?.osProductName ? String(data.osProductName).trim() : '';
   return {
-    osCaption: isWinPE
+    osCaption: offName
+      ? `${offName} (${safeDrive} · ${isWinPE ? 'WinPE' : 'Offline'})`
+      : isWinPE
       ? `Windows Offline OS (${safeDrive} · WinPE)`
       : `Windows Offline OS (${safeDrive} · Multi-Boot)`,
     osBuild: data?.osBuild || 'Offline',
+    osDisplayVersion: data?.osDisplayVersion ? String(data.osDisplayVersion) : undefined,
+    osUbr: data?.osUbr ? String(data.osUbr) : undefined,
+    cpuModel: data?.cpuModel ? String(data.cpuModel) : undefined,
+    gpuSummary: data?.gpuSummary ? String(data.gpuSummary) : undefined,
     uptimeHours: 0,
     ramTotalGb: Number(data?.ramTotalGb || 0),
     ramUsedPercent: 0,
     cFreeGb: Number(data?.cFreeGb || 0),
     cTotalGb: Number(data?.cTotalGb || 0),
     cFreePercent: Number(data?.cFreePercent || 0),
-    pendingReboot: Boolean(data?.pendingReboot)
+    pendingReboot: Boolean(data?.pendingReboot),
+    boardModel: data?.boardModel ? String(data.boardModel) : undefined,
+    biosVersion: data?.biosVersion ? String(data.biosVersion) : undefined,
+    biosDate: data?.biosDate ? String(data.biosDate) : undefined,
+    ramSummary: data?.ramSummary ? String(data.ramSummary) : undefined,
+    secureBoot: data?.secureBoot ? String(data.secureBoot) : undefined,
+    tpmSummary: data?.tpmSummary ? String(data.tpmSummary) : undefined,
+    bitLockerStatus: data?.bitLockerStatus ? String(data.bitLockerStatus) : undefined
   };
 };
 
@@ -5172,18 +6681,117 @@ const scanDomainOfflineWinPE = async (
   const issues: ScanIssue[] = [];
   const bsodEvents: BsodEventRecord[] = [];
   const diagnosticEvents: ExtractedDiagnosticEvent[] = [];
+  const hiveHelpers = `
+    function Get-OffRegVal {
+      param([string]$SubPath, [string]$ValName)
+      $rk = $null
+      try {
+        $rk = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($SubPath, $false)
+        if ($null -ne $rk) { return $rk.GetValue($ValName, $null) }
+      } catch {} finally { if ($null -ne $rk) { $rk.Dispose() } }
+      return $null
+    }
+    function Test-OffRegPath {
+      param([string]$SubPath)
+      $rk = $null
+      try {
+        $rk = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($SubPath, $false)
+        return ($null -ne $rk)
+      } catch { return $false } finally { if ($null -ne $rk) { $rk.Dispose() } }
+    }
+    function Resolve-OffControlSet {
+      param([string]$SysMountKey)
+      $cur = Get-OffRegVal "$SysMountKey\\Select" "Current"
+      if ($null -ne $cur) {
+        $csN = [int]$cur
+        if ($csN -ge 1 -and $csN -le 99) {
+          $cand = ("ControlSet{0:D3}" -f $csN)
+          if (Test-OffRegPath "$SysMountKey\\$cand") { return $cand }
+        }
+      }
+      return "ControlSet001"
+    }
+  `.trim();
+  const randId = `${Date.now().toString(36).slice(-4)}_${Math.floor(1000 + Math.random() * 8999)}`;
 
   if (domain === 'update_store') {
     const script = `
       $ErrorActionPreference = "SilentlyContinue"
       $drv = "${safeDrive}"
+      ${hiveHelpers}
       $pendingXml = Test-Path "$drv\\Windows\\WinSxS\\pending.xml"
       $wuMb = 0
       if (Test-Path "$drv\\Windows\\SoftwareDistribution\\Download") {
         $wuMb = [math]::Round(((Get-ChildItem "$drv\\Windows\\SoftwareDistribution\\Download" -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1MB, 1)
       }
       $catExists = Test-Path "$drv\\Windows\\System32\\catroot2"
-      @{ pendingXml = [bool]$pendingXml; wuMb = $wuMb; catExists = [bool]$catExists } | ConvertTo-Json -Depth 2 -Compress
+      $wuDisabled = $false; $wuPolicyBlocked = $false; $cbsPending = $false; $hiveChecked = $false
+      $sysKey = "AhBiWU_SYS_${randId}"; $swKey = "AhBiWU_SW_${randId}"
+      $sysLoaded = $false; $swLoaded = $false
+      try {
+        if (Test-Path "$drv\\Windows\\System32\\config\\SYSTEM") {
+          $null = & reg.exe load "HKLM\\$sysKey" "$drv\\Windows\\System32\\config\\SYSTEM" 2>&1
+          if ($LASTEXITCODE -eq 0) {
+            $sysLoaded = $true; $hiveChecked = $true
+            $cs = Resolve-OffControlSet $sysKey
+            foreach ($sn in @('wuauserv','BITS','CryptSvc','TrustedInstaller')) {
+              $st = Get-OffRegVal "$sysKey\\$cs\\Services\\$sn" "Start"
+              if ($null -ne $st -and [int]$st -eq 4) { $wuDisabled = $true }
+            }
+          }
+        }
+        if (Test-Path "$drv\\Windows\\System32\\config\\SOFTWARE") {
+          $null = & reg.exe load "HKLM\\$swKey" "$drv\\Windows\\System32\\config\\SOFTWARE" 2>&1
+          if ($LASTEXITCODE -eq 0) {
+            $swLoaded = $true; $hiveChecked = $true
+            $cbsPending = (Test-OffRegPath "$swKey\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\RebootPending") -or (Test-OffRegPath "$swKey\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\RebootInProgress")
+            $noAu = Get-OffRegVal "$swKey\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU" "NoAutoUpdate"
+            $disWu = Get-OffRegVal "$swKey\\Policies\\Microsoft\\Windows\\WindowsUpdate" "DisableWindowsUpdateAccess"
+            if (([int]($noAu)) -eq 1 -or ([int]($disWu)) -eq 1) { $wuPolicyBlocked = $true }
+          }
+        }
+      } finally {
+        [gc]::Collect(); [gc]::WaitForPendingFinalizers()
+        if ($sysLoaded) { & reg.exe unload "HKLM\\$sysKey" 2>&1 | Out-Null }
+        if ($swLoaded) { & reg.exe unload "HKLM\\$swKey" 2>&1 | Out-Null }
+      }
+      $cbsErrCnt = 0; $pantherErrCnt = 0; $cbsSample = ""; $pantherSample = ""
+      if ("${depth}" -eq "deep") {
+        try {
+          $cbsPath = "$drv\\Windows\\Logs\\CBS\\CBS.log"
+          if (Test-Path $cbsPath) {
+            $cbsLines = @(Get-Content $cbsPath -Tail 220 -ErrorAction SilentlyContinue | Where-Object { $_ -match ",\\s*Error\\s+" -or $_ -match "HRESULT\\s*=\\s*0x800[0-9a-fA-F]{5}" })
+            $cbsErrCnt = $cbsLines.Count
+            if ($cbsErrCnt -gt 0) {
+              $lastCbs = [string]($cbsLines | Select-Object -Last 1)
+              $cbsSample = if ($lastCbs.Length -gt 140) { $lastCbs.Substring(0, 140) } else { $lastCbs }
+            }
+          }
+          foreach ($pLog in @((Join-Path $drv '$WINDOWS.~BT\\Sources\\Panther\\setuperr.log'), "$drv\\Windows\\Panther\\setuperr.log")) {
+            if (Test-Path $pLog) {
+              $pLines = @(Get-Content $pLog -Tail 80 -ErrorAction SilentlyContinue | Where-Object { $_.Trim().Length -gt 8 })
+              $pantherErrCnt += $pLines.Count
+              if (-not $pantherSample -and $pLines.Count -gt 0) {
+                $lastP = [string]($pLines | Select-Object -Last 1)
+                $pantherSample = if ($lastP.Length -gt 140) { $lastP.Substring(0, 140) } else { $lastP }
+              }
+            }
+          }
+        } catch {}
+      }
+      @{
+        pendingXml = [bool]$pendingXml
+        wuMb = $wuMb
+        catExists = [bool]$catExists
+        wuDisabled = [bool]$wuDisabled
+        wuPolicyBlocked = [bool]$wuPolicyBlocked
+        cbsPending = [bool]$cbsPending
+        hiveChecked = [bool]$hiveChecked
+        cbsLogErrCount = $cbsErrCnt
+        pantherErrCount = $pantherErrCnt
+        cbsLogSample = $cbsSample
+        pantherSample = $pantherSample
+      } | ConvertTo-Json -Depth 2 -Compress
     `.trim();
     const res = await systemApi.runPowerShell(script, 'AutoScan:WinPE:UpdateStore');
     const parsed = extractJson(res.output);
@@ -5199,14 +6807,26 @@ const scanDomainOfflineWinPE = async (
     } else {
       const pendingXml = Boolean(parsed.pendingXml);
       const wuMb = Number(parsed.wuMb || 0);
+      const wuDisabled = Boolean(parsed.wuDisabled);
+      const wuPolicyBlocked = Boolean(parsed.wuPolicyBlocked);
+      const cbsPending = Boolean(parsed.cbsPending);
+      const hiveChecked = Boolean(parsed.hiveChecked);
       checks.push(
         {
           id: 'chk_wu_svc',
-          labelKo: `Windows Update 오프라인 상태 (${safeDrive})`,
-          labelEn: `Windows Update Offline (${safeDrive})`,
-          measuredKo: 'WinPE 오프라인 이미지',
-          measuredEn: 'WinPE Offline Image',
-          status: 'passed'
+          labelKo: `오프라인 ${safeDrive} 업데이트 서비스 시작 유형 (하이브 마운트)`,
+          labelEn: `Offline ${safeDrive} Update Services Start Type (Hive Mount)`,
+          measuredKo: !hiveChecked
+            ? '하이브 마운트 생략 (이미지 경로)'
+            : wuDisabled
+            ? '비활성(Start=4) 서비스 감지됨'
+            : '정상 (wuauserv/BITS/CryptSvc 활성)',
+          measuredEn: !hiveChecked
+            ? 'Hive mount skipped'
+            : wuDisabled
+            ? 'Disabled (Start=4) detected'
+            : 'Healthy in SYSTEM hive',
+          status: wuDisabled ? 'failed' : 'passed'
         },
         {
           id: 'chk_wu_cache',
@@ -5218,64 +6838,162 @@ const scanDomainOfflineWinPE = async (
         },
         {
           id: 'chk_crypt_svc',
-          labelKo: `${safeDrive} Catroot2 서명 캐시 폴더`,
-          labelEn: `${safeDrive} Catroot2 Catalog Folder`,
-          measuredKo: parsed.catExists ? '확인됨' : '미검출',
-          measuredEn: parsed.catExists ? 'Present' : 'Missing',
-          status: 'passed'
+          labelKo: `${safeDrive} Catroot2 서명 캐시 · CBS 대기열`,
+          labelEn: `${safeDrive} Catroot2 & CBS Servicing Queue`,
+          measuredKo: `${parsed.catExists ? 'Catroot2 확인' : 'Catroot2 없음'}${cbsPending ? ' · CBS 보류' : ''}`,
+          measuredEn: `${parsed.catExists ? 'Catroot2 OK' : 'Missing'}${cbsPending ? ' · CBS Pending' : ''}`,
+          status: cbsPending ? 'warning' : 'passed'
         }
       );
-      if (pendingXml) {
-      checks.push({
-        id: 'chk_wu_policy',
-        labelKo: '오프라인 WinSxS pending.xml 부팅 잠금',
-        labelEn: 'Offline WinSxS pending.xml Boot Lock',
-        measuredKo: '잠금 파일 존재 (복구 필요)',
-        measuredEn: 'Lock Present',
-        status: 'failed'
-      });
-      issues.push({
-        id: 'svc_wu_pending_winpe',
-        domain: 'update_store',
-        severity: 'critical',
-        titleKo: `${safeDrive} 대상 OS에 업데이트 구성 실패 잠금(pending.xml)이 존재합니다`,
-        titleEn: `Stale pending.xml update lock on offline OS (${safeDrive})`,
-        evidenceKo: `${safeDrive}\\Windows\\WinSxS\\pending.xml 검출`,
-        evidenceEn: `Detected at ${safeDrive}\\Windows\\WinSxS\\pending.xml`,
-        impactKo: '정상 OS 부팅 시 "업데이트 구성 취소 중" 무한 루프의 직접적인 원인입니다.',
-        impactEn: 'Directly triggers boot-time update rollback loops.',
-        recommendedFixKey: 'deletePendingXml',
-        needsReboot: true,
-        safeToBatch: false,
-        estimatedSec: 4
-      });
-    }
-    if (wuMb > 1536) {
-      issues.push({
-        id: 'svc_wu_cache_bloat',
-        domain: 'update_store',
-        severity: 'info',
-        titleKo: `${safeDrive} 업데이트 다운로드 캐시가 과도하게 누적됨 (${wuMb} MB)`,
-        titleEn: `Bloated offline WU cache on ${safeDrive} (${wuMb} MB)`,
-        evidenceKo: `${safeDrive}\\Windows\\SoftwareDistribution\\Download: ${wuMb} MB`,
-        evidenceEn: `${safeDrive}\\Windows\\SoftwareDistribution\\Download: ${wuMb} MB`,
-        impactKo: '손상된 업데이트 임시 파일을 비워 여유 공간과 패치 안정성을 회복합니다.',
-        impactEn: 'Reclaims space and clears corrupt offline patch downloads.',
-        recommendedFixKey: 'clearWUCache',
-        needsReboot: false,
+      if (wuPolicyBlocked) {
+        checks.push({
+          id: 'chk_wu_policy_hive',
+          labelKo: `오프라인 SOFTWARE 하이브 업데이트 차단 정책`,
+          labelEn: `Offline SOFTWARE Hive WU Policies`,
+          measuredKo: 'NoAutoUpdate/DisableAccess 차단 감지',
+          measuredEn: 'Blocking policy detected',
+          status: 'warning'
+        });
+        issues.push({
+          id: 'svc_wu_policy_offline',
+          domain: 'update_store',
+          severity: 'warning',
+          titleKo: `${safeDrive} 오프라인 SOFTWARE 하이브에 Windows 업데이트 차단 정책이 설정되어 있습니다`,
+          titleEn: `Windows Update policy block detected in offline SOFTWARE hive on ${safeDrive}`,
+          evidenceKo: `${safeDrive}\\Windows\\System32\\config\\SOFTWARE -> Policies\\WindowsUpdate`,
+          evidenceEn: `Mounted SOFTWARE hive on ${safeDrive} showed blocking WU policies`,
+          impactKo: '부팅 후 Windows Update 자동 확인 및 설치가 차단됩니다.',
+          impactEn: 'Blocks Windows Update checks after OS boot.',
+          recommendedFixKey: 'fixWUPolicies',
+          needsReboot: false,
+          safeToBatch: true,
+          estimatedSec: 4
+        });
+      }
+      if (wuDisabled) {
+        issues.push({
+          id: 'svc_wu_disabled_offline',
+          domain: 'update_store',
+          severity: 'critical',
+          titleKo: `${safeDrive} 오프라인 SYSTEM 하이브에서 업데이트 핵심 서비스가 비활성(Start=4) 상태입니다`,
+          titleEn: `Update services disabled (Start=4) in offline SYSTEM hive on ${safeDrive}`,
+          evidenceKo: `${safeDrive}\\Windows\\System32\\config\\SYSTEM -> Services\\{wuauserv,BITS,CryptSvc,TrustedInstaller}`,
+          evidenceEn: `Mounted SYSTEM hive on ${safeDrive} flagged Start=4`,
+          impactKo: '정상 부팅 후에도 Windows Update 및 보안 패치가 동작하지 않습니다.',
+          impactEn: 'Prevents Windows Update services from starting.',
+          recommendedFixKey: 'fixWindowsUpdate',
+          needsReboot: false,
           safeToBatch: true,
           estimatedSec: 5
         });
+      }
+      if (pendingXml) {
+        checks.push({
+          id: 'chk_wu_policy',
+          labelKo: '오프라인 WinSxS pending.xml 부팅 잠금',
+          labelEn: 'Offline WinSxS pending.xml Boot Lock',
+          measuredKo: '잠금 파일 존재 (복구 필요)',
+          measuredEn: 'Lock Present',
+          status: 'failed'
+        });
+        issues.push({
+          id: 'svc_wu_pending_winpe',
+          domain: 'update_store',
+          severity: 'critical',
+          titleKo: `${safeDrive} 대상 OS에 업데이트 구성 실패 잠금(pending.xml)이 존재합니다`,
+          titleEn: `Stale pending.xml update lock on offline OS (${safeDrive})`,
+          evidenceKo: `${safeDrive}\\Windows\\WinSxS\\pending.xml 검출`,
+          evidenceEn: `Detected at ${safeDrive}\\Windows\\WinSxS\\pending.xml`,
+          impactKo: '정상 OS 부팅 시 "업데이트 구성 취소 중" 무한 루프의 직접적인 원인입니다.',
+          impactEn: 'Directly triggers boot-time update rollback loops.',
+          recommendedFixKey: 'deletePendingXml',
+          needsReboot: true,
+          safeToBatch: false,
+          estimatedSec: 4
+        });
+      }
+      if (wuMb > 1536) {
+        issues.push({
+          id: 'svc_wu_cache_bloat',
+          domain: 'update_store',
+          severity: 'info',
+          titleKo: `${safeDrive} 업데이트 다운로드 캐시가 과도하게 누적됨 (${wuMb} MB)`,
+          titleEn: `Bloated offline WU cache on ${safeDrive} (${wuMb} MB)`,
+          evidenceKo: `${safeDrive}\\Windows\\SoftwareDistribution\\Download: ${wuMb} MB`,
+          evidenceEn: `${safeDrive}\\Windows\\SoftwareDistribution\\Download: ${wuMb} MB`,
+          impactKo: '손상된 업데이트 임시 파일을 비워 여유 공간과 패치 안정성을 회복합니다.',
+          impactEn: 'Reclaims space and clears corrupt offline patch downloads.',
+          recommendedFixKey: 'clearWUCache',
+          needsReboot: false,
+          safeToBatch: true,
+          estimatedSec: 5
+        });
+      }
+      if (depth === 'deep') {
+        const cbsErrCnt = Number(parsed.cbsLogErrCount || 0);
+        const pantherCnt = Number(parsed.pantherErrCount || 0);
+        const totalLogErrs = cbsErrCnt + pantherCnt;
+        checks.push({
+          id: 'chk_cbs_panther_logs',
+          labelKo: `오프라인 ${safeDrive} CBS · Panther 업그레이드 오류 로그 (심층)`,
+          labelEn: `Offline ${safeDrive} CBS.log & Panther Logs (Deep)`,
+          measuredKo: totalLogErrs > 0 ? `CBS ${cbsErrCnt}건 · Panther ${pantherCnt}건` : '오류 기록 없음',
+          measuredEn: totalLogErrs > 0 ? `CBS ${cbsErrCnt} · Panther ${pantherCnt}` : 'No servicing errors',
+          status: cbsErrCnt >= 6 || pantherCnt > 0 ? 'warning' : 'passed',
+          deepOnly: true
+        });
+        if (cbsErrCnt >= 6 || pantherCnt > 0) {
+          issues.push({
+            id: 'wu_cbs_panther_errors',
+            domain: 'update_store',
+            severity: 'warning',
+            titleKo: `${safeDrive} 오프라인 CBS 또는 Panther 업그레이드 로그에 최근 오류(${totalLogErrs}건)가 기록되었습니다`,
+            titleEn: `Offline ${safeDrive} CBS / Panther logs contain ${totalLogErrs} servicing error(s)`,
+            evidenceKo: parsed.pantherSample
+              ? `Panther setuperr.log: ${parsed.pantherSample}`
+              : `CBS.log 최근 오류: ${parsed.cbsLogSample || `${cbsErrCnt}건`}`,
+            evidenceEn: parsed.pantherSample
+              ? `Panther: ${parsed.pantherSample}`
+              : `CBS.log: ${parsed.cbsLogSample || `${cbsErrCnt} error lines`}`,
+            impactKo: '부팅 전 업데이트 롤백 또는 구성 요소 저장소(WinSxS) 손상의 단서입니다.',
+            impactEn: 'Indicates offline component store mismatch or feature upgrade rollback.',
+            recommendedFixKey: 'dism',
+            needsReboot: true,
+            safeToBatch: false,
+            estimatedSec: 90
+          });
+        }
       }
     }
   } else if (domain === 'network_dns') {
     const script = `
       $ErrorActionPreference = "SilentlyContinue"
+      $drv = "${safeDrive}"
+      ${hiveHelpers}
       $hostsLines = 0
-      if (Test-Path "${safeDrive}\\Windows\\System32\\drivers\\etc\\hosts") {
-        $hostsLines = @(Get-Content "${safeDrive}\\Windows\\System32\\drivers\\etc\\hosts" | Where-Object { $_.Trim() -and -not $_.Trim().StartsWith("#") }).Count
+      if (Test-Path "$drv\\Windows\\System32\\drivers\\etc\\hosts") {
+        $hostsLines = @(Get-Content "$drv\\Windows\\System32\\drivers\\etc\\hosts" | Where-Object { $_.Trim() -and -not $_.Trim().StartsWith("#") }).Count
       }
-      @{ hostsCustomLines = $hostsLines } | ConvertTo-Json -Depth 2 -Compress
+      $netSvcDisabled = @()
+      $sysKey = "AhBiNET_SYS_${randId}"
+      $sysLoaded = $false
+      try {
+        if (Test-Path "$drv\\Windows\\System32\\config\\SYSTEM") {
+          $null = & reg.exe load "HKLM\\$sysKey" "$drv\\Windows\\System32\\config\\SYSTEM" 2>&1
+          if ($LASTEXITCODE -eq 0) {
+            $sysLoaded = $true
+            $cs = Resolve-OffControlSet $sysKey
+            foreach ($sn in @('Dhcp','Dnscache','NlaSvc')) {
+              $st = Get-OffRegVal "$sysKey\\$cs\\Services\\$sn" "Start"
+              if ($null -ne $st -and [int]$st -eq 4) { $netSvcDisabled += $sn }
+            }
+          }
+        }
+      } finally {
+        [gc]::Collect(); [gc]::WaitForPendingFinalizers()
+        if ($sysLoaded) { & reg.exe unload "HKLM\\$sysKey" 2>&1 | Out-Null }
+      }
+      @{ hostsCustomLines = $hostsLines; netSvcDisabled = @($netSvcDisabled) } | ConvertTo-Json -Depth 2 -Compress
     `.trim();
     const res = await systemApi.runPowerShell(script, 'AutoScan:WinPE:NetworkDns');
     const d = extractJson(res.output);
@@ -5290,14 +7008,15 @@ const scanDomainOfflineWinPE = async (
       });
     } else {
       const hostsLines = Number(d.hostsCustomLines || 0);
+      const netDisabled: string[] = Array.isArray(d.netSvcDisabled) ? d.netSvcDisabled : [];
       checks.push(
         {
           id: 'chk_nlasvc',
-          labelKo: '네트워크 런타임 서비스 (WinPE 오프라인 대기)',
-          labelEn: 'Network Services (WinPE Offline)',
-          measuredKo: 'WinPE 오프라인 (대상 OS 부팅 시 활성화)',
-          measuredEn: 'Offline in WinPE',
-          status: 'passed'
+          labelKo: `오프라인 ${safeDrive} 네트워크 서비스 시작 유형 (Dhcp · Dnscache · NlaSvc)`,
+          labelEn: `Offline ${safeDrive} Network Services Start Type (Hive Mount)`,
+          measuredKo: netDisabled.length > 0 ? `비활성(Start=4): ${netDisabled.join(', ')}` : '정상 (SYSTEM 하이브)',
+          measuredEn: netDisabled.length > 0 ? `Disabled: ${netDisabled.join(', ')}` : 'Healthy (SYSTEM hive)',
+          status: netDisabled.length > 0 ? 'failed' : 'passed'
         },
         {
           id: 'chk_hosts_file',
@@ -5309,6 +7028,23 @@ const scanDomainOfflineWinPE = async (
           deepOnly: depth === 'deep'
         }
       );
+      if (netDisabled.length > 0) {
+        issues.push({
+          id: 'net_svc_disabled_offline',
+          domain: 'network_dns',
+          severity: 'critical',
+          titleKo: `${safeDrive} 오프라인 SYSTEM 하이브에서 네트워크 서비스(${netDisabled.join(', ')})가 비활성화됨`,
+          titleEn: `Network service(s) disabled in offline SYSTEM hive on ${safeDrive}: ${netDisabled.join(', ')}`,
+          evidenceKo: `${safeDrive}\\Windows\\System32\\config\\SYSTEM -> Services\\{${netDisabled.join(',')}}\\Start = 4`,
+          evidenceEn: `Mounted SYSTEM hive flagged Start=4 for ${netDisabled.join(', ')}`,
+          impactKo: '부팅 후 인터넷 연결·IP 할당·DNS 해석이 실패합니다.',
+          impactEn: 'Breaks IP assignment and DNS resolution after OS boot.',
+          recommendedFixKey: 'repairServices',
+          needsReboot: false,
+          safeToBatch: true,
+          estimatedSec: 5
+        });
+      }
       if (hostsLines > 25) {
         issues.push({
           id: 'net_hosts_bloat',
@@ -5331,6 +7067,7 @@ const scanDomainOfflineWinPE = async (
     const script = `
       $ErrorActionPreference = "SilentlyContinue"
       $drv = "${safeDrive}"
+      ${hiveHelpers}
       $dumpCount = 0; $dumpMb = 0
       $dmps = @()
       if (Test-Path "$drv\\Windows\\Minidump") {
@@ -5341,6 +7078,28 @@ const scanDomainOfflineWinPE = async (
       if (Test-Path "$drv\\Windows\\MEMORY.DMP") {
         $dumpCount += 1
         $dumpMb += [math]::Round(((Get-Item "$drv\\Windows\\MEMORY.DMP").Length) / 1MB, 1)
+      }
+      $crashDumpEnabled = $null
+      $bootDrvDisabled = @()
+      $hiveMounted = $false
+      $sysKey = "AhBiBSOD_SYS_${randId}"
+      $sysLoaded = $false
+      try {
+        if (Test-Path "$drv\\Windows\\System32\\config\\SYSTEM") {
+          $null = & reg.exe load "HKLM\\$sysKey" "$drv\\Windows\\System32\\config\\SYSTEM" 2>&1
+          if ($LASTEXITCODE -eq 0) {
+            $sysLoaded = $true; $hiveMounted = $true
+            $cs = Resolve-OffControlSet $sysKey
+            $crashDumpEnabled = Get-OffRegVal "$sysKey\\$cs\\Control\\CrashControl" "CrashDumpEnabled"
+            foreach ($bd in @('storahci','stornvme')) {
+              $st = Get-OffRegVal "$sysKey\\$cs\\Services\\$bd" "Start"
+              if ($null -ne $st -and [int]$st -eq 4) { $bootDrvDisabled += $bd }
+            }
+          }
+        }
+      } finally {
+        [gc]::Collect(); [gc]::WaitForPendingFinalizers()
+        if ($sysLoaded) { & reg.exe unload "HKLM\\$sysKey" 2>&1 | Out-Null }
       }
       $evtxPath = "$drv\\Windows\\System32\\winevt\\Logs\\System.evtx"
       $bsodRecords = New-Object System.Collections.ArrayList
@@ -5360,7 +7119,7 @@ const scanDomainOfflineWinPE = async (
             $normCode = ''
             $params = ''
             $dumpFile = ''
-            if ($eMsg -match '(0x[0-9a-fA-F]{1,8})\s*\(([^)]*)\)') {
+            if ($eMsg -match '(0x[0-9a-fA-F]{1,8})\\s*\\(([^)]*)\\)') {
               $normCode = ('0x' + $Matches[1].Substring(2).ToUpper().PadLeft(8, '0'))
               $params = $Matches[2].Trim()
             } elseif ($eMsg -match '(0x[0-9a-fA-F]{1,8})') {
@@ -5375,7 +7134,7 @@ const scanDomainOfflineWinPE = async (
               } catch {}
             }
             if ($normCode -and $normCode -ne '0x00000000') {
-              if ($eMsg -match '([A-Za-z]:\\[^\r\n]+?\.dmp)') { $dumpFile = $Matches[1].Trim() }
+              if ($eMsg -match '([A-Za-z]:\\\\[^\\r\\n]+?\\.dmp)') { $dumpFile = $Matches[1].Trim() }
               [void]$bsodRecords.Add(@{
                 code = $normCode
                 timestamp = $e.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss')
@@ -5465,7 +7224,33 @@ const scanDomainOfflineWinPE = async (
           } catch {}
         }
       }
-      @{ dumpCount = $dumpCount; dumpMb = $dumpMb; bsodRecords = @($bsodRecords.ToArray()); bsodExcludedCount = $winpeBsodExcluded } | ConvertTo-Json -Depth 4 -Compress
+      $lkdCount = 0; $lkdMb = 0; $setupApiFails = 0
+      if ("${depth}" -eq "deep") {
+        try {
+          if (Test-Path "$drv\\Windows\\LiveKernelReports") {
+            $lkdFiles = @(Get-ChildItem "$drv\\Windows\\LiveKernelReports" -Recurse -File -Filter "*.dmp" -ErrorAction SilentlyContinue)
+            $lkdCount = $lkdFiles.Count
+            $lkdMb = [math]::Round((($lkdFiles | Measure-Object -Property Length -Sum).Sum) / 1MB, 1)
+          }
+          $saPath = "$drv\\Windows\\INF\\setupapi.dev.log"
+          if (Test-Path $saPath) {
+            $saLines = @(Get-Content $saPath -Tail 250 -ErrorAction SilentlyContinue | Where-Object { $_ -match "!!!\\s+Error" -or $_ -match "Exit status:\\s+FAILURE" })
+            $setupApiFails = $saLines.Count
+          }
+        } catch {}
+      }
+      @{
+        dumpCount = $dumpCount
+        dumpMb = $dumpMb
+        bsodRecords = @($bsodRecords.ToArray())
+        bsodExcludedCount = $winpeBsodExcluded
+        crashDumpEnabled = $crashDumpEnabled
+        bootDrvDisabled = @($bootDrvDisabled)
+        hiveMounted = [bool]$hiveMounted
+        lkdCount = $lkdCount
+        lkdMb = $lkdMb
+        setupApiFails = $setupApiFails
+      } | ConvertTo-Json -Depth 4 -Compress
     `.trim();
     const res = await systemApi.runPowerShell(script, 'AutoScan:WinPE:BsodDriver');
     const d = extractJson(res.output);
@@ -5481,6 +7266,8 @@ const scanDomainOfflineWinPE = async (
     } else {
       const rawBsod = Array.isArray(d.bsodRecords) ? d.bsodRecords : d.bsodRecords ? [d.bsodRecords] : [];
       const winpeBsodExcluded = Number(d.bsodExcludedCount || 0);
+      const crashDumpEnabled = d.crashDumpEnabled !== null && d.crashDumpEnabled !== undefined ? Number(d.crashDumpEnabled) : null;
+      const bootDrvDisabled: string[] = Array.isArray(d.bootDrvDisabled) ? d.bootDrvDisabled : [];
       for (const rec of rawBsod) {
         if (!rec || !rec.code) continue;
         const code = normalizeBugCheckCode(rec.code);
@@ -5533,8 +7320,51 @@ const scanDomainOfflineWinPE = async (
           measuredKo: `${Number(d.dumpMb || 0)} MB (${Number(d.dumpCount || 0)}개)`,
           measuredEn: `${Number(d.dumpMb || 0)} MB (${Number(d.dumpCount || 0)} file(s))`,
           status: Number(d.dumpMb || 0) > 0 ? 'warning' : 'passed'
+        },
+        {
+          id: 'chk_crash_dump_cfg',
+          labelKo: `오프라인 ${safeDrive} SYSTEM 하이브 CrashControl 덤프 설정`,
+          labelEn: `Offline ${safeDrive} CrashControl Dump Config (Hive Mount)`,
+          measuredKo: !d.hiveMounted
+            ? '하이브 마운트 불가'
+            : crashDumpEnabled === 0 || crashDumpEnabled === null
+            ? '비활성(0)'
+            : `활성 (모드 ${crashDumpEnabled})`,
+          measuredEn: !d.hiveMounted
+            ? 'Hive unavailable'
+            : crashDumpEnabled === 0 || crashDumpEnabled === null
+            ? 'Disabled'
+            : `Enabled (${crashDumpEnabled})`,
+          status: crashDumpEnabled === 0 || crashDumpEnabled === null ? 'warning' : 'passed'
         }
       );
+      if (d.hiveMounted) {
+        checks.push({
+          id: 'chk_boot_storage_drivers',
+          labelKo: `오프라인 ${safeDrive} 부팅 저장소 드라이버 (storahci · stornvme)`,
+          labelEn: `Offline ${safeDrive} Boot Storage Drivers (Hive Mount)`,
+          measuredKo: bootDrvDisabled.length > 0 ? `비활성(4): ${bootDrvDisabled.join(', ')}` : '정상 (Start != 4)',
+          measuredEn: bootDrvDisabled.length > 0 ? `Disabled: ${bootDrvDisabled.join(', ')}` : 'Healthy',
+          status: bootDrvDisabled.length > 0 ? 'failed' : 'passed'
+        });
+      }
+      if (d.hiveMounted && (crashDumpEnabled === 0 || crashDumpEnabled === null)) {
+        issues.push({
+          id: 'bsod_minidump_disabled_offline',
+          domain: 'bsod_driver',
+          severity: 'info',
+          titleKo: `${safeDrive} 오프라인 SYSTEM 하이브의 BSOD 미니덤프 기록이 꺼져 있습니다`,
+          titleEn: `BSOD minidump logging disabled in offline SYSTEM hive on ${safeDrive}`,
+          evidenceKo: `${safeDrive}\\Windows\\System32\\config\\SYSTEM -> CrashDumpEnabled = ${crashDumpEnabled ?? 'Unset'}`,
+          evidenceEn: `Mounted SYSTEM hive showed CrashDumpEnabled=${crashDumpEnabled ?? 'Unset'}`,
+          impactKo: '블루스크린 발생 시 .dmp 덤프가 기록되지 않아 원인 추적이 어렵습니다.',
+          impactEn: 'No .dmp crash files will be written during BSODs.',
+          recommendedFixKey: 'enableMinidump',
+          needsReboot: false,
+          safeToBatch: true,
+          estimatedSec: 4
+        });
+      }
       groupedOfflineBsod.forEach((events, code) => {
         const first = events[0];
         issues.push({
@@ -5553,11 +7383,71 @@ const scanDomainOfflineWinPE = async (
           estimatedSec: first.recommendedFixKey === 'sfc' ? 45 : first.recommendedFixKey === 'dism' ? 90 : 15
         });
       });
+      if (depth === 'deep') {
+        const lkdCount = Number(d.lkdCount || 0);
+        const lkdMb = Number(d.lkdMb || 0);
+        const saFails = Number(d.setupApiFails || 0);
+        checks.push(
+          {
+            id: 'chk_livekernel_dumps',
+            labelKo: `오프라인 ${safeDrive} LiveKernelReports 덤프 아카이브 (심층)`,
+            labelEn: `Offline ${safeDrive} LiveKernelReports Watchdog Dumps (Deep)`,
+            measuredKo: lkdCount > 0 ? `${lkdCount}개 (${lkdMb} MB)` : '0개 (안정)',
+            measuredEn: lkdCount > 0 ? `${lkdCount} dump(s) (${lkdMb} MB)` : 'Clean',
+            status: lkdMb > 40 || lkdCount >= 5 ? 'warning' : 'passed',
+            deepOnly: true
+          },
+          {
+            id: 'chk_setupapi_log',
+            labelKo: `오프라인 ${safeDrive} setupapi.dev.log 드라이버 설치 오류 (심층)`,
+            labelEn: `Offline ${safeDrive} setupapi.dev.log Install Failures (Deep)`,
+            measuredKo: saFails > 0 ? `실패 로그 ${saFails}건` : '실패 기록 없음',
+            measuredEn: saFails > 0 ? `${saFails} failure(s)` : 'Clean',
+            status: saFails >= 2 ? 'warning' : 'passed',
+            deepOnly: true
+          }
+        );
+        if (lkdMb > 40 || lkdCount >= 5) {
+          issues.push({
+            id: 'bsod_livekernel_reports',
+            domain: 'bsod_driver',
+            severity: 'info',
+            titleKo: `${safeDrive} 오프라인 OS에 LiveKernelReports 오류 덤프(${lkdCount}개 · ${lkdMb} MB)가 누적되었습니다`,
+            titleEn: `${lkdCount} LiveKernelReports dumps (${lkdMb} MB) on offline ${safeDrive}`,
+            evidenceKo: `${safeDrive}\\Windows\\LiveKernelReports\\*.dmp (${lkdCount}개 / ${lkdMb} MB)`,
+            evidenceEn: `${lkdCount} LiveKernelReports dumps (${lkdMb} MB)`,
+            impactKo: 'GPU TDR·USB·네트워크 드라이버 일시 복구 덤프로 디스크 공간을 점유합니다.',
+            impactEn: 'Transient kernel driver dumps consuming offline OS drive space.',
+            recommendedFixKey: 'clearCrashDumps',
+            needsReboot: false,
+            safeToBatch: true,
+            estimatedSec: 4
+          });
+        }
+        if (saFails >= 2) {
+          issues.push({
+            id: 'drv_setupapi_failures',
+            domain: 'bsod_driver',
+            severity: 'warning',
+            titleKo: `${safeDrive} setupapi.dev.log에 최근 장치 드라이버 설치 실패(${saFails}건)가 기록되었습니다`,
+            titleEn: `${saFails} driver install failure(s) recorded in offline ${safeDrive} setupapi.dev.log`,
+            evidenceKo: `${safeDrive}\\Windows\\INF\\setupapi.dev.log 최근 실패 기록 ${saFails}건`,
+            evidenceEn: `${saFails} failure entries in setupapi.dev.log`,
+            impactKo: '손상되었거나 호환되지 않는 드라이버 INF 설치 시도가 부팅/장치 인식 오류를 일으킬 수 있습니다.',
+            impactEn: 'Failed PnP driver installations can cause device errors after boot.',
+            recommendedFixKey: 'fixPnP',
+            needsReboot: false,
+            safeToBatch: true,
+            estimatedSec: 5
+          });
+        }
+      }
     }
   } else if (domain === 'integrity_disk') {
     const script = `
       $ErrorActionPreference = "SilentlyContinue"
       $drv = "${safeDrive}"
+      ${hiveHelpers}
       $pendingXml = Test-Path "$drv\\Windows\\WinSxS\\pending.xml"
       $smartBad = @(Get-PhysicalDisk | Where-Object { $_.HealthStatus -ne "Healthy" }).Count
       $dInfo = [System.IO.DriveInfo]::GetDrives() | Where-Object { $_.Name -eq "$drv\\" } | Select-Object -First 1
@@ -5570,9 +7460,44 @@ const scanDomainOfflineWinPE = async (
       if (Test-Path "$drv\\\`$Recycle.Bin") {
         $recycleMb = [math]::Round(((Get-ChildItem "$drv\\\`$Recycle.Bin" -Force -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1MB, 1)
       }
+      $hiveSysOk = $false; $hiveSwOk = $false; $safeBootLocked = $false
+      $sysKey = "AhBiINT_SYS_${randId}"; $swKey = "AhBiINT_SW_${randId}"
+      $sysLoaded = $false; $swLoaded = $false
+      try {
+        if (Test-Path "$drv\\Windows\\System32\\config\\SYSTEM") {
+          $null = & reg.exe load "HKLM\\$sysKey" "$drv\\Windows\\System32\\config\\SYSTEM" 2>&1
+          if ($LASTEXITCODE -eq 0) {
+            $sysLoaded = $true; $hiveSysOk = $true
+            $cs = Resolve-OffControlSet $sysKey
+            $sbOpt = Get-OffRegVal "$sysKey\\$cs\\Control\\SafeBoot\\Option" "OptionValue"
+            if ($null -ne $sbOpt -and [int]$sbOpt -gt 0) { $safeBootLocked = $true }
+          }
+        }
+        if (Test-Path "$drv\\Windows\\System32\\config\\SOFTWARE") {
+          $null = & reg.exe load "HKLM\\$swKey" "$drv\\Windows\\System32\\config\\SOFTWARE" 2>&1
+          if ($LASTEXITCODE -eq 0) {
+            $swLoaded = $true; $hiveSwOk = $true
+          }
+        }
+      } finally {
+        [gc]::Collect(); [gc]::WaitForPendingFinalizers()
+        if ($sysLoaded) { & reg.exe unload "HKLM\\$sysKey" 2>&1 | Out-Null }
+        if ($swLoaded) { & reg.exe unload "HKLM\\$swKey" 2>&1 | Out-Null }
+      }
+      $bitLockerLocked = $false
+      try {
+        $blOut = (manage-bde -status $drv 2>&1 | Out-String)
+        if ($blOut -match "Lock Status:\\s*Locked") { $bitLockerLocked = $true }
+      } catch {}
       $dismCorrupt = $false
       $dismChecked = $false
       $dismExit = 0
+      $ntfsFaultCount = 0
+      $espFreeMb = -1
+      $bcdChecked = $false
+      $bcdTestSigning = $false
+      $bcdNoIntegrity = $false
+      $bcdRecoveryOff = $false
       $winreImgExists = Test-Path "$drv\\Windows\\System32\\Recovery\\Winre.wim"
       if ("${depth}" -eq "deep" -and (Test-Path "$drv\\Windows")) {
         $scratch = "$drv\\Windows\\Temp"
@@ -5581,6 +7506,46 @@ const scanDomainOfflineWinPE = async (
         $dismExit = $LASTEXITCODE
         $dismChecked = $true
         $dismCorrupt = ($dismOut -match "repairable" -or $dismOut -match "복구 가능" -or $dismOut -match "corrupted" -or $dismOut -match "손상")
+        try {
+          $sysEvtx = "$drv\\Windows\\System32\\winevt\\Logs\\System.evtx"
+          if (Test-Path $sysEvtx) {
+            $ntfsEvts = @(Get-WinEvent -Path $sysEvtx -MaxEvents 250 -ErrorAction SilentlyContinue | Where-Object {
+              ($_.ProviderName -match "Ntfs" -and $_.Id -in @(55, 98)) -or
+              ($_.ProviderName -match "^disk$" -and $_.Id -in @(7, 11, 15)) -or
+              ($_.ProviderName -match "stornvme|storahci" -and $_.Id -in @(129, 153))
+            })
+            $ntfsFaultCount = $ntfsEvts.Count
+          }
+        } catch {}
+        $espVolObj = $null
+        try {
+          $espPart = Get-Partition -ErrorAction SilentlyContinue | Where-Object { $_.GptType -match 'c12a7328-f81f-11d2-ba4b-00a0c93ec93b' } | Select-Object -First 1
+          if ($espPart) {
+            $espVolObj = Get-CimInstance Win32_Volume -ErrorAction SilentlyContinue | Where-Object {
+              ($_.DeviceID -and $espPart.AccessPaths -contains $_.DeviceID) -or ($_.SystemVolume -eq $true -and $_.FileSystem -eq "FAT32")
+            } | Select-Object -First 1
+            if ($espVolObj -and $null -ne $espVolObj.FreeSpace) {
+              $espFreeMb = [math]::Round([double]$espVolObj.FreeSpace / 1MB, 1)
+            }
+          }
+        } catch {}
+        try {
+          $bcdPath = "$drv\\Boot\\BCD"
+          if (-not (Test-Path $bcdPath) -and $espVolObj -and $espVolObj.DeviceID) {
+            $candBcd = "$($espVolObj.DeviceID.TrimEnd('\\'))\\EFI\\Microsoft\\Boot\\BCD"
+            if ([System.IO.File]::Exists($candBcd) -or (Test-Path $candBcd)) { $bcdPath = $candBcd }
+          }
+          if ([System.IO.File]::Exists($bcdPath) -or (Test-Path $bcdPath)) {
+            $bcdOut = (bcdedit.exe /store "$bcdPath" /enum "{current}" 2>&1 | Out-String)
+            if ($LASTEXITCODE -ne 0) { $bcdOut = (bcdedit.exe /store "$bcdPath" /enum 2>&1 | Out-String) }
+            if ($bcdOut) {
+              $bcdChecked = $true
+              if ($bcdOut -match "(?im)testsigning\\s+Yes") { $bcdTestSigning = $true }
+              if ($bcdOut -match "(?im)nointegritychecks\\s+Yes") { $bcdNoIntegrity = $true }
+              if ($bcdOut -match "(?im)recoveryenabled\\s+No") { $bcdRecoveryOff = $true }
+            }
+          }
+        } catch {}
       }
       @{
         pendingXml = [bool]$pendingXml
@@ -5592,6 +7557,16 @@ const scanDomainOfflineWinPE = async (
         dismChecked = $dismChecked
         dismExit = $dismExit
         winreImgExists = [bool]$winreImgExists
+        hiveSysOk = [bool]$hiveSysOk
+        hiveSwOk = [bool]$hiveSwOk
+        safeBootLocked = [bool]$safeBootLocked
+        bitLockerLocked = [bool]$bitLockerLocked
+        ntfsFaultCount = $ntfsFaultCount
+        espFreeMb = $espFreeMb
+        bcdChecked = $bcdChecked
+        bcdTestSigning = $bcdTestSigning
+        bcdNoIntegrity = $bcdNoIntegrity
+        bcdRecoveryOff = $bcdRecoveryOff
       } | ConvertTo-Json -Depth 3 -Compress
     `.trim();
     const res = await systemApi.runPowerShell(script, 'AutoScan:WinPE:IntegrityDisk');
@@ -5612,7 +7587,35 @@ const scanDomainOfflineWinPE = async (
       const dismCorrupt = Boolean(d.dismCorrupt);
       const dismChecked = Boolean(d.dismChecked);
       const dismExit = Number(d.dismExit || 0);
+      const hiveOk = Boolean(d.hiveSysOk && d.hiveSwOk);
+      const safeBootLocked = Boolean(d.safeBootLocked);
+      const bitLockerLocked = Boolean(d.bitLockerLocked);
+      const ntfsFaultCount = Number(d.ntfsFaultCount || 0);
       checks.push(
+        {
+          id: 'chk_bitlocker_offline_lock',
+          labelKo: `오프라인 ${safeDrive} BitLocker 잠금 상태`,
+          labelEn: `Offline ${safeDrive} BitLocker Lock State`,
+          measuredKo: bitLockerLocked ? '잠금 상태 (복구 키 해제 필요)' : '잠금 없음 (접근 가능)',
+          measuredEn: bitLockerLocked ? 'Locked (Unlock required)' : 'Unlocked / Accessible',
+          status: bitLockerLocked ? 'failed' : 'passed'
+        },
+        {
+          id: 'chk_offline_hive_integrity',
+          labelKo: `오프라인 ${safeDrive} 레지스트리 하이브(SYSTEM·SOFTWARE) 마운트`,
+          labelEn: `Offline ${safeDrive} Registry Hives (SYSTEM·SOFTWARE)`,
+          measuredKo: hiveOk
+            ? safeBootLocked
+              ? '마운트 정상 (단, SafeBoot 잠금 감지)'
+              : '마운트·언로드 정상'
+            : '일부 하이브 마운트 실패',
+          measuredEn: hiveOk
+            ? safeBootLocked
+              ? 'Mounted OK (SafeBoot lock active)'
+              : 'Mount/Unload Clean'
+            : 'Hive mount issue',
+          status: !hiveOk ? 'failed' : safeBootLocked ? 'warning' : 'passed'
+        },
         {
           id: 'chk_pending_xml',
           labelKo: `오프라인 ${safeDrive} WinSxS\\pending.xml 잠금`,
@@ -5678,8 +7681,111 @@ const scanDomainOfflineWinPE = async (
             measuredEn: d.winreImgExists === false ? 'Missing Winre.wim' : 'Present',
             status: d.winreImgExists === false ? 'warning' : 'passed',
             deepOnly: true
+          },
+          {
+            id: 'chk_ntfs_controller_evts',
+            labelKo: `오프라인 ${safeDrive} NTFS · Disk · NVMe 오류 이벤트 (심층)`,
+            labelEn: `Offline ${safeDrive} NTFS / Disk / NVMe Faults (Deep)`,
+            measuredKo: ntfsFaultCount > 0 ? `저장소 오류 ${ntfsFaultCount}건` : '오류 기록 없음',
+            measuredEn: ntfsFaultCount > 0 ? `${ntfsFaultCount} storage fault(s)` : '0 faults',
+            status: ntfsFaultCount >= 2 ? 'warning' : 'passed',
+            deepOnly: true
           }
         );
+        const espFreeMb = Number(d.espFreeMb ?? -1);
+        if (espFreeMb >= 0) {
+          checks.push({
+            id: 'chk_efi_esp_space',
+            labelKo: '오프라인 EFI 시스템 파티션(ESP) 여유 공간 (심층)',
+            labelEn: 'Offline EFI System Partition Free Space (Deep)',
+            measuredKo: `${espFreeMb} MB 여유`,
+            measuredEn: `${espFreeMb} MB free`,
+            status: espFreeMb < 15 ? 'warning' : 'passed',
+            deepOnly: true
+          });
+          if (espFreeMb < 15) {
+            issues.push({
+              id: 'wu_efi_esp_low_space',
+              domain: 'integrity_disk',
+              severity: 'warning',
+              titleKo: `EFI 시스템 파티션(ESP) 여유 공간이 ${espFreeMb} MB로 부족합니다`,
+              titleEn: `Low EFI System Partition space (${espFreeMb} MB)`,
+              evidenceKo: `EFI ESP 남은 용량: ${espFreeMb} MB (권장 15 MB 이상)`,
+              evidenceEn: `EFI ESP free space: ${espFreeMb} MB`,
+              impactKo: '부트 로더 갱신 또는 누적 업데이트 설치 시 0x800f0922 오류가 발생할 수 있습니다.',
+              impactEn: 'Insufficient EFI partition space risks bootloader or update failures.',
+              recommendedFixKey: 'dism',
+              needsReboot: true,
+              safeToBatch: false,
+              estimatedSec: 45
+            });
+          }
+        }
+        if (d.bcdChecked) {
+          const offBcdFlags: string[] = [];
+          if (d.bcdTestSigning) offBcdFlags.push('testsigning=Yes');
+          if (d.bcdNoIntegrity) offBcdFlags.push('nointegritychecks=Yes');
+          if (d.bcdRecoveryOff) offBcdFlags.push('recoveryenabled=No');
+          checks.push({
+            id: 'chk_bcd_boot_config',
+            labelKo: `오프라인 ${safeDrive} BCD 부트 스토어 플래그 (심층)`,
+            labelEn: `Offline ${safeDrive} BCD Boot Flags (Deep)`,
+            measuredKo: offBcdFlags.length > 0 ? offBcdFlags.join(', ') : '정상 (표준 부팅 플래그)',
+            measuredEn: offBcdFlags.length > 0 ? offBcdFlags.join(', ') : 'Standard Boot Flags',
+            status: offBcdFlags.length > 0 ? 'warning' : 'passed',
+            deepOnly: true
+          });
+          if (d.bcdRecoveryOff) {
+            issues.push({
+              id: 'int_bcd_recovery_disabled',
+              domain: 'integrity_disk',
+              severity: 'warning',
+              titleKo: `오프라인 BCD 스토어에서 시동 자동 복구(recoveryenabled=No)가 꺼져 있습니다`,
+              titleEn: `Offline BCD store has recoveryenabled=No`,
+              evidenceKo: `bcdedit /store BCD -> recoveryenabled=No`,
+              evidenceEn: `Offline BCD recoveryenabled=No`,
+              impactKo: '부팅 오류 시 자동 복구 화면으로 진입하지 못합니다.',
+              impactEn: 'Disables automatic Windows Recovery Environment fallback on boot error.',
+              recommendedFixKey: 'fixWinRE',
+              needsReboot: false,
+              safeToBatch: true,
+              estimatedSec: 5
+            });
+          } else if (d.bcdTestSigning || d.bcdNoIntegrity) {
+            issues.push({
+              id: 'int_bcd_security_relaxed',
+              domain: 'integrity_disk',
+              severity: 'warning',
+              titleKo: `오프라인 BCD 커널 서명/무결성 플래그(${offBcdFlags.join(', ')})가 완화되어 있습니다`,
+              titleEn: `Offline BCD flags relaxed (${offBcdFlags.join(', ')})`,
+              evidenceKo: `오프라인 BCD 스토어: ${offBcdFlags.join(', ')}`,
+              evidenceEn: `Offline BCD: ${offBcdFlags.join(', ')}`,
+              impactKo: '미서명 드라이버가 로드되어 부팅 충돌이나 보안 차단이 발생할 수 있습니다.',
+              impactEn: 'Allows unsigned drivers to load during OS boot.',
+              recommendedFixKey: 'sfc',
+              needsReboot: true,
+              safeToBatch: false,
+              estimatedSec: 45
+            });
+          }
+        }
+      }
+      if (bitLockerLocked) {
+        issues.push({
+          id: 'int_bitlocker_locked_winpe',
+          domain: 'integrity_disk',
+          severity: 'critical',
+          titleKo: `${safeDrive} 드라이브가 BitLocker로 잠겨 있어 오프라인 레지스트리·DISM 복구가 제한됩니다`,
+          titleEn: `Drive ${safeDrive} is locked by BitLocker — offline hive and DISM repairs blocked`,
+          evidenceKo: `manage-bde -status ${safeDrive} -> Lock Status: Locked`,
+          evidenceEn: `manage-bde -status ${safeDrive} reported Locked`,
+          impactKo: 'WinPE 명령 프롬프트에서 "manage-bde -unlock ' + safeDrive + ' -RecoveryPassword <키>"로 먼저 잠금을 해제해야 파일/하이브 복구가 가능합니다.',
+          impactEn: `Run "manage-bde -unlock ${safeDrive} -RecoveryPassword <key>" in WinPE before repairing offline hives or system files.`,
+          recommendedFixKey: 'dism',
+          needsReboot: false,
+          safeToBatch: false,
+          estimatedSec: 10
+        });
       }
       if (pendingXml) {
         issues.push({
@@ -5715,6 +7821,23 @@ const scanDomainOfflineWinPE = async (
           estimatedSec: 90
         });
       }
+      if (depth === 'deep' && ntfsFaultCount >= 2) {
+        issues.push({
+          id: 'int_ntfs_controller_faults',
+          domain: 'integrity_disk',
+          severity: 'warning',
+          titleKo: `${safeDrive} 오프라인 System.evtx에 NTFS/디스크/컨트롤러 I/O 오류(${ntfsFaultCount}건)가 기록되었습니다`,
+          titleEn: `${ntfsFaultCount} NTFS/disk/controller I/O fault(s) in offline ${safeDrive} System.evtx`,
+          evidenceKo: `${safeDrive}\\Windows\\System32\\winevt\\Logs\\System.evtx -> Ntfs(55/98)·disk·stornvme/storahci 오류 ${ntfsFaultCount}건`,
+          evidenceEn: `${ntfsFaultCount} Ntfs/disk/storage controller error events`,
+          impactKo: 'SSD/NVMe 케이블·컨트롤러 타임아웃 또는 파일시스템 손상으로 부팅 실패가 발생했을 수 있습니다.',
+          impactEn: 'Storage controller resets or NTFS metadata errors may have triggered boot/OS failure.',
+          recommendedFixKey: 'sfc',
+          needsReboot: false,
+          safeToBatch: false,
+          estimatedSec: 45
+        });
+      }
     }
   } else {
     const labelMap: Record<ScanDomainId, string> = {
@@ -5730,6 +7853,7 @@ const scanDomainOfflineWinPE = async (
     const script = `
       $ErrorActionPreference = "SilentlyContinue"
       $drv = "${safeDrive}"
+      ${hiveHelpers}
       $winTemp = 0
       if (Test-Path "$drv\\Windows\\Temp") {
         $winTemp = [math]::Round(((Get-ChildItem "$drv\\Windows\\Temp" -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1MB, 1)
@@ -5742,7 +7866,119 @@ const scanDomainOfflineWinPE = async (
       if (Test-Path "$drv\\ProgramData\\Microsoft\\Windows\\WER") {
         $werMb = [math]::Round(((Get-ChildItem "$drv\\ProgramData\\Microsoft\\Windows\\WER" -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1MB, 1)
       }
-      @{ winTemp = $winTemp; spoolJobs = $spoolJobs; werMb = $werMb } | ConvertTo-Json -Depth 2 -Compress
+      $defDisabled = $false; $uacOff = $false; $shellBad = $false; $audioSpoolDisabled = @()
+      $profileBakCount = 0; $riskyExclusions = @(); $suspiciousRunCount = 0
+      $sysKey = "AhBiOTH_SYS_${randId}"; $swKey = "AhBiOTH_SW_${randId}"
+      $sysLoaded = $false; $swLoaded = $false
+      try {
+        if ("${domain}" -eq "security_shell" -or "${domain}" -eq "peripherals_audio") {
+          if (Test-Path "$drv\\Windows\\System32\\config\\SYSTEM") {
+            $null = & reg.exe load "HKLM\\$sysKey" "$drv\\Windows\\System32\\config\\SYSTEM" 2>&1
+            if ($LASTEXITCODE -eq 0) {
+              $sysLoaded = $true
+              $cs = Resolve-OffControlSet $sysKey
+              if ("${domain}" -eq "security_shell") {
+                $wd = Get-OffRegVal "$sysKey\\$cs\\Services\\WinDefend" "Start"
+                if ($null -ne $wd -and [int]$wd -eq 4) { $defDisabled = $true }
+              } elseif ("${domain}" -eq "peripherals_audio") {
+                foreach ($sn in @('Audiosrv','Spooler')) {
+                  $st = Get-OffRegVal "$sysKey\\$cs\\Services\\$sn" "Start"
+                  if ($null -ne $st -and [int]$st -eq 4) { $audioSpoolDisabled += $sn }
+                }
+              }
+            }
+          }
+        }
+        if (("${domain}" -eq "security_shell" -or ("${domain}" -eq "apps_runtime" -and "${depth}" -eq "deep")) -and (Test-Path "$drv\\Windows\\System32\\config\\SOFTWARE")) {
+          $null = & reg.exe load "HKLM\\$swKey" "$drv\\Windows\\System32\\config\\SOFTWARE" 2>&1
+          if ($LASTEXITCODE -eq 0) {
+            $swLoaded = $true
+            if ("${domain}" -eq "apps_runtime") {
+              $plRk = $null
+              try {
+                $plRk = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("$swKey\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList", $false)
+                if ($null -ne $plRk) {
+                  foreach ($sk in @($plRk.GetSubKeyNames())) {
+                    if ($sk -like "*.bak") { $profileBakCount += 1 }
+                  }
+                }
+              } finally { if ($null -ne $plRk) { $plRk.Dispose() } }
+            } else {
+              $disAs = Get-OffRegVal "$swKey\\Policies\\Microsoft\\Windows Defender" "DisableAntiSpyware"
+              $disRt = Get-OffRegVal "$swKey\\Policies\\Microsoft\\Windows Defender\\Real-Time Protection" "DisableRealtimeMonitoring"
+              if (([int]$disAs) -eq 1 -or ([int]$disRt) -eq 1) { $defDisabled = $true }
+              $lua = Get-OffRegVal "$swKey\\Microsoft\\Windows\\CurrentVersion\\Policies\\System" "EnableLUA"
+              if ($null -ne $lua -and [int]$lua -eq 0) { $uacOff = $true }
+              $sh = Get-OffRegVal "$swKey\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon" "Shell"
+              if (-not $sh -or -not ([string]$sh).ToLower().Contains("explorer.exe")) { $shellBad = $true }
+              if ("${depth}" -eq "deep") {
+                $exRk = $null
+                try {
+                  $exRk = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("$swKey\\Microsoft\\Windows Defender\\Exclusions\\Paths", $false)
+                  if ($null -ne $exRk) {
+                    foreach ($vn in @($exRk.GetValueNames())) {
+                      $s = ([string]$vn).Trim()
+                      if ($s -match '(?i)^([a-z]:\\\\?$|[a-z]:\\\\users\\\\?$|[a-z]:\\\\windows\\\\temp|\\\\appdata\\\\|\\\\temp\\\\?)') {
+                        $riskyExclusions += $s
+                      }
+                    }
+                  }
+                } finally { if ($null -ne $exRk) { $exRk.Dispose() } }
+                foreach ($runSub in @(
+                  "$swKey\\Microsoft\\Windows\\CurrentVersion\\Run",
+                  "$swKey\\Microsoft\\Windows\\CurrentVersion\\RunOnce",
+                  "$swKey\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run"
+                )) {
+                  $rRk = $null
+                  try {
+                    $rRk = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($runSub, $false)
+                    if ($null -ne $rRk) {
+                      foreach ($rvn in @($rRk.GetValueNames())) {
+                        $cmd = [string]$rRk.GetValue($rvn, "")
+                        if (($cmd -match "(?i)(powershell|pwsh|wscript|cscript|mshta)") -and ($cmd -match "(?i)(\\\\Temp\\\\|\\\\AppData\\\\|-enc|-EncodedCommand)")) {
+                          $suspiciousRunCount += 1
+                        }
+                      }
+                    }
+                  } finally { if ($null -ne $rRk) { $rRk.Dispose() } }
+                }
+              }
+            }
+          }
+        }
+      } finally {
+        [gc]::Collect(); [gc]::WaitForPendingFinalizers()
+        if ($sysLoaded) { & reg.exe unload "HKLM\\$sysKey" 2>&1 | Out-Null }
+        if ($swLoaded) { & reg.exe unload "HKLM\\$swKey" 2>&1 | Out-Null }
+      }
+      $suspiciousTaskCount = 0
+      if ("${domain}" -eq "security_shell" -and "${depth}" -eq "deep") {
+        try {
+          $tasksDir = "$drv\\Windows\\System32\\Tasks"
+          if (Test-Path $tasksDir) {
+            $tFiles = @(Get-ChildItem $tasksDir -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch "\\\\Microsoft\\\\" } | Select-Object -First 80)
+            foreach ($tf in $tFiles) {
+              $raw = Get-Content $tf.FullName -Raw -ErrorAction SilentlyContinue
+              if ($raw -and ($raw -match "(?i)(powershell|pwsh|wscript|cscript|mshta)") -and ($raw -match "(?i)(\\\\Temp\\\\|\\\\AppData\\\\|-enc|-EncodedCommand|DownloadString)")) {
+                $suspiciousTaskCount += 1
+              }
+            }
+          }
+        } catch {}
+      }
+      @{
+        winTemp = $winTemp
+        spoolJobs = $spoolJobs
+        werMb = $werMb
+        defDisabled = [bool]$defDisabled
+        uacOff = [bool]$uacOff
+        shellBad = [bool]$shellBad
+        audioSpoolDisabled = @($audioSpoolDisabled)
+        profileBakCount = $profileBakCount
+        riskyExclusions = @($riskyExclusions | Select-Object -Unique)
+        suspiciousTaskCount = $suspiciousTaskCount
+        suspiciousRunCount = $suspiciousRunCount
+      } | ConvertTo-Json -Depth 2 -Compress
     `.trim();
     const res = await systemApi.runPowerShell(script, `AutoScan:WinPE:${domain}`);
     const d = extractJson(res.output);
@@ -5767,14 +8003,25 @@ const scanDomainOfflineWinPE = async (
       });
     } else if (domain === 'peripherals_audio') {
       const jobs = Number(d.spoolJobs || 0);
-      checks.push({
-        id: 'chk_spooler',
-        labelKo: `오프라인 ${safeDrive} 인쇄 스풀러 대기열`,
-        labelEn: `Offline ${safeDrive} Print Spooler Queue`,
-        measuredKo: `${jobs}개 파일`,
-        measuredEn: `${jobs} file(s)`,
-        status: jobs > 4 ? 'warning' : 'passed'
-      });
+      const disabledPeriph: string[] = Array.isArray(d.audioSpoolDisabled) ? d.audioSpoolDisabled : [];
+      checks.push(
+        {
+          id: 'chk_spooler',
+          labelKo: `오프라인 ${safeDrive} 인쇄 스풀러 대기열`,
+          labelEn: `Offline ${safeDrive} Print Spooler Queue`,
+          measuredKo: `${jobs}개 파일`,
+          measuredEn: `${jobs} file(s)`,
+          status: jobs > 4 ? 'warning' : 'passed'
+        },
+        {
+          id: 'chk_periph_hive_svc',
+          labelKo: `오프라인 ${safeDrive} 오디오·스풀러 서비스 (하이브 마운트)`,
+          labelEn: `Offline ${safeDrive} Audio & Spooler Start Type (Hive Mount)`,
+          measuredKo: disabledPeriph.length > 0 ? `비활성(4): ${disabledPeriph.join(', ')}` : '정상 (SYSTEM 하이브)',
+          measuredEn: disabledPeriph.length > 0 ? `Disabled: ${disabledPeriph.join(', ')}` : 'Healthy',
+          status: disabledPeriph.length > 0 ? 'failed' : 'passed'
+        }
+      );
     } else if (domain === 'apps_runtime') {
       const werMb = Number(d.werMb || 0);
       checks.push({
@@ -5785,6 +8032,143 @@ const scanDomainOfflineWinPE = async (
         measuredEn: `${werMb} MB`,
         status: werMb > 50 ? 'warning' : 'passed'
       });
+      if (depth === 'deep') {
+        const offBakCnt = Number(d.profileBakCount || 0);
+        checks.push({
+          id: 'chk_profile_list_bak',
+          labelKo: `오프라인 ${safeDrive} 사용자 프로필(.bak) 하이브 점검 (심층)`,
+          labelEn: `Offline ${safeDrive} User Profile (.bak) Hive Check (Deep)`,
+          measuredKo: offBakCnt > 0 ? `.bak 키 ${offBakCnt}개 감지` : '정상 (임시 프로필 없음)',
+          measuredEn: offBakCnt > 0 ? `${offBakCnt} .bak key(s)` : 'Clean',
+          status: offBakCnt > 0 ? 'failed' : 'passed',
+          deepOnly: true
+        });
+        if (offBakCnt > 0) {
+          issues.push({
+            id: 'app_temp_profile_bak',
+            domain: 'apps_runtime',
+            severity: 'warning',
+            titleKo: `${safeDrive} 오프라인 SOFTWARE 하이브에서 손상된 사용자 프로필(.bak ${offBakCnt}개)이 감지되었습니다`,
+            titleEn: `${offBakCnt} .bak user profile key(s) detected in offline SOFTWARE hive on ${safeDrive}`,
+            evidenceKo: `${safeDrive}\\Windows\\System32\\config\\SOFTWARE -> ProfileList\\*.bak (${offBakCnt}개)`,
+            evidenceEn: `Mounted offline SOFTWARE hive ProfileList\\*.bak count=${offBakCnt}`,
+            impactKo: '부팅 후 임시 계정으로 로그인되어 바탕화면·문서가 사라진 것처럼 보일 수 있습니다.',
+            impactEn: 'Will boot into a temporary Windows profile hiding user desktop and settings.',
+            recommendedFixKey: 'repairServices',
+            needsReboot: true,
+            safeToBatch: false,
+            estimatedSec: 8
+          });
+        }
+      }
+    } else if (domain === 'security_shell') {
+      const defDisabled = Boolean(d.defDisabled);
+      const uacOff = Boolean(d.uacOff);
+      const shellBad = Boolean(d.shellBad);
+      checks.push(
+        {
+          id: 'chk_defender_offline_hive',
+          labelKo: `오프라인 ${safeDrive} Defender · UAC 하이브 정책 (마운트 점검)`,
+          labelEn: `Offline ${safeDrive} Defender & UAC Policy (Hive Mount)`,
+          measuredKo: defDisabled
+            ? 'Defender 비활성/차단 감지'
+            : uacOff
+            ? 'UAC(EnableLUA=0) 비활성'
+            : '정상 (SYSTEM·SOFTWARE 하이브)',
+          measuredEn: defDisabled
+            ? 'Defender disabled/blocked'
+            : uacOff
+            ? 'UAC disabled'
+            : 'Healthy',
+          status: defDisabled ? 'failed' : uacOff ? 'warning' : 'passed'
+        },
+        {
+          id: 'chk_winlogon_shell_offline',
+          labelKo: `오프라인 ${safeDrive} Winlogon 셸 무결성`,
+          labelEn: `Offline ${safeDrive} Winlogon Shell Integrity`,
+          measuredKo: shellBad ? '비정상 셸 경로 감지' : '정상 (explorer.exe)',
+          measuredEn: shellBad ? 'Abnormal Shell path' : 'Valid (explorer.exe)',
+          status: shellBad ? 'failed' : 'passed'
+        }
+      );
+      if (defDisabled) {
+        issues.push({
+          id: 'sec_defender_offline',
+          domain: 'security_shell',
+          severity: 'warning',
+          titleKo: `${safeDrive} 오프라인 하이브에서 Microsoft Defender 보호가 비활성화되어 있습니다`,
+          titleEn: `Microsoft Defender disabled in offline registry hives on ${safeDrive}`,
+          evidenceKo: `${safeDrive}\\Windows\\System32\\config\\{SYSTEM,SOFTWARE}`,
+          evidenceEn: `Mounted offline registry hives on ${safeDrive}`,
+          impactKo: '정상 부팅 시 실시간 바이러스 방어가 동작하지 않을 수 있습니다.',
+          impactEn: 'OS may boot without real-time malware protection.',
+          recommendedFixKey: 'fixDefender',
+          needsReboot: false,
+          safeToBatch: true,
+          estimatedSec: 5
+        });
+      }
+      if (depth === 'deep') {
+        const suspTaskCnt = Number(d.suspiciousTaskCount || 0) + Number(d.suspiciousRunCount || 0);
+        checks.push({
+          id: 'chk_scheduled_tasks',
+          labelKo: `오프라인 ${safeDrive} 비표준 스크립트 예약 작업 · Run 시작 항목 (심층)`,
+          labelEn: `Offline ${safeDrive} Suspicious Tasks & Run Entries (Deep)`,
+          measuredKo: suspTaskCnt > 0 ? `주의 대상 ${suspTaskCnt}건` : '이상 없음',
+          measuredEn: suspTaskCnt > 0 ? `${suspTaskCnt} suspicious entry(s)` : 'Clean',
+          status: suspTaskCnt > 0 ? 'warning' : 'passed',
+          deepOnly: true
+        });
+        if (suspTaskCnt > 0) {
+          issues.push({
+            id: 'sec_suspicious_scheduled_tasks',
+            domain: 'security_shell',
+            severity: 'warning',
+            titleKo: `${safeDrive} 오프라인 Tasks·Run 시작 항목에 Temp/AppData 스크립트 ${suspTaskCnt}건이 감지되었습니다`,
+            titleEn: `${suspTaskCnt} suspicious script task/Run entry(s) on offline ${safeDrive}`,
+            evidenceKo: `Tasks/Run 하이브 비표준 스크립트 호출 ${suspTaskCnt}건`,
+            evidenceEn: `${suspTaskCnt} offline Tasks/Run script entries`,
+            impactKo: '부팅 후 원치 않는 백그라운드 스크립트나 애드웨어가 자동 실행될 수 있습니다.',
+            impactEn: 'May auto-run unwanted background scripts or adware after OS boot.',
+            recommendedFixKey: 'defenderScan',
+            needsReboot: false,
+            safeToBatch: false,
+            estimatedSec: 25
+          });
+        }
+
+        const offRiskyExcl: string[] = Array.isArray(d.riskyExclusions)
+          ? d.riskyExclusions.map((v: unknown) => String(v))
+          : d.riskyExclusions
+          ? [String(d.riskyExclusions)]
+          : [];
+        checks.push({
+          id: 'chk_defender_exclusions_firewall',
+          labelKo: `오프라인 ${safeDrive} Defender 위험 예외 경로 (하이브, 심층)`,
+          labelEn: `Offline ${safeDrive} Defender Broad Exclusions (Deep)`,
+          measuredKo: offRiskyExcl.length > 0 ? `위험 예외 ${offRiskyExcl.length}건` : '위험 예외 없음',
+          measuredEn: offRiskyExcl.length > 0 ? `${offRiskyExcl.length} broad exclusion(s)` : 'Clean',
+          status: offRiskyExcl.length > 0 ? 'warning' : 'passed',
+          deepOnly: true
+        });
+        if (offRiskyExcl.length > 0) {
+          issues.push({
+            id: 'sec_defender_risky_exclusions',
+            domain: 'security_shell',
+            severity: 'warning',
+            titleKo: `${safeDrive} 오프라인 Defender 예외에 광범위 위험 경로(${offRiskyExcl.slice(0, 2).join(', ')})가 등록되어 있습니다`,
+            titleEn: `Broad Defender exclusions in offline ${safeDrive} hive (${offRiskyExcl.slice(0, 2).join(', ')})`,
+            evidenceKo: `SOFTWARE\\Microsoft\\Windows Defender\\Exclusions\\Paths: ${offRiskyExcl.join(', ')}`,
+            evidenceEn: `Offline Exclusions\\Paths: ${offRiskyExcl.join(', ')}`,
+            impactKo: '루트·Users·AppData·Temp 예외는 부팅 후 악성코드 검사 우회 통로가 될 수 있습니다.',
+            impactEn: 'Broad folder exclusions create a malware scan blind spot.',
+            recommendedFixKey: 'defenderScan',
+            needsReboot: false,
+            safeToBatch: false,
+            estimatedSec: 25
+          });
+        }
+      }
     } else {
       checks.push({
         id: `chk_winpe_${domain}`,
@@ -5936,13 +8320,29 @@ export const runWindowsAutoScan = async (
     : {
         osCaption: `Windows 11 Pro (Preview · ${ctx.targetDrive})`,
         osBuild: '22631',
+        osDisplayVersion: '23H2',
+        osUbr: '4460',
+        cpuModel: '12th Gen Intel(R) Core(TM) i7-12700K',
+        gpuSummary: 'NVIDIA GeForce RTX 4070',
+        recentHotfixes: ['KB5046633 (2026-11-12)', 'KB5044285 (2026-10-08)'],
+        shadowCopyCount: 2,
         uptimeHours: 14.2,
         ramTotalGb: 32.0,
         ramUsedPercent: 46,
         cFreeGb: 148.5,
         cTotalGb: 476.0,
         cFreePercent: 31,
-        pendingReboot: false
+        pendingReboot: false,
+        boardModel: 'Preview Workstation Board',
+        biosVersion: 'F24',
+        biosDate: '2026-04',
+        ramSummary: '2 DIMM · 5600MT/s',
+        secureBoot: 'Enabled',
+        tpmSummary: 'TPM Ready',
+        bitLockerStatus: 'Off',
+        vbsStatus: 'Running',
+        reliabilityScore: 9.4,
+        batteryHealthPct: null
       };
 
   const resultsByIndex: Array<DomainScanResult | undefined> = new Array(selectedDomains.length);
@@ -6034,8 +8434,27 @@ export const formatDiagnosticReportMarkdown = (
         : `PREVIEW ${report.targetDrive || 'C:'}`
     })`
   );
-  lines.push(`- ${isKo ? '시스템 정보' : 'System'}: ${report.telemetry.osCaption} (Build ${report.telemetry.osBuild})`);
+  const buildLabel = `${report.telemetry.osBuild}${report.telemetry.osUbr ? `.${report.telemetry.osUbr}` : ''}`;
+  const verSuffix = report.telemetry.osDisplayVersion ? ` ${report.telemetry.osDisplayVersion}` : '';
+  lines.push(`- ${isKo ? '시스템 정보' : 'System'}: ${report.telemetry.osCaption}${verSuffix} (Build ${buildLabel})`);
   lines.push(`- ${isKo ? '가동 시간 / 메모리 / C: 여유' : 'Uptime / RAM / C: Free'}: ${report.telemetry.uptimeHours}h · ${report.telemetry.ramUsedPercent}% RAM · ${report.telemetry.cFreeGb}/${report.telemetry.cTotalGb} GB`);
+  const hwDetails: string[] = [];
+  if (report.telemetry.cpuModel) hwDetails.push(report.telemetry.cpuModel);
+  if (report.telemetry.gpuSummary) hwDetails.push(report.telemetry.gpuSummary);
+  if (report.telemetry.boardModel) hwDetails.push(report.telemetry.boardModel);
+  if (report.telemetry.biosVersion) hwDetails.push(`BIOS ${report.telemetry.biosVersion}${report.telemetry.biosDate ? ` (${report.telemetry.biosDate})` : ''}`);
+  if (report.telemetry.ramSummary) hwDetails.push(report.telemetry.ramSummary);
+  if (report.telemetry.recentHotfixes && report.telemetry.recentHotfixes.length > 0) hwDetails.push(`KB ${report.telemetry.recentHotfixes[0]}`);
+  if (report.telemetry.shadowCopyCount !== null && report.telemetry.shadowCopyCount !== undefined) hwDetails.push(`${isKo ? '복원 지점' : 'Restore Points'} ${report.telemetry.shadowCopyCount}`);
+  if (report.telemetry.secureBoot && report.telemetry.secureBoot !== 'Unknown') hwDetails.push(`SecureBoot ${report.telemetry.secureBoot}`);
+  if (report.telemetry.tpmSummary) hwDetails.push(report.telemetry.tpmSummary);
+  if (report.telemetry.bitLockerStatus && report.telemetry.bitLockerStatus !== 'Unknown') hwDetails.push(`BitLocker ${report.telemetry.bitLockerStatus}`);
+  if (report.telemetry.vbsStatus) hwDetails.push(`VBS ${report.telemetry.vbsStatus}`);
+  if (report.telemetry.reliabilityScore !== null && report.telemetry.reliabilityScore !== undefined) hwDetails.push(`${isKo ? '안정성' : 'Reliability'} ${report.telemetry.reliabilityScore}/10`);
+  if (report.telemetry.batteryHealthPct !== null && report.telemetry.batteryHealthPct !== undefined) hwDetails.push(`${isKo ? '배터리 수명' : 'Battery'} ${report.telemetry.batteryHealthPct}%`);
+  if (hwDetails.length > 0) {
+    lines.push(`- ${isKo ? '하드웨어 · 보안 자세' : 'Hardware & Security Posture'}: ${hwDetails.join(' · ')}`);
+  }
   if (report.telemetry.pendingReboot) {
     lines.push(`- ${isKo ? '재부팅 대기' : 'Pending Reboot'}: YES`);
   }
@@ -6305,11 +8724,33 @@ export const formatDiagnosticReportHtml = (
   </header>
 
   <div class="meta-grid">
-    <div class="meta-box"><div class="meta-label">OS</div><strong>${escapeHtml(report.telemetry.osCaption)}</strong><div>Build ${escapeHtml(report.telemetry.osBuild)}</div></div>
-    <div class="meta-box"><div class="meta-label">${escapeHtml(isKo ? '메모리 / 가동' : 'RAM / Uptime')}</div><strong>${report.telemetry.ramTotalGb} GB (${report.telemetry.ramUsedPercent}%)</strong><div>${report.telemetry.uptimeHours}h</div></div>
+    <div class="meta-box"><div class="meta-label">OS</div><strong>${escapeHtml(report.telemetry.osCaption)}${report.telemetry.osDisplayVersion ? ` ${escapeHtml(report.telemetry.osDisplayVersion)}` : ''}</strong><div>Build ${escapeHtml(report.telemetry.osBuild)}${report.telemetry.osUbr ? `.${escapeHtml(report.telemetry.osUbr)}` : ''}</div></div>
+    <div class="meta-box"><div class="meta-label">${escapeHtml(isKo ? '메모리 / 가동' : 'RAM / Uptime')}</div><strong>${report.telemetry.ramTotalGb} GB (${report.telemetry.ramUsedPercent}%)</strong><div>${report.telemetry.uptimeHours}h${report.telemetry.ramSummary ? ` · ${escapeHtml(report.telemetry.ramSummary)}` : ''}</div></div>
     <div class="meta-box"><div class="meta-label">${escapeHtml(isKo ? '시스템 볼륨 여유' : 'OS Volume Free')}</div><strong>${report.telemetry.cFreeGb} / ${report.telemetry.cTotalGb} GB</strong><div>${report.telemetry.cFreePercent}% free</div></div>
     <div class="meta-box"><div class="meta-label">${escapeHtml(isKo ? '감지 문제 / 재부팅' : 'Issues / Reboot')}</div><strong>${report.issues.length} ${escapeHtml(isKo ? '건' : 'issues')}</strong><div>${report.telemetry.pendingReboot ? (isKo ? '재부팅 대기 중' : 'Pending Reboot') : (isKo ? '대기 없음' : 'Clear')}</div></div>
   </div>
+  ${
+    report.telemetry.cpuModel || report.telemetry.gpuSummary || report.telemetry.boardModel || report.telemetry.secureBoot || report.telemetry.tpmSummary || report.telemetry.bitLockerStatus
+      ? `<div class="muted" style="margin-bottom:14px;"><strong>${escapeHtml(isKo ? '하드웨어 · 보안:' : 'Hardware & Security:')}</strong> ${escapeHtml(
+          [
+            report.telemetry.cpuModel,
+            report.telemetry.gpuSummary,
+            report.telemetry.boardModel,
+            report.telemetry.biosVersion ? `BIOS ${report.telemetry.biosVersion}${report.telemetry.biosDate ? ` (${report.telemetry.biosDate})` : ''}` : '',
+            report.telemetry.recentHotfixes && report.telemetry.recentHotfixes.length > 0 ? `KB ${report.telemetry.recentHotfixes[0]}` : '',
+            report.telemetry.shadowCopyCount !== null && report.telemetry.shadowCopyCount !== undefined ? `${isKo ? '복원 지점' : 'Restore Points'} ${report.telemetry.shadowCopyCount}` : '',
+            report.telemetry.secureBoot && report.telemetry.secureBoot !== 'Unknown' ? `SecureBoot ${report.telemetry.secureBoot}` : '',
+            report.telemetry.tpmSummary,
+            report.telemetry.bitLockerStatus && report.telemetry.bitLockerStatus !== 'Unknown' ? `BitLocker ${report.telemetry.bitLockerStatus}` : '',
+            report.telemetry.vbsStatus ? `VBS ${report.telemetry.vbsStatus}` : '',
+            report.telemetry.reliabilityScore !== null && report.telemetry.reliabilityScore !== undefined ? `${isKo ? '안정성' : 'Reliability'} ${report.telemetry.reliabilityScore}/10` : '',
+            report.telemetry.batteryHealthPct !== null && report.telemetry.batteryHealthPct !== undefined ? `${isKo ? '배터리' : 'Battery'} ${report.telemetry.batteryHealthPct}%` : ''
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        )}</div>`
+      : ''
+  }
 
   ${
     comparisonDiff

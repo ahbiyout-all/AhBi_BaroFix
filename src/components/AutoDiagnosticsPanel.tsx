@@ -30,7 +30,21 @@ import {
   lookupBsodStopCodes,
   BSOD_STOP_CODE_CATALOG
 } from '@/services/windowsAutoScanner';
-import { refreshDetectedWindowsDrives } from '@/services/systemBootstrapper';
+import {
+  refreshDetectedWindowsDrives,
+  probeManualWindowsDrive
+} from '@/services/systemBootstrapper';
+import {
+  OfflineHiveAuditReport,
+  HiveFinding,
+  runOfflineHiveMountDiagnostics,
+  buildOfflineHiveRepairSpec,
+  backupOfflineHives
+} from '@/services/offlineHiveDiagnostics';
+import {
+  OfflineHiveAuditDrawer,
+  HiveRepairRuntimeState
+} from '@/components/diagnostics/OfflineHiveAuditDrawer';
 import {
   getContextualFixCommandSpec,
   extractRegistryKeysFromCommand,
@@ -105,7 +119,8 @@ import {
   HardDrive,
   Clock,
   Cpu,
-  ShieldAlert
+  ShieldAlert,
+  Database
 } from 'lucide-react';
 
 interface AutoDiagnosticsPanelProps {
@@ -309,6 +324,13 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
   const [showHistory, setShowHistory] = useState<boolean>(false);
   const [showBsodLookup, setShowBsodLookup] = useState<boolean>(false);
   const [bsodLookupQuery, setBsodLookupQuery] = useState<string>('');
+  const [showHiveAudit, setShowHiveAudit] = useState<boolean>(false);
+  const [isAuditingHive, setIsAuditingHive] = useState<boolean>(false);
+  const [isBackingUpHives, setIsBackingUpHives] = useState<boolean>(false);
+  const [isRepairingAllHives, setIsRepairingAllHives] = useState<boolean>(false);
+  const [hiveBackupFeedback, setHiveBackupFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [hiveAuditReport, setHiveAuditReport] = useState<OfflineHiveAuditReport | null>(null);
+  const [hiveRepairStates, setHiveRepairStates] = useState<Record<string, HiveRepairRuntimeState>>({});
 
   const [scanProfiles, setScanProfiles] = useState<ScanProfile[]>(() => getScanProfiles());
   const [activeProfileId, setActiveProfileId] = useState<string>('preset-full-deep');
@@ -414,7 +436,12 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
   const initialAutoScanArmedRef = useRef<boolean>(autoScanOnLaunch);
   const handledResumeSessionIdRef = useRef<string | null>(null);
 
-  const isBusy = phase === 'scanning' || phase === 'applying' || phase === 'verifying' || rescanningDomainId !== null;
+  const isBusy =
+    phase === 'scanning' ||
+    phase === 'applying' ||
+    phase === 'verifying' ||
+    rescanningDomainId !== null ||
+    isAuditingHive;
 
   useEffect(() => {
     const onCancelEvent = () => {
@@ -621,6 +648,235 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
       });
     } finally {
       setIsRefreshingDrives(false);
+    }
+  };
+
+  const handleRunHiveAudit = async (driveOverride?: string) => {
+    if (isBusy || isExecuting || isAuditingHive || isBackingUpHives || isRepairingAllHives) return;
+    const effectiveDrive = (driveOverride || targetDrive || 'C').replace(/[^A-Za-z]/g, '').toUpperCase() || 'C';
+    setShowHiveAudit(true);
+    setIsAuditingHive(true);
+    setHiveBackupFeedback(null);
+    setActiveTaskLock({
+      source: 'diagnostics',
+      labelKo: `${effectiveDrive}: 레지스트리 하이브 마운트 진단 중`,
+      labelEn: `Auditing ${effectiveDrive}: Registry Hives`,
+      detailKo: `${effectiveDrive}:\\Windows\\System32\\config\\{SYSTEM,SOFTWARE,SAM} 임시 마운트 및 검증`,
+      detailEn: `Inspecting ${effectiveDrive}:\\Windows\\System32\\config hives`,
+      progress: null
+    });
+    try {
+      const auditRes = await runOfflineHiveMountDiagnostics(effectiveDrive);
+      setHiveAuditReport(auditRes);
+      setHiveRepairStates({});
+      setStatusBanner({
+        id: `hive-audit-${Date.now()}`,
+        title: isKo
+          ? `${auditRes.targetDrive} 하이브 마운트 진단 완료`
+          : `${auditRes.targetDrive} Registry Hive Audit Complete`,
+        message: isKo
+          ? `감지된 하이브 이상 ${auditRes.findings.length}건 · ${auditRes.osInfo.productName} (${auditRes.osInfo.activeControlSet})`
+          : `${auditRes.findings.length} finding(s) · ${auditRes.osInfo.productName} (${auditRes.osInfo.activeControlSet})`,
+        type: auditRes.findings.some((f) => f.severity === 'critical') ? 'error' : 'success',
+        timestamp: auditRes.timestamp
+      });
+    } finally {
+      setIsAuditingHive(false);
+      setActiveTaskLock(null);
+    }
+  };
+
+  const handleBackupHives = async () => {
+    if (isBusy || isExecuting || isAuditingHive || isBackingUpHives || isRepairingAllHives) return;
+    const effectiveDrive = (hiveAuditReport?.targetDrive || targetDrive || 'C').replace(/[^A-Za-z]/g, '').toUpperCase() || 'C';
+    const isOffline = hiveAuditReport ? hiveAuditReport.mode === 'offline_mount' : runtimeCtx.isOfflineTarget;
+    setIsBackingUpHives(true);
+    setHiveBackupFeedback(null);
+    setActiveTaskLock({
+      source: 'diagnostics',
+      labelKo: `${effectiveDrive}: 레지스트리 하이브 안전 백업 중`,
+      labelEn: `Backing up ${effectiveDrive}: Registry Hives`,
+      detailKo: `${effectiveDrive}:\\Windows\\System32\\config\\{SYSTEM,SOFTWARE,SAM} 스냅샷 복사 중...`,
+      detailEn: `Creating hive snapshot on ${effectiveDrive}:...`,
+      progress: null
+    });
+    try {
+      const res = await backupOfflineHives(effectiveDrive, isOffline, isLiveWindowsRuntime());
+      setHiveBackupFeedback({
+        ok: res.ok,
+        text: isKo ? res.messageKo : res.messageEn
+      });
+    } finally {
+      setIsBackingUpHives(false);
+      setActiveTaskLock(null);
+    }
+  };
+
+  const handleProbeManualDrive = async (driveLetter: string): Promise<{ ok: boolean; message: string }> => {
+    const res = await probeManualWindowsDrive(driveLetter);
+    if (!res.found || !res.driveInfo) {
+      return {
+        ok: false,
+        message:
+          res.reason ||
+          (isKo ? `${driveLetter}: 드라이브에서 Windows 설치를 찾지 못했습니다.` : `No Windows installation found on ${driveLetter}:`)
+      };
+    }
+    const info = res.driveInfo;
+    setDetectedDrives([
+      info,
+      ...detectedDrives.filter((d) => d.drive.toUpperCase() !== info.drive.toUpperCase())
+    ]);
+    setTargetDrive(info.drive);
+    return {
+      ok: true,
+      message: isKo
+        ? `${info.drive}: 볼륨 연결됨 (${info.name}${info.hiveReady ? ' · 하이브 준비됨' : ' · 하이브 없음'})`
+        : `Attached ${info.drive}: (${info.name})`
+    };
+  };
+
+  const handleRunHiveRepair = async (finding: HiveFinding) => {
+    if (isBusy || isExecuting || isRepairingAllHives || isBackingUpHives || !hiveAuditReport) return;
+    const isOffline = hiveAuditReport.mode === 'offline_mount' || runtimeCtx.isOfflineTarget;
+    const spec = buildOfflineHiveRepairSpec(finding.repairActionId, hiveAuditReport.targetDrive, isOffline);
+    setHiveRepairStates((prev) => ({
+      ...prev,
+      [finding.id]: { status: 'running' }
+    }));
+    setActiveTaskLock({
+      source: 'diagnostics',
+      labelKo: isKo ? spec.titleKo : spec.titleEn,
+      labelEn: spec.titleEn,
+      detailKo: isKo ? `${hiveAuditReport.targetDrive} 레지스트리 하이브 안전 수정 및 언로드 중...` : `Updating offline hive on ${hiveAuditReport.targetDrive}...`,
+      detailEn: `Updating offline hive on ${hiveAuditReport.targetDrive}...`,
+      progress: null
+    });
+    try {
+      if (!isLiveWindowsRuntime()) {
+        await new Promise((r) => setTimeout(r, 350));
+        setHiveRepairStates((prev) => ({
+          ...prev,
+          [finding.id]: {
+            status: 'done',
+            message: isKo ? '미리보기: 오프라인 하이브 복구가 시뮬레이션되었습니다.' : 'Preview: Offline hive repair simulated.'
+          }
+        }));
+      } else {
+        const res = await systemApi.runPowerShell(spec.cmd, `OfflineHiveRepair:${finding.repairActionId}`);
+        if (res.success) {
+          setHiveRepairStates((prev) => ({
+            ...prev,
+            [finding.id]: {
+              status: 'done',
+              message: isKo ? `${hiveAuditReport.targetDrive} 하이브 수정 및 언로드 완료` : `Repaired & unloaded hive on ${hiveAuditReport.targetDrive}`
+            }
+          }));
+          const refreshed = await runOfflineHiveMountDiagnostics(hiveAuditReport.targetDrive);
+          setHiveAuditReport(refreshed);
+        } else {
+          setHiveRepairStates((prev) => ({
+            ...prev,
+            [finding.id]: {
+              status: 'error',
+              message: res.error || (isKo ? '하이브 복구 실행 실패 (관리자 권한 확인)' : 'Hive repair failed (check Admin elevation)')
+            }
+          }));
+        }
+      }
+    } finally {
+      setActiveTaskLock(null);
+    }
+  };
+
+  const handleRepairAllFindings = async () => {
+    if (isBusy || isExecuting || isAuditingHive || isBackingUpHives || isRepairingAllHives || !hiveAuditReport) return;
+    const targets = hiveAuditReport.findings.filter((f) => f.offlineRepairable);
+    if (targets.length === 0) return;
+    const isOffline = hiveAuditReport.mode === 'offline_mount' || runtimeCtx.isOfflineTarget;
+    const liveRuntime = isLiveWindowsRuntime();
+
+    setIsRepairingAllHives(true);
+    setActiveTaskLock({
+      source: 'diagnostics',
+      labelKo: `${hiveAuditReport.targetDrive} 손상 레지스트리 키 일괄 복구 중`,
+      labelEn: `Repairing Registry Keys on ${hiveAuditReport.targetDrive}`,
+      detailKo: isKo ? '수정 전 하이브 안전 백업 생성 및 순차 복구 진행 중...' : 'Creating backup & repairing keys...',
+      detailEn: 'Creating backup & repairing keys...',
+      progress: 5
+    });
+
+    try {
+      const bakRes = await backupOfflineHives(hiveAuditReport.targetDrive, isOffline, liveRuntime);
+      setHiveBackupFeedback({
+        ok: bakRes.ok,
+        text: isKo ? bakRes.messageKo : bakRes.messageEn
+      });
+
+      let successCount = 0;
+      for (let idx = 0; idx < targets.length; idx++) {
+        const finding = targets[idx];
+        const spec = buildOfflineHiveRepairSpec(finding.repairActionId, hiveAuditReport.targetDrive, isOffline);
+        setHiveRepairStates((prev) => ({ ...prev, [finding.id]: { status: 'running' } }));
+        setActiveTaskLock({
+          source: 'diagnostics',
+          labelKo: `${hiveAuditReport.targetDrive} 일괄 복구 (${idx + 1}/${targets.length})`,
+          labelEn: `Bulk Repair (${idx + 1}/${targets.length})`,
+          detailKo: isKo ? spec.titleKo : spec.titleEn,
+          detailEn: spec.titleEn,
+          progress: Math.round(((idx + 1) / (targets.length + 1)) * 100)
+        });
+
+        if (!liveRuntime) {
+          await new Promise((r) => setTimeout(r, 220));
+          successCount++;
+          setHiveRepairStates((prev) => ({
+            ...prev,
+            [finding.id]: {
+              status: 'done',
+              message: isKo ? '미리보기: 일괄 복구 시뮬레이션 완료' : 'Preview: Simulated'
+            }
+          }));
+        } else {
+          const res = await systemApi.runPowerShell(spec.cmd, `OfflineHiveBulkRepair:${finding.repairActionId}`);
+          if (res.success) {
+            successCount++;
+            setHiveRepairStates((prev) => ({
+              ...prev,
+              [finding.id]: {
+                status: 'done',
+                message: isKo ? `${hiveAuditReport.targetDrive} 키 복구 및 안전 언로드 완료` : `Repaired & unloaded`
+              }
+            }));
+          } else {
+            setHiveRepairStates((prev) => ({
+              ...prev,
+              [finding.id]: {
+                status: 'error',
+                message: res.error || (isKo ? '복구 실패' : 'Failed')
+              }
+            }));
+          }
+        }
+      }
+
+      if (liveRuntime) {
+        const refreshed = await runOfflineHiveMountDiagnostics(hiveAuditReport.targetDrive);
+        setHiveAuditReport(refreshed);
+      }
+
+      setStatusBanner({
+        id: `hive-bulk-repair-${Date.now()}`,
+        title: isKo ? `${hiveAuditReport.targetDrive} 레지스트리 하이브 일괄 복구 완료` : `${hiveAuditReport.targetDrive} Hive Bulk Repair Complete`,
+        message: isKo
+          ? `총 ${targets.length}건 중 ${successCount}건 복구 완료${bakRes.backupPath ? ` (백업: ${bakRes.backupPath})` : ''}`
+          : `Repaired ${successCount}/${targets.length} finding(s)`,
+        type: successCount === targets.length ? 'success' : 'error',
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      });
+    } finally {
+      setIsRepairingAllHives(false);
+      setActiveTaskLock(null);
     }
   };
 
@@ -1187,13 +1443,13 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     }
     if (isWinpeFlag) {
       return isKo
-        ? `WinPE 오프라인 환경에서는 파일·DISM·SFC 복구만 ${drvLabel} 대상으로 적용되며, 실행 중 서비스·레지스트리·스토어 명령은 제한됩니다. 정상 Windows 부팅 후 적용하거나 아래 가이드를 참고하세요.`
-        : `In WinPE offline mode, only file/DISM/SFC repairs target ${drvLabel}; live service, registry, and Store fixes require booting into ${drvLabel}.`;
+        ? `WinPE 오프라인 환경에서는 파일·DISM·SFC 및 하이브 마운트 복구(enableMinidump·fixWUPolicies·fixDefender·fixWindowsUpdate·repairServices)가 ${drvLabel} 대상으로 적용되며, 실행 중 서비스 제어·스토어 앱 명령은 제한됩니다.`
+        : `In WinPE offline mode, file/DISM/SFC and hive-mount repairs target ${drvLabel}; live running service/Store fixes require booting into ${drvLabel}.`;
     }
     if (isOfflineFlag) {
       return isKo
-        ? `멀티 부팅 오프라인 대상(${drvLabel})에서는 파일·DISM·SFC 복구만 가능하며, 실행 중 Windows 서비스·정책 변경은 현재 부팅 OS 보호를 위해 차단됩니다. ${drvLabel} Windows로 부팅한 뒤 실행해 주세요.`
-        : `On offline Multi-Boot target ${drvLabel}, live OS service/registry fixes are blocked to protect the running host. Boot into ${drvLabel} to apply them.`;
+        ? `멀티 부팅 오프라인 대상(${drvLabel})에서는 파일·DISM·SFC 및 오프라인 레지스트리 하이브 마운트 복구만 가능하며, 실행 중 Windows 서비스·정책 변경은 현재 부팅 OS 보호를 위해 차단됩니다.`
+        : `On offline Multi-Boot target ${drvLabel}, file/DISM/SFC and offline registry hive repairs are available while live host-only fixes remain blocked.`;
     }
     return isKo
       ? '관련 시스템 서비스/파일이 사용 중이거나 보안 정책·백신에 의해 차단되었을 수 있습니다. 안전 모드에서 재시도하거나 아래 가이드·수동 명령을 이용하세요.'
@@ -1807,6 +2063,29 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
               <ShieldAlert className="w-3.5 h-3.5" />
               <span>{isKo ? '블루스크린 코드 조회' : 'BSOD Code Lookup'}</span>
             </button>
+
+            <button
+              type="button"
+              disabled={isBusy || isExecuting}
+              onClick={() => {
+                if (!showHiveAudit && !hiveAuditReport) {
+                  void handleRunHiveAudit();
+                } else {
+                  setShowHiveAudit((prev) => !prev);
+                }
+              }}
+              aria-expanded={showHiveAudit}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-xl border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50 ${
+                showHiveAudit
+                  ? 'bg-indigo-600 border-indigo-500 text-white'
+                  : isLight
+                  ? 'bg-slate-50 border-slate-300 text-slate-800 hover:bg-slate-100'
+                  : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
+              }`}
+            >
+              <Database className="w-3.5 h-3.5" />
+              <span>{isKo ? '오프라인 하이브 마운트 진단' : 'Offline Hive Audit'}</span>
+            </button>
           </div>
 
           {report && phase !== 'scanning' && (
@@ -1960,7 +2239,11 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
                   const drv = d.drive.replace(/[^A-Za-z]/g, '').toUpperCase();
                   const isBootedLive = runtimeCtx.isLive && !runtimeCtx.isWinPE && `${drv}:` === runtimeCtx.bootDrive;
                   const verTag = d.version && d.version !== 'Active' ? ` ${d.version}` : '';
-                  const roleTag = isBootedLive ? (isKo ? ' · 부팅됨' : ' · Booted') : '';
+                  const roleTag = isBootedLive
+                    ? (isKo ? ' · 부팅됨' : ' · Booted')
+                    : d.hiveReady
+                    ? (isKo ? ' · 하이브 준비' : ' · Hive Ready')
+                    : '';
                   return (
                     <option key={drv} value={drv}>
                       {`${drv}: ${d.name}${verTag}${roleTag}`}
@@ -1981,6 +2264,20 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
               >
                 <RefreshCw className={`w-3 h-3 ${isRefreshingDrives ? 'animate-spin' : ''}`} />
                 <span>{isKo ? '볼륨 재탐색' : 'Refresh'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={isBusy || isExecuting}
+                onClick={() => void handleRunHiveAudit()}
+                title={isKo ? '선택한 Windows 드라이브의 오프라인 레지스트리 하이브를 마운트해 진단합니다' : 'Mount and audit registry hives on the selected Windows drive'}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 min-h-[34px] rounded-lg border text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-50 ${
+                  isLight
+                    ? 'bg-indigo-50 border-indigo-300 text-indigo-800 hover:bg-indigo-100'
+                    : 'bg-indigo-500/15 border-indigo-400/35 text-indigo-200 hover:bg-indigo-500/25'
+                }`}
+              >
+                {isAuditingHive ? <Loader2 className="w-3 h-3 animate-spin" /> : <Database className="w-3 h-3" />}
+                <span>{isKo ? '하이브 마운트 점검' : 'Hive Audit'}</span>
               </button>
             </div>
 
@@ -2127,6 +2424,39 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Offline Windows Drive Selection & Registry Hive Mount Diagnostics Drawer */}
+        {showHiveAudit && (
+          <OfflineHiveAuditDrawer
+            isLight={isLight}
+            isKo={isKo}
+            isBusy={isBusy}
+            isExecuting={isExecuting}
+            isLive={runtimeCtx.isLive}
+            isWinPE={runtimeCtx.isWinPE}
+            targetDrive={targetDrive}
+            bootDrive={bootDrive}
+            driveOptions={driveOptions}
+            isRefreshingDrives={isRefreshingDrives}
+            onRefreshDrives={handleRefreshDrives}
+            onSelectDrive={(drv) => {
+              setTargetDrive(drv);
+              setHiveBackupFeedback(null);
+            }}
+            onProbeManualDrive={handleProbeManualDrive}
+            hiveReport={hiveAuditReport}
+            isAuditingHive={isAuditingHive}
+            isBackingUpHives={isBackingUpHives}
+            isRepairingAllHives={isRepairingAllHives}
+            hiveBackupFeedback={hiveBackupFeedback}
+            onRunHiveAudit={handleRunHiveAudit}
+            onBackupHives={handleBackupHives}
+            onRunHiveRepair={handleRunHiveRepair}
+            onRepairAllFindings={handleRepairAllFindings}
+            repairStates={hiveRepairStates}
+            onClose={() => setShowHiveAudit(false)}
+          />
+        )}
 
         {/* Post-Remediation Historical Event Baseline Strip */}
         {baselineState.lastRemediationAt && (
@@ -2918,7 +3248,11 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
           <div className="space-y-4">
             {/* Telemetry Unboxed Line */}
             <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-mono tabular-nums ${mutedText}`}>
-              <span>{report.telemetry.osCaption} (Build {report.telemetry.osBuild})</span>
+              <span>
+                {report.telemetry.osCaption}
+                {report.telemetry.osDisplayVersion ? ` ${report.telemetry.osDisplayVersion}` : ''} (Build {report.telemetry.osBuild}
+                {report.telemetry.osUbr ? `.${report.telemetry.osUbr}` : ''})
+              </span>
               <span aria-hidden="true">·</span>
               <span>{isKo ? `가동 ${report.telemetry.uptimeHours}시간` : `Uptime ${report.telemetry.uptimeHours}h`}</span>
               <span aria-hidden="true">·</span>
@@ -2952,6 +3286,89 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
                 </>
               )}
             </div>
+            {(() => {
+              const t = report.telemetry;
+              const items: Array<{ text: string; toneClass?: string }> = [];
+              if (t.cpuModel) items.push({ text: t.cpuModel });
+              if (t.gpuSummary) items.push({ text: t.gpuSummary });
+              if (t.boardModel) items.push({ text: t.boardModel });
+              if (t.biosVersion) {
+                items.push({
+                  text: `BIOS ${t.biosVersion}${t.biosDate ? ` (${t.biosDate})` : ''}`
+                });
+              }
+              if (t.ramSummary) items.push({ text: t.ramSummary });
+              if (t.recentHotfixes && t.recentHotfixes.length > 0) {
+                items.push({ text: `KB ${t.recentHotfixes[0]}` });
+              }
+              if (t.shadowCopyCount !== null && t.shadowCopyCount !== undefined) {
+                items.push({
+                  text: isKo ? `복원 지점 ${t.shadowCopyCount}개` : `Restore ${t.shadowCopyCount}`,
+                  toneClass:
+                    t.shadowCopyCount === 0
+                      ? isLight
+                        ? 'text-amber-700 font-semibold'
+                        : 'text-amber-400 font-semibold'
+                      : undefined
+                });
+              }
+              if (t.secureBoot && t.secureBoot !== 'Unknown') {
+                items.push({
+                  text: `SecureBoot ${t.secureBoot}`,
+                  toneClass:
+                    t.secureBoot === 'Disabled'
+                      ? isLight
+                        ? 'text-amber-700 font-semibold'
+                        : 'text-amber-400 font-semibold'
+                      : undefined
+                });
+              }
+              if (t.tpmSummary) items.push({ text: t.tpmSummary });
+              if (t.bitLockerStatus && t.bitLockerStatus !== 'Unknown') {
+                items.push({
+                  text: `BitLocker ${t.bitLockerStatus}`,
+                  toneClass: t.bitLockerStatus.toLowerCase().includes('locked')
+                    ? isLight
+                      ? 'text-rose-700 font-semibold'
+                      : 'text-rose-400 font-semibold'
+                    : undefined
+                });
+              }
+              if (t.vbsStatus) items.push({ text: `VBS ${t.vbsStatus}` });
+              if (t.reliabilityScore !== null && t.reliabilityScore !== undefined) {
+                items.push({
+                  text: isKo ? `안정성 ${t.reliabilityScore}/10` : `Reliability ${t.reliabilityScore}/10`,
+                  toneClass:
+                    t.reliabilityScore < 5
+                      ? isLight
+                        ? 'text-amber-700 font-semibold'
+                        : 'text-amber-400 font-semibold'
+                      : undefined
+                });
+              }
+              if (t.batteryHealthPct !== null && t.batteryHealthPct !== undefined) {
+                items.push({
+                  text: isKo ? `배터리 수명 ${t.batteryHealthPct}%` : `Battery ${t.batteryHealthPct}%`,
+                  toneClass:
+                    t.batteryHealthPct < 60
+                      ? isLight
+                        ? 'text-amber-700 font-semibold'
+                        : 'text-amber-400 font-semibold'
+                      : undefined
+                });
+              }
+              if (items.length === 0) return null;
+              return (
+                <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-mono tabular-nums ${mutedText}`}>
+                  {items.map((item, idx) => (
+                    <React.Fragment key={item.text}>
+                      {idx > 0 && <span aria-hidden="true">·</span>}
+                      <span className={item.toneClass}>{item.text}</span>
+                    </React.Fragment>
+                  ))}
+                </div>
+              );
+            })()}
 
             {/* 5-Metric Tabular Strip */}
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">

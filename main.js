@@ -411,6 +411,10 @@ ipcMain.handle('check-is-admin', async () => {
       execSync('reg query "HKLM\\SYSTEM\\CurrentControlSet\\Control\\MiniNT"', { stdio: 'ignore' });
       return true;
     } catch {}
+    try {
+      execSync('fltmc', { stdio: 'ignore' });
+      return true;
+    } catch {}
     execSync('net session', { stdio: 'ignore' });
     return true;
   } catch (e) {
@@ -425,16 +429,19 @@ ipcMain.handle('restart-as-admin', async () => {
   let psCommand;
   if (!app.isPackaged) {
     const escapedDir = __dirname.replace(/'/g, "''");
-    psCommand = `Start-Process -FilePath '${escapedExe}' -ArgumentList @('${escapedDir}', '--elevated') -Verb RunAs`;
+    psCommand = `$ErrorActionPreference = 'Stop'; $env:__COMPAT_LAYER = $null; Start-Process -FilePath '${escapedExe}' -ArgumentList @('${escapedDir}', '--elevated') -Verb RunAs -ErrorAction Stop`;
   } else {
-    psCommand = `Start-Process -FilePath '${escapedExe}' -ArgumentList @('--elevated') -Verb RunAs`;
+    psCommand = `$ErrorActionPreference = 'Stop'; $env:__COMPAT_LAYER = $null; Start-Process -FilePath '${escapedExe}' -ArgumentList @('--elevated') -Verb RunAs -ErrorAction Stop`;
   }
 
   return new Promise((resolve) => {
     try {
       const psPath = getPowerShellPath();
+      const childEnv = { ...process.env };
+      delete childEnv.__COMPAT_LAYER;
       const child = spawn(psPath, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', psCommand], {
-        stdio: 'ignore'
+        stdio: 'ignore',
+        env: childEnv
       });
 
       let settled = false;

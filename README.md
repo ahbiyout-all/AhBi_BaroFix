@@ -1,13 +1,13 @@
-# 🛠️ AhBi_BaroFix (v0.9.6)
+# 🛠️ AhBi_BaroFix (v0.12.1)
 
 **AhBi_BaroFix**는 Windows 10/11 및 WinPE 오프라인 환경에서 발생하는 시스템 오류, 블루스크린(BSOD) 코드, 업데이트 실패, 네트워크 장애를 자동 진단하고 **182개 검증된 원클릭 복구 도구**로 즉시 해결하는 경량 통합 복구 스위트입니다.
 
 ## 🚀 주요 기능 (Key Features)
 
-- **Windows 자동 오류 스캔 & 정밀 진단 (8개 영역 · 69개 심층 / 48개 빠른 점검 · 병렬 + WinPE/멀티부팅 오프라인)**:
-  - 스캔 전 **권한·실행 환경·엔진 사전 점검 스트립**, **WinPE/멀티부팅 대상 OS 드라이브 선택기 및 볼륨 재탐색**, **예상 소요 시간 산출 및 원클릭 즉시 시작 프리셋(지금 빠른 점검 / 전체 심층 정밀 / 업데이트·BSOD·부팅 긴급 / 블루스크린 코드 점검)**, **앱 실행 시 빠른 점검 자동 시작 옵션**, **병렬 진행 실시간 영역 상태·경과 시간 모니터**를 제공합니다.
-  - 업데이트·네트워크·BSOD·앱 충돌·무결성·성능·주변장치·보안 8개 선택 영역을 병렬 프로브로 점검하며 **블루스크린(BSOD) 스톱 코드 40종 카탈로그 · `.dmp` 미니덤프 바이너리 헤더 직접 파싱 · `CrashControl` 기록 설정(`enableMinidump`) · `WHEA-Logger` 하드웨어 전조**, `WindowsUpdateClient` 오류(`0x800...`), 앱 충돌(Event 1000/1002), `LiveKernelEvent`, WinRE/Hiberboot/게이트웨이 등을 심층 분석하며 **블루스크린 코드 조회** 서랍에서 즉시 스톱 코드를 검색·조치할 수 있습니다.
-  - WinPE 또는 보조 Windows 드라이브 선택 시 대상 OS 드라이브(`${targetDrive}`)를 겨냥한 오프라인 `DISM /Image: /ScratchDir:`·`SFC /OFFWINDIR=`·`pending.xml`·`System.evtx`·`.dmp` 진단 및 19종 오프라인 전용 복구 분기(레지스트리 하이브 `finally` 자동 언로드 · 다국어 표준 SID · 실시간 호스트 보호 가드 포함)를 수행합니다.
+- **Windows 자동 오류 스캔 & 정밀 진단 (8개 영역 · 92개 심층 / 49개 빠른 점검 · 병렬 + WinPE/멀티부팅 오프라인)**:
+  - 스캔 전 **권한·실행 환경·엔진 사전 점검 스트립**, **WinPE/멀티부팅 대상 OS 드라이브 선택기(외장·이동식 볼륨 재탐색 및 수동 지정)**, **오프라인 레지스트리 하이브(`SYSTEM`·`SOFTWARE`·`SAM`) 마운트 진단·안전 백업·일괄 복구 서랍**, **예상 소요 시간 산출 및 원클릭 즉시 시작 프리셋(지금 빠른 점검 / 전체 심층 정밀 / 업데이트·BSOD·부팅 긴급 / 블루스크린 코드 점검)**, **앱 실행 시 빠른 점검 자동 시작 옵션**, **병렬 진행 실시간 영역 상태·경과 시간 모니터**를 제공합니다.
+  - 상단 요약 스트립과 리포트에 **OS `DisplayVersion`/`UBR`·CPU·GPU·메인보드·BIOS·RAM DIMM·최근 KB·VSS 복원 지점·Secure Boot·TPM 2.0·BitLocker·VBS·안정성 지수·배터리 잔여 수명** 텔레메트리를 수집·표시하며, 업데이트·네트워크·BSOD·앱 충돌·무결성·성능·주변장치·보안 8개 선택 영역에서 **블루스크린(BSOD) 스톱 코드 40종 카탈로그 · `.dmp`/`LiveKernelReports` 헤더 파싱 · `CrashControl`(`enableMinidump`) · `WHEA-Logger`**, `CBS.log`/`Panther\setuperr.log`/`setupapi.dev.log`, EFI ESP 여유 공간·`bcdedit` 플래그, `ProfileList\*.bak`, `fltMC` 미니필터, NTFS Dirty 비트·SSD/NVMe Wear/온도, `powercfg`/인쇄/Defender 예외·방화벽 프로필 및 비표준 예약 작업을 심층 분석하며 **블루스크린 코드 조회** 서랍에서 즉시 스톱 코드를 검색·조치할 수 있습니다.
+  - WinPE 또는 보조 Windows 드라이브 선택 시 대상 OS 드라이브(`${targetDrive}`)를 겨냥한 오프라인 `DISM /Image: /ScratchDir:`·`SFC /OFFWINDIR=`·`pending.xml`·`System.evtx`·`.dmp`·오프라인 하이브/BCD 진단 및 **27종 오프라인 지원 복구 분기**(`fixWinRE`·`fixPnP`·`defenderScan`·`RegBack` 복원 포함, `[gc]::Collect()` 3회 검증 하이브 언로드 · 다국어 표준 SID · 실시간 호스트 보호 가드 적용)를 수행합니다.
   - 연관 오류를 근본 원인 클러스터로 자동 묶어 **단계별 권장 복구 순서 및 안전 일괄 복구**를 지원하며, 주의 항목 실행 전 **명령어 미리보기·복사 및 레지스트리 자동 `.reg` 백업**, 실패 시 **원인 안내 + 가이드 마법사 fallback**을 제공합니다.
   - 사용자 지정 스캔 프로필 저장, 이전 스캔 대비 **개선·신규·재발 상태 추적(Diff)**, **Markdown / JSON / 인쇄용 HTML** 상세 진단 리포트 내보내기를 지원합니다.
   - **가이드 자동 재부팅 · 1회성 복귀 · 과거 이벤트 오진 방지**: 재부팅 필요 복구 시 15초 카운트다운 안내 후 작업 스케줄러/`RunOnce` 1회성 복귀로 잔여 `DISM`/`SFC` 및 재검증 스캔을 자동 완주하며, 수정 기준선(`remediation_baseline.json`) 이전의 과거 이벤트를 자동 제외해 **해결 확인 / 추가 점검 필요 / 적용 실패** 항목별 판정을 제공합니다.

@@ -2241,17 +2241,34 @@ export const systemApi = {
       try {
         const { invoke } = await import('@tauri-apps/api/core');
         const res = await invoke<{ success: boolean; error?: string }>('restart_as_admin');
-        if (res && res.success) return true;
+        if (res && typeof res.success === 'boolean') {
+          if (!res.success && res.error) {
+            console.warn('Tauri restart_as_admin declined or failed:', res.error);
+          }
+          return res.success;
+        }
       } catch (err) {
         console.warn('Tauri restart_as_admin command not available, falling back to powershell:', err);
       }
       try {
-        const exePath = await systemApi.getPath('exe');
+        const exePath = (await systemApi.getPath('exe')).replace(/^\\\\\?\\/, '');
         if (exePath && exePath !== '') {
           const escapedExe = exePath.replace(/'/g, "''");
-          const psScript = `Start-Process -FilePath '${escapedExe}' -Verb RunAs`;
-          const psRes = await systemApi.runPowerShell(psScript);
-          if (psRes.success) {
+          const psScript = `
+            $ErrorActionPreference = 'Stop'
+            try {
+              $env:__COMPAT_LAYER = $null
+              $exe = '${escapedExe}'
+              $dir = Split-Path -Parent $exe
+              Start-Process -FilePath $exe -WorkingDirectory $dir -ArgumentList @('--elevated') -Verb RunAs -ErrorAction Stop
+              Write-Output 'ELEVATED_OK'
+            } catch {
+              Write-Output "::ERROR::$($_.Exception.Message)"
+              exit 1
+            }
+          `.trim();
+          const psRes = await systemApi.runPowerShell(psScript, 'RestartAsAdminFallback');
+          if (psRes.success && psRes.output?.includes('ELEVATED_OK')) {
             const { getCurrentWindow } = await import('@tauri-apps/api/window');
             const appWindow = getCurrentWindow();
             await appWindow.close();

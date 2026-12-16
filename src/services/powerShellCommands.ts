@@ -879,7 +879,7 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
         
         function Get-StartupApprovedState($regPath, $valName) {
             try {
-                $appPath = $regPath -replace 'CurrentVersion\\\\Run', 'Explorer\\\\StartupApproved\\\\Run'
+                $appPath = $regPath -replace 'CurrentVersion\\\\Run', 'Explorer\\StartupApproved\\Run'
                 if (Test-Path $appPath) {
                     $prop = (Get-ItemProperty -Path $appPath -Name $valName -ErrorAction SilentlyContinue).$valName
                     if ($null -ne $prop -and $prop.Length -ge 1) {
@@ -1131,7 +1131,7 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
         $plans = powercfg /l
         $result = @()
         foreach ($line in $plans) {
-          if ($line -match "([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\s+\((.*?)\)") {
+          if ($line -match "([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\\s+\\((.*?)\\)") {
             $guid = $matches[1]
             $name = $matches[2]
             $isActive = $line.Trim().EndsWith("*")

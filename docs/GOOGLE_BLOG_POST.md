@@ -1,4 +1,4 @@
-# 📝 AhBi_BaroFix - 구글 블로거(Blogger) 공식 배포 문서 (`v0.9.6`)
+# 📝 AhBi_BaroFix - 구글 블로거(Blogger) 공식 배포 문서 (`v0.12.1`)
 
 > 이 문서는 구글 블로그([https://ahbiyoutvibe.blogspot.com/](https://ahbiyoutvibe.blogspot.com/)) 게시 시 그대로 복사하여 사용할 수 있도록 **[작성 모드 (서식 있는 텍스트)]**와 **[HTML 편집 모드]** 두 가지 형식으로 구성되어 있습니다.  
 > 구성 순서: **제목 → 본문 → 업데이트 → 앱 그림 → 다운로드 → 버전정보 → 시스템 요구 사항 → 제작자 및 공식 채널 안내 → 전체 업데이트 → 추천 태그**
@@ -8,20 +8,26 @@
 ## 1️⃣ [작성 모드 (서식 있는 텍스트)]
 
 ### 1. 제목
-`[공식 배포] AhBi_BaroFix v0.9.6 - Windows 자동 오류 진단 및 182개 원클릭 시스템 복구 스위트 (WinPE · 멀티부팅 지원)`
+`[공식 배포] AhBi_BaroFix v0.12.1 - Windows 자동 오류 진단 및 182개 원클릭 시스템 복구 스위트 (WinPE · 멀티부팅 지원)`
 
 ---
 
 ### 2. 본문
 Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크린(BSOD)**, **Windows Update 실패(`0x800...`)**, **응용프로그램 충돌**, **네트워크·DNS 끊김**, **탐색기·셸 응답 없음** 등 다양한 시스템 장애가 발생합니다.
 
-**AhBi_BaroFix**는 복잡한 복구 명령어나 레지스트리 경로를 일일이 찾지 않아도, **8대 핵심 영역(심층 69개 / 빠른 점검 48개 프로브)**을 병렬로 자동 스캔해 근본 원인을 클러스터로 묶어 분석하고, 검증된 **182개 원클릭 복구 도구**로 즉시 수리할 수 있는 Windows 전용 통합 진단·복구 스위트입니다.
+**AhBi_BaroFix**는 복잡한 복구 명령어나 레지스트리 경로를 일일이 찾지 않아도, **8대 핵심 영역(심층 92개 / 빠른 점검 49개 프로브)**을 병렬로 자동 스캔해 근본 원인을 클러스터로 묶어 분석하고, 검증된 **182개 원클릭 복구 도구**로 즉시 수리할 수 있는 Windows 전용 통합 진단·복구 스위트입니다.
 
 일반 Windows 실시간 환경은 물론, 부팅이 불가능한 PC를 점검하는 **WinPE(Windows PE) 오프라인 환경과 멀티부팅 보조 OS 드라이브**까지 완벽하게 지원하며, 주의가 필요한 작업 전에는 명령 미리보기와 레지스트리 자동 `.reg` 백업을 제공합니다.
 
 ---
 
-### 3. 업데이트 (`v0.9.6` 최신 주요 변경 사항)
+### 3. 업데이트 (`v0.12.1` 최신 주요 변경 사항)
+- **심층 자가 점검 감사 · PowerShell 정규식 복원 · 오프라인 복구 27종 완성 (`v0.12.1`)**: `windowsAutoScanner.ts`·`powerShellCommands.ts`의 JS 템플릿 리터럴 내 정규식 백슬래시 누락 43개소(CPU 이름 `'s'` 유실·`Defender ExclusionPath` 패턴 예외·`powercfg /requests` 구문 오류·`BugCheck`/`fltMC`/`netsh`/전원 플랜 파싱)를 전수 수정하고, `fixWinRE`·`fixPnP`·`defenderScan`을 WinPE 오프라인 복구(27종)에 편입했으며, `scanIntelligence.ts` 방화벽/프로필 클러스터 오분류 및 `offlineHiveDiagnostics.ts` `SAM` 안전 언로드·동적 `ControlSet` 복구를 보강했습니다.
+- **CPU · GPU · OS UBR · 최근 KB/복원지점 텔레메트리 & BCD/EFI/보안 심층 프로브 확대 (`v0.12.0`)**: Live 및 WinPE/오프라인 진단 요약에 CPU·GPU·`DisplayVersion`/`UBR`·최근 KB 3건·VSS 복원 지점 수를 추가하고, EFI 시스템 파티션(ESP) 여유 공간(`0x800f0922` 예방), `bcdedit` 부트 플래그, `ProfileList\*.bak` 임시 프로필, `fltMC` 미니필터, DNS/TCP Auto-Tuning, `powercfg /lastwake`·`/requests`, `PrintService`, Defender 위험 예외 경로 및 방화벽 프로필 점검을 추가해 **심층 92개 / 빠른 점검 49개** 체계를 구축했습니다.
+- **하드웨어·보안 자세·신뢰성 텔레메트리 확장 & 심층 로그/NVMe/BitLocker 프로브 (`v0.11.0`)**: 메인보드·BIOS·RAM DIMM·Secure Boot·TPM 2.0·BitLocker·VBS·안정성 모니터 지수·배터리 잔여 수명 텔레메트리를 도입하고, `w32tm` 시간 동기화·`CBS.log`/`Panther\setuperr.log`·사용자 프록시·`LiveKernelReports`·`setupapi.dev.log`·NTFS Dirty 비트·SSD/NVMe `StorageReliabilityCounter`·비표준 예약 작업 및 WinPE BitLocker 잠금 경고를 추가했습니다.
+- **손상 레지스트리 하이브 진단·복구 6종 확장 & 하이브 안전 백업·일괄 복구 (`v0.10.1`)**: `SYSTEM\Select`·`ControlSet`, `BootExecute`·`KnownDlls`, `.exe` 파일 연결, `IFEO` 하이재킹, `AppInit_DLLs`, `RegBack` 복원 6종과 `Winlogon` 빈 값/누락 탐지 보완, 잔여 고아 키 자동 정리·3회 검증 언로드(`Invoke-VerifiedHiveUnload`), **하이브 안전 백업** 및 **백업 후 이상 키 일괄 복구** UI를 추가했습니다.
+- **오프라인 Windows 드라이브 선택 및 레지스트리 하이브 마운트 진단 신설 (`v0.10.0`)**: 고정·외장/이동식 Windows 볼륨 탐지 및 수동 드라이브 지정(`A:`–`Z:`)과 함께, 대상 볼륨의 `System32\config\{SYSTEM,SOFTWARE,SAM}` 하이브를 안전하게 임시 마운트(`reg load` -> 점검/복구 -> `[gc]::Collect()` 후 `reg unload` 검증)하여 부팅 저장소 드라이버(`storahci`/`stornvme`), `SafeBoot` 잠금, 핵심 서비스 13종 비활성(`Start=4`), `CBS\RebootPending`, `CrashControl`, `Winlogon` 셸 변조, WU/Defender/UAC 정책을 정밀 진단하고 오프라인·전용 하이브 1클릭 복구를 제공합니다.
+- **Tauri 포터블 관리자 권한 판정 · 네이티브 Win32 UAC 승격 오류 수정 (`v0.9.7`)**: `LanmanServer` 서비스 중지 환경에서 `net session`이 관리자를 일반 권한으로 오탐하던 결함을 Win32 `CheckTokenMembership`/`TokenElevation`·`fltmc` 직접 검증으로 해결하고, `__COMPAT_LAYER=RunAsInvoker` 환경 변수 정리 및 `\\?\` 경로 접두사 제거 후 네이티브 `ShellExecuteW("runas")` 승격과 `systemApi`/`Footer` 실패 피드백을 보강했습니다.
 - **심층 자가 점검 감사 · 동시 실행 잠금 카운터 & 안전한 ESC/업데이터 보호 (`v0.9.6`)**: 중첩 시스템 작업의 조기 잠금 해제 레이스를 `activeExecCountRef` 카운터로 해결하고, 자동 스캔·일괄 복구·커널 명령을 통합 `activeTaskLock`과 DOM `inert` 격리로 일원화해 단축키(`Ctrl+Shift+P`·`/`·`?`) 우회를 차단했습니다. 상단 창 제어(`z-[195]`)는 유지하면서 실시간 진행률 바·스캔 중지 버튼을 플로팅 카드에 추가했고, 다운로드·재부팅 모달의 `Escape` 강제 종료 방지, 무시된 버전(`isDismissed`) 업데이트 깜빡임 억제 및 오프라인 시작 후 온라인 복구 시 자동 업데이트 확인을 보강했습니다.
 - **상단 깜빡임 업데이트 아이콘 트리거 · 전역 작업 잠금 및 진행 애니메이션 강화 (`v0.9.5`)**: 시작 시 자동 업데이트 팝업을 띄우지 않고 상단 우측 업데이트 아이콘이 깜빡이며 클릭 시 열리도록 개편하고, 작업 진행 중 전역 백드롭 잠금과 다중 링 회전·Shimmer 플로팅 진행 지표를 적용했습니다.
 - **Windows Fix Wizard 지식베이스 동기화 강화 · 오프라인 지연 자동 재동기화 (`v0.9.4`)**: GitHub Raw 및 GitHub Pages **이중 미러 폴백**, ID 중복 제거 및 신규·갱신 변경분 추적(`+N`)을 추가하고, 앱 실행 직후 인터넷 미연결 상태에서도 시드·로컬 캐시로 즉시 동작한 뒤 `online` 이벤트·창 활성화·`15초~5분` 지수 백오프 및 네트워크 복구 도구 성공 직후 자동으로 최신 가이드를 재동기화하도록 강화했습니다.
@@ -54,18 +60,18 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 - **공식 GitHub Releases 최신 설치 · 포터블 파일 다운로드**:  
   [https://github.com/AhBiYout-all/AhBi_BaroFix/releases/latest](https://github.com/AhBiYout-all/AhBi_BaroFix/releases/latest)
 - **배포 파일명 (설치판 & 포터블)**:
-  - Electron 설치판: `AhBi_BaroFix-Setup-v0.9.6.exe` *(Windows NSIS Unpacked Multi-File 인스톨러)*
-  - Electron 포터블: `AhBi_BaroFix-Portable-v0.9.6.exe` *(무설치 단일 실행 파일)*
-  - Tauri v2 설치판: `AhBi_BaroFix-Tauri-Setup-v0.9.6.exe` *(WebView2 기반 초경량 NSIS 인스톨러)*
-  - Tauri v2 포터블: `AhBi_BaroFix-Tauri-Portable-v0.9.6.exe` *(WebView2 기반 초경량 단일 실행 파일)*
+  - Electron 설치판: `AhBi_BaroFix-Setup-v0.12.1.exe` *(Windows NSIS Unpacked Multi-File 인스톨러)*
+  - Electron 포터블: `AhBi_BaroFix-Portable-v0.12.1.exe` *(무설치 단일 실행 파일)*
+  - Tauri v2 설치판: `AhBi_BaroFix-Tauri-Setup-v0.12.1.exe` *(WebView2 기반 초경량 NSIS 인스톨러)*
+  - Tauri v2 포터블: `AhBi_BaroFix-Tauri-Portable-v0.12.1.exe` *(WebView2 기반 초경량 단일 실행 파일)*
 - **무인(자동) 설치 명령 옵션**:  
-  `AhBi_BaroFix-Setup-v0.9.6.exe /S` 또는 `AhBi_BaroFix-Tauri-Setup-v0.9.6.exe /S`
+  `AhBi_BaroFix-Setup-v0.12.1.exe /S` 또는 `AhBi_BaroFix-Tauri-Setup-v0.12.1.exe /S`
 
 ---
 
 ### 6. 버전정보
 - **앱 이름**: AhBi_BaroFix
-- **최신 버전**: `v0.9.6` (Semantic Versioning 2.0.0)
+- **최신 버전**: `v0.12.1` (Semantic Versioning 2.0.0)
 - **배포 형태**: Windows NSIS Setup 2종 + Single-File Portable 2종 (Electron / Tauri v2)
 - **자동 업데이트**: GitHub Releases API 실시간 SemVer 비교, 환경별(Setup/Portable) 자동 추천 및 데스크톱 인앱 PE 검증 자동 다운로드·설치 지원
 
@@ -91,6 +97,12 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 ---
 
 ### 9. 전체 업데이트 (이전 기록 포함 · 기능 개선 내역)
+- **v0.12.1**: 심층 자가 점검 감사 기반 PowerShell 5.1 정규식 백슬래시 누락 43개소(CPU 이름 `'s'` 유실·`Defender ExclusionPath`·`powercfg /requests`·전원 플랜 파싱 등) 전수 수정, WinPE 오프라인 복구 27종 완성(`fixWinRE`·`fixPnP`·`defenderScan` 추가), `scanIntelligence.ts` 클러스터 오분류 해소, `SAM` 하이브 검증 언로드·동적 `ControlSet` 보강 및 공식 문서/버전 일원화
+- **v0.12.0**: 심층 92개 / 빠른 점검 49개 프로브 완성(CPU·GPU·`DisplayVersion`/`UBR`·최근 KB·VSS 복원지점 텔레메트리 확장, EFI ESP 여유 공간·`bcdedit`·`ProfileList\*.bak`·`fltMC` 미니필터·TCP Auto-Tuning·`powercfg /lastwake`/`/requests`·`PrintService`·Defender 예외/방화벽 프로필 및 WinPE 오프라인 확장)
+- **v0.11.0**: 하드웨어·보안·신뢰성 텔레메트리(메인보드/BIOS/RAM/Secure Boot/TPM/BitLocker/VBS/안정성 지수/배터리 수명) 및 심층 로그(`w32tm`/`CBS.log`/`LiveKernelReports`/`setupapi.dev.log`), NTFS Dirty 비트, SSD/NVMe Wear·온도, WinPE BitLocker 잠금 탐지 추가(심층 81개 / 빠른 점검 49개)
+- **v0.10.1**: `SYSTEM\Select`·`BootExecute`·`.exe` 연결·`IFEO`·`AppInit_DLLs`·`RegBack` 복구 6종 추가, `Winlogon` 누락 탐지 수정, 고아 키 정리·3회 검증 언로드, 하이브 안전 백업 및 백업 후 일괄 복구 UI 구현
+- **v0.10.0**: 오프라인 Windows 드라이브 선택 및 레지스트리 하이브 마운트 진단 기능 신설(외장/이동식·수동 드라이브 지정, `SYSTEM`/`SOFTWARE`/`SAM` 임시 마운트 정밀 감사 UI 및 부팅 드라이버·`SafeBoot`·13종 서비스·`Winlogon`·정책 자동 스캔/오프라인 하이브 1클릭 복구)
+- **v0.9.7**: Tauri 포터블 관리자 권한 획득 실패 수정(Win32 `CheckTokenMembership`/`TokenElevation`·`fltmc` 권한 판별 전환, `__COMPAT_LAYER` 정리 및 네이티브 `ShellExecuteW("runas")` 승격, `systemApi` 잘못된 폴백 종료 방지·`Footer` 안내 및 Electron `-ErrorAction Stop` 동기화)
 - **v0.9.6**: 심층 자가 점검 감사 및 오류 수정(`activeExecCountRef` 동시 실행 카운터, 통합 `activeTaskLock` + `inert` 단축키 우회 차단, 상단 창 제어 `z-[195]` 유지, 실시간 진행 바·스캔 중지 버튼, 다운로드/재부팅 모달 `ESC` 보호, 무시된 업데이트 깜빡임 억제 및 `online` 복구 재조회)
 - **v0.9.5**: 상단 우측 깜빡이는 업데이트 아이콘 클릭 트리거 개편, 작업 중 중복 실행 방지 전역 백드롭 잠금 및 다중 링·Shimmer 진행 애니메이션 강화
 - **v0.9.4**: Windows Fix Wizard 지식베이스 동기화 강화 및 실행 직후 오프라인 지연 자동 재동기화(GitHub Raw/Pages 이중 미러 폴백, ID 중복 제거·변경분 추적, `15초~5분` 지수 백오프·`online`/포커스·네트워크 복구 도구 완료 후 자동 재시도 및 섹션 헤더 동기화 UI 보강)
@@ -134,7 +146,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 ## 2️⃣ [HTML 편집 모드]
 
 > 구글 블로거 글쓰기 화면 상단 좌측의 **연필 아이콘 ➔ HTML 보기**로 전환한 뒤 아래 코드를 전체 복사하여 붙여넣기 하세요.  
-> **제목 입력란**에는 `[공식 배포] AhBi_BaroFix v0.9.6 - Windows 자동 오류 진단 및 182개 원클릭 복구 스위트` 를 입력하세요.
+> **제목 입력란**에는 `[공식 배포] AhBi_BaroFix v0.12.1 - Windows 자동 오류 진단 및 182개 원클릭 복구 스위트` 를 입력하세요.
 
 ```html
 <div style="font-family:'Pretendard','Malgun Gothic',-apple-system,BlinkMacSystemFont,sans-serif;max-width:860px;margin:0 auto;color:#1e293b;line-height:1.75;font-size:15px;">
@@ -142,10 +154,10 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   <!-- 1. 제목 배너 -->
   <div style="background:linear-gradient(135deg,#0f172a 0%,#1e1b4b 55%,#312e81 100%);color:#f8fafc;padding:28px 26px;border-radius:16px;margin-bottom:24px;box-shadow:0 12px 30px rgba(15,23,42,0.18);">
     <div style="display:inline-block;background:rgba(99,102,241,0.28);border:1px solid rgba(129,140,248,0.45);color:#c7d2fe;font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;letter-spacing:0.6px;margin-bottom:10px;">
-      OFFICIAL RELEASE · v0.9.6
+      OFFICIAL RELEASE · v0.12.1
     </div>
     <h1 style="margin:0 0 8px 0;font-size:24px;line-height:1.35;color:#ffffff;font-weight:800;">
-      AhBi_BaroFix v0.9.6 — Windows 자동 오류 진단 &amp; 182개 원클릭 복구 스위트
+      AhBi_BaroFix v0.12.1 — Windows 자동 오류 진단 &amp; 182개 원클릭 복구 스위트
     </h1>
     <p style="margin:0;color:#cbd5e1;font-size:14px;">
       Windows 10/11 실시간 환경과 WinPE · 멀티부팅 오프라인 환경까지 완벽 지원하는 통합 진단 및 자동 복구 도구
@@ -163,12 +175,18 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
     일반 부팅 상태뿐 아니라 <strong>WinPE 응급 복구 환경 및 멀티부팅 보조 OS 드라이브</strong>까지 자동으로 식별해 오프라인 DISM/이벤트 로그 진단을 수행하며, 명령어 미리보기 및 레지스트리 자동 <code>.reg</code> 백업을 통해 안전하게 복구할 수 있습니다.
   </p>
 
-  <!-- 3. 업데이트 (최신 v0.9.6 하이라이트) -->
+  <!-- 3. 업데이트 (최신 v0.10.0 하이라이트) -->
   <h2 style="font-size:19px;color:#0f172a;border-left:4px solid #4f46e5;padding-left:12px;margin:26px 0 12px 0;">
-    2. 최신 업데이트 핵심 요약 (v0.9.6)
+    2. 최신 업데이트 핵심 요약 (v0.12.1)
   </h2>
   <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:18px 20px;margin-bottom:20px;">
     <ul style="margin:0;padding-left:20px;">
+      <li style="margin-bottom:8px;"><strong>심층 자가 점검 감사 · PowerShell 정규식 복원 &amp; 오프라인 복구 27종 완성 (v0.12.1)</strong>: PowerShell 5.1 스크립트 내 JS 템플릿 이스케이프 누락 43개소(CPU 명칭 <code>'s'</code> 유실, <code>Defender ExclusionPath</code> 예외, <code>powercfg /requests</code>, 전원 플랜 파싱 등)를 수정하고, <code>fixWinRE</code>·<code>fixPnP</code>·<code>defenderScan</code> 오프라인 복구(총 27종), 클러스터 오분류 수정 및 <code>SAM</code> 하이브 검증 언로드를 반영했습니다.</li>
+      <li style="margin-bottom:8px;"><strong>CPU/GPU/KB/UBR 텔레메트리 &amp; EFI·BCD·프로필·미니필터·방화벽 심층 프로브 (v0.12.0)</strong>: 진단 상단 요약 및 리포트에 CPU·GPU·<code>DisplayVersion</code>/<code>UBR</code>·최근 KB·VSS 복원 지점 수를 표시하고, EFI ESP 여유 공간, <code>bcdedit</code> 플래그, <code>ProfileList\*.bak</code>, <code>fltMC</code>, TCP Auto-Tuning, <code>powercfg</code> 절전 방해, <code>PrintService</code>, Defender 예외 및 방화벽 프로필까지 <strong>심층 92개 / 빠른 점검 49개</strong>로 확장했습니다.</li>
+      <li style="margin-bottom:8px;"><strong>하드웨어·보안 자세·신뢰성 텔레메트리 &amp; 심층 로그·NVMe·BitLocker 탐지 (v0.11.0)</strong>: 메인보드·BIOS·RAM·Secure Boot·TPM·BitLocker·VBS·안정성 지수·배터리 수명과 <code>w32tm</code>·<code>CBS.log</code>·<code>LiveKernelReports</code>·<code>setupapi.dev.log</code>·NTFS Dirty 비트·SSD/NVMe Wear/온도 및 WinPE BitLocker 잠금 경고를 추가했습니다.</li>
+      <li style="margin-bottom:8px;"><strong>손상 레지스트리 키 6종 복구 &amp; 하이브 안전 백업·일괄 복구 UI (v0.10.1)</strong>: <code>SYSTEM\Select</code>·<code>BootExecute</code>·<code>.exe</code> 연결·<code>IFEO</code>·<code>AppInit_DLLs</code>·<code>RegBack</code> 복구 6종, <code>Winlogon</code> 빈 값/누락 탐지 수정, 3회 검증 하이브 언로드 및 백업 후 이상 키 일괄 복구 서랍 UI를 보강했습니다.</li>
+      <li style="margin-bottom:8px;"><strong>오프라인 Windows 드라이브 선택 · 레지스트리 하이브 마운트 진단 신설 (v0.10.0)</strong>: 외장/이동식 Windows 볼륨 탐지 및 수동 드라이브 지정과 함께 <code>SYSTEM</code>·<code>SOFTWARE</code>·<code>SAM</code> 하이브를 안전하게 임시 마운트(<code>reg load</code> / <code>reg unload</code>)하여 부팅 저장소 드라이버(<code>storahci</code>/<code>stornvme</code>), <code>SafeBoot</code> 잠금, 핵심 서비스 비활성(<code>Start=4</code>), <code>Winlogon</code> 변조, WU/Defender/UAC 정책을 정밀 진단·복구합니다.</li>
+      <li style="margin-bottom:8px;"><strong>Tauri 포터블 관리자 권한 판정 · 네이티브 Win32 UAC 승격 수정 (v0.9.7)</strong>: <code>LanmanServer</code> 중지 시 <code>net session</code> 오탐을 Win32 <code>CheckTokenMembership</code>/<code>TokenElevation</code>·<code>fltmc</code> 검증으로 교체하고, <code>__COMPAT_LAYER=RunAsInvoker</code> 환경 변수 정리·<code>\\?\</code> 경로 제거 후 네이티브 <code>ShellExecuteW("runas")</code> 승격 및 실패 피드백을 보강했습니다.</li>
       <li style="margin-bottom:8px;"><strong>심층 자가 점검 감사 · 실행 잠금 레이스 및 모달/업데이터 안정화 (v0.9.6)</strong>: 동시 실행 카운터(<code>activeExecCountRef</code>)로 조기 잠금 해제 레이스를 해결하고, 자동 스캔·일괄 복구·커널 명령을 통합 <code>activeTaskLock</code> 및 DOM <code>inert</code> 격리로 묶어 단축키 우회를 차단했습니다. 상단 창 제어는 그대로 유지하면서 실시간 진행률 바·스캔 중지 버튼을 추가하고, 다운로드/재부팅 모달 <code>ESC</code> 차단, 무시된 버전 깜빡임 억제 및 <code>online</code> 복구 시 자동 업데이트 확인을 보강했습니다.</li>
       <li style="margin-bottom:8px;"><strong>깜빡이는 업데이트 아이콘 트리거 · 전역 작업 잠금 및 진행 애니메이션 (v0.9.5)</strong>: 시작 시 자동 업데이트 팝업을 띄우지 않고 상단 우측 업데이트 아이콘이 깜빡여 클릭 시 열리도록 개편했으며, 작업 진행 중 전역 백드롭 잠금과 다중 링·Shimmer 플로팅 지표를 도입했습니다.</li>
       <li style="margin-bottom:8px;"><strong>Windows Fix Wizard 지식베이스 동기화 강화 · 오프라인 지연 자동 재동기화 (v0.9.4)</strong>: GitHub Raw/Pages 이중 미러 폴백 및 ID 중복 제거·신규 건수 추적을 도입하고, 실행 직후 오프라인/네트워크 지연 환경에서도 시드·캐시로 우선 동작한 뒤 인터넷 복구(<code>online</code>·지수 백오프·네트워크 복구 도구 성공 직후) 시 자동으로 재동기화합니다.</li>
@@ -193,13 +211,13 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   </h2>
   <div style="background:#0f172a;border:1px solid #334155;border-radius:14px;padding:18px;color:#e2e8f0;margin-bottom:20px;">
     <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1e293b;padding-bottom:10px;margin-bottom:14px;font-size:12px;">
-      <span style="font-weight:800;color:#ffffff;">AhBi_BaroFix v0.9.6 — Auto-Diagnostics &amp; One-Click Fix Suite</span>
+      <span style="font-weight:800;color:#ffffff;">AhBi_BaroFix v0.12.1 — Auto-Diagnostics &amp; One-Click Fix Suite</span>
       <span style="background:#10b981;color:#022c22;font-weight:700;padding:2px 8px;border-radius:6px;font-size:11px;">ADMIN READY · WinPE/Live</span>
     </div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;font-size:12px;">
       <div style="background:#1e293b;padding:12px;border-radius:10px;border:1px solid #334155;">
         <div style="color:#818cf8;font-weight:700;margin-bottom:4px;">01. 8대 영역 병렬 자동 스캔</div>
-        <div style="color:#94a3b8;">업데이트 · 네트워크 · BSOD 코드 · 앱 충돌 · 무결성 · 성능 · 주변장치 · 보안 (심층 69개)</div>
+        <div style="color:#94a3b8;">업데이트 · 네트워크 · BSOD 코드 · 앱 충돌 · 무결성 · 성능 · 주변장치 · 보안 (심층 92개 / 빠른 49개)</div>
       </div>
       <div style="background:#1e293b;padding:12px;border-radius:10px;border:1px solid #334155;">
         <div style="color:#34d399;font-weight:700;margin-bottom:4px;">02. 근본 원인 &amp; 안전 일괄 복구</div>
@@ -228,8 +246,8 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
       AhBi_BaroFix Setup &amp; Portable 다운로드 (GitHub Releases)
     </a>
     <p style="margin:12px 0 0 0;font-size:12px;color:#475569;">
-      설치판: <code>AhBi_BaroFix-Setup-v0.9.6.exe</code> · <code>AhBi_BaroFix-Tauri-Setup-v0.9.6.exe</code> (무인 설치 <code>/S</code>)<br/>
-      포터블: <code>AhBi_BaroFix-Portable-v0.9.6.exe</code> · <code>AhBi_BaroFix-Tauri-Portable-v0.9.6.exe</code>
+      설치판: <code>AhBi_BaroFix-Setup-v0.12.1.exe</code> · <code>AhBi_BaroFix-Tauri-Setup-v0.12.1.exe</code> (무인 설치 <code>/S</code>)<br/>
+      포터블: <code>AhBi_BaroFix-Portable-v0.12.1.exe</code> · <code>AhBi_BaroFix-Tauri-Portable-v0.12.1.exe</code>
     </p>
   </div>
 
@@ -245,7 +263,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
       </tr>
       <tr>
         <th style="text-align:left;padding:10px 12px;border:1px solid #e2e8f0;">현재 버전</th>
-        <td style="padding:10px 12px;border:1px solid #e2e8f0;"><strong>v0.9.6</strong> (SemVer 2.0.0)</td>
+        <td style="padding:10px 12px;border:1px solid #e2e8f0;"><strong>v0.12.1</strong> (SemVer 2.0.0)</td>
       </tr>
       <tr style="background:#f8fafc;">
         <th style="text-align:left;padding:10px 12px;border:1px solid #e2e8f0;">패키징 방식</th>
@@ -290,6 +308,12 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   </h2>
   <div style="border:1px solid #e2e8f0;border-radius:12px;padding:16px 20px;margin-bottom:22px;font-size:14px;">
     <ul style="margin:0;padding-left:20px;">
+      <li style="margin-bottom:8px;"><strong>v0.12.1</strong> — 심층 자가 점검 감사 기반 PowerShell 5.1 정규식 이스케이프 누락 43개소 수정, WinPE 오프라인 복구 27종 완비(<code>fixWinRE</code>·<code>fixPnP</code>·<code>defenderScan</code>), 클러스터 오분류 해소, <code>SAM</code> 검증 언로드·동적 <code>ControlSet</code> 보강 및 문서/버전 일원화</li>
+      <li style="margin-bottom:8px;"><strong>v0.12.0</strong> — 심층 92개 / 빠른 점검 49개 프로브 완성(CPU·GPU·UBR·KB·복원지점 텔레메트리, EFI ESP 여유·<code>bcdedit</code>·<code>ProfileList\*.bak</code>·<code>fltMC</code>·TCP Auto-Tuning·<code>powercfg</code>·<code>PrintService</code>·Defender 예외·방화벽 프로필 및 WinPE 오프라인 확장)</li>
+      <li style="margin-bottom:8px;"><strong>v0.11.0</strong> — 하드웨어/보안/신뢰성 텔레메트리(메인보드·BIOS·RAM·Secure Boot·TPM·BitLocker·VBS·안정성 지수·배터리 수명) 및 <code>w32tm</code>·<code>CBS.log</code>·<code>LiveKernelReports</code>·<code>setupapi.dev.log</code>·NTFS Dirty·SSD/NVMe 수명·WinPE BitLocker 잠금 탐지(심층 81/빠른 49)</li>
+      <li style="margin-bottom:8px;"><strong>v0.10.1</strong> — <code>SYSTEM\Select</code>·<code>BootExecute</code>·<code>.exe</code> 연결·<code>IFEO</code>·<code>AppInit_DLLs</code>·<code>RegBack</code> 복구 6종 추가, <code>Winlogon</code> 누락 탐지 수정, 검증 언로드·하이브 안전 백업 및 백업 후 일괄 복구 UI 구현</li>
+      <li style="margin-bottom:8px;"><strong>v0.10.0</strong> — 오프라인 Windows 드라이브 선택 및 레지스트리 하이브 마운트 진단 기능 신설(외장/이동식·수동 드라이브 지정, <code>SYSTEM</code>/<code>SOFTWARE</code>/<code>SAM</code> 임시 마운트 정밀 감사 UI 및 부팅 드라이버·<code>SafeBoot</code>·13종 서비스·<code>Winlogon</code>·정책 자동 스캔/오프라인 복구)</li>
+      <li style="margin-bottom:8px;"><strong>v0.9.7</strong> — Tauri 포터블 관리자 권한 획득 실패 수정(Win32 <code>CheckTokenMembership</code>/<code>TokenElevation</code>·<code>fltmc</code> 전환, <code>__COMPAT_LAYER</code> 정리 및 <code>ShellExecuteW("runas")</code> 승격, <code>systemApi</code> 폴백 종료 방지·<code>Footer</code> 안내 보강)</li>
       <li style="margin-bottom:8px;"><strong>v0.9.6</strong> — 심층 자가 점검 감사 및 오류 수정(<code>activeExecCountRef</code> 동시 실행 카운터, 통합 <code>activeTaskLock</code>·<code>inert</code> 단축키 우회 차단, 상단 창 제어 <code>z-[195]</code> 유지, 실시간 진행 바·스캔 중지 버튼, 다운로드/재부팅 모달 <code>ESC</code> 보호, 무시된 업데이트 깜빡임 억제 및 <code>online</code> 복구 재조회)</li>
       <li style="margin-bottom:8px;"><strong>v0.9.5</strong> — 상단 우측 깜빡이는 업데이트 아이콘 클릭 트리거 개편, 작업 중 중복 실행 방지 전역 백드롭 잠금 및 다중 링·Shimmer 진행 애니메이션 강화</li>
       <li style="margin-bottom:8px;"><strong>v0.9.4</strong> — Windows Fix Wizard 지식베이스 동기화 강화 및 실행 직후 오프라인 지연 자동 재동기화(GitHub Raw/Pages 이중 미러 폴백, ID 중복 제거·변경분 추적, <code>15초~5분</code> 지수 백오프·<code>online</code>·네트워크 복구 도구 완료 후 자동 재시도 및 섹션 헤더 재동기화 UI)</li>

@@ -229,6 +229,146 @@ async fn save_file(filename: String, content: String, folder: Option<String>) ->
     }
 }
 
+#[cfg(windows)]
+fn to_wide_null(s: &str) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    std::ffi::OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+}
+
+#[cfg(windows)]
+fn clean_win_path(path: &std::path::Path) -> String {
+    let raw = path.to_string_lossy().to_string();
+    if let Some(rest) = raw.strip_prefix("\\\\?\\UNC\\") {
+        format!("\\\\{}", rest)
+    } else if let Some(rest) = raw.strip_prefix("\\\\?\\") {
+        rest.to_string()
+    } else {
+        raw
+    }
+}
+
+#[cfg(windows)]
+fn format_win_args(args: &[String]) -> String {
+    args.iter()
+        .map(|a| {
+            if a.is_empty() || a.contains(' ') || a.contains('\t') || a.contains('"') {
+                format!("\"{}\"", a.replace('"', "\\\""))
+            } else {
+                a.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[cfg(windows)]
+fn is_process_admin_win32() -> bool {
+    use std::ffi::c_void;
+    use std::mem::size_of;
+    use std::ptr::null_mut;
+
+    const TOKEN_QUERY: u32 = 0x0008;
+    const TOKEN_ELEVATION_CLASS: u32 = 20;
+
+    #[repr(C)]
+    struct SidIdentifierAuthority {
+        value: [u8; 6],
+    }
+
+    #[repr(C)]
+    struct TokenElevation {
+        token_is_elevated: u32,
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn CloseHandle(h_object: isize) -> i32;
+    }
+
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn AllocateAndInitializeSid(
+            p_identifier_authority: *const SidIdentifierAuthority,
+            n_sub_authority_count: u8,
+            dw_sub_authority0: u32,
+            dw_sub_authority1: u32,
+            dw_sub_authority2: u32,
+            dw_sub_authority3: u32,
+            dw_sub_authority4: u32,
+            dw_sub_authority5: u32,
+            dw_sub_authority6: u32,
+            dw_sub_authority7: u32,
+            p_sid: *mut *mut c_void,
+        ) -> i32;
+        fn FreeSid(p_sid: *mut c_void) -> *mut c_void;
+        fn CheckTokenMembership(
+            token_handle: isize,
+            sid_to_check: *const c_void,
+            is_member: *mut i32,
+        ) -> i32;
+        fn OpenProcessToken(
+            process_handle: isize,
+            desired_access: u32,
+            token_handle: *mut isize,
+        ) -> i32;
+        fn GetTokenInformation(
+            token_handle: isize,
+            token_information_class: u32,
+            token_information: *mut c_void,
+            token_information_length: u32,
+            return_length: *mut u32,
+        ) -> i32;
+    }
+
+    unsafe {
+        let nt_authority = SidIdentifierAuthority { value: [0, 0, 0, 0, 0, 5] };
+        let mut admin_sid: *mut c_void = null_mut();
+        if AllocateAndInitializeSid(
+            &nt_authority,
+            2,
+            0x00000020,
+            0x00000220,
+            0, 0, 0, 0, 0, 0,
+            &mut admin_sid,
+        ) != 0 && !admin_sid.is_null()
+        {
+            let mut is_member: i32 = 0;
+            let checked = CheckTokenMembership(0, admin_sid, &mut is_member);
+            FreeSid(admin_sid);
+            if checked != 0 {
+                return is_member != 0;
+            }
+        }
+
+        let mut token_handle: isize = 0;
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token_handle) != 0 {
+            let mut elevation = TokenElevation { token_is_elevated: 0 };
+            let mut ret_len: u32 = 0;
+            let ok = GetTokenInformation(
+                token_handle,
+                TOKEN_ELEVATION_CLASS,
+                &mut elevation as *mut TokenElevation as *mut c_void,
+                size_of::<TokenElevation>() as u32,
+                &mut ret_len,
+            );
+            CloseHandle(token_handle);
+            if ok != 0 {
+                return elevation.token_is_elevated != 0;
+            }
+        }
+    }
+
+    if let Ok(output) = Command::new("fltmc.exe")
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    {
+        return output.status.success();
+    }
+
+    false
+}
+
 #[command]
 async fn check_is_admin() -> bool {
     #[cfg(windows)]
@@ -245,14 +385,9 @@ async fn check_is_admin() -> bool {
                 return true;
             }
         }
-        if let Ok(output) = Command::new("cmd.exe")
-            .creation_flags(CREATE_NO_WINDOW)
-            .args(&["/c", "net session"])
-            .output()
-        {
-            return output.status.success();
-        }
+        return is_process_admin_win32();
     }
+    #[cfg(not(windows))]
     true
 }
 
@@ -261,53 +396,109 @@ async fn restart_as_admin() -> CommandResult {
     #[cfg(windows)]
     {
         if let Ok(exe_path) = std::env::current_exe() {
-            let exe_str = exe_path.to_string_lossy().to_string();
-            let ps_script = format!("Start-Process -FilePath '{}' -Verb RunAs", exe_str.replace("'", "''"));
-            let ps_paths = [
-                "powershell.exe",
-                "X:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
-                "X:\\Windows\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe",
-                "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
-                "C:\\Windows\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe"
-            ];
+            let exe_str = clean_win_path(&exe_path);
+            let dir_str = exe_path
+                .parent()
+                .map(clean_win_path)
+                .unwrap_or_default();
 
-            let mut elevation_status = None;
-            for ps_bin in ps_paths.iter() {
-                if let Ok(status) = Command::new(ps_bin)
-                    .creation_flags(CREATE_NO_WINDOW)
-                    .args(&["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-Command", &ps_script])
-                    .status()
-                {
-                    elevation_status = Some(status);
-                    break;
+            let mut forward_args: Vec<String> = std::env::args()
+                .skip(1)
+                .filter(|a| a != "--elevated" && a != "--no-elevate")
+                .collect();
+            forward_args.push("--elevated".to_string());
+            let params_str = format_win_args(&forward_args);
+
+            let exec_res = tauri::async_runtime::spawn_blocking(move || {
+                // Prevent inherited RunAsInvoker compatibility shims from stripping UAC elevation
+                std::env::remove_var("__COMPAT_LAYER");
+
+                #[link(name = "user32")]
+                extern "system" {
+                    fn GetForegroundWindow() -> isize;
                 }
-            }
 
-            return match elevation_status {
-                Some(status) if status.success() => {
+                #[link(name = "kernel32")]
+                extern "system" {
+                    fn GetLastError() -> u32;
+                }
+
+                #[link(name = "shell32")]
+                extern "system" {
+                    fn ShellExecuteW(
+                        hwnd: isize,
+                        lp_operation: *const u16,
+                        lp_file: *const u16,
+                        lp_parameters: *const u16,
+                        lp_directory: *const u16,
+                        n_show_cmd: i32,
+                    ) -> isize;
+                }
+
+                let op_w = to_wide_null("runas");
+                let file_w = to_wide_null(&exe_str);
+                let params_w = to_wide_null(&params_str);
+                let dir_w = to_wide_null(&dir_str);
+
+                unsafe {
+                    let hwnd = GetForegroundWindow();
+                    let hinst = ShellExecuteW(
+                        hwnd,
+                        op_w.as_ptr(),
+                        file_w.as_ptr(),
+                        params_w.as_ptr(),
+                        if dir_str.is_empty() { std::ptr::null() } else { dir_w.as_ptr() },
+                        1, // SW_SHOWNORMAL
+                    );
+                    let last_err = GetLastError();
+                    (hinst, last_err)
+                }
+            })
+            .await;
+
+            match exec_res {
+                Ok((hinst, _)) if hinst > 32 => {
                     std::thread::spawn(|| {
                         std::thread::sleep(std::time::Duration::from_millis(250));
                         std::process::exit(0);
                     });
-                    CommandResult {
+                    return CommandResult {
                         success: true,
                         output: Some("Restarting as admin...".to_string()),
                         error: None,
-                    }
+                    };
                 }
-                Some(_) => CommandResult {
-                    success: false,
-                    output: None,
-                    error: Some("관리자 권한 승격이 취소되었거나 거부되었습니다.".to_string()),
-                },
-                None => CommandResult {
-                    success: false,
-                    output: None,
-                    error: Some("Failed to spawn PowerShell for Administrator elevation.".to_string()),
-                },
-            };
+                Ok((hinst, last_err)) => {
+                    let msg = if hinst == 5 || last_err == 1223 {
+                        "관리자 권한 승격(UAC)이 사용자에 의해 취소되었거나 거부되었습니다.".to_string()
+                    } else {
+                        format!(
+                            "관리자 권한 실행에 실패했습니다 (ShellExecute code: {}, Win32 error: {}).",
+                            hinst, last_err
+                        )
+                    };
+                    return CommandResult {
+                        success: false,
+                        output: None,
+                        error: Some(msg),
+                    };
+                }
+                Err(e) => {
+                    return CommandResult {
+                        success: false,
+                        output: None,
+                        error: Some(format!("Elevation task failed: {}", e)),
+                    };
+                }
+            }
         }
+        return CommandResult {
+            success: false,
+            output: None,
+            error: Some("현재 실행 파일 경로를 확인할 수 없습니다.".to_string()),
+        };
     }
+    #[cfg(not(windows))]
     CommandResult {
         success: true,
         output: Some("Restarting as admin...".to_string()),

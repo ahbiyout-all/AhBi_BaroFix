@@ -1397,7 +1397,15 @@ export const OFFLINE_SUPPORTED_FIX_KEYS = new Set<string>([
   'fixDeliveryOpt',
   'clearWUDataStore',
   'clearWULogs',
-  'clearSetupLogs'
+  'clearSetupLogs',
+  'enableMinidump',
+  'fixWUPolicies',
+  'fixDefender',
+  'defenderScan',
+  'fixWindowsUpdate',
+  'repairServices',
+  'fixWinRE',
+  'fixPnP'
 ]);
 
 export const isFixSupportedOffline = (fixKey: string): boolean => {
@@ -1406,6 +1414,15 @@ export const isFixSupportedOffline = (fixKey: string): boolean => {
 
 export const getFixCommandSpec = (fixKey: string): FixCommandSpec | null => {
   return FIX_COMMAND_CATALOG[fixKey] || null;
+};
+
+const wrapOfflineHiveMountCommand = (
+  hiveName: 'SYSTEM' | 'SOFTWARE',
+  drv: string,
+  innerBody: string
+): string => {
+  const randKey = `AhBiCat_${hiveName}_${Math.floor(1000 + Math.random() * 8999)}`;
+  return `$ErrorActionPreference = "SilentlyContinue"\n$hivePath = "${drv}\\Windows\\System32\\config\\${hiveName}"\nif (-not (Test-Path $hivePath)) { throw "Offline ${hiveName} hive not found on ${drv}." }\n$mKey = "${randKey}"\n$loaded = $false\ntry {\n  $loadOut = (& reg.exe load "HKLM\\$mKey" "$hivePath" 2>&1 | Out-String).Trim()\n  if ($LASTEXITCODE -ne 0) { throw "Failed to mount ${hiveName} hive on ${drv}: $loadOut" }\n  $loaded = $true\n${innerBody}\n} finally {\n  if ($loaded) {\n    [gc]::Collect()\n    [gc]::WaitForPendingFinalizers()\n    & reg.exe unload "HKLM\\$mKey" 2>&1 | Out-Null\n  }\n}`;
 };
 
 export const getContextualFixCommandSpec = (
@@ -1480,6 +1497,62 @@ export const getContextualFixCommandSpec = (
       break;
     case 'clearSetupLogs':
       offlineCmd = `Remove-Item -Path "${drv}\\Windows\\Panther\\*" -Recurse -Force -ErrorAction SilentlyContinue`;
+      break;
+    case 'enableMinidump':
+      offlineCmd = wrapOfflineHiveMountCommand(
+        'SYSTEM',
+        drv,
+        `  $cur = (Get-ItemProperty "HKLM:\\$mKey\\Select" -Name Current -ErrorAction SilentlyContinue).Current\n  $cs = if ($cur) { ("ControlSet{0:D3}" -f [int]$cur) } else { "ControlSet001" }\n  $cc = "HKLM:\\$mKey\\$cs\\Control\\CrashControl"\n  if (-not (Test-Path $cc)) { New-Item -Path $cc -Force | Out-Null }\n  Set-ItemProperty -Path $cc -Name "CrashDumpEnabled" -Value 3 -Type DWord -Force\n  Set-ItemProperty -Path $cc -Name "LogEvent" -Value 1 -Type DWord -Force\n  Write-Output "Offline CrashControl minidump enabled on ${drv} ($cs)."`
+      );
+      break;
+    case 'fixWUPolicies':
+      offlineCmd = wrapOfflineHiveMountCommand(
+        'SOFTWARE',
+        drv,
+        `  $wuPol = "HKLM:\\$mKey\\Policies\\Microsoft\\Windows\\WindowsUpdate"\n  if (Test-Path $wuPol) { Remove-Item -Path $wuPol -Recurse -Force }\n  Write-Output "Offline Windows Update policy locks cleared on ${drv}."`
+      );
+      break;
+    case 'fixDefender':
+      offlineCmd = `${wrapOfflineHiveMountCommand(
+        'SOFTWARE',
+        drv,
+        `  $defPol = "HKLM:\\$mKey\\Policies\\Microsoft\\Windows Defender"\n  if (Test-Path $defPol) {\n    Remove-ItemProperty -Path $defPol -Name "DisableAntiSpyware" -Force -ErrorAction SilentlyContinue\n    Remove-ItemProperty -Path "$defPol\\Real-Time Protection" -Name "DisableRealtimeMonitoring" -Force -ErrorAction SilentlyContinue\n  }`
+      )}\n${wrapOfflineHiveMountCommand(
+        'SYSTEM',
+        drv,
+        `  $cur = (Get-ItemProperty "HKLM:\\$mKey\\Select" -Name Current -ErrorAction SilentlyContinue).Current\n  $cs = if ($cur) { ("ControlSet{0:D3}" -f [int]$cur) } else { "ControlSet001" }\n  $wd = "HKLM:\\$mKey\\$cs\\Services\\WinDefend"\n  if (Test-Path $wd) {\n    $curStart = (Get-ItemProperty $wd -Name Start -ErrorAction SilentlyContinue).Start\n    if ($curStart -eq 4) { Set-ItemProperty -Path $wd -Name "Start" -Value 2 -Type DWord -Force }\n  }\n  Write-Output "Offline Defender hive policy & service restored on ${drv}."`
+      )}`;
+      break;
+    case 'fixWindowsUpdate':
+      offlineCmd = `${wrapOfflineHiveMountCommand(
+        'SYSTEM',
+        drv,
+        `  $cur = (Get-ItemProperty "HKLM:\\$mKey\\Select" -Name Current -ErrorAction SilentlyContinue).Current\n  $cs = if ($cur) { ("ControlSet{0:D3}" -f [int]$cur) } else { "ControlSet001" }\n  foreach ($sn in @('wuauserv','BITS','TrustedInstaller')) {\n    $sp = "HKLM:\\$mKey\\$cs\\Services\\$sn"\n    if (Test-Path $sp) { Set-ItemProperty -Path $sp -Name "Start" -Value 3 -Type DWord -Force }\n  }\n  $csPath = "HKLM:\\$mKey\\$cs\\Services\\CryptSvc"\n  if (Test-Path $csPath) { Set-ItemProperty -Path $csPath -Name "Start" -Value 2 -Type DWord -Force }`
+      )}\nRemove-Item -Path "${drv}\\Windows\\SoftwareDistribution\\Download\\*" -Recurse -Force -ErrorAction SilentlyContinue\nWrite-Output "Offline Windows Update services & cache repaired on ${drv}."`;
+      break;
+    case 'repairServices':
+      offlineCmd = wrapOfflineHiveMountCommand(
+        'SYSTEM',
+        drv,
+        `  $cur = (Get-ItemProperty "HKLM:\\$mKey\\Select" -Name Current -ErrorAction SilentlyContinue).Current\n  $cs = if ($cur) { ("ControlSet{0:D3}" -f [int]$cur) } else { "ControlSet001" }\n  foreach ($sn in @('Dhcp','Dnscache','NlaSvc','EventLog','LanmanServer','LanmanWorkstation','Audiosrv','Spooler')) {\n    $sp = "HKLM:\\$mKey\\$cs\\Services\\$sn"\n    if (Test-Path $sp) {\n      $curStart = (Get-ItemProperty $sp -Name Start -ErrorAction SilentlyContinue).Start\n      if ($curStart -eq 4) { Set-ItemProperty -Path $sp -Name "Start" -Value 2 -Type DWord -Force }\n    }\n  }\n  Write-Output "Offline core services restored in $cs on ${drv}."`
+      );
+      break;
+    case 'fixWinRE':
+      offlineCmd = `$ErrorActionPreference = "SilentlyContinue"\n$bcdPath = "${drv}\\Boot\\BCD"\nif (-not (Test-Path $bcdPath)) {\n  $espVol = Get-CimInstance Win32_Volume -ErrorAction SilentlyContinue | Where-Object { $_.SystemVolume -eq $true -and $_.FileSystem -eq "FAT32" } | Select-Object -First 1\n  if ($espVol -and $espVol.DeviceID) {\n    $cand = "$($espVol.DeviceID.TrimEnd('\\\\'))\\EFI\\Microsoft\\Boot\\BCD"\n    if ([System.IO.File]::Exists($cand)) { $bcdPath = $cand }\n  }\n}\nif ([System.IO.File]::Exists($bcdPath) -or (Test-Path $bcdPath)) {\n  & bcdedit.exe /store "$bcdPath" /set "{default}" recoveryenabled Yes 2>&1 | Out-Null\n  if ($LASTEXITCODE -ne 0) { & bcdedit.exe /store "$bcdPath" /set "{bootmgr}" displaybootmenu No 2>&1 | Out-Null }\n  Write-Output "Offline BCD recoveryenabled=Yes applied ($bcdPath)."\n} else {\n  Write-Output "Offline BCD store not found on ${drv} (checked Boot\\BCD and EFI ESP)."\n}`;
+      break;
+    case 'fixPnP':
+      offlineCmd = `${wrapOfflineHiveMountCommand(
+        'SYSTEM',
+        drv,
+        `  $cur = (Get-ItemProperty "HKLM:\\$mKey\\Select" -Name Current -ErrorAction SilentlyContinue).Current\n  $cs = if ($cur) { ("ControlSet{0:D3}" -f [int]$cur) } else { "ControlSet001" }\n  $pnpSvc = "HKLM:\\$mKey\\$cs\\Services\\PlugPlay"\n  if (Test-Path $pnpSvc) {\n    $curStart = (Get-ItemProperty $pnpSvc -Name Start -ErrorAction SilentlyContinue).Start\n    if ($curStart -eq 4) { Set-ItemProperty -Path $pnpSvc -Name "Start" -Value 2 -Type DWord -Force }\n  }`
+      )}\n$infCache = "${drv}\\Windows\\INF\\INFCACHE.1"\nif (Test-Path $infCache) { Remove-Item -Path $infCache -Force -ErrorAction SilentlyContinue }\nWrite-Output "Offline PnP driver cache & PlugPlay service restored on ${drv}."`;
+      break;
+    case 'defenderScan':
+      offlineCmd = `${wrapOfflineHiveMountCommand(
+        'SOFTWARE',
+        drv,
+        `  $removed = 0\n  $exPath = "HKLM:\\$mKey\\Microsoft\\Windows Defender\\Exclusions\\Paths"\n  if (Test-Path $exPath) {\n    $rkEx = Get-Item -Path $exPath -ErrorAction SilentlyContinue\n    if ($rkEx) {\n      foreach ($vn in @($rkEx.GetValueNames())) {\n        $s = ([string]$vn).Trim()\n        if ($s -match '(?i)^([a-z]:\\\\?$|[a-z]:\\\\users\\\\?$|[a-z]:\\\\windows\\\\temp|\\\\appdata\\\\|\\\\temp\\\\?)') {\n          Remove-ItemProperty -Path $exPath -Name $vn -Force -ErrorAction SilentlyContinue\n          $removed++\n        }\n      }\n    }\n  }\n  $defPol = "HKLM:\\$mKey\\Policies\\Microsoft\\Windows Defender"\n  if (Test-Path $defPol) {\n    Remove-ItemProperty -Path $defPol -Name "DisableAntiSpyware" -Force -ErrorAction SilentlyContinue\n    Remove-ItemProperty -Path "$defPol\\Real-Time Protection" -Name "DisableRealtimeMonitoring" -Force -ErrorAction SilentlyContinue\n  }\n  Write-Output "Offline Defender risky exclusions removed ($removed) & policies restored on ${drv}."`
+      )}\n$mpCmd = Get-ChildItem "$env:ProgramData\\Microsoft\\Windows Defender\\Platform\\*\\MpCmdRun.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1\nif ($mpCmd) { & $mpCmd.FullName -Scan -ScanType 3 -File "${drv}\\" 2>&1 | Out-Null }`;
       break;
     default:
       offlineCmd = null;

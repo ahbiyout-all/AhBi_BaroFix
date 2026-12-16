@@ -10,10 +10,18 @@ import {
 import { safeStorage } from '@/utils/safeStorage';
 import type { RebootResumeSession } from '@/services/rebootResumeService';
 
+import { PathManager } from '@/utils/pathManager';
+
 export interface WinpeDriveInfo {
   drive: string;
   name: string;
   version: string;
+  volumeLabel?: string;
+  busType?: string;
+  freeGb?: number;
+  totalGb?: number;
+  hiveReady?: boolean;
+  isBooted?: boolean;
 }
 
 export interface ActiveTaskLock {
@@ -192,7 +200,11 @@ export const useAppStore = create<AppState>((set) => ({
     isHelpMode: typeof mode === 'function' ? mode(state.isHelpMode) : mode
   })),
   targetDrive: 'C',
-  setTargetDrive: (targetDrive) => set({ targetDrive }),
+  setTargetDrive: (targetDrive) => {
+    const cleanLetter = String(targetDrive || 'C').trim().replace(/[^A-Za-z]/g, '').toUpperCase() || 'C';
+    PathManager.setTargetOSDrive(cleanLetter);
+    set({ targetDrive: cleanLetter });
+  },
   bootDrive: 'C',
   setBootDrive: (bootDrive) => set({ bootDrive }),
   isWinPE: false,
