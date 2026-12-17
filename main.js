@@ -630,6 +630,10 @@ ipcMain.handle('get-native-disk-info', async () => {
 
 ipcMain.handle('save-file', async (event, { filename, content, folder }) => {
   try {
+    const cleanName = path.basename(String(filename || '').trim());
+    if (!cleanName || cleanName === '.' || cleanName === '..') {
+      return { success: false, error: '유효하지 않은 파일 이름입니다.' };
+    }
     let baseDir = app.getPath('desktop');
     if (folder === 'documents') {
       baseDir = path.join(app.getPath('documents'), 'AhBiYout_Logs');
@@ -637,8 +641,8 @@ ipcMain.handle('save-file', async (event, { filename, content, folder }) => {
       baseDir = folder;
     }
     if (!fs.existsSync(baseDir)) fs.mkdirSync(baseDir, { recursive: true });
-    const fullPath = path.join(baseDir, filename);
-    fs.writeFileSync(fullPath, '\ufeff' + content, 'utf8');
+    const fullPath = path.join(baseDir, cleanName);
+    fs.writeFileSync(fullPath, '\ufeff' + String(content ?? ''), 'utf8');
     return { success: true, path: fullPath };
   } catch (error) {
     return { success: false, error: error.message };
@@ -765,7 +769,7 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
       break;
       
     case 'set-driver-update-block':
-      if (payload.block) {
+      if (safePayload.block) {
         command = 'if (!(Test-Path "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate")) { New-Item -Path "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate" -Force }; Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate" -Name "ExcludeWUDriversInQualityUpdate" -Value 1 -Type DWord';
       } else {
         command = 'Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate" -Name "ExcludeWUDriversInQualityUpdate" -Value 0 -Type DWord';
@@ -773,7 +777,7 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
       break;
       
     case 'set-delivery-optimization':
-      if (payload.disable) {
+      if (safePayload.disable) {
         command = 'if (!(Test-Path "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization")) { New-Item -Path "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization" -Force }; Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization" -Name "DODownloadMode" -Value 0 -Type DWord';
       } else {
         command = 'Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization" -Name "DODownloadMode" -Value 1 -Type DWord';
@@ -781,7 +785,9 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
       break;
       
     case 'pause-updates': {
-      const targetDate = escPs(safePayload.targetDate || "2042-01-01T00:00:00Z");
+      const rawDate = String(safePayload.targetDate || '').trim();
+      const validIso = /^\d{4}-\d{2}-\d{2}(T[\d:.]+Z?)?$/.test(rawDate) ? rawDate : '2042-01-01T00:00:00Z';
+      const targetDate = escPs(validIso);
       const startDate = new Date().toISOString().split('.')[0] + "Z";
       command = `
         $regPath = "HKLM:\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings";
@@ -904,8 +910,8 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
       }
       break;
 
-    case 'set-hw-power-optimize':
-      const hwVal = payload.isOn ? 0 : 1;
+    case 'set-hw-power-optimize': {
+      const hwVal = safePayload.isOn ? 0 : 1;
       command = `
         powercfg /SETACVALUEINDEX SCHEME_CURRENT SUB_USB 48951235-aec4-463d-a412-f1784f354c57 ${hwVal};
         powercfg /SETDCVALUEINDEX SCHEME_CURRENT SUB_USB 48951235-aec4-463d-a412-f1784f354c57 ${hwVal};
@@ -914,9 +920,10 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
         powercfg /setactive SCHEME_CURRENT;
       `.trim();
       break;
+    }
 
-    case 'set-nic-power-optimize':
-      const nicVal = payload.isOn ? 0 : 1;
+    case 'set-nic-power-optimize': {
+      const nicVal = safePayload.isOn ? 0 : 1;
       command = `
         powercfg /SETACVALUEINDEX SCHEME_CURRENT SUB_PCIEXPRESS ee3b2fe0-9e8c-45ae-996a-4648b71d8033 ${nicVal};
         powercfg /SETDCVALUEINDEX SCHEME_CURRENT SUB_PCIEXPRESS ee3b2fe0-9e8c-45ae-996a-4648b71d8033 ${nicVal};
@@ -924,9 +931,10 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
         powercfg /setactive SCHEME_CURRENT;
       `.trim();
       break;
+    }
 
     case 'set-wol-optimize':
-      if (payload.isOn) {
+      if (safePayload.isOn) {
         command = `
           reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power" /v HiberbootEnabled /t REG_DWORD /d 0 /f;
           Get-NetAdapter | ForEach-Object { try { Set-NetAdapterAdvancedProperty -Name "$($_.Name)" -DisplayName "Wake on Magic Packet" -DisplayValue "Enabled" -ErrorAction SilentlyContinue } catch {} };
@@ -940,14 +948,17 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
       }
       break;
 
-    case 'set-power-timeouts':
+    case 'set-power-timeouts': {
+      const mTimeout = Math.max(0, Math.min(99999, Math.trunc(Number(safePayload.monitorTimeout) || 0)));
+      const sTimeout = Math.max(0, Math.min(99999, Math.trunc(Number(safePayload.sleepTimeout) || 0)));
       command = `
-        powercfg /x -monitor-timeout-ac ${payload.monitorTimeout};
-        powercfg /x -standby-timeout-ac ${payload.sleepTimeout};
-        powercfg /x -monitor-timeout-dc ${payload.monitorTimeout};
-        powercfg /x -standby-timeout-dc ${payload.sleepTimeout};
+        powercfg /x -monitor-timeout-ac ${mTimeout};
+        powercfg /x -standby-timeout-ac ${sTimeout};
+        powercfg /x -monitor-timeout-dc ${mTimeout};
+        powercfg /x -standby-timeout-dc ${sTimeout};
       `.trim();
       break;
+    }
 
     case 'open-advanced-power':
       command = `
@@ -993,17 +1004,25 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
       `.trim();
       break;
 
-    case 'set-active-power-plan':
-      command = `powercfg /setactive ${payload.guid}`;
+    case 'set-active-power-plan': {
+      const guid = String(safePayload.guid || '').trim();
+      if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(guid)) {
+        return { success: false, error: 'Invalid power plan GUID' };
+      }
+      command = `powercfg /setactive ${guid}`;
       break;
+    }
 
-    case 'set-cpu-power-policy':
+    case 'set-cpu-power-policy': {
+      const cpuMin = Math.max(0, Math.min(100, Math.trunc(Number(safePayload.cpuMin) || 0)));
+      const cpuMax = Math.max(0, Math.min(100, Math.trunc(Number(safePayload.cpuMax) || 100)));
       command = `
-        powercfg /SETACVALUEINDEX SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN ${payload.cpuMin};
-        powercfg /SETACVALUEINDEX SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMAX ${payload.cpuMax};
+        powercfg /SETACVALUEINDEX SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN ${cpuMin};
+        powercfg /SETACVALUEINDEX SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMAX ${cpuMax};
         powercfg /setactive SCHEME_CURRENT;
       `.trim();
       break;
+    }
 
     case 'get-wol-diagnostic':
       command = `
@@ -1023,23 +1042,30 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
       `.trim();
       break;
 
-    case 'register-daily-shutdown':
+    case 'register-daily-shutdown': {
+      const rawTime = String(safePayload.timeStr || '').trim();
+      if (!/^([01]?\d|2[0-3]):[0-5]\d(\s?[AP]M)?$/i.test(rawTime)) {
+        return { success: false, error: 'Invalid time format' };
+      }
       command = `
         $ErrorActionPreference = "SilentlyContinue";
         Unregister-ScheduledTask -TaskName "AhBiYoutDailyShutdown" -Confirm:$false;
         $action = New-ScheduledTaskAction -Execute "shutdown.exe" -Argument "-s -f -t 0";
-        $trigger = New-ScheduledTaskTrigger -Daily -At "${payload.timeStr}";
+        $trigger = New-ScheduledTaskTrigger -Daily -At "${escPs(rawTime)}";
         Register-ScheduledTask -TaskName "AhBiYoutDailyShutdown" -Action $action -Trigger $trigger -User "SYSTEM" -RunLevel Highest -Force
       `.trim();
       break;
+    }
 
     case 'delete-daily-shutdown':
       command = `Unregister-ScheduledTask -TaskName "AhBiYoutDailyShutdown" -Confirm:$false -ErrorAction SilentlyContinue`;
       break;
 
-    case 'shutdown-timer-start':
-      command = `shutdown -s -t ${payload.seconds}`;
+    case 'shutdown-timer-start': {
+      const secs = Math.max(0, Math.min(315360000, Math.trunc(Number(safePayload.seconds) || 0)));
+      command = `shutdown -s -t ${secs}`;
       break;
+    }
 
     case 'shutdown-timer-abort':
       command = `shutdown -a`;
@@ -1079,7 +1105,7 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
 
     // --- Accounts Tab Actions ---
     case 'accounts-toggle-password-sharing':
-      command = `Set-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Lsa" -Name "limitblankpassworduse" -Value ${payload.newState ? 0 : 1}; reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa" /v limitblankpassworduse /t REG_DWORD /d ${payload.newState ? 0 : 1} /f`;
+      command = `Set-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Lsa" -Name "limitblankpassworduse" -Value ${safePayload.newState ? 0 : 1}; reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa" /v limitblankpassworduse /t REG_DWORD /d ${safePayload.newState ? 0 : 1} /f`;
       break;
     case 'accounts-create':
       command = `
@@ -1360,11 +1386,14 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
       `.trim();
       break;
     case 'sharing-change-workgroup':
-      command = `Rename-Computer -Workgroup "${escPs(payload?.safeName)}"`;
+      command = `Rename-Computer -Workgroup "${escPs(safePayload.safeName)}"`;
       break;
-    case 'sharing-set-static-ip':
-      command = `New-NetIPAddress -InterfaceAlias "${escPs(payload?.data?.Adapter)}" -IPAddress "${escPs(payload?.data?.IP)}" -PrefixLength ${Number(payload?.data?.Prefix) || 24} -DefaultGateway "${escPs(payload?.data?.Gateway)}"; Set-DnsClientServerAddress -InterfaceAlias "${escPs(payload?.data?.Adapter)}" -ServerAddresses ("${escPs(payload?.data?.DNS)}")`;
+    case 'sharing-set-static-ip': {
+      const ipData = safePayload.data && typeof safePayload.data === 'object' ? safePayload.data : {};
+      const prefixLen = Math.max(1, Math.min(32, Math.trunc(Number(ipData.Prefix) || 24)));
+      command = `New-NetIPAddress -InterfaceAlias "${escPs(ipData.Adapter)}" -IPAddress "${escPs(ipData.IP)}" -PrefixLength ${prefixLen} -DefaultGateway "${escPs(ipData.Gateway)}"; Set-DnsClientServerAddress -InterfaceAlias "${escPs(ipData.Adapter)}" -ServerAddresses ("${escPs(ipData.DNS)}")`;
       break;
+    }
     case 'sharing-guest-enable':
       command = `
         net user guest /active:yes;
@@ -1402,42 +1431,42 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
       break;
     case 'sharing-llmnr-control':
       command = `
-        reg add "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows NT\\DNSClient" /v EnableMulticast /t REG_DWORD /d ${payload.isEnabling ? 1 : 0} /f;
-        reg add "HKLM\\SYSTEM\\CurrentControlSet\\Services\\Dnscache\\Parameters" /v EnableMDNS /t REG_DWORD /d ${payload.isEnabling ? 1 : 0} /f
+        reg add "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows NT\\DNSClient" /v EnableMulticast /t REG_DWORD /d ${safePayload.isEnabling ? 1 : 0} /f;
+        reg add "HKLM\\SYSTEM\\CurrentControlSet\\Services\\Dnscache\\Parameters" /v EnableMDNS /t REG_DWORD /d ${safePayload.isEnabling ? 1 : 0} /f
       `.trim();
       break;
     case 'sharing-toggle':
-      switch (payload.id) {
+      switch (safePayload.id) {
         case 'advancedSharing':
-          command = `reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced" /v SharingWizardOn /t REG_DWORD /d ${payload.newState ? 0 : 1} /f`;
+          command = `reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced" /v SharingWizardOn /t REG_DWORD /d ${safePayload.newState ? 0 : 1} /f`;
           break;
         case 'pathProtection':
-          command = `reg add "HKLM\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Parameters" /v NoPathDisclosure /t REG_DWORD /d ${payload.newState ? 1 : 0} /f`;
+          command = `reg add "HKLM\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Parameters" /v NoPathDisclosure /t REG_DWORD /d ${safePayload.newState ? 1 : 0} /f`;
           break;
         case 'passwordSharing':
-          command = `reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa" /v everyoneincludesanonymous /t REG_DWORD /d ${payload.newState ? 1 : 0} /f`;
+          command = `reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa" /v everyoneincludesanonymous /t REG_DWORD /d ${safePayload.newState ? 1 : 0} /f`;
           break;
         case 'smb1':
-          command = payload.newState ? `Enable-WindowsOptionalFeature -Online -FeatureName "SMB1Protocol" -NoRestart` : `Disable-WindowsOptionalFeature -Online -FeatureName "SMB1Protocol" -NoRestart`;
+          command = safePayload.newState ? `Enable-WindowsOptionalFeature -Online -FeatureName "SMB1Protocol" -NoRestart` : `Disable-WindowsOptionalFeature -Online -FeatureName "SMB1Protocol" -NoRestart`;
           break;
         case 'smbSigning':
-          command = payload.newState ? `Set-SmbServerConfiguration -RequireSecuritySignature $false -Force; Set-SmbClientConfiguration -RequireSecuritySignature $false -Force` : `Set-SmbServerConfiguration -RequireSecuritySignature $true -Force; Set-SmbClientConfiguration -RequireSecuritySignature $true -Force`;
+          command = safePayload.newState ? `Set-SmbServerConfiguration -RequireSecuritySignature $false -Force; Set-SmbClientConfiguration -RequireSecuritySignature $false -Force` : `Set-SmbServerConfiguration -RequireSecuritySignature $true -Force; Set-SmbClientConfiguration -RequireSecuritySignature $true -Force`;
           break;
         case 'netDiscovery':
-          command = payload.newState ? `$svcs = "fdPHost", "FDResPub", "SSDPSrv", "upnphost"; foreach($s in $svcs) { Set-Service -Name $s -StartupType Automatic; Start-Service -Name $s -ErrorAction SilentlyContinue }; netsh advfirewall firewall set rule group="@FirewallAPI.dll,-28502" new enable=Yes; netsh advfirewall firewall set rule group="@FirewallAPI.dll,-28537" new enable=Yes; netsh advfirewall firewall set rule group="@FirewallAPI.dll,-31267" new enable=Yes` : `netsh advfirewall firewall set rule group="@FirewallAPI.dll,-28502" new enable=No; netsh advfirewall firewall set rule group="@FirewallAPI.dll,-28537" new enable=No; netsh advfirewall firewall set rule group="@FirewallAPI.dll,-31267" new enable=No; $svcs = "fdPHost", "FDResPub"; foreach($s in $svcs) { Stop-Service -Name $s -Force -ErrorAction SilentlyContinue }`;
+          command = safePayload.newState ? `$svcs = "fdPHost", "FDResPub", "SSDPSrv", "upnphost"; foreach($s in $svcs) { Set-Service -Name $s -StartupType Automatic; Start-Service -Name $s -ErrorAction SilentlyContinue }; netsh advfirewall firewall set rule group="@FirewallAPI.dll,-28502" new enable=Yes; netsh advfirewall firewall set rule group="@FirewallAPI.dll,-28537" new enable=Yes; netsh advfirewall firewall set rule group="@FirewallAPI.dll,-31267" new enable=Yes` : `netsh advfirewall firewall set rule group="@FirewallAPI.dll,-28502" new enable=No; netsh advfirewall firewall set rule group="@FirewallAPI.dll,-28537" new enable=No; netsh advfirewall firewall set rule group="@FirewallAPI.dll,-31267" new enable=No; $svcs = "fdPHost", "FDResPub"; foreach($s in $svcs) { Stop-Service -Name $s -Force -ErrorAction SilentlyContinue }`;
           break;
         case 'netbios':
-          command = payload.newState ? `$path = "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\NetBT\\Parameters\\Interfaces"; Get-ChildItem $path | ForEach-Object { Set-ItemProperty -Path $_.PSPath -Name "NetbiosOptions" -Value 1 -Force -ErrorAction SilentlyContinue }` : `$path = "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\NetBT\\Parameters\\Interfaces"; Get-ChildItem $path | ForEach-Object { Set-ItemProperty -Path $_.PSPath -Name "NetbiosOptions" -Value 2 -Force -ErrorAction SilentlyContinue }`;
+          command = safePayload.newState ? `$path = "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\NetBT\\Parameters\\Interfaces"; Get-ChildItem $path | ForEach-Object { Set-ItemProperty -Path $_.PSPath -Name "NetbiosOptions" -Value 1 -Force -ErrorAction SilentlyContinue }` : `$path = "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\NetBT\\Parameters\\Interfaces"; Get-ChildItem $path | ForEach-Object { Set-ItemProperty -Path $_.PSPath -Name "NetbiosOptions" -Value 2 -Force -ErrorAction SilentlyContinue }`;
           break;
         default:
           command = '';
       }
       break;
     case 'sharing-stop-share':
-      command = `Remove-SmbShare -Name "${escPs(payload?.safeName)}" -Force`;
+      command = `Remove-SmbShare -Name "${escPs(safePayload.safeName)}" -Force`;
       break;
     case 'sharing-toggle-service':
-      command = payload.isRunning ? `Stop-Service -Name "${escPs(payload?.serviceName)}" -Force -ErrorAction SilentlyContinue; Set-Service -Name "${escPs(payload?.serviceName)}" -StartupType Manual` : `Set-Service -Name "${escPs(payload?.serviceName)}" -StartupType Automatic; Start-Service -Name "${escPs(payload?.serviceName)}"`;
+      command = safePayload.isRunning ? `Stop-Service -Name "${escPs(safePayload.serviceName)}" -Force -ErrorAction SilentlyContinue; Set-Service -Name "${escPs(safePayload.serviceName)}" -StartupType Manual` : `Set-Service -Name "${escPs(safePayload.serviceName)}" -StartupType Automatic; Start-Service -Name "${escPs(safePayload.serviceName)}"`;
       break;
     case 'sharing-repair-hosting-services':
       command = `"LanmanServer", "LanmanWorkstation", "NlaSvc", "fdPHost", "FDResPub" | ForEach-Object { Set-Service -Name $_ -StartupType Automatic; Start-Service -Name $_ -ErrorAction SilentlyContinue }`;
@@ -1522,17 +1551,20 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
         '$adapters = Get-CimInstance -ClassName Win32_NetworkAdapterConfiguration -Filter "IPEnabled = True" -ErrorAction SilentlyContinue; if ($adapters) { foreach($a in $adapters) { try { Invoke-CimMethod -InputObject $a -MethodName SetNetbios -Arguments @{NetbiosOptions = 0} -ErrorAction Stop } catch {} } }; Write-Output "NetBIOS Options Reset to Default"'
       ];
 
-      if (payload.stepIndex === -1) {
+      if (safePayload.stepIndex === -1) {
         command = `Write-Host "[LOG] Starting Automated Optimization Sequence"`;
-      } else if (payload.stepIndex === -2) {
+      } else if (safePayload.stepIndex === -2) {
         command = `Write-Output "[LOG] Optimization Sequence Finished"`;
       } else {
-        const cmds = payload.mode === 'host' ? hostCommands : 
-                     (payload.mode === 'client' ? clientCommands : 
-                     (payload.mode === 'deep_repair' ? deepRepairCommands :
-                     (payload.mode === 'hardening' ? hardeningCommands :
-                     (payload.mode === 'restore_client' ? restoreClientCommands : stopHostCommands))));
-        command = cmds[payload.stepIndex];
+        const cmds = safePayload.mode === 'host' ? hostCommands : 
+                     (safePayload.mode === 'client' ? clientCommands : 
+                     (safePayload.mode === 'deep_repair' ? deepRepairCommands :
+                     (safePayload.mode === 'hardening' ? hardeningCommands :
+                     (safePayload.mode === 'restore_client' ? restoreClientCommands : stopHostCommands))));
+        command = cmds[safePayload.stepIndex];
+        if (typeof command !== 'string' || !command) {
+          return { success: false, error: 'Invalid sharing wizard step' };
+        }
       }
       break;
 
@@ -1572,8 +1604,10 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
       `.trim();
       break;
 
-    case 'update-os-install-date':
-      const targetIso = payload.isoDate || (payload.date ? new Date(payload.date).toISOString() : new Date().toISOString());
+    case 'update-os-install-date': {
+      const rawDtInput = safePayload.isoDate || safePayload.date;
+      const parsedDt = rawDtInput ? new Date(rawDtInput) : new Date();
+      const targetIso = !isNaN(parsedDt.getTime()) ? parsedDt.toISOString() : new Date().toISOString();
       command = `
         $isoDate = "${escPs(targetIso)}"
         $dt = try { [DateTimeOffset]::Parse($isoDate).ToLocalTime() } catch { [DateTimeOffset]::new([DateTime]::Parse($isoDate).ToLocalTime()) }
@@ -1651,34 +1685,35 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
         }
       `.trim();
       break;
+    }
 
     // --- Disk & Storage Imaging Actions ---
     case 'disk-imaging-op':
     case 'disk-run-external':
-      if (payload && payload.cmd) {
-        if (typeof payload.cmd.ps === 'string' && payload.cmd.ps) {
-          command = payload.cmd.ps;
-        } else if (typeof payload.cmd === 'string' && payload.cmd) {
-          command = payload.cmd;
-        } else if (typeof payload.cmd.cmd === 'string' && payload.cmd.cmd) {
-          command = payload.cmd.cmd;
+      if (safePayload.cmd) {
+        if (typeof safePayload.cmd.ps === 'string' && safePayload.cmd.ps) {
+          command = safePayload.cmd.ps;
+        } else if (typeof safePayload.cmd === 'string' && safePayload.cmd) {
+          command = safePayload.cmd;
+        } else if (typeof safePayload.cmd.cmd === 'string' && safePayload.cmd.cmd) {
+          command = safePayload.cmd.cmd;
         }
-      } else if (payload && typeof payload.ps === 'string' && payload.ps) {
-        command = payload.ps;
+      } else if (typeof safePayload.ps === 'string' && safePayload.ps) {
+        command = safePayload.ps;
       }
       break;
 
     case 'disk-fetch-wim-indices':
-      if (payload && payload.cmd) {
-        command = typeof payload.cmd === 'string' ? payload.cmd : (payload.cmd.ps || payload.cmd.cmd);
-      } else if (payload && payload.ps) {
-        command = payload.ps;
+      if (safePayload.cmd) {
+        command = typeof safePayload.cmd === 'string' ? safePayload.cmd : (safePayload.cmd.ps || safePayload.cmd.cmd);
+      } else if (safePayload.ps) {
+        command = safePayload.ps;
       }
       break;
 
     case 'disk-check-safety':
-      if (payload && payload.cmd) {
-        command = typeof payload.cmd === 'string' ? payload.cmd : (payload.cmd.ps || payload.cmd.cmd);
+      if (safePayload.cmd) {
+        command = typeof safePayload.cmd === 'string' ? safePayload.cmd : (safePayload.cmd.ps || safePayload.cmd.cmd);
       }
       break;
 
@@ -1689,31 +1724,31 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
     case 'repair-enable-system-restore':
     case 'repair-reset-system-restore':
     case 'repair-restore-to-point':
-      if (payload && payload.cmd) {
-        command = typeof payload.cmd === 'string' ? payload.cmd : (payload.cmd.ps || payload.cmd.cmd);
-      } else if (payload && payload.ps) {
-        command = payload.ps;
+      if (safePayload.cmd) {
+        command = typeof safePayload.cmd === 'string' ? safePayload.cmd : (safePayload.cmd.ps || safePayload.cmd.cmd);
+      } else if (safePayload.ps) {
+        command = safePayload.ps;
       }
       break;
 
     case 'system-reboot': {
-      const rawDelay = payload && typeof payload.delaySec === 'number' ? Math.floor(payload.delaySec) : 0;
+      const rawDelay = typeof safePayload.delaySec === 'number' ? Math.floor(safePayload.delaySec) : 0;
       const delay = Math.max(0, Math.min(300, rawDelay));
       command = `$sdOut = & shutdown.exe /r /t ${delay} /f 2>&1; $sdCode = $LASTEXITCODE; if ($sdCode -ne 0 -and $sdCode -ne 1190) { Write-Output ("::ERROR::shutdown exit code $sdCode - " + ($sdOut -join ' ')); exit $sdCode }; Write-Output "SUCCESS: Reboot scheduled ($sdCode)"`;
       break;
     }
 
     default:
-      if (payload && payload.cmd) {
-        if (typeof payload.cmd.ps === 'string' && payload.cmd.ps) {
-          command = payload.cmd.ps;
-        } else if (typeof payload.cmd === 'string' && payload.cmd) {
-          command = payload.cmd;
-        } else if (typeof payload.cmd.cmd === 'string' && payload.cmd.cmd) {
-          command = payload.cmd.cmd;
+      if (safePayload.cmd) {
+        if (typeof safePayload.cmd.ps === 'string' && safePayload.cmd.ps) {
+          command = safePayload.cmd.ps;
+        } else if (typeof safePayload.cmd === 'string' && safePayload.cmd) {
+          command = safePayload.cmd;
+        } else if (typeof safePayload.cmd.cmd === 'string' && safePayload.cmd.cmd) {
+          command = safePayload.cmd.cmd;
         }
-      } else if (payload && typeof payload.ps === 'string' && payload.ps) {
-        command = payload.ps;
+      } else if (typeof safePayload.ps === 'string' && safePayload.ps) {
+        command = safePayload.ps;
       }
       
       if (!command) {

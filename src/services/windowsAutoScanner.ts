@@ -2310,16 +2310,16 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
     $testSigningOn = $false
     $lkdCount = 0
     $lkdMb = 0
-    if (Test-Path "$env:WINDIR\\LiveKernelReports") {
-      $lkdFiles = @(Get-ChildItem "$env:WINDIR\\LiveKernelReports" -Filter "*.dmp" -Recurse -File)
-      $lkdCount = $lkdFiles.Count
-      if ($lkdCount -gt 0) { $lkdMb = [math]::Round((($lkdFiles | Measure-Object -Property Length -Sum).Sum) / 1MB, 1) }
-    }
     $setupApiFailCount = 0
     $setupApiSample = ""
     $pageFileMb = 0
     $unsignedDrivers = 0
     if ("${depth}" -eq "deep") {
+      if (Test-Path "$env:WINDIR\\LiveKernelReports") {
+        $lkdFiles = @(Get-ChildItem "$env:WINDIR\\LiveKernelReports" -Filter "*.dmp" -Recurse -File)
+        $lkdCount = $lkdFiles.Count
+        if ($lkdCount -gt 0) { $lkdMb = [math]::Round((($lkdFiles | Measure-Object -Property Length -Sum).Sum) / 1MB, 1) }
+      }
       $since = (Get-Date).AddHours(-24)
       $evtsAll = @(Get-WinEvent -FilterHashtable @{ LogName='System'; Level=1,2; StartTime=$since } -MaxEvents 45)
       if ($sysEvtCutoff -ne $null) {
@@ -2927,36 +2927,37 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
       }
     }
 
-    // LiveKernelReports real-time kernel dumps (WATCHDOG / NDIS / USB)
-    const lkdCnt = Number(data.lkdCount || 0);
-    const lkdMb = Number(data.lkdMb || 0);
-    checks.push({
-      id: 'chk_livekernel_dumps',
-      labelKo: '실시간 커널 덤프 아카이브 (LiveKernelReports)',
-      labelEn: 'LiveKernelReports Watchdog Dumps',
-      measuredKo: lkdCnt > 0 ? `${lkdCnt}개 (${lkdMb} MB)` : '0개 (안정)',
-      measuredEn: lkdCnt > 0 ? `${lkdCnt} dump(s) (${lkdMb} MB)` : 'Clean',
-      status: lkdMb > 40 || lkdCnt >= 5 ? 'warning' : 'passed'
-    });
-    if (lkdMb > 40 || lkdCnt >= 5) {
-      issues.push({
-        id: 'bsod_livekernel_reports',
-        domain: 'bsod_driver',
-        severity: 'info',
-        titleKo: `실시간 커널 오류 덤프(LiveKernelReports ${lkdCnt}개 · ${lkdMb} MB)가 누적되었습니다`,
-        titleEn: `${lkdCnt} LiveKernelReports watchdog dumps (${lkdMb} MB) accumulated`,
-        evidenceKo: `C:\\Windows\\LiveKernelReports\\*.dmp (${lkdCnt}개 / ${lkdMb} MB)`,
-        evidenceEn: `${lkdCnt} LiveKernelReports dumps (${lkdMb} MB)`,
-        impactKo: 'GPU TDR·USB·네트워크 드라이버 일시 복구 기록으로, 누적 시 디스크 용량을 점유합니다.',
-        impactEn: 'Indicates transient kernel driver resets and consumes OS drive space.',
-        recommendedFixKey: 'clearCrashDumps',
-        needsReboot: false,
-        safeToBatch: true,
-        estimatedSec: 4
-      });
-    }
-
     if (depth === 'deep') {
+      // LiveKernelReports real-time kernel dumps (WATCHDOG / NDIS / USB)
+      const lkdCnt = Number(data.lkdCount || 0);
+      const lkdMb = Number(data.lkdMb || 0);
+      checks.push({
+        id: 'chk_livekernel_dumps',
+        labelKo: '실시간 커널 덤프 아카이브 (LiveKernelReports, 심층)',
+        labelEn: 'LiveKernelReports Watchdog Dumps (Deep)',
+        measuredKo: lkdCnt > 0 ? `${lkdCnt}개 (${lkdMb} MB)` : '0개 (안정)',
+        measuredEn: lkdCnt > 0 ? `${lkdCnt} dump(s) (${lkdMb} MB)` : 'Clean',
+        status: lkdMb > 40 || lkdCnt >= 5 ? 'warning' : 'passed',
+        deepOnly: true
+      });
+      if (lkdMb > 40 || lkdCnt >= 5) {
+        issues.push({
+          id: 'bsod_livekernel_reports',
+          domain: 'bsod_driver',
+          severity: 'info',
+          titleKo: `실시간 커널 오류 덤프(LiveKernelReports ${lkdCnt}개 · ${lkdMb} MB)가 누적되었습니다`,
+          titleEn: `${lkdCnt} LiveKernelReports watchdog dumps (${lkdMb} MB) accumulated`,
+          evidenceKo: `Windows\\LiveKernelReports\\*.dmp (${lkdCnt}개 / ${lkdMb} MB)`,
+          evidenceEn: `${lkdCnt} LiveKernelReports dumps (${lkdMb} MB)`,
+          impactKo: 'GPU TDR·USB·네트워크 드라이버 일시 복구 기록으로, 누적 시 디스크 용량을 점유합니다.',
+          impactEn: 'Indicates transient kernel driver resets and consumes OS drive space.',
+          recommendedFixKey: 'clearCrashDumps',
+          needsReboot: false,
+          safeToBatch: true,
+          estimatedSec: 4
+        });
+      }
+
       // 11. Kernel Filesystem Minifilter Drivers (fltMC)
       const mfCnt = Number(data.minifilterCount || 0);
       checks.push({
@@ -3391,11 +3392,11 @@ const scanIntegrityAndDiskLive = async (
     $bcdNoIntegrity = $false
     $bcdRecoveryOff = $false
     $shadowCopyCnt = 0
-    try {
-      $dirtyOut = (fsutil dirty query $sysDrv 2>&1 | Out-String)
-      if ($dirtyOut -match "is Dirty|더티 상태") { $ntfsDirty = $true }
-    } catch {}
     if ("${depth}" -eq "deep") {
+      try {
+        $dirtyOut = (fsutil dirty query $sysDrv 2>&1 | Out-String)
+        if ($dirtyOut -match "is Dirty|더티 상태") { $ntfsDirty = $true }
+      } catch {}
       if ("${skipHeavyFlag}" -ne "1") {
         try {
           $wmiRes = (winmgmt /verifyrepository 2>&1 | Out-String)
@@ -3942,34 +3943,35 @@ const scanIntegrityAndDiskLive = async (
           estimatedSec: 12
         });
       }
-    }
 
-    // NTFS Volume Dirty Bit Check
-    const isDirty = Boolean(data.ntfsDirty);
-    checks.push({
-      id: 'chk_ntfs_dirty_bit',
-      labelKo: '시스템 볼륨 NTFS Dirty 비트 상태',
-      labelEn: 'OS Volume NTFS Dirty Bit',
-      measuredKo: isDirty ? 'Dirty 플래그 설정됨 (무결성 검사 필요)' : 'Clean (정상)',
-      measuredEn: isDirty ? 'Dirty bit set' : 'Clean',
-      status: isDirty ? 'failed' : 'passed'
-    });
-    if (isDirty) {
-      issues.push({
-        id: 'int_ntfs_dirty_flag',
-        domain: 'integrity_disk',
-        severity: 'critical',
-        titleKo: '시스템 드라이브에 NTFS Dirty 플래그가 설정되어 파일시스템 복구가 필요합니다',
-        titleEn: 'NTFS Dirty Bit is set on the Windows volume',
-        evidenceKo: 'fsutil dirty query 결과: Volume is Dirty',
-        evidenceEn: 'fsutil dirty query reported Volume is Dirty',
-        impactKo: '비정상 종료 후 파일 시스템 인덱스가 손상된 상태로, 부팅 시 chkdsk가 요구됩니다.',
-        impactEn: 'Indicates unclean filesystem metadata requiring SFC/DISM and CHKDSK.',
-        recommendedFixKey: 'dism',
-        needsReboot: true,
-        safeToBatch: false,
-        estimatedSec: 90
+      // 16. NTFS Volume Dirty Bit Check
+      const isDirty = Boolean(data.ntfsDirty);
+      checks.push({
+        id: 'chk_ntfs_dirty_bit',
+        labelKo: '시스템 볼륨 NTFS Dirty 비트 상태 (심층)',
+        labelEn: 'OS Volume NTFS Dirty Bit (Deep)',
+        measuredKo: isDirty ? 'Dirty 플래그 설정됨 (무결성 검사 필요)' : 'Clean (정상)',
+        measuredEn: isDirty ? 'Dirty bit set' : 'Clean',
+        status: isDirty ? 'failed' : 'passed',
+        deepOnly: true
       });
+      if (isDirty) {
+        issues.push({
+          id: 'int_ntfs_dirty_flag',
+          domain: 'integrity_disk',
+          severity: 'critical',
+          titleKo: '시스템 드라이브에 NTFS Dirty 플래그가 설정되어 파일시스템 복구가 필요합니다',
+          titleEn: 'NTFS Dirty Bit is set on the Windows volume',
+          evidenceKo: 'fsutil dirty query 결과: Volume is Dirty',
+          evidenceEn: 'fsutil dirty query reported Volume is Dirty',
+          impactKo: '비정상 종료 후 파일 시스템 인덱스가 손상된 상태로, 부팅 시 chkdsk가 요구됩니다.',
+          impactEn: 'Indicates unclean filesystem metadata requiring SFC/DISM and CHKDSK.',
+          recommendedFixKey: 'dism',
+          needsReboot: true,
+          safeToBatch: false,
+          estimatedSec: 90
+        });
+      }
     }
   }
 
@@ -3995,9 +3997,10 @@ const scanPerfAndPowerLive = async (depth: ScanDepth): Promise<DomainScanResult>
     if (Test-Path "$env:WINDIR\\Prefetch") {
       $prefetchMb = [math]::Round(((Get-ChildItem "$env:WINDIR\\Prefetch" -File | Measure-Object -Property Length -Sum).Sum) / 1MB, 1)
     }
+    $sysDrv = if ($env:SystemDrive) { $env:SystemDrive.Substring(0, 2) } else { "C:" }
     $hiberGb = 0
-    if (Test-Path "C:\\hiberfil.sys") {
-      $hiberGb = [math]::Round(((Get-Item "C:\\hiberfil.sys" -Force).Length) / 1GB, 1)
+    if (Test-Path "$sysDrv\\hiberfil.sys") {
+      $hiberGb = [math]::Round(((Get-Item "$sysDrv\\hiberfil.sys" -Force).Length) / 1GB, 1)
     }
     $tdr = (Get-ItemProperty "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers" -Name "TdrDelay").TdrDelay
     $sysMain = Get-Service -Name "SysMain"
@@ -4100,6 +4103,7 @@ const scanPerfAndPowerLive = async (depth: ScanDepth): Promise<DomainScanResult>
     }
 
     @{
+      sysDrv = $sysDrv
       tempMb = ($userTemp + $winTemp)
       prefetchMb = $prefetchMb
       hiberGb = $hiberGb
@@ -4316,10 +4320,10 @@ const scanPerfAndPowerLive = async (depth: ScanDepth): Promise<DomainScanResult>
         severity: 'info',
         titleKo: `데스크톱 PC에서 최대 절전 파일(hiberfil.sys)이 ${hiberGb} GB를 차지 중입니다`,
         titleEn: `hiberfil.sys occupying ${hiberGb} GB on desktop system`,
-        evidenceKo: `C:\\hiberfil.sys 용량: ${hiberGb} GB (배터리 없는 데스크톱 환경)`,
-        evidenceEn: `C:\\hiberfil.sys size: ${hiberGb} GB (No battery detected)`,
-        impactKo: '사용하지 않는 최대 절전 이미지를 끄면 즉시 수 GB의 C: SSD 공간을 회수할 수 있습니다.',
-        impactEn: 'Disabling unused hibernation immediately reclaims gigabytes on C:.',
+        evidenceKo: `${data.sysDrv || 'C:'}\\hiberfil.sys 용량: ${hiberGb} GB (배터리 없는 데스크톱 환경)`,
+        evidenceEn: `${data.sysDrv || 'C:'}\\hiberfil.sys size: ${hiberGb} GB (No battery detected)`,
+        impactKo: `사용하지 않는 최대 절전 이미지를 끄면 즉시 수 GB의 ${data.sysDrv || 'C:'} SSD 공간을 회수할 수 있습니다.`,
+        impactEn: `Disabling unused hibernation immediately reclaims gigabytes on ${data.sysDrv || 'C:'}.`,
         recommendedFixKey: 'disableHibernation',
         needsReboot: doesFixRequireReboot('disableHibernation'),
         safeToBatch: false,

@@ -1,0 +1,587 @@
+import './setupEnv';
+import { resetTestEnvironment } from './setupEnv';
+
+import { describe, it, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+
+import { escapePsString, getPowerShellCommandForAction } from '@/services/powerShellCommands';
+import {
+  getEffectiveDomainEventCutoff,
+  hydrateRemediationBaselineFromDisk,
+  readRemediationBaseline,
+  recordFixAppliedBaseline,
+  recordPostRebootBaselineCutoff
+} from '@/services/remediationBaselineService';
+import {
+  ALL_SCAN_DOMAIN_IDS,
+  estimateScanDurationRange,
+  getDomainProbeSpecs,
+  getProbeCountSummary,
+  normalizeScanDomainList,
+  runWindowsAutoScan,
+  type FullScanReport,
+  type ScanIssue
+} from '@/services/windowsAutoScanner';
+import {
+  buildRootCauseClusters,
+  computeScanComparisonDiff,
+  deleteCustomScanProfile,
+  getScanProfiles,
+  saveCustomScanProfile
+} from '@/services/scanIntelligence';
+import {
+  gitHubUpdaterService,
+  isTrustedGitHubUrl,
+  selectPreferredAsset,
+  type GitHubAsset
+} from '@/services/gitHubUpdaterService';
+import {
+  OFFLINE_SUPPORTED_FIX_KEYS,
+  FIX_COMMAND_CATALOG,
+  buildRegistryBackupScript,
+  extractRegistryKeysFromCommand,
+  getContextualFixCommandSpec,
+  isFixSupportedOffline
+} from '@/services/fixCommandCatalog';
+import { bootstrapSystemEnv } from '@/services/systemBootstrapper';
+
+const ROOT_DIR = process.cwd();
+
+describe('TS-01: PowerShell Command Generator & Input Validation', () => {
+  it('TS-01-1: escapePsString escapes backticks, quotes, and dollar signs', () => {
+    const dirty = 'C:\\Path\\"$env:TEMP"`whoami';
+    const escaped = escapePsString(dirty);
+    assert.equal(escaped, 'C:\\Path\\`"`$env:TEMP`"``whoami');
+    assert.equal(escapePsString(undefined), '');
+    assert.equal(escapePsString(null), '');
+  });
+
+  it('TS-01-2: handles missing/null/primitive payloads without throwing', () => {
+    const actions = [
+      'theme-toggle',
+      'create-godmode-fixed',
+      'service-control',
+      'defender-add-exclusion',
+      'set-power-timeouts',
+      'set-active-power-plan',
+      'register-daily-shutdown',
+      'update-os-install-date',
+      'update-pause-toggle',
+      'unknown-action'
+    ];
+    for (const act of actions) {
+      assert.doesNotThrow(() => getPowerShellCommandForAction(act));
+      assert.doesNotThrow(() => getPowerShellCommandForAction(act, null));
+      assert.doesNotThrow(() => getPowerShellCommandForAction(act, 'invalid-string'));
+    }
+    assert.equal(getPowerShellCommandForAction(''), null);
+  });
+
+  it('TS-01-3: clamps integer bounds and rejects malformed GUID / schedule strings', () => {
+    const powerLow = getPowerShellCommandForAction('set-power-timeouts', {
+      monitorTimeout: -50,
+      sleepTimeout: 1200000
+    });
+    assert.equal(
+      powerLow,
+      'powercfg -change -monitor-timeout-ac 0; powercfg -change -standby-timeout-ac 99999; Start-Sleep -Milliseconds 500'
+    );
+
+    const cpuClamped = getPowerShellCommandForAction('set-cpu-power-policy', {
+      cpuMin: -10,
+      cpuMax: 250
+    });
+    assert.ok(cpuClamped?.includes('PROCTHROTTLEMIN 0'));
+    assert.ok(cpuClamped?.includes('PROCTHROTTLEMAX 100'));
+
+    const timerClamped = getPowerShellCommandForAction('shutdown-timer-start', {
+      seconds: 9999999999
+    });
+    assert.equal(timerClamped, 'shutdown -s -t 315360000');
+
+    assert.equal(
+      getPowerShellCommandForAction('set-active-power-plan', { guid: 'not-a-guid; calc.exe' }),
+      null
+    );
+    const validGuidCmd = getPowerShellCommandForAction('set-active-power-plan', {
+      guid: '381b4222-f694-41f0-9685-ff5bb260df2e'
+    });
+    assert.equal(validGuidCmd, 'powercfg -setactive 381b4222-f694-41f0-9685-ff5bb260df2e; Start-Sleep -Milliseconds 500');
+
+    assert.equal(
+      getPowerShellCommandForAction('register-daily-shutdown', { timeStr: '23:00"; calc' }),
+      null
+    );
+    const validSched = getPowerShellCommandForAction('register-daily-shutdown', { timeStr: '23:30' });
+    assert.ok(validSched?.includes('-At "23:30"'));
+  });
+
+  it('TS-01-4: validates date inputs in update-pause-toggle & update-os-install-date', () => {
+    const fallbackPause = getPowerShellCommandForAction('update-pause-toggle', {
+      shouldPause: true,
+      targetDate: 'invalid-date"; rm -rf'
+    });
+    assert.ok(fallbackPause?.includes('$targetDate = "2099-12-31T00:00:00Z"'));
+
+    const validPause = getPowerShellCommandForAction('update-pause-toggle', {
+      shouldPause: true,
+      targetDate: '2026-12-31T00:00:00Z'
+    });
+    assert.ok(validPause?.includes('$targetDate = "2026-12-31T00:00:00Z"'));
+
+    const invalidInstallDt = getPowerShellCommandForAction('update-os-install-date', {
+      isoDate: 'not-a-real-date'
+    });
+    assert.ok(invalidInstallDt && !invalidInstallDt.includes('not-a-real-date'));
+    assert.match(invalidInstallDt, /\$isoDate = "\d{4}-\d{2}-\d{2}T/);
+  });
+
+  it('TS-01-5: safely escapes Defender exclusions and restricts service-control startType', () => {
+    const defCmd = getPowerShellCommandForAction('defender-add-exclusion', {
+      type: 'path',
+      value: 'C:\\Test"$dir'
+    });
+    assert.equal(defCmd, 'Add-MpPreference -ExclusionPath "C:\\Test`"`$dir" -ErrorAction Stop');
+
+    const svcSafe = getPowerShellCommandForAction('service-control', {
+      name: 'wuauserv',
+      action: 'set-starttype',
+      startType: 'Automatic; calc.exe'
+    });
+    assert.equal(svcSafe, 'Set-Service -Name "wuauserv" -StartupType Automatic');
+  });
+});
+
+describe('TS-02: Remediation Baseline Domain Isolation & Disk Hydration', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+  });
+
+  it('TS-02-1: post-reboot cutoff only applies to participating domains (no global contamination)', () => {
+    const tReboot = '2026-12-17T01:10:00.000Z';
+    recordPostRebootBaselineCutoff(['resetNetwork'], ['network_dns'], tReboot);
+
+    const netCutoff = getEffectiveDomainEventCutoff('network_dns');
+    assert.equal(netCutoff.runtimeEventCutoffIso, tReboot);
+    assert.equal(netCutoff.bootPerfCutoffIso, tReboot);
+
+    const unrelatedPerf = getEffectiveDomainEventCutoff('perf_power');
+    assert.equal(unrelatedPerf.runtimeEventCutoffIso, null);
+    assert.equal(unrelatedPerf.bootPerfCutoffIso, null);
+    assert.equal(unrelatedPerf.bsodCutoffIso, null);
+  });
+
+  it('TS-02-2: bsod_driver retains earlier pre-reboot fix time to catch crashes occurring during reboot', () => {
+    const tFix = '2026-12-17T01:00:00.000Z';
+    const tResumed = '2026-12-17T01:05:00.000Z';
+    recordFixAppliedBaseline('enableMinidump', ['bsod_driver'], tFix);
+    recordPostRebootBaselineCutoff(['enableMinidump'], ['bsod_driver'], tResumed);
+
+    const cutoff = getEffectiveDomainEventCutoff('bsod_driver');
+    assert.equal(cutoff.bsodCutoffIso, tFix);
+    assert.equal(cutoff.runtimeEventCutoffIso, tResumed);
+  });
+
+  it('TS-02-3: hydrateRemediationBaselineFromDisk merges fixCutoffs & domainCutoffs using maxIso', async () => {
+    const tOlder = '2026-12-17T00:10:00.000Z';
+    const tNewer = '2026-12-17T00:30:00.000Z';
+
+    // Seed local with newer dism, older sfc
+    recordFixAppliedBaseline('dism', ['integrity_disk'], tNewer);
+    recordFixAppliedBaseline('sfc', ['integrity_disk'], tOlder);
+
+    // Mock desktop bridge reading disk baseline with newer sfc, older dism
+    (globalThis as any).window.electron = {
+      runPowerShell: async () => ({
+        success: true,
+        output: JSON.stringify({
+          version: 1,
+          lastRemediationAt: tNewer,
+          domainCutoffs: { integrity_disk: tOlder, network_dns: tNewer },
+          fixCutoffs: { sfc: tNewer, dism: tOlder, flushDNS: tNewer },
+          recentFixes: []
+        })
+      })
+    };
+
+    const hydrated = await hydrateRemediationBaselineFromDisk();
+    assert.equal(hydrated.fixCutoffs.dism, tNewer);
+    assert.equal(hydrated.fixCutoffs.sfc, tNewer);
+    assert.equal(hydrated.fixCutoffs.flushDNS, tNewer);
+    assert.equal(hydrated.domainCutoffs.integrity_disk, tNewer);
+    assert.equal(hydrated.domainCutoffs.network_dns, tNewer);
+
+    const stored = readRemediationBaseline();
+    assert.equal(stored.fixCutoffs.sfc, tNewer);
+  });
+});
+
+describe('TS-03: Windows Auto Scanner Probe Parity & Domain Normalization', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+  });
+
+  it('TS-03-1: probe counts strictly match 49 quick / 92 deep / 90 skipHeavy', () => {
+    assert.deepEqual(getProbeCountSummary(false), { quick: 49, deep: 92 });
+    assert.deepEqual(getProbeCountSummary(true), { quick: 49, deep: 90 });
+  });
+
+  it('TS-03-2: chk_livekernel_dumps & chk_ntfs_dirty_bit are deepOnly and live code uses dynamic sysDrv', () => {
+    const bsodQuick = getDomainProbeSpecs('bsod_driver', 'quick');
+    const bsodDeep = getDomainProbeSpecs('bsod_driver', 'deep');
+    assert.equal(bsodQuick.some((p) => p.checkId === 'chk_livekernel_dumps'), false);
+    assert.equal(bsodDeep.some((p) => p.checkId === 'chk_livekernel_dumps' && p.deepOnly), true);
+
+    const diskQuick = getDomainProbeSpecs('integrity_disk', 'quick');
+    const diskDeep = getDomainProbeSpecs('integrity_disk', 'deep');
+    assert.equal(diskQuick.some((p) => p.checkId === 'chk_ntfs_dirty_bit'), false);
+    assert.equal(diskDeep.some((p) => p.checkId === 'chk_ntfs_dirty_bit' && p.deepOnly), true);
+
+    const scannerSource = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'services', 'windowsAutoScanner.ts'),
+      'utf8'
+    );
+    assert.equal(scannerSource.includes('C:\\\\hiberfil.sys'), false);
+    assert.ok(scannerSource.includes('$sysDrv\\\\hiberfil.sys'));
+  });
+
+  it('TS-03-3: normalizeScanDomainList expands legacy domains cleanly without duplicates', () => {
+    const expanded = normalizeScanDomainList([
+      'service_net',
+      'integrity_boot',
+      'update_store',
+      'non_existent'
+    ]);
+    assert.deepEqual(expanded, [
+      'update_store',
+      'network_dns',
+      'peripherals_audio',
+      'bsod_driver',
+      'integrity_disk'
+    ]);
+  });
+
+  it('TS-03-4: estimateScanDurationRange scales cleanly across modes', () => {
+    assert.deepEqual(estimateScanDurationRange([], 'deep', true, false), {
+      minSec: 0,
+      maxSec: 0,
+      probeCount: 0
+    });
+    const quickEst = estimateScanDurationRange(ALL_SCAN_DOMAIN_IDS, 'quick', true, false);
+    const deepEst = estimateScanDurationRange(ALL_SCAN_DOMAIN_IDS, 'deep', true, false, false);
+    const skipHeavyEst = estimateScanDurationRange(ALL_SCAN_DOMAIN_IDS, 'deep', true, false, true);
+
+    assert.equal(quickEst.probeCount, 49);
+    assert.equal(deepEst.probeCount, 92);
+    assert.equal(skipHeavyEst.probeCount, 90);
+    assert.ok(quickEst.maxSec <= deepEst.maxSec);
+    assert.ok(skipHeavyEst.maxSec < deepEst.maxSec);
+    assert.ok(deepEst.minSec <= deepEst.maxSec);
+  });
+
+  it('TS-03-5: preview auto scan completes 49/92 probes and suppresses resolved keys', async () => {
+    const quickReport = await runWindowsAutoScan(ALL_SCAN_DOMAIN_IDS, undefined, undefined, new Set(), 'quick');
+    assert.ok(quickReport);
+    assert.equal(quickReport.totalChecks, 49);
+    assert.equal(quickReport.domainSummaries.length, 8);
+
+    const deepReport = await runWindowsAutoScan(
+      ALL_SCAN_DOMAIN_IDS,
+      undefined,
+      undefined,
+      new Set(['clearBitsQueue']),
+      'deep'
+    );
+    assert.ok(deepReport);
+    assert.equal(deepReport.totalChecks, 92);
+    assert.equal(
+      deepReport.issues.some((i) => i.recommendedFixKey === 'clearBitsQueue'),
+      false
+    );
+  });
+});
+
+describe('TS-04: Scan Intelligence Clustering, Diff & Profiles', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+  });
+
+  const makeIssue = (overrides: Partial<ScanIssue>): ScanIssue => ({
+    id: 'test_id',
+    domain: 'security_shell',
+    severity: 'warning',
+    titleKo: '테스트',
+    titleEn: 'Test',
+    evidenceKo: '증거',
+    evidenceEn: 'Evidence',
+    impactKo: '영향',
+    impactEn: 'Impact',
+    recommendedFixKey: 'fixDefender',
+    needsReboot: false,
+    safeToBatch: true,
+    estimatedSec: 5,
+    ...overrides
+  });
+
+  it('TS-04-1: prevents firewall/temp-profile issues from misclassifying into network_dns', () => {
+    const issues: ScanIssue[] = [
+      makeIssue({
+        id: 'sec_firewall_profile_disabled',
+        domain: 'security_shell',
+        recommendedFixKey: 'fixFirewall'
+      }),
+      makeIssue({
+        id: 'app_temp_profile',
+        domain: 'apps_runtime',
+        recommendedFixKey: 'sfc',
+        needsReboot: true,
+        safeToBatch: false
+      }),
+      makeIssue({
+        id: 'chk_net_profile',
+        domain: 'network_dns',
+        recommendedFixKey: 'resetNetworkProfiles',
+        needsReboot: true
+      })
+    ];
+
+    const clusters = buildRootCauseClusters(issues, [], []);
+    const netCluster = clusters.find((c) => c.categoryKey === 'network_dns');
+    const secCluster = clusters.find((c) => c.categoryKey === 'security_policy');
+
+    assert.deepEqual(netCluster?.issueIds, ['chk_net_profile']);
+    assert.deepEqual(secCluster?.issueIds, ['sec_firewall_profile_disabled']);
+  });
+
+  it('TS-04-2: orders remediation steps into Stages 1 (<=6s safe), 2 (>6s safe), and 3 (reboot/manual)', () => {
+    const issues: ScanIssue[] = [
+      makeIssue({ id: 'a3', domain: 'integrity_disk', recommendedFixKey: 'dism', needsReboot: true, safeToBatch: false, estimatedSec: 30 }),
+      makeIssue({ id: 'a2', domain: 'bsod_driver', recommendedFixKey: 'appRepair', needsReboot: false, safeToBatch: true, estimatedSec: 12 }),
+      makeIssue({ id: 'a1', domain: 'bsod_driver', recommendedFixKey: 'clearCrashDumps', needsReboot: false, safeToBatch: true, estimatedSec: 3 })
+    ];
+
+    const clusters = buildRootCauseClusters(issues, [], []);
+    const osCluster = clusters.find((c) => c.categoryKey === 'os_driver_crash');
+    assert.ok(osCluster);
+    assert.deepEqual(
+      osCluster.orderedFixSteps.map((s) => ({ key: s.fixKey, stage: s.stage })),
+      [
+        { key: 'clearCrashDumps', stage: 1 },
+        { key: 'appRepair', stage: 2 },
+        { key: 'dism', stage: 3 }
+      ]
+    );
+  });
+
+  it('TS-04-3: computes accurate resolved/new/recurring diff across overlapping domains', () => {
+    const report: FullScanReport = {
+      id: 'scan-new',
+      timestamp: '12:00:00',
+      scanDepth: 'deep',
+      isLiveRuntime: false,
+      selectedDomains: ['network_dns', 'update_store'],
+      telemetry: {
+        osCaption: 'Windows 11',
+        osBuild: '22631',
+        uptimeHours: 1,
+        ramTotalGb: 16,
+        ramUsedPercent: 40,
+        cFreeGb: 100,
+        cTotalGb: 256,
+        cFreePercent: 39
+      },
+      overallHealthScore: 85,
+      totalChecks: 20,
+      totalHealthy: 18,
+      issues: [
+        makeIssue({ id: 'net_dns_fail', domain: 'network_dns', recommendedFixKey: 'flushDNS' }),
+        makeIssue({ id: 'wu_new', domain: 'update_store', recommendedFixKey: 'clearWUCache' })
+      ],
+      bsodEvents: [],
+      diagnosticEvents: [],
+      rootCauseClusters: [],
+      domainSummaries: [],
+      durationMs: 1000
+    };
+
+    const diff = computeScanComparisonDiff(report, {
+      id: 'scan-old',
+      timestamp: '11:00:00',
+      scanDepth: 'deep',
+      overallHealthScore: 70,
+      totalChecks: 20,
+      issueCount: 3,
+      criticalCount: 1,
+      durationMs: 1200,
+      selectedDomains: ['network_dns', 'update_store'],
+      issueSummaries: [
+        { id: 'net_dns_fail', domain: 'network_dns', severity: 'warning', titleKo: 'A', titleEn: 'A', recommendedFixKey: 'flushDNS' },
+        { id: 'wu_resolved', domain: 'update_store', severity: 'critical', titleKo: 'B', titleEn: 'B', recommendedFixKey: 'fixWindowsUpdate' }
+      ]
+    });
+
+    assert.ok(diff);
+    assert.equal(diff.scoreDelta, 15);
+    assert.deepEqual(diff.resolvedIssues.map((i) => i.id), ['wu_resolved']);
+    assert.deepEqual(diff.recurringIssueIds, ['net_dns_fail']);
+    assert.deepEqual(diff.newIssueIds, ['wu_new']);
+  });
+
+  it('TS-04-4: saves and deletes custom scan profiles while protecting presets', () => {
+    const emptySave = saveCustomScanProfile('   ', 'quick', ['network_dns']);
+    assert.equal(emptySave.created, null);
+
+    const saved = saveCustomScanProfile('내 네트워크 점검', 'quick', ['network_dns']);
+    assert.ok(saved.created);
+    assert.ok(getScanProfiles().some((p) => p.id === saved.created!.id));
+
+    const afterDelete = deleteCustomScanProfile(saved.created!.id);
+    assert.equal(afterDelete.some((p) => p.id === saved.created!.id), false);
+    assert.ok(afterDelete.some((p) => p.isPreset));
+  });
+});
+
+describe('TS-05: GitHub Releases Auto-Updater Validation', () => {
+  it('TS-05-1: enforces HTTPS and GitHub repo/CDN host allowlist', () => {
+    assert.equal(
+      isTrustedGitHubUrl('https://github.com/AhBiYout-all/AhBi_BaroFix/releases/tag/v0.12.4'),
+      true
+    );
+    assert.equal(
+      isTrustedGitHubUrl('https://release-assets.githubusercontent.com/some-asset.exe'),
+      true
+    );
+    assert.equal(isTrustedGitHubUrl('http://github.com/AhBiYout-all/AhBi_BaroFix'), false);
+    assert.equal(isTrustedGitHubUrl('https://github.com/attacker/malware/releases'), false);
+    assert.equal(isTrustedGitHubUrl('https://evil.com/AhBi_BaroFix.exe'), false);
+    assert.equal(isTrustedGitHubUrl('https://github.com/AhBiYout-all\n/AhBi_BaroFix'), false);
+    assert.equal(isTrustedGitHubUrl('https://github.com/AhBiYout-all/AhBi _BaroFix'), false);
+  });
+
+  it('TS-05-2: selects right Electron/Tauri Setup/Portable .exe and drops untrusted URLs', () => {
+    const base = 'https://github.com/AhBiYout-all/AhBi_BaroFix/releases/download/v0.12.4';
+    const assets: GitHubAsset[] = [
+      { name: 'AhBi_BaroFix-Setup-v0.12.4.exe', browser_download_url: `${base}/AhBi_BaroFix-Setup-v0.12.4.exe`, size: 1, content_type: 'app' },
+      { name: 'AhBi_BaroFix-Portable-v0.12.4.exe', browser_download_url: `${base}/AhBi_BaroFix-Portable-v0.12.4.exe`, size: 1, content_type: 'app' },
+      { name: 'AhBi_BaroFix-Tauri-Setup-v0.12.4.exe', browser_download_url: `${base}/AhBi_BaroFix-Tauri-Setup-v0.12.4.exe`, size: 1, content_type: 'app' },
+      { name: 'AhBi_BaroFix-Tauri-Portable-v0.12.4.exe', browser_download_url: `${base}/AhBi_BaroFix-Tauri-Portable-v0.12.4.exe`, size: 1, content_type: 'app' },
+      { name: 'Hijacked-Portable.exe', browser_download_url: 'https://evil.example/a.exe', size: 1, content_type: 'app' },
+      { name: 'notes.txt', browser_download_url: `${base}/notes.txt`, size: 1, content_type: 'text/plain' }
+    ];
+
+    assert.equal(selectPreferredAsset(assets, { isTauri: false, isPortable: false })?.name, 'AhBi_BaroFix-Setup-v0.12.4.exe');
+    assert.equal(selectPreferredAsset(assets, { isTauri: false, isPortable: true })?.name, 'AhBi_BaroFix-Portable-v0.12.4.exe');
+    assert.equal(selectPreferredAsset(assets, { isTauri: true, isPortable: false })?.name, 'AhBi_BaroFix-Tauri-Setup-v0.12.4.exe');
+    assert.equal(selectPreferredAsset(assets, { isTauri: true, isPortable: true })?.name, 'AhBi_BaroFix-Tauri-Portable-v0.12.4.exe');
+  });
+
+  it('TS-05-3: compares SemVer 2.0.0 core and pre-release versions accurately', () => {
+    assert.equal(gitHubUpdaterService.compareVersions('v0.12.4', '0.12.3'), 1);
+    assert.equal(gitHubUpdaterService.compareVersions('v1.0.0', '1.0.0-rc.2'), 1);
+    assert.equal(gitHubUpdaterService.compareVersions('1.0.0-rc.2', '1.0.0-rc.1'), 1);
+    assert.equal(gitHubUpdaterService.compareVersions('1.0.0-alpha', '1.0.0-1'), 1);
+    assert.equal(gitHubUpdaterService.compareVersions('0.12.4+build123', 'v0.12.4'), 0);
+    assert.equal(gitHubUpdaterService.isNewerVersion('0.12.4', '0.12.3'), true);
+    assert.equal(gitHubUpdaterService.isNewerVersion('0.12.3', '0.12.3'), false);
+  });
+});
+
+describe('TS-06: Fix Command Catalog & Offline 27 Parity', () => {
+  it('TS-06-1: OFFLINE_SUPPORTED_FIX_KEYS has 27 valid keys adapted for targetDrive', () => {
+    assert.equal(OFFLINE_SUPPORTED_FIX_KEYS.size, 27);
+    for (const key of OFFLINE_SUPPORTED_FIX_KEYS) {
+      assert.ok(FIX_COMMAND_CATALOG[key], `Missing catalog entry for offline key ${key}`);
+      assert.equal(isFixSupportedOffline(key), true);
+
+      const offlineSpec = getContextualFixCommandSpec(key, {
+        isOfflineTarget: true,
+        targetDrive: 'd:'
+      });
+      assert.ok(offlineSpec);
+      assert.equal(offlineSpec.offlineSupported, true);
+      assert.equal(offlineSpec.isOfflineAdapted, true);
+      assert.equal(offlineSpec.targetDrive, 'D:');
+      assert.ok(offlineSpec.cmd.trim().length > 10);
+    }
+  });
+
+  it('TS-06-2: non-offline fix keys flag offlineSupported=false in offline mode', () => {
+    const netOffline = getContextualFixCommandSpec('netReset', {
+      isOfflineTarget: true,
+      targetDrive: 'D:'
+    });
+    assert.ok(netOffline);
+    assert.equal(netOffline.offlineSupported, false);
+    assert.equal(netOffline.isOfflineAdapted, false);
+  });
+
+  it('TS-06-3: extractRegistryKeysFromCommand skips interpolated vars and escapes backup single quotes', () => {
+    const sample = `
+      Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate" -Name "A" -Value 1
+      Remove-Item -Path "HKLM:\\$mKey\\DynamicPath" -Force
+    `;
+    const keys = extractRegistryKeysFromCommand(sample);
+    assert.deepEqual(keys, ['HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate']);
+
+    const script = buildRegistryBackupScript(keys, "C:\\AhBi's\\Backups");
+    assert.ok(script.includes("$backupRoot = 'C:\\AhBi''s\\Backups'"));
+    assert.ok(script.includes("reg export 'HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate'"));
+  });
+});
+
+describe('TS-07: System Bootstrapper CMD Fallback Parsing', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+  });
+
+  it('TS-07-1: parses WinPE IS_PE=YES and EditionID REG_SZ from CMD fallback without regex loss', async () => {
+    (globalThis as any).window.electron = {
+      runPowerShell: async () => ({ success: false, output: '' }),
+      runCmd: async () => ({
+        success: true,
+        output: [
+          'IS_PE=YES',
+          'HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion',
+          '    EditionID    REG_SZ    Enterprise',
+          'USER=SYSTEM',
+          'IS_ADMIN=NO'
+        ].join('\r\n')
+      }),
+      checkIsAdmin: async () => false
+    };
+
+    const bootstrapped = await bootstrapSystemEnv();
+    assert.equal(bootstrapped.isWinPE, true);
+    assert.equal(bootstrapped.bootDrive, 'X:');
+    assert.equal(bootstrapped.editionId, 'Enterprise');
+    assert.equal(bootstrapped.user, 'SYSTEM');
+    assert.equal(bootstrapped.isAdmin, true);
+    assert.equal(bootstrapped.basePath, 'C:\\AhBiYout_Data');
+  });
+});
+
+describe('TS-08: Audited Security & Path Handling Regressions', () => {
+  it('TS-08-1: main.js enforces save-file basename sanitization and zero unguarded payload.* access', () => {
+    const mainJs = fs.readFileSync(path.join(ROOT_DIR, 'main.js'), 'utf8');
+    assert.ok(mainJs.includes('path.basename(String(filename ||'));
+    assert.ok(mainJs.includes("cleanName === '..'"));
+    const matches = mainJs.match(/(^|[^a-zA-Z0-9_])payload\./g);
+    assert.equal(matches, null);
+  });
+
+  it('TS-08-2: src-tauri/src/lib.rs cleans verbatim exe paths and sanitizes save_file filename', () => {
+    const libRs = fs.readFileSync(path.join(ROOT_DIR, 'src-tauri', 'src', 'lib.rs'), 'utf8');
+    assert.ok(libRs.includes('clean_win_path(&p)'));
+    assert.ok(libRs.includes('.file_name()'));
+    assert.ok(libRs.includes('C:\\\\AhBiYout_Data'));
+  });
+
+  it('TS-08-3: winpeDialog.ts uses autofocus attribute and escapes file filter name/extensions', () => {
+    const winpeDialog = fs.readFileSync(path.join(ROOT_DIR, 'src', 'lib', 'winpeDialog.ts'), 'utf8');
+    assert.ok(winpeDialog.includes("autofocus'"));
+    assert.ok(winpeDialog.includes('escapeHtml(options.filters[0].name)'));
+    assert.ok(winpeDialog.includes('escapeHtml(ext)'));
+  });
+});

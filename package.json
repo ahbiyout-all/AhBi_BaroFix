@@ -1,6 +1,6 @@
 {
   "name": "ahbi-barofix",
-  "version": "0.12.3",
+  "version": "0.12.4",
   "main": "main.js",
   "description": "AhBi_BaroFix - Windows Auto-Diagnostics, System Repair & Precision One-Click Fix Suite",
   "engines": {
@@ -23,6 +23,7 @@
     "compile:dlls": "cl.exe /O2 /LD /EHsc src/native/AhBiTimerOpt.cpp /Fe:AhBiTimerOpt.dll Winmm.lib Avrt.lib && cl.exe /O2 /LD /EHsc src/native/AhBiShareAcl.cpp /Fe:AhBiShareAcl.dll Netapi32.lib Advapi32.lib && cl.exe /O2 /LD /EHsc src/native/AhBiHiveMount.cpp /Fe:AhBiHiveMount.dll Advapi32.lib && cl.exe /O2 /LD /EHsc src/native/AhBiDiskRaw.cpp /Fe:AhBiDiskRaw.dll && cl.exe /O2 /LD /EHsc src/native/AhBiVssLite.cpp /Fe:AhBiVssLite.dll Advapi32.lib Shlwapi.lib && cl.exe /O2 /LD /EHsc src/native/AhBiNetFast.cpp /Fe:AhBiNetFast.dll Ws2_32.lib Iphlpapi.lib && cl.exe /O2 /LD /EHsc src/native/AhBiAccountSam.cpp /Fe:AhBiAccountSam.dll && cl.exe /O2 /LD /EHsc src/native/AhBiBcdBoot.cpp /Fe:AhBiBcdBoot.dll && cl.exe /O2 /LD /EHsc src/native/AhBiMemPurge.cpp /Fe:AhBiMemPurge.dll Psapi.lib Advapi32.lib && cl.exe /O2 /LD /EHsc src/native/AhBiFileUnlock.cpp /Fe:AhBiFileUnlock.dll Psapi.lib Advapi32.lib && cl.exe /O2 /LD /EHsc src/native/AhBiCpuTopology.cpp /Fe:AhBiCpuTopology.dll Powrprof.lib && cl.exe /O2 /LD /EHsc src/native/AhBiScmOpt.cpp /Fe:AhBiScmOpt.dll Advapi32.lib && cl.exe /O2 /LD /EHsc src/native/AhBiEvtClean.cpp /Fe:AhBiEvtClean.dll Advapi32.lib && cl.exe /O2 /LD /EHsc src/native/AhBiAudioOpt.cpp /Fe:AhBiAudioOpt.dll Avrt.lib Ole32.lib && cl.exe /O2 /LD /EHsc src/native/AhBiSysRestore.cpp /Fe:AhBiSysRestore.dll Advapi32.lib Shlwapi.lib && cl.exe /O2 /LD /EHsc src/native/AhBiGpuOpt.cpp /Fe:AhBiGpuOpt.dll Advapi32.lib Shlwapi.lib Dxgi.lib && cl.exe /O2 /LD /EHsc src/native/AhBiAutoRun.cpp /Fe:AhBiAutoRun.dll Advapi32.lib Shell32.lib Shlwapi.lib Ole32.lib Version.lib",
     "preview": "vite preview",
     "lint": "tsc --noEmit",
+    "test": "node scripts/run_unit_tests.mjs",
     "start": "electron .",
     "electron:dev": "electron .",
     "electron:build": "vite build && electron-builder --win nsis",
@@ -75,6 +76,7 @@
       "!*.ps1",
       "!*.nsh",
       "!scripts/**/*",
+      "!tests/**/*",
       "!src/**/*",
       "!src-tauri/**/*",
       "!**/node_modules/*/{test,__tests__,tests,powered-test,example,examples,doc,docs,benchmark,benchmarks,demo}",

@@ -13,7 +13,7 @@ export const escapePsString = (str: string | undefined | null): string => {
 
 export const getPowerShellCommandForAction = (action: string, payload?: any): string | null => {
   if (!action) return null;
-  const safePayload = payload || {};
+  const safePayload = payload && typeof payload === 'object' ? payload : {};
 
   switch (action) {
     case 'theme-toggle': {
@@ -88,21 +88,21 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
       return `Unregister-ScheduledTask -TaskName "${name}" -TaskPath "${path}" -Confirm:$false`;
     }
     case 'browser-backup-restore':
-      return payload.cmd;
+      return safePayload.cmd ?? null;
     case 'disk-run-external':
     case 'disk-imaging-op':
-      return typeof payload?.cmd === 'string' ? payload.cmd : (payload?.cmd?.ps || payload?.cmd?.cmd || payload?.ps || payload?.cmd);
+      return typeof safePayload.cmd === 'string' ? safePayload.cmd : (safePayload.cmd?.ps || safePayload.cmd?.cmd || safePayload.ps || null);
     case 'disk-fetch-data':
     case 'disk-check-safety':
     case 'disk-fetch-wim-indices':
     case 'disk-open-explorer':
     case 'chkdsk-fetch-drives':
-      return typeof payload?.cmd === 'string' ? payload.cmd : (payload?.cmd?.ps || payload?.cmd?.cmd || payload?.ps);
+      return typeof safePayload.cmd === 'string' ? safePayload.cmd : (safePayload.cmd?.ps || safePayload.cmd?.cmd || safePayload.ps || null);
     case 'repair-run-external':
-      if (payload.cmds && Array.isArray(payload.cmds)) {
-        return payload.cmds.map((c: any) => typeof c === 'string' ? c : (c.ps || c.cmd)).join('; ');
+      if (safePayload.cmds && Array.isArray(safePayload.cmds)) {
+        return safePayload.cmds.map((c: any) => typeof c === 'string' ? c : (c.ps || c.cmd)).join('; ');
       }
-      return payload.cmd;
+      return safePayload.cmd ?? null;
     case 'repair-check-wifi':
       return `if (!(netsh wlan show profiles | Select-String "All User Profile")) { throw "No profiles" }`;
     case 'repair-fetch-restore-points':
@@ -332,11 +332,14 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
       `.trim();
     }
     case 'app-installation':
-      return payload.cmd;
-    case 'open-log-folder':
-      return `explorer.exe "${payload.safeLogPath}"`;
+      return safePayload.cmd ?? null;
+    case 'open-log-folder': {
+      const safeLogPath = escapePsString(safePayload.safeLogPath);
+      if (!safeLogPath) return null;
+      return `explorer.exe "${safeLogPath}"`;
+    }
     case 'clean-run-raw':
-      return payload.cmd.ps;
+      return typeof safePayload.cmd === 'string' ? safePayload.cmd : (safePayload.cmd?.ps ?? null);
     case 'get-junk-size':
       return `
         $totalSize = 0
@@ -392,7 +395,7 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
     case 'clean-uwp-purge':
       return `Get-ChildItem "$env:LOCALAPPDATA\\Packages\\*\\LocalState\\*" -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force -Recurse -ErrorAction SilentlyContinue; Get-ChildItem "$env:LOCALAPPDATA\\Packages\\*\\LocalCache\\*" -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force -Recurse -ErrorAction SilentlyContinue`;
     case 'clean-app-repair-step':
-      switch (payload.stepId) {
+      switch (safePayload.stepId) {
         case 'init':
           return 'Write-Output "Starting Repair"';
         case 'kill_proc':
@@ -412,18 +415,18 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
         case 'scrub_cache':
           return 'dism /online /cleanup-image /restorehealth';
         case 'finish':
-          return payload.isAborting ? 'Write-Output "Aborted"' : 'Write-Output "Completed"';
+          return safePayload.isAborting ? 'Write-Output "Aborted"' : 'Write-Output "Completed"';
         default:
           return '';
       }
     case 'app-health-init':
     case 'app-health-step':
     case 'app-health-finish':
-      return payload.cmd;
+      return safePayload.cmd ?? null;
     case 'sharing-switch-private':
-      return `Set-NetConnectionProfile -InterfaceAlias "${escapePsString(payload?.alias || '')}" -NetworkCategory Private`;
+      return `Set-NetConnectionProfile -InterfaceAlias "${escapePsString(safePayload.alias || '')}" -NetworkCategory Private`;
     case 'sharing-fix-ntfs':
-      return `icacls "${escapePsString(payload?.safePaths || '')}" /grant "*S-1-1-0:(OI)(CI)F" /T /C /Q`;
+      return `icacls "${escapePsString(safePayload.safePaths || '')}" /grant "*S-1-1-0:(OI)(CI)F" /T /C /Q`;
     case 'sharing-auth-deep-fix':
       return 'cmdkey /list | ForEach-Object{if($_ -match "target="){$t=($_ -split ": ", 2)[1].Trim(); cmdkey /del:$t}}; net use * /delete /y; Get-Service -Name "LanmanWorkstation" | Restart-Service -Force -PassThru';
     case 'sharing-logon-fix':
@@ -529,30 +532,36 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
     case 'sharing-flush-arp-renew-ip':
       return 'arp -d *; ipconfig /flushdns; ipconfig /renew';
     case 'sharing-llmnr-control':
-      return `Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows NT\\DNSClient" -Name "EnableMulticast" -Value ${payload.isEnabling ? 1 : 0} -PassThru`;
+      return `Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows NT\\DNSClient" -Name "EnableMulticast" -Value ${safePayload.isEnabling ? 1 : 0} -PassThru`;
     case 'sharing-toggle':
-      switch (payload.id) {
+      switch (safePayload.id) {
         case 'advancedSharing':
-          return payload.newState ? 'Set-ItemProperty -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced" -Name "SharingWizardOn" -Value 0 -Type DWord -Force -PassThru' : 'Set-ItemProperty -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced" -Name "SharingWizardOn" -Value 1 -Type DWord -Force -PassThru';
+          return safePayload.newState ? 'Set-ItemProperty -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced" -Name "SharingWizardOn" -Value 0 -Type DWord -Force -PassThru' : 'Set-ItemProperty -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced" -Name "SharingWizardOn" -Value 1 -Type DWord -Force -PassThru';
         case 'pathProtection':
-          return payload.newState ? 'Set-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Parameters" -Name "NoPathDisclosure" -Value 1 -Type DWord -Force -PassThru' : 'Set-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Parameters" -Name "NoPathDisclosure" -Value 0 -Type DWord -Force -PassThru';
+          return safePayload.newState ? 'Set-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Parameters" -Name "NoPathDisclosure" -Value 1 -Type DWord -Force -PassThru' : 'Set-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Parameters" -Name "NoPathDisclosure" -Value 0 -Type DWord -Force -PassThru';
         case 'passwordSharing':
-          return payload.newState ? 'Set-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Lsa" -Name "everyoneincludesanonymous" -Value 0 -Type DWord -Force -PassThru' : 'Set-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Lsa" -Name "everyoneincludesanonymous" -Value 1 -Type DWord -Force -PassThru';
+          return safePayload.newState ? 'Set-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Lsa" -Name "everyoneincludesanonymous" -Value 0 -Type DWord -Force -PassThru' : 'Set-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Lsa" -Name "everyoneincludesanonymous" -Value 1 -Type DWord -Force -PassThru';
         case 'smb1':
-          return payload.newState ? 'Enable-WindowsOptionalFeature -Online -FeatureName "SMB1Protocol" -NoRestart' : 'Disable-WindowsOptionalFeature -Online -FeatureName "SMB1Protocol" -NoRestart';
+          return safePayload.newState ? 'Enable-WindowsOptionalFeature -Online -FeatureName "SMB1Protocol" -NoRestart' : 'Disable-WindowsOptionalFeature -Online -FeatureName "SMB1Protocol" -NoRestart';
         case 'smbSigning':
-          return payload.newState ? 'Set-SmbServerConfiguration -RequireSecuritySignature $false -Force; Set-SmbClientConfiguration -RequireSecuritySignature $false -Force' : 'Set-SmbServerConfiguration -RequireSecuritySignature $true -Force; Set-SmbClientConfiguration -RequireSecuritySignature $true -Force';
+          return safePayload.newState ? 'Set-SmbServerConfiguration -RequireSecuritySignature $false -Force; Set-SmbClientConfiguration -RequireSecuritySignature $false -Force' : 'Set-SmbServerConfiguration -RequireSecuritySignature $true -Force; Set-SmbClientConfiguration -RequireSecuritySignature $true -Force';
         case 'netDiscovery':
-          return payload.newState ? '# NATIVE SYSTEM COMMANDS: Activate Network Discovery\n$svcs = "fdPHost", "FDResPub", "SSDPSrv", "upnphost"; foreach($s in $svcs) { Set-Service -Name $s -StartupType Automatic; Start-Service -Name $s -ErrorAction SilentlyContinue }; netsh advfirewall firewall set rule group="@FirewallAPI.dll,-28502" new enable=Yes; netsh advfirewall firewall set rule group="@FirewallAPI.dll,-28537" new enable=Yes; netsh advfirewall firewall set rule group="@FirewallAPI.dll,-31267" new enable=Yes' : '# NATIVE SYSTEM COMMANDS: Deactivate Network Discovery\nnetsh advfirewall firewall set rule group="@FirewallAPI.dll,-28502" new enable=No; netsh advfirewall firewall set rule group="@FirewallAPI.dll,-28537" new enable=No; netsh advfirewall firewall set rule group="@FirewallAPI.dll,-31267" new enable=No; $svcs = "fdPHost", "FDResPub"; foreach($s in $svcs) { Stop-Service -Name $s -Force -ErrorAction SilentlyContinue }';
+          return safePayload.newState ? '# NATIVE SYSTEM COMMANDS: Activate Network Discovery\n$svcs = "fdPHost", "FDResPub", "SSDPSrv", "upnphost"; foreach($s in $svcs) { Set-Service -Name $s -StartupType Automatic; Start-Service -Name $s -ErrorAction SilentlyContinue }; netsh advfirewall firewall set rule group="@FirewallAPI.dll,-28502" new enable=Yes; netsh advfirewall firewall set rule group="@FirewallAPI.dll,-28537" new enable=Yes; netsh advfirewall firewall set rule group="@FirewallAPI.dll,-31267" new enable=Yes' : '# NATIVE SYSTEM COMMANDS: Deactivate Network Discovery\nnetsh advfirewall firewall set rule group="@FirewallAPI.dll,-28502" new enable=No; netsh advfirewall firewall set rule group="@FirewallAPI.dll,-28537" new enable=No; netsh advfirewall firewall set rule group="@FirewallAPI.dll,-31267" new enable=No; $svcs = "fdPHost", "FDResPub"; foreach($s in $svcs) { Stop-Service -Name $s -Force -ErrorAction SilentlyContinue }';
         case 'netbios':
-          return payload.newState ? '# BYPASS MODE: Force Enable NetBIOS via Registry\n$path = "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\NetBT\\Parameters\\Interfaces"; Get-ChildItem $path | ForEach-Object { Set-ItemProperty -Path $_.PSPath -Name "NetbiosOptions" -Value 1 -Force -ErrorAction SilentlyContinue }; Write-Output "NetBIOS Forced to ON in Registry"' : '# BYPASS MODE: Force Disable NetBIOS via Registry\n$path = "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\NetBT\\Parameters\\Interfaces"; Get-ChildItem $path | ForEach-Object { Set-ItemProperty -Path $_.PSPath -Name "NetbiosOptions" -Value 2 -Force -ErrorAction SilentlyContinue }; Write-Output "NetBIOS Forced to OFF in Registry"';
+          return safePayload.newState ? '# BYPASS MODE: Force Enable NetBIOS via Registry\n$path = "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\NetBT\\Parameters\\Interfaces"; Get-ChildItem $path | ForEach-Object { Set-ItemProperty -Path $_.PSPath -Name "NetbiosOptions" -Value 1 -Force -ErrorAction SilentlyContinue }; Write-Output "NetBIOS Forced to ON in Registry"' : '# BYPASS MODE: Force Disable NetBIOS via Registry\n$path = "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\NetBT\\Parameters\\Interfaces"; Get-ChildItem $path | ForEach-Object { Set-ItemProperty -Path $_.PSPath -Name "NetbiosOptions" -Value 2 -Force -ErrorAction SilentlyContinue }; Write-Output "NetBIOS Forced to OFF in Registry"';
         default:
           return '';
       }
-    case 'sharing-stop-share':
-      return `net share "${payload.safeName}" /delete /y`;
-    case 'sharing-toggle-service':
-      return payload.isRunning ? `Stop-Service -Name "${payload.serviceName}" -Force -PassThru` : `Start-Service -Name "${payload.serviceName}" -PassThru`;
+    case 'sharing-stop-share': {
+      const shareName = escapePsString(safePayload.safeName);
+      if (!shareName) return null;
+      return `net share "${shareName}" /delete /y`;
+    }
+    case 'sharing-toggle-service': {
+      const svcName = escapePsString(safePayload.serviceName);
+      if (!svcName) return null;
+      return safePayload.isRunning ? `Stop-Service -Name "${svcName}" -Force -PassThru` : `Start-Service -Name "${svcName}" -PassThru`;
+    }
     case 'defender-get-exclusions':
       return `
         $pref = Get-MpPreference -ErrorAction SilentlyContinue
@@ -567,36 +576,38 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
         ConvertTo-Json $res -Compress
       `.trim();
     case 'defender-add-exclusion': {
-      const type = payload.type;
-      const value = payload.value;
+      const type = safePayload.type;
+      const value = escapePsString(safePayload.value);
+      if (!value) return '';
       if (type === 'path') return `Add-MpPreference -ExclusionPath "${value}" -ErrorAction Stop`;
       if (type === 'extension') return `Add-MpPreference -ExclusionExtension "${value}" -ErrorAction Stop`;
       if (type === 'process') return `Add-MpPreference -ExclusionProcess "${value}" -ErrorAction Stop`;
       return '';
     }
     case 'defender-remove-exclusion': {
-      const type = payload.type;
-      const value = payload.value;
+      const type = safePayload.type;
+      const value = escapePsString(safePayload.value);
+      if (!value) return '';
       if (type === 'path') return `Remove-MpPreference -ExclusionPath "${value}" -ErrorAction Stop`;
       if (type === 'extension') return `Remove-MpPreference -ExclusionExtension "${value}" -ErrorAction Stop`;
       if (type === 'process') return `Remove-MpPreference -ExclusionProcess "${value}" -ErrorAction Stop`;
       return '';
     }
     case 'defender-bulk-add': {
-      const paths = payload.paths || [];
-      const extensions = payload.extensions || [];
-      const processes = payload.processes || [];
+      const paths = Array.isArray(safePayload.paths) ? safePayload.paths : [];
+      const extensions = Array.isArray(safePayload.extensions) ? safePayload.extensions : [];
+      const processes = Array.isArray(safePayload.processes) ? safePayload.processes : [];
       let cmd = '';
       if (paths.length > 0) {
-        const formatted = paths.map((p: string) => `"${p}"`).join(', ');
+        const formatted = paths.map((p: string) => `"${escapePsString(p)}"`).join(', ');
         cmd += `Add-MpPreference -ExclusionPath @(${formatted}) -ErrorAction SilentlyContinue; `;
       }
       if (extensions.length > 0) {
-        const formatted = extensions.map((e: string) => `"${e}"`).join(', ');
+        const formatted = extensions.map((e: string) => `"${escapePsString(e)}"`).join(', ');
         cmd += `Add-MpPreference -ExclusionExtension @(${formatted}) -ErrorAction SilentlyContinue; `;
       }
       if (processes.length > 0) {
-        const formatted = processes.map((p: string) => `"${p}"`).join(', ');
+        const formatted = processes.map((p: string) => `"${escapePsString(p)}"`).join(', ');
         cmd += `Add-MpPreference -ExclusionProcess @(${formatted}) -ErrorAction SilentlyContinue; `;
       }
       return cmd.trim();
@@ -606,58 +617,58 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
     case 'sharing-open-windows-sharing-settings':
       return 'control.exe /name Microsoft.NetworkAndSharingCenter /page Advanced';
     case 'sharing-wizard-step':
-      if (payload.stepIndex === -1) return 'Write-Output "Wizard Init"';
-      switch (payload.mode) {
+      if (safePayload.stepIndex === -1) return 'Write-Output "Wizard Init"';
+      switch (safePayload.mode) {
         case 'host':
-          if (payload.stepIndex === 0) return 'netsh advfirewall firewall set rule group="File and Printer Sharing" new enable=Yes';
-          if (payload.stepIndex === 1) return 'Set-Service -Name "LanmanServer" -StartupType Automatic; Start-Service -Name "LanmanServer" -ErrorAction SilentlyContinue';
-          if (payload.stepIndex === 2) return 'reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa" /v everyoneincludesanonymous /t REG_DWORD /d 1 /f; reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa" /v restrictanonymous /t REG_DWORD /d 0 /f';
-          if (payload.stepIndex === 3) return 'Set-SmbServerConfiguration -RequireSecuritySignature $false -Force';
-          if (payload.stepIndex === 4) return 'Set-SmbServerConfiguration -EnableSMB1Protocol $false -Force -ErrorAction SilentlyContinue';
-          if (payload.stepIndex === 5) return 'Enable-NetAdapterBinding -ComponentID ms_smb -ErrorAction SilentlyContinue';
-          if (payload.stepIndex === 6) return 'Write-Output "NTFS Permissions injected"';
+          if (safePayload.stepIndex === 0) return 'netsh advfirewall firewall set rule group="File and Printer Sharing" new enable=Yes';
+          if (safePayload.stepIndex === 1) return 'Set-Service -Name "LanmanServer" -StartupType Automatic; Start-Service -Name "LanmanServer" -ErrorAction SilentlyContinue';
+          if (safePayload.stepIndex === 2) return 'reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa" /v everyoneincludesanonymous /t REG_DWORD /d 1 /f; reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa" /v restrictanonymous /t REG_DWORD /d 0 /f';
+          if (safePayload.stepIndex === 3) return 'Set-SmbServerConfiguration -RequireSecuritySignature $false -Force';
+          if (safePayload.stepIndex === 4) return 'Set-SmbServerConfiguration -EnableSMB1Protocol $false -Force -ErrorAction SilentlyContinue';
+          if (safePayload.stepIndex === 5) return 'Enable-NetAdapterBinding -ComponentID ms_smb -ErrorAction SilentlyContinue';
+          if (safePayload.stepIndex === 6) return 'Write-Output "NTFS Permissions injected"';
           break;
         case 'client':
-          if (payload.stepIndex === 0) return 'Set-Service -Name "LanmanWorkstation" -StartupType Automatic; Start-Service -Name "LanmanWorkstation" -ErrorAction SilentlyContinue';
-          if (payload.stepIndex === 1) return 'Set-Service -Name "fdPHost" -StartupType Automatic; Start-Service -Name "fdPHost" -ErrorAction SilentlyContinue; Set-Service -Name "FDResPub" -StartupType Automatic; Start-Service -Name "FDResPub" -ErrorAction SilentlyContinue';
-          if (payload.stepIndex === 2) return 'Enable-WindowsOptionalFeature -Online -FeatureName "SMB1Protocol-Client" -NoRestart -ErrorAction SilentlyContinue';
-          if (payload.stepIndex === 3) return 'Set-SmbClientConfiguration -RequireSecuritySignature $false -Force; reg add "HKLM\\SYSTEM\\CurrentControlSet\\Services\\LanmanWorkstation\\Parameters" /v AllowInsecureGuestAuth /t REG_DWORD /d 1 /f';
-          if (payload.stepIndex === 4) return '$path = "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\NetBT\\Parameters\\Interfaces"; Get-ChildItem $path | ForEach-Object { Set-ItemProperty -Path $_.PSPath -Name "NetbiosOptions" -Value 1 -Force -ErrorAction SilentlyContinue }';
-          if (payload.stepIndex === 5) return 'reg add "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows NT\\DNSClient" /v EnableMulticast /t REG_DWORD /d 1 /f';
-          if (payload.stepIndex === 6) return 'Write-Output "Adapter priority optimized"';
+          if (safePayload.stepIndex === 0) return 'Set-Service -Name "LanmanWorkstation" -StartupType Automatic; Start-Service -Name "LanmanWorkstation" -ErrorAction SilentlyContinue';
+          if (safePayload.stepIndex === 1) return 'Set-Service -Name "fdPHost" -StartupType Automatic; Start-Service -Name "fdPHost" -ErrorAction SilentlyContinue; Set-Service -Name "FDResPub" -StartupType Automatic; Start-Service -Name "FDResPub" -ErrorAction SilentlyContinue';
+          if (safePayload.stepIndex === 2) return 'Enable-WindowsOptionalFeature -Online -FeatureName "SMB1Protocol-Client" -NoRestart -ErrorAction SilentlyContinue';
+          if (safePayload.stepIndex === 3) return 'Set-SmbClientConfiguration -RequireSecuritySignature $false -Force; reg add "HKLM\\SYSTEM\\CurrentControlSet\\Services\\LanmanWorkstation\\Parameters" /v AllowInsecureGuestAuth /t REG_DWORD /d 1 /f';
+          if (safePayload.stepIndex === 4) return '$path = "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\NetBT\\Parameters\\Interfaces"; Get-ChildItem $path | ForEach-Object { Set-ItemProperty -Path $_.PSPath -Name "NetbiosOptions" -Value 1 -Force -ErrorAction SilentlyContinue }';
+          if (safePayload.stepIndex === 5) return 'reg add "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows NT\\DNSClient" /v EnableMulticast /t REG_DWORD /d 1 /f';
+          if (safePayload.stepIndex === 6) return 'Write-Output "Adapter priority optimized"';
           break;
         case 'deep_repair':
-          if (payload.stepIndex === 0) return 'netsh winsock reset; netsh int ip reset';
-          if (payload.stepIndex === 1) return 'ipconfig /flushdns; arp -d *';
-          if (payload.stepIndex === 2) return 'cmdkey /list | Select-String -Pattern "Target: " | ForEach-Object { cmdkey /delete:($_.ToString() -replace "Target: ","").Trim() }';
-          if (payload.stepIndex === 3) return 'Restart-Service -Name "fdPHost", "FDResPub" -Force -ErrorAction SilentlyContinue';
-          if (payload.stepIndex === 4) return 'netsh advfirewall firewall add rule name="SMB-In" dir=in action=allow protocol=TCP localport=445; netsh advfirewall firewall add rule name="NetBIOS-In" dir=in action=allow protocol=TCP localport=139';
+          if (safePayload.stepIndex === 0) return 'netsh winsock reset; netsh int ip reset';
+          if (safePayload.stepIndex === 1) return 'ipconfig /flushdns; arp -d *';
+          if (safePayload.stepIndex === 2) return 'cmdkey /list | Select-String -Pattern "Target: " | ForEach-Object { cmdkey /delete:($_.ToString() -replace "Target: ","").Trim() }';
+          if (safePayload.stepIndex === 3) return 'Restart-Service -Name "fdPHost", "FDResPub" -Force -ErrorAction SilentlyContinue';
+          if (safePayload.stepIndex === 4) return 'netsh advfirewall firewall add rule name="SMB-In" dir=in action=allow protocol=TCP localport=445; netsh advfirewall firewall add rule name="NetBIOS-In" dir=in action=allow protocol=TCP localport=139';
           break;
         case 'hardening':
-          if (payload.stepIndex === 0) return 'try { Get-SmbShare -ErrorAction Stop | Where-Object { $_.Name -notmatch "^.*\\$$" -and $_.Name -ne "IPC$" -and $_.Name -ne "ADMIN$" -and $_.Name -ne "C$" } | Remove-SmbShare -Force -ErrorAction SilentlyContinue } catch { }; Write-Output "Shares removed"';
-          if (payload.stepIndex === 1) return 'reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa" /v restrictanonymous /t REG_DWORD /d 1 /f; Write-Output "Guest access blocked"';
-          if (payload.stepIndex === 2) return 'Disable-WindowsOptionalFeature -Online -FeatureName "SMB1Protocol" -NoRestart -ErrorAction SilentlyContinue; Write-Output "SMB 1.0 removed"';
-          if (payload.stepIndex === 3) return 'netsh advfirewall firewall set rule group="File and Printer Sharing" new enable=No; Write-Output "Firewall rules closed"';
-          if (payload.stepIndex === 4) return '$svcs = "LanmanServer", "fdPHost", "FDResPub", "SSDPSrv", "upnphost"; foreach($s in $svcs) { Stop-Service -Name $s -Force -ErrorAction SilentlyContinue; Set-Service -Name $s -StartupType Disabled -ErrorAction SilentlyContinue }; Write-Output "Services disabled"';
+          if (safePayload.stepIndex === 0) return 'try { Get-SmbShare -ErrorAction Stop | Where-Object { $_.Name -notmatch "^.*\\$$" -and $_.Name -ne "IPC$" -and $_.Name -ne "ADMIN$" -and $_.Name -ne "C$" } | Remove-SmbShare -Force -ErrorAction SilentlyContinue } catch { }; Write-Output "Shares removed"';
+          if (safePayload.stepIndex === 1) return 'reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa" /v restrictanonymous /t REG_DWORD /d 1 /f; Write-Output "Guest access blocked"';
+          if (safePayload.stepIndex === 2) return 'Disable-WindowsOptionalFeature -Online -FeatureName "SMB1Protocol" -NoRestart -ErrorAction SilentlyContinue; Write-Output "SMB 1.0 removed"';
+          if (safePayload.stepIndex === 3) return 'netsh advfirewall firewall set rule group="File and Printer Sharing" new enable=No; Write-Output "Firewall rules closed"';
+          if (safePayload.stepIndex === 4) return '$svcs = "LanmanServer", "fdPHost", "FDResPub", "SSDPSrv", "upnphost"; foreach($s in $svcs) { Stop-Service -Name $s -Force -ErrorAction SilentlyContinue; Set-Service -Name $s -StartupType Disabled -ErrorAction SilentlyContinue }; Write-Output "Services disabled"';
           break;
         case 'stop_host':
-          if (payload.stepIndex === 0) return 'try { Get-SmbShare -ErrorAction Stop | Where-Object { $_.Name -notmatch "^.*\\$$" -and $_.Name -ne "IPC$" -and $_.Name -ne "ADMIN$" -and $_.Name -ne "C$" } | Remove-SmbShare -Force -ErrorAction SilentlyContinue } catch { }; Write-Output "Shares removed"';
-          if (payload.stepIndex === 1) return 'netsh advfirewall firewall set rule group="File and Printer Sharing" new enable=No; Write-Output "Firewall rules closed"';
-          if (payload.stepIndex === 2) return '$svcs = "LanmanServer", "fdPHost", "FDResPub", "SSDPSrv", "upnphost"; foreach($s in $svcs) { Stop-Service -Name $s -Force -ErrorAction SilentlyContinue; Set-Service -Name $s -StartupType Disabled -ErrorAction SilentlyContinue }; Write-Output "Services disabled"';
-          if (payload.stepIndex === 3) return 'reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa" /v everyoneincludesanonymous /t REG_DWORD /d 0 /f; Write-Output "Anonymous access blocked"';
-          if (payload.stepIndex === 4) return 'Set-SmbServerConfiguration -RequireSecuritySignature $true -Force; Write-Output "Security signature required"';
+          if (safePayload.stepIndex === 0) return 'try { Get-SmbShare -ErrorAction Stop | Where-Object { $_.Name -notmatch "^.*\\$$" -and $_.Name -ne "IPC$" -and $_.Name -ne "ADMIN$" -and $_.Name -ne "C$" } | Remove-SmbShare -Force -ErrorAction SilentlyContinue } catch { }; Write-Output "Shares removed"';
+          if (safePayload.stepIndex === 1) return 'netsh advfirewall firewall set rule group="File and Printer Sharing" new enable=No; Write-Output "Firewall rules closed"';
+          if (safePayload.stepIndex === 2) return '$svcs = "LanmanServer", "fdPHost", "FDResPub", "SSDPSrv", "upnphost"; foreach($s in $svcs) { Stop-Service -Name $s -Force -ErrorAction SilentlyContinue; Set-Service -Name $s -StartupType Disabled -ErrorAction SilentlyContinue }; Write-Output "Services disabled"';
+          if (safePayload.stepIndex === 3) return 'reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa" /v everyoneincludesanonymous /t REG_DWORD /d 0 /f; Write-Output "Anonymous access blocked"';
+          if (safePayload.stepIndex === 4) return 'Set-SmbServerConfiguration -RequireSecuritySignature $true -Force; Write-Output "Security signature required"';
           break;
         case 'restore_client':
-          if (payload.stepIndex === 0) return 'Set-SmbClientConfiguration -RequireSecuritySignature $true -Force';
-          if (payload.stepIndex === 1) return 'reg add "HKLM\\SYSTEM\\CurrentControlSet\\Services\\LanmanWorkstation\\Parameters" /v AllowInsecureGuestAuth /t REG_DWORD /d 0 /f';
-          if (payload.stepIndex === 2) return 'Disable-WindowsOptionalFeature -Online -FeatureName "SMB1Protocol-Client" -NoRestart -ErrorAction SilentlyContinue';
-          if (payload.stepIndex === 3) return 'netsh advfirewall firewall set rule group="Network Discovery" new enable=No';
-          if (payload.stepIndex === 4) return '$path = "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\NetBT\\Parameters\\Interfaces"; Get-ChildItem $path | ForEach-Object { Set-ItemProperty -Path $_.PSPath -Name "NetbiosOptions" -Value 0 -Force -ErrorAction SilentlyContinue }';
+          if (safePayload.stepIndex === 0) return 'Set-SmbClientConfiguration -RequireSecuritySignature $true -Force';
+          if (safePayload.stepIndex === 1) return 'reg add "HKLM\\SYSTEM\\CurrentControlSet\\Services\\LanmanWorkstation\\Parameters" /v AllowInsecureGuestAuth /t REG_DWORD /d 0 /f';
+          if (safePayload.stepIndex === 2) return 'Disable-WindowsOptionalFeature -Online -FeatureName "SMB1Protocol-Client" -NoRestart -ErrorAction SilentlyContinue';
+          if (safePayload.stepIndex === 3) return 'netsh advfirewall firewall set rule group="Network Discovery" new enable=No';
+          if (safePayload.stepIndex === 4) return '$path = "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\NetBT\\Parameters\\Interfaces"; Get-ChildItem $path | ForEach-Object { Set-ItemProperty -Path $_.PSPath -Name "NetbiosOptions" -Value 0 -Force -ErrorAction SilentlyContinue }';
           break;
       }
       return 'Write-Output "Step completed"';
     case 'accounts-run-raw':
-      return payload.cmd;
+      return safePayload.cmd ?? null;
     case 'accounts-clone-default-profile': {
       return `
         $ErrorActionPreference = "SilentlyContinue";
@@ -732,10 +743,10 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
     case 'accounts-create-share-preset':
       return `$ErrorActionPreference = "SilentlyContinue"; New-LocalUser -Name "Guest_Share" -Password (ConvertTo-SecureString "1234" -AsPlainText -Force) -Description "AhBiYoutHelper Share Preset"; Enable-LocalUser -Name "Guest_Share"; if (-not $?) { cmd.exe /c "net user Guest_Share 1234 /add" }`;
     case 'accounts-offline-modify': {
-      const samPath = escapePsString(payload?.samPath);
-      const username = escapePsString(payload?.username);
-      const action = payload?.action;
-      const newPass = escapePsString(payload?.newPassword);
+      const samPath = escapePsString(safePayload.samPath);
+      const username = escapePsString(safePayload.username);
+      const action = escapePsString(safePayload.action);
+      const newPass = escapePsString(safePayload.newPassword);
 
       return `
         $ErrorActionPreference = "SilentlyContinue";
@@ -799,7 +810,7 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
       `.trim();
     }
     case 'accounts-offline-repair': {
-      const samPath = escapePsString(payload?.samPath);
+      const samPath = escapePsString(safePayload.samPath);
       return `
         $ErrorActionPreference = "SilentlyContinue";
         $samPath = "${samPath}";
@@ -862,14 +873,18 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
         }
       `.trim();
     case 'service-control': {
-      const { name, action: svcAction, startType } = payload;
+      const name = escapePsString(safePayload.name);
+      if (!name) return null;
+      const svcAction = safePayload.action;
+      const rawStart = String(safePayload.startType || 'Automatic');
+      const startType = ['Automatic', 'Manual', 'Disabled'].includes(rawStart) ? rawStart : 'Automatic';
       if (svcAction === 'start') return `Start-Service -Name "${name}" -PassThru`;
       if (svcAction === 'stop') return `Stop-Service -Name "${name}" -Force -PassThru`;
       if (svcAction === 'restart') return `Restart-Service -Name "${name}" -Force -PassThru`;
       if (svcAction === 'disable') return `Set-Service -Name "${name}" -StartupType Disabled; Stop-Service -Name "${name}" -Force -ErrorAction SilentlyContinue`;
       if (svcAction === 'enable' || svcAction === 'auto') return `Set-Service -Name "${name}" -StartupType Automatic; Start-Service -Name "${name}" -ErrorAction SilentlyContinue`;
       if (svcAction === 'manual') return `Set-Service -Name "${name}" -StartupType Manual`;
-      if (svcAction === 'set-starttype') return `Set-Service -Name "${name}" -StartupType ${startType || 'Automatic'}`;
+      if (svcAction === 'set-starttype') return `Set-Service -Name "${name}" -StartupType ${startType}`;
       return null;
     }
     case 'get-startup-apps':
@@ -980,31 +995,35 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
         }
       `.trim();
     case 'startup-control': {
-      const realName = payload.realName || payload.RealName || payload.name || payload.Name;
-      const location = payload.location || payload.Location || "";
-      const action = payload.action || payload.Action;
-      let path = payload.path || payload.Path || "";
-      const isRegistry = String(location).includes("Run") || String(path).includes("Run");
+      const rawRealName = safePayload.realName || safePayload.RealName || safePayload.name || safePayload.Name;
+      const location = String(safePayload.location || safePayload.Location || '');
+      const action = safePayload.action || safePayload.Action;
+      let path = String(safePayload.path || safePayload.Path || '');
+      const isRegistry = location.includes('Run') || path.includes('Run');
 
       if (!path) {
-        if (location.includes("32-bit") || location.includes("WOW6432Node")) {
-          path = "HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run";
-        } else if (location.includes("HKLM")) {
-          path = "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run";
-        } else if (location.includes("HKCU")) {
-          path = "HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run";
+        if (location.includes('32-bit') || location.includes('WOW6432Node')) {
+          path = 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run';
+        } else if (location.includes('HKLM')) {
+          path = 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run';
+        } else if (location.includes('HKCU')) {
+          path = 'HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run';
         }
       }
-      
+
       // Ensure path format
-      if (path.startsWith("HKLM\\")) path = "HKLM:\\" + path.substring(5);
-      if (path.startsWith("HKCU\\")) path = "HKCU:\\" + path.substring(5);
-      
+      if (path.startsWith('HKLM\\')) path = 'HKLM:\\' + path.substring(5);
+      if (path.startsWith('HKCU\\')) path = 'HKCU:\\' + path.substring(5);
+
+      const safePath = escapePsString(path);
+      const safeRealName = escapePsString(rawRealName);
+      if (!safeRealName || !safePath) return null;
+
       if (action === 'delete') {
         if (isRegistry) {
           return `
-            $p = "${path}".Trim()
-            $vName = "${realName}"
+            $p = "${safePath}".Trim()
+            $vName = "${safeRealName}"
             if ($p -match '^(HKLM|HKCU):?\\\\') {
               $regRoot = if ($p -match '^HKLM') { 'HKLM' } else { 'HKCU' }
               $sub = $p -replace '^(HKLM|HKCU):?\\\\', ''
@@ -1016,27 +1035,31 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
           `.trim();
         }
         return `
-          if (Test-Path -LiteralPath "${path}") {
-            Set-ItemProperty -LiteralPath "${path}" -Name Attributes -Value Normal -ErrorAction SilentlyContinue
-            attrib -r -s -h "${path}" 2>$null
-            Remove-Item -LiteralPath "${path}" -Force -ErrorAction SilentlyContinue
+          if (Test-Path -LiteralPath "${safePath}") {
+            Set-ItemProperty -LiteralPath "${safePath}" -Name Attributes -Value Normal -ErrorAction SilentlyContinue
+            attrib -r -s -h "${safePath}" 2>$null
+            Remove-Item -LiteralPath "${safePath}" -Force -ErrorAction SilentlyContinue
           }
         `.trim();
       }
       if (action === 'disable') {
-        const newName = isRegistry ? `[DISABLED] ${realName.replace("[DISABLED] ", "")}` : `${realName.replace(".disabled", "")}.disabled`;
-        if (isRegistry) return `Rename-ItemProperty -LiteralPath "${path}" -Name "${realName}" -NewName "${newName}" -Force -ErrorAction SilentlyContinue`;
-        return `Rename-Item -LiteralPath "${path}" -NewName "${newName}" -Force -ErrorAction SilentlyContinue`;
+        const rawNewName = isRegistry ? `[DISABLED] ${String(rawRealName).replace('[DISABLED] ', '')}` : `${String(rawRealName).replace('.disabled', '')}.disabled`;
+        const safeNewName = escapePsString(rawNewName);
+        if (isRegistry) return `Rename-ItemProperty -LiteralPath "${safePath}" -Name "${safeRealName}" -NewName "${safeNewName}" -Force -ErrorAction SilentlyContinue`;
+        return `Rename-Item -LiteralPath "${safePath}" -NewName "${safeNewName}" -Force -ErrorAction SilentlyContinue`;
       }
       if (action === 'enable') {
-        const cleanName = isRegistry ? realName.replace("[DISABLED] ", "") : realName.replace(".disabled", "");
-        if (isRegistry) return `Rename-ItemProperty -LiteralPath "${path}" -Name "${realName}" -NewName "${cleanName}" -Force -ErrorAction SilentlyContinue`;
-        return `Rename-Item -LiteralPath "${path}" -NewName "${cleanName}" -Force -ErrorAction SilentlyContinue`;
+        const rawCleanName = isRegistry ? String(rawRealName).replace('[DISABLED] ', '') : String(rawRealName).replace('.disabled', '');
+        const safeCleanName = escapePsString(rawCleanName);
+        if (isRegistry) return `Rename-ItemProperty -LiteralPath "${safePath}" -Name "${safeRealName}" -NewName "${safeCleanName}" -Force -ErrorAction SilentlyContinue`;
+        return `Rename-Item -LiteralPath "${safePath}" -NewName "${safeCleanName}" -Force -ErrorAction SilentlyContinue`;
       }
       return null;
     }
-    case 'shutdown-timer-start':
-      return `shutdown -s -t ${payload.seconds}`;
+    case 'shutdown-timer-start': {
+      const secs = Math.max(0, Math.min(315360000, Math.trunc(Number(safePayload.seconds) || 0)));
+      return `shutdown -s -t ${secs}`;
+    }
     case 'shutdown-timer-abort':
       return 'shutdown -a';
     case 'get-power-settings':
@@ -1160,7 +1183,7 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
         }
       `;
     case 'set-ultimate-plan':
-      return payload.isOn ? `
+      return safePayload.isOn ? `
         $existing = powercfg /l | Select-String "e9a42b02-d5df-448d-aa00-03f14749eb61"
         if (-not $existing) { $existing = powercfg /l | Select-String "Ultimate Performance" }
         if (-not $existing) { $existing = powercfg /l | Select-String "최고의 성능" }
@@ -1190,7 +1213,7 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
         Start-Sleep -Milliseconds 300
       `;
     case 'set-hw-power-optimize':
-      return payload.isOn ? `
+      return safePayload.isOn ? `
         # USB Selective Suspend Off (48e6b7a6-50f5-4760-a579-a420f5b70477)
         powercfg -setacvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4760-a579-a420f5b70477 0
         powercfg -setdcvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4760-a579-a420f5b70477 0
@@ -1214,7 +1237,7 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
         Start-Sleep -Milliseconds 300
       `;
     case 'set-nic-power-optimize':
-      return payload.isOn ? `
+      return safePayload.isOn ? `
         Get-NetAdapter | Where-Object { $_.Status -eq "Up" } | Set-NetAdapterAdvancedProperty -DisplayName "Energy Efficient Ethernet" -DisplayValue "Disabled" -ErrorAction SilentlyContinue
         powercfg -setacvalueindex SCHEME_CURRENT 501a4d13-42af-4448-9c0e-43459f3f08b9 ee12f906-d277-404b-b6da-e5fa1a576df5 0
         powercfg -setactive SCHEME_CURRENT
@@ -1230,7 +1253,7 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
         Start-Sleep -Milliseconds 300
       `;
     case 'set-fast-startup':
-      return payload.isOn ? `
+      return safePayload.isOn ? `
         powercfg -h on
         New-Item -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power" -Force -ErrorAction SilentlyContinue | Out-Null
         Set-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power" -Name "HiberbootEnabled" -Value 1 -Force -ErrorAction SilentlyContinue
@@ -1241,7 +1264,7 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
         Start-Sleep -Milliseconds 300
       `;
     case 'set-hibernate':
-      return payload.isOn ? `
+      return safePayload.isOn ? `
         powercfg -h on
         New-Item -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Power" -Force -ErrorAction SilentlyContinue | Out-Null
         Set-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Power" -Name "HibernateEnabled" -Value 1 -Force -ErrorAction SilentlyContinue
@@ -1253,7 +1276,7 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
         Start-Sleep -Milliseconds 300
       `;
     case 'set-wol-optimize':
-      return payload.isOn ? `
+      return safePayload.isOn ? `
         $adapters = Get-NetAdapter | Where-Object { $_.Status -eq "Up" -and $_.Virtual -eq $false }
         foreach ($adapter in $adapters) {
             Set-NetAdapterPowerManagement -Name $adapter.Name -WakeOnMagicPacket Enabled -ErrorAction SilentlyContinue
@@ -1275,8 +1298,11 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
         powercfg -setactive SCHEME_CURRENT
         Start-Sleep -Milliseconds 500
       `;
-    case 'set-power-timeouts':
-      return `powercfg -change -monitor-timeout-ac ${payload.monitorTimeout}; powercfg -change -standby-timeout-ac ${payload.sleepTimeout}; Start-Sleep -Milliseconds 500`;
+    case 'set-power-timeouts': {
+      const mTimeout = Math.max(0, Math.min(99999, Math.trunc(Number(safePayload.monitorTimeout) || 0)));
+      const sTimeout = Math.max(0, Math.min(99999, Math.trunc(Number(safePayload.sleepTimeout) || 0)));
+      return `powercfg -change -monitor-timeout-ac ${mTimeout}; powercfg -change -standby-timeout-ac ${sTimeout}; Start-Sleep -Milliseconds 500`;
+    }
     case 'open-advanced-power':
       return `
         try {
@@ -1310,10 +1336,16 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
           Write-Output "null"
         }
       `;
-    case 'set-active-power-plan':
-      return `powercfg -setactive ${payload.guid}; Start-Sleep -Milliseconds 500`;
-    case 'set-cpu-power-policy':
-      return `powercfg -setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN ${payload.cpuMin}; powercfg -setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMAX ${payload.cpuMax}; powercfg -setactive SCHEME_CURRENT; Start-Sleep -Milliseconds 500`;
+    case 'set-active-power-plan': {
+      const guid = String(safePayload.guid || '').trim();
+      if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(guid)) return null;
+      return `powercfg -setactive ${guid}; Start-Sleep -Milliseconds 500`;
+    }
+    case 'set-cpu-power-policy': {
+      const cpuMin = Math.max(0, Math.min(100, Math.trunc(Number(safePayload.cpuMin) || 0)));
+      const cpuMax = Math.max(0, Math.min(100, Math.trunc(Number(safePayload.cpuMax) || 100)));
+      return `powercfg -setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN ${cpuMin}; powercfg -setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMAX ${cpuMax}; powercfg -setactive SCHEME_CURRENT; Start-Sleep -Milliseconds 500`;
+    }
     case 'get-wol-diagnostic':
       return `
         $adapters = Get-NetAdapter | Where-Object { $_.Status -eq "Up" }
@@ -1324,8 +1356,11 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
         }
         $result | ConvertTo-Json -Compress
       `;
-    case 'register-daily-shutdown':
-      return `$action = New-ScheduledTaskAction -Execute "shutdown.exe" -Argument "-s -t 0"; $trigger = New-ScheduledTaskTrigger -Daily -At "${payload.timeStr}"; Register-ScheduledTask -Action $action -Trigger $trigger -TaskName "AhBiYoutDailyShutdown" -Description "Daily shutdown via AhBiYoutHelper" -Force`;
+    case 'register-daily-shutdown': {
+      const rawTime = String(safePayload.timeStr || '').trim();
+      if (!/^([01]?\d|2[0-3]):[0-5]\d(\s?[AP]M)?$/i.test(rawTime)) return null;
+      return `$action = New-ScheduledTaskAction -Execute "shutdown.exe" -Argument "-s -t 0"; $trigger = New-ScheduledTaskTrigger -Daily -At "${escapePsString(rawTime)}"; Register-ScheduledTask -Action $action -Trigger $trigger -TaskName "AhBiYoutDailyShutdown" -Description "Daily shutdown via AhBiYoutHelper" -Force`;
+    }
     case 'delete-daily-shutdown':
       return `Unregister-ScheduledTask -TaskName "AhBiYoutDailyShutdown" -Confirm:$false -ErrorAction SilentlyContinue`;
     case 'get-gaming-services':
@@ -1343,8 +1378,9 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
         $result | ConvertTo-Json -Compress
       `;
     case 'toggle-gaming-service': {
-      const name = payload.serviceName;
-      const targetState = payload.targetState;
+      const name = escapePsString(safePayload.serviceName);
+      if (!name) return null;
+      const targetState = safePayload.targetState;
       if (targetState === "Running") {
         return `Set-Service -Name "${name}" -StartupType Automatic -ErrorAction SilentlyContinue; Start-Service -Name "${name}" -ErrorAction SilentlyContinue; Get-Service -Name "${name}" | Select-Object Name, Status | ConvertTo-Json -Compress`;
       } else {
@@ -1501,7 +1537,9 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
       `.trim();
     }
     case 'update-os-install-date': {
-      const targetIso = safePayload.isoDate || (safePayload.date ? new Date(safePayload.date).toISOString() : new Date().toISOString());
+      const rawDtInput = safePayload.isoDate || safePayload.date;
+      const parsedDt = rawDtInput ? new Date(rawDtInput) : new Date();
+      const targetIso = escapePsString(!isNaN(parsedDt.getTime()) ? parsedDt.toISOString() : new Date().toISOString());
       return `
         $isoDate = "${targetIso}"
         $dt = try { [DateTimeOffset]::Parse($isoDate).ToLocalTime() } catch { [DateTimeOffset]::new([DateTime]::Parse($isoDate).ToLocalTime()) }
@@ -1580,9 +1618,9 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
       `.trim();
     }
     case 'updates-sync-policies': {
-      if (payload && payload.cmd) {
-        if (typeof payload.cmd === 'string') return payload.cmd;
-        if (typeof payload.cmd === 'object' && payload.cmd.ps) return payload.cmd.ps;
+      if (safePayload.cmd) {
+        if (typeof safePayload.cmd === 'string') return safePayload.cmd;
+        if (typeof safePayload.cmd === 'object' && safePayload.cmd.ps) return safePayload.cmd.ps;
       }
       return `
         $drv = (Get-ItemProperty "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate" -Name ExcludeWUDriversInQualityUpdate -ErrorAction SilentlyContinue).ExcludeWUDriversInQualityUpdate;
@@ -1593,11 +1631,11 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
       `.trim();
     }
     case 'update-policy-toggle': {
-      if (payload && payload.cmd) {
-        if (typeof payload.cmd === 'string') return payload.cmd;
-        if (typeof payload.cmd === 'object' && payload.cmd.ps) return payload.cmd.ps;
+      if (safePayload.cmd) {
+        if (typeof safePayload.cmd === 'string') return safePayload.cmd;
+        if (typeof safePayload.cmd === 'object' && safePayload.cmd.ps) return safePayload.cmd.ps;
       }
-      const allowDrivers = payload?.allowDrivers !== undefined ? !!payload.allowDrivers : (payload?.block !== undefined ? !payload.block : true);
+      const allowDrivers = safePayload.allowDrivers !== undefined ? !!safePayload.allowDrivers : (safePayload.block !== undefined ? !safePayload.block : true);
       const val = allowDrivers ? 0 : 1;
       return `
         $path = "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate"
@@ -1608,12 +1646,14 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
       `.trim();
     }
     case 'update-pause-toggle': {
-      if (payload && payload.cmd) {
-        if (typeof payload.cmd === 'string') return payload.cmd;
-        if (typeof payload.cmd === 'object' && payload.cmd.ps) return payload.cmd.ps;
+      if (safePayload.cmd) {
+        if (typeof safePayload.cmd === 'string') return safePayload.cmd;
+        if (typeof safePayload.cmd === 'object' && safePayload.cmd.ps) return safePayload.cmd.ps;
       }
-      const shouldPause = payload?.shouldPause !== undefined ? !!payload.shouldPause : true;
-      const targetDate = payload?.targetDate || "2099-12-31T00:00:00Z";
+      const shouldPause = safePayload.shouldPause !== undefined ? !!safePayload.shouldPause : true;
+      const rawDate = String(safePayload.targetDate || '').trim();
+      const validIso = /^\d{4}-\d{2}-\d{2}(T[\d:.]+Z?)?$/.test(rawDate) ? rawDate : '2099-12-31T00:00:00Z';
+      const targetDate = escapePsString(validIso);
       if (shouldPause) {
         return `
           $targetDate = "${targetDate}"
@@ -1649,11 +1689,11 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
       }
     }
     case 'update-do-toggle': {
-      if (payload && payload.cmd) {
-        if (typeof payload.cmd === 'string') return payload.cmd;
-        if (typeof payload.cmd === 'object' && payload.cmd.ps) return payload.cmd.ps;
+      if (safePayload.cmd) {
+        if (typeof safePayload.cmd === 'string') return safePayload.cmd;
+        if (typeof safePayload.cmd === 'object' && safePayload.cmd.ps) return safePayload.cmd.ps;
       }
-      const disableDO = payload?.disableDO !== undefined ? !!payload.disableDO : (payload?.disable !== undefined ? !!payload.disable : false);
+      const disableDO = safePayload.disableDO !== undefined ? !!safePayload.disableDO : (safePayload.disable !== undefined ? !!safePayload.disable : false);
       const doVal = disableDO ? 0 : 1;
       return `
         $path = "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization"
@@ -1664,16 +1704,16 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
       `.trim();
     }
     case 'update-reset-step': {
-      if (payload && payload.cmd) {
-        if (typeof payload.cmd === 'string') return payload.cmd;
-        if (typeof payload.cmd === 'object' && payload.cmd.ps) return payload.cmd.ps;
+      if (safePayload.cmd) {
+        if (typeof safePayload.cmd === 'string') return safePayload.cmd;
+        if (typeof safePayload.cmd === 'object' && safePayload.cmd.ps) return safePayload.cmd.ps;
       }
       return 'Write-Output "Update reset step complete"';
     }
     default:
-      if (payload && payload.cmd) {
-        if (typeof payload.cmd === 'string') return payload.cmd;
-        if (typeof payload.cmd === 'object' && payload.cmd.ps) return payload.cmd.ps;
+      if (safePayload.cmd) {
+        if (typeof safePayload.cmd === 'string') return safePayload.cmd;
+        if (typeof safePayload.cmd === 'object' && safePayload.cmd.ps) return safePayload.cmd.ps;
       }
       return null;
   }

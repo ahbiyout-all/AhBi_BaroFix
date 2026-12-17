@@ -1,0 +1,73 @@
+# 🧪 AhBi_BaroFix 단위 테스트 시나리오 (Unit Test Scenarios)
+
+**문서 식별자**: `DOC-AHBI-TEST-SCENARIOS-v0.12.4`  
+**기준 버전**: AhBi_BaroFix v0.12.4  
+**테스트 러너**: `npm test` (`scripts/run_unit_tests.mjs` ➔ `esbuild` TS 번들 + Node.js `node:test` / `node:assert/strict`)  
+**테스트 스위트 경로**: `tests/core.unit.test.ts`
+
+---
+
+## 📋 테스트 시나리오 총괄표
+
+| 시나리오 ID | 대상 모듈 / 계층 | 검증 범위 및 회귀 방지 목적 | 케이스 수 |
+| :--- | :--- | :--- | :---: |
+| **TS-01** | `powerShellCommands.ts` | Null/비정상 `payload` 크래시 방어, `escapePsString` 인젝션 차단, GUID/`HH:mm`/ISO/정수 클램핑 | 5 |
+| **TS-02** | `remediationBaselineService.ts` | `maxIso` 기반 디스크 `fixCutoffs` 병합, 도메인별 재부팅 컷오프 격리, `bsod_driver` 사전 기준선 보존 | 3 |
+| **TS-03** | `windowsAutoScanner.ts` | 빠른 49 / 심층 92 / `skipHeavy` 90 프로브 정합성, `deepOnly` 게이트, 동적 `$sysDrv`, 레거시 도메인 확장 | 5 |
+| **TS-04** | `scanIntelligence.ts` | 방화벽/프로필 클러스터 오분류 방지, 3단계 로드맵 정렬, 이전 스캔 Diff 판정, 프로필 저장/삭제 | 4 |
+| **TS-05** | `gitHubUpdaterService.ts` | GitHub HTTPS 화이트리스트 URL 검증, Electron/Tauri Setup·Portable `.exe` 선택, SemVer 2.0.0 비교 | 3 |
+| **TS-06** | `fixCommandCatalog.ts` | WinPE 오프라인 복구 27종 정합성 및 대상 드라이브 경로 전환, `.reg` 백업 키 추출·인용부호 이스케이프 | 3 |
+| **TS-07** | `systemBootstrapper.ts` | WinPE CMD 폴백 `EditionID`/`IS_PE`/`USER`/`IS_ADMIN` 파싱 및 정규식 검증 | 2 |
+| **TS-08** | `main.js`, `lib.rs`, `winpeDialog.ts` | Electron/Tauri `save-file` 경로 탈출 차단, `clean_win_path`, `winpeDialog` XSS 이스케이프 및 `autofocus` 회귀 검증 | 3 |
+
+---
+
+## 📝 상세 테스트 시나리오 명세
+
+### TS-01. PowerShell 명령 생성기 입력 검증 및 인젝션 방어 (`powerShellCommands.ts`)
+- **TS-01-1 (`escapePsString` 특수문자 이스케이프)**: 백틱(`` ` ``), 큰따옴표(`"`), 달러 기호(`$`)가 포함된 입력이 PowerShell 큰따옴표 리터럴 안전 시퀀스(`` `` ``, `` `" ``, `` `$ ``)로 변환되는지 검증한다.
+- **TS-01-2 (`undefined`/`null`/원시값 `payload` 방어)**: `payload` 없이 호출하거나 `null`, 문자열을 전달해도 `TypeError` 없이 안전하게 처리(`null` 또는 기본 명령 반환)되는지 검증한다.
+- **TS-01-3 (전원·타이머·CPU·스케줄러 경계 클램핑 및 형식 검증)**:
+  - `set-power-timeouts`: 음수 및 `99999` 초과 분 입력 시 `[0, 99999]` 범위로 클램핑된다.
+  - `set-cpu-power-policy`: `-10`, `250` 입력 시 `[0, 100]` 범위로 클램핑된다.
+  - `set-active-power-plan`: 유효한 GUID(`xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`)만 허용하고 악성 문자열 주입 시 오류 메시지를 반환한다.
+  - `register-daily-shutdown`: `HH:mm` 형식(`23:45`)만 허용하고 인용부호·메타문자 포함 시 거부(`throw`)한다.
+  - `shutdown-timer-start`: 음수/`1e12` 초 입력 시 `[0, 315360000]`으로 제한한다.
+- **TS-01-4 (날짜 입력 검증)**: `update-pause-toggle`에 비정규 문자열이 들어와도 기본 ISO 날짜(`2099-12-31T00:00:00Z`)로 안전 폴백되고, `update-os-install-date`에 잘못된 날짜가 들어와도 `Invalid Date` 예외 없이 유효한 ISO 타임스탬프로 대체된다.
+- **TS-01-5 (서비스·Defender 제외 경로 이스케이프)**: `defender-add-exclusion` 및 `service-control`에 `$env:TEMP`·`"` 포함 시 이스케이프된 안전 인자가 생성된다.
+
+### TS-02. 재부팅/복구 기준선 격리 및 디스크 병합 (`remediationBaselineService.ts`)
+- **TS-02-1 (도메인 간 `lastRebootResumedAt` 오염 방지)**: `network_dns` 도메인에 대해 `recordPostRebootBaselineCutoff(..., ['network_dns'], t2)`를 호출한 뒤, 복구에 참여하지 않은 `perf_power` 및 `update_store`의 `getEffectiveDomainEventCutoff`가 `null`을 유지하여 타 도메인 최신 장애가 숨겨지지 않는지 검증한다.
+- **TS-02-2 (`bsod_driver` 사전 기준선 보존)**: `t1`에 `enableMinidump` 적용 후 재부팅 완료 시점 `t2 > t1`에 `recordPostRebootBaselineCutoff(['enableMinidump'], ['bsod_driver'], t2)`가 호출되면 `bsodCutoffIso`는 `t1`(재부팅 도중 발생한 BSOD 포착용)을 유지하고 `runtimeEventCutoffIso`는 `t2`를 반환하는지 검증한다.
+- **TS-02-3 (디스크 ↔ 로컬 스토리지 `fixCutoffs` `maxIso` 병합)**: `hydrateRemediationBaselineFromDisk()` 실행 시 디스크 측의 더 최신 `fixCutoffs['sfc']`와 로컬 측의 더 최신 `fixCutoffs['dism']`가 손실 없이 모두 최신 타임스탬프로 병합되는지 검증한다.
+
+### TS-03. 자동 스캔 프로브 정합성 및 도메인 관리 (`windowsAutoScanner.ts`)
+- **TS-03-1 (프로브 카운트 정합성)**: `getProbeCountSummary(false)`가 `{ quick: 49, deep: 92 }`, `getProbeCountSummary(true)`가 `{ quick: 49, deep: 90 }`을 정확히 반환하는지 검증한다.
+- **TS-03-2 (`deepOnly` 게이트 일치 검증)**: `chk_livekernel_dumps`와 `chk_ntfs_dirty_bit`가 프로브 스펙상 `deepOnly: true`로 표기되어 빠른 점검(49개)에서 제외되고 심층 점검(92개)에만 포함되는지, 또한 Live 스캔 코드도 동일하게 `depth === 'deep'` 분기 내부에 위치하고 `C:\hiberfil.sys` 하드코딩 없이 동적 `$sysDrv`를 사용하는지 검증한다.
+- **TS-03-3 (레거시 도메인 ID 확장)**: `normalizeScanDomainList(['service_net', 'integrity_boot', 'update_store', 'invalid_domain'])` 호출 시 중복 없이 5개 현대 도메인(`update_store`, `network_dns`, `peripherals_audio`, `bsod_driver`, `integrity_disk`)으로 정규화되는지 검증한다.
+- **TS-03-4 (예상 스캔 시간 산출)**: 빈 배열은 `{ minSec: 0, maxSec: 0, probeCount: 0 }`, Live 심층 전체 선택은 `quick` 및 `skipHeavyChecks=true`보다 높은 예상 시간과 `probeCount`를 반환하는지 검증한다.
+- **TS-03-5 (전체 프리뷰 자동 스캔 End-to-End 실행)**: `runWindowsAutoScan(ALL_SCAN_DOMAIN_IDS, ...)`을 `quick`/`deep`으로 각각 실행해 49개 / 92개 프로브가 누락 없이 수행되고 `resolvedPreviewKeys`가 정상 제외되는지 검증한다.
+
+### TS-04. 근본 원인 클러스터링 · Diff 비교 · 프로필 관리 (`scanIntelligence.ts`)
+- **TS-04-1 (방화벽/임시 프로필 오분류 차단)**: `sec_firewall_profile_disabled`와 `app_temp_profile`이 `network_dns`가 아닌 각각 `security_policy`, `os_driver_crash`(또는 비네트워크 그룹)으로 분류되고, `chk_net_profile`만 `network_dns`로 분류되는지 검증한다.
+- **TS-04-2 (3단계 복구 우선순위 정렬)**: `safeToBatch: true, estimatedSec: 3` 항목이 `stage: 1`, `estimatedSec: 12`가 `stage: 2`, `needsReboot: true` 항목이 `stage: 3` 순서로 정렬되는지 검증한다.
+- **TS-04-3 (이전 스캔 대비 Diff 계산)**: 동일 도메인 교집합 내에서만 `resolvedIssues`, `newIssueIds`, `recurringIssueIds`를 정확히 산출하고 점수 변화(`scoreDelta`)를 계산하는지 검증한다.
+- **TS-04-4 (사용자 프로필 저장·삭제)**: 공백 이름 거절, 유효 프로필 저장 및 삭제 후 내장 프리셋 보존을 검증한다.
+
+### TS-05. GitHub Releases 자동 업데이트 검증 (`gitHubUpdaterService.ts`)
+- **TS-05-1 (URL 화이트리스트 보안 검증)**: 공식 `AhBiYout-all/AhBi_BaroFix` HTTPS URL과 신뢰 호스트만 `true`를 반환하고, `http://`, 타인 저장소(`github.com/other/repo`), 공백·제어문자 포함 URL은 `false`를 반환하는지 검증한다.
+- **TS-05-2 (런타임별 최적 `.exe` 자산 선택)**: `{ isTauri: false, isPortable: false }`, `{ isTauri: false, isPortable: true }`, `{ isTauri: true, isPortable: false }`, `{ isTauri: true, isPortable: true }` 4조합에 대해 비신뢰 호스트 URL을 걸러내고 정확한 에셋을 선택하는지 검증한다.
+- **TS-05-3 (SemVer 2.0.0 버전 비교)**: `compareVersions`가 `v0.12.4 > 0.12.3`, `1.0.0 > 1.0.0-rc.2 > 1.0.0-rc.1 > 1.0.0-1`, 빌드 메타데이터 무시 규칙을 준수하는지 검증한다.
+
+### TS-06. 복구 명령 카탈로그 · 오프라인 27종 정합성 (`fixCommandCatalog.ts`)
+- **TS-06-1 (오프라인 지원 27종 완비 검증)**: `OFFLINE_SUPPORTED_FIX_KEYS.size === 27`이며 모든 키가 `FIX_COMMAND_CATALOG`에 존재하고 비어 있지 않은 오프라인 명령(대상 `D:\` 반영)을 반환하는지 검증한다.
+- **TS-06-2 (미지원 키 오프라인 폴백)**: 오프라인 미지원 키(`netReset` 등)에 대해 `getContextualFixCommandSpec(..., { isOfflineTarget: true, targetDrive: 'D' })`가 `offlineSupported: false`를 반환하는지 검증한다.
+- **TS-06-3 (레지스트리 키 추출 및 백업 스크립트 이스케이프)**: 동적 변수(`"$var"`)는 무시하고 정적 `HKLM\...` 경로만 추출하며 백업 경로의 작은따옴표(`'`)를 `''`로 이스케이프하는지 검증한다.
+
+### TS-07. 시스템 부트스트래퍼 CMD 폴백 파싱 (`systemBootstrapper.ts`)
+- **TS-07-1 (WinPE CMD 폴백 `EditionID`·권한 파싱)**: `windows.electron` 목업으로 CMD 폴백 응답(`IS_PE=YES`, `EditionID REG_SZ Enterprise`, `USER=SYSTEM`, `IS_ADMIN=NO`)을 주입했을 때 `bootstrapSystemEnv()`가 `editionId: 'Enterprise'`, `isWinPE: true`, `isAdmin: true`, `bootDrive: 'X:'`를 정확히 파싱하는지 검증한다. (정규식 `\s+` 이중 이스케이프 결함 회귀 방지)
+
+### TS-08. 런타임 브리지·경로·다이얼로그 회귀 보안 검증 (`main.js`, `src-tauri/src/lib.rs`, `src/lib/winpeDialog.ts`)
+- **TS-08-1 (`main.js` 방어 회귀)**: `save-file` 핸들러에 `path.basename` 및 `..`/`.` 거절 가드가 존재하고, `execute-system-action` 내에 미보호 `payload.` 참조가 남아 있지 않은지 검증한다.
+- **TS-08-2 (`src-tauri/src/lib.rs` 경로 정화 회귀)**: `get_path`의 `"exe"` 분기가 `clean_win_path`를 호출하고 `save_file`이 `file_name()` 정화 및 `C:\AhBiYout_Data` 폴백을 갖추었는지 검증한다.
+- **TS-08-3 (`winpeDialog.ts` HTML 안전성 회귀)**: 파일 탐색기 필터 렌더링에 `escapeHtml(options.filters[0].name)`와 유효한 `autofocus` 속성이 적용되어 있는지 검증한다.

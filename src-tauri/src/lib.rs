@@ -179,7 +179,17 @@ async fn get_path(name: String) -> Result<String, String> {
             }
             Ok("C:\\AhBiYout_Data".to_string())
         },
-        "exe" => Ok(std::env::current_exe().unwrap_or_default().to_string_lossy().into_owned()),
+        "exe" => {
+            let p = std::env::current_exe().unwrap_or_default();
+            #[cfg(windows)]
+            {
+                Ok(clean_win_path(&p))
+            }
+            #[cfg(not(windows))]
+            {
+                Ok(p.to_string_lossy().into_owned())
+            }
+        },
         "portable-file" => Ok("".to_string()), // We don't have a specific portable file env var in Tauri by default
         _ => Ok("".to_string()),
     }
@@ -188,10 +198,21 @@ async fn get_path(name: String) -> Result<String, String> {
 #[command]
 async fn save_file(filename: String, content: String, folder: Option<String>) -> CommandResult {
     use std::fs;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
+
+    let clean_name = match Path::new(filename.trim()).file_name().and_then(|n| n.to_str()) {
+        Some(n) if !n.is_empty() && n != "." && n != ".." => n.to_string(),
+        _ => {
+            return CommandResult {
+                success: false,
+                output: None,
+                error: Some("유효하지 않은 파일 이름입니다.".to_string()),
+            };
+        }
+    };
 
     let mut path = PathBuf::new();
-    
+
     if let Some(f) = folder {
         if f == "documents" {
             if let Some(user_dirs) = directories::UserDirs::new() {
@@ -200,20 +221,25 @@ async fn save_file(filename: String, content: String, folder: Option<String>) ->
                     path.push("AhBiYout_Logs");
                 }
             }
-        } else {
+            if path.as_os_str().is_empty() {
+                path.push("C:\\AhBiYout_Data");
+            }
+        } else if !f.trim().is_empty() {
             path.push(f);
+        } else {
+            path.push("C:\\AhBiYout_Data");
         }
     } else {
         path.push("C:\\AhBiYout_Data");
     }
-    
+
     if !path.exists() {
         if let Err(e) = fs::create_dir_all(&path) {
             return CommandResult { success: false, output: None, error: Some(e.to_string()) };
         }
     }
 
-    path.push(filename);
+    path.push(clean_name);
 
     match fs::write(&path, content) {
         Ok(_) => CommandResult { 

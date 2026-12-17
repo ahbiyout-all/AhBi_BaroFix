@@ -1,4 +1,4 @@
-# 📝 AhBi_BaroFix - 구글 블로거(Blogger) 공식 배포 문서 (`v0.12.3`)
+# 📝 AhBi_BaroFix - 구글 블로거(Blogger) 공식 배포 문서 (`v0.12.4`)
 
 > 이 문서는 구글 블로그([https://ahbiyoutvibe.blogspot.com/](https://ahbiyoutvibe.blogspot.com/)) 게시 시 그대로 복사하여 사용할 수 있도록 **[작성 모드 (서식 있는 텍스트)]**와 **[HTML 편집 모드]** 두 가지 형식으로 구성되어 있습니다.  
 > 구성 순서: **제목 → 본문 → 업데이트 → 앱 그림 → 다운로드 → 버전정보 → 시스템 요구 사항 → 제작자 및 공식 채널 안내 → 전체 업데이트 → 추천 태그**
@@ -8,7 +8,7 @@
 ## 1️⃣ [작성 모드 (서식 있는 텍스트)]
 
 ### 1. 제목
-`[공식 배포] AhBi_BaroFix v0.12.3 - Windows 자동 오류 진단 및 182개 원클릭 시스템 복구 스위트 (WinPE · 멀티부팅 지원)`
+`[공식 배포] AhBi_BaroFix v0.12.4 - Windows 자동 오류 진단 및 182개 원클릭 시스템 복구 스위트 (WinPE · 멀티부팅 지원)`
 
 ---
 
@@ -21,7 +21,8 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 
 ---
 
-### 3. 업데이트 (`v0.12.3` 최신 주요 변경 사항)
+### 3. 업데이트 (`v0.12.4` 최신 주요 변경 사항)
+- **심층 자가 점검 감사 · 런타임/보안 방어 강화 & 자동 단위 테스트 스위트 구축 (`v0.12.4`)**: Electron/Tauri `save-file` 경로 탈출 차단 및 IPC·PowerShell 입력/날짜/GUID 검증(`safePayload`) 전수 적용, `systemBootstrapper` CMD `EditionID` 파싱·`winpeDialog` 이스케이프 수정, 도메인 격리 기준선·빠른/심층(`49/92`) 프로브 게이트 정합화·동적 `$sysDrv` 지원과 함께 `TS-01`~`TS-08` 27개 단위 테스트 스위트(`npm test`)를 구축했습니다.
 - **재부팅 후 부팅 경과 시간·`TrustedInstaller` 기반 가변 안정화 대기 & 즉시 건너뛰기 (`v0.12.3`)**: 재부팅 복귀 시 무조건 고정 대기하지 않고 Windows 부팅 경과 시간(`35초` 기준)과 `TrustedInstaller` 서비스 활성 여부를 측정해 `5~18초`만 자동 안정화 대기(`바로 재검증 시작` 즉시 건너뛰기 지원, 비재부팅 즉시 재검증 `2초` 대기)한 뒤 기준선을 갱신해 정확한 해결 검증을 수행합니다.
 - **점검 영역 설명 최신화 · 세부 항목 펼치기 & `DISM·WMI 고속 제외` 옵션 (`v0.12.2`)**: 8대 점검 영역 카드 설명에 최신 프로브(`EFI ESP`·`BCD`·`fltMC`·`SSD` 수명·`임시 프로필`·`방화벽 프로필`·`SecureBoot/TPM` 등)를 반영하고, 영역별 **항목 보기(세부 항목 펼치기)** 아코디언과 심층 스캔 시 시간이 오래 걸리는 `DISM`·`WMI` 검사를 건너뛰는 **`DISM·WMI 고속 제외`** 토글(Live/WinPE·예상 시간 연동)을 추가했습니다.
 - **심층 자가 점검 감사 · PowerShell 정규식 복원 · 오프라인 복구 27종 완성 (`v0.12.1`)**: `windowsAutoScanner.ts`·`powerShellCommands.ts`의 JS 템플릿 리터럴 내 정규식 백슬래시 누락 43개소(CPU 이름 `'s'` 유실·`Defender ExclusionPath` 패턴 예외·`powercfg /requests` 구문 오류·`BugCheck`/`fltMC`/`netsh`/전원 플랜 파싱)를 전수 수정하고, `fixWinRE`·`fixPnP`·`defenderScan`을 WinPE 오프라인 복구(27종)에 편입했으며, `scanIntelligence.ts` 방화벽/프로필 클러스터 오분류 및 `offlineHiveDiagnostics.ts` `SAM` 안전 언로드·동적 `ControlSet` 복구를 보강했습니다.
@@ -62,18 +63,18 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 - **공식 GitHub Releases 최신 설치 · 포터블 파일 다운로드**:  
   [https://github.com/AhBiYout-all/AhBi_BaroFix/releases/latest](https://github.com/AhBiYout-all/AhBi_BaroFix/releases/latest)
 - **배포 파일명 (설치판 & 포터블)**:
-  - Electron 설치판: `AhBi_BaroFix-Setup-v0.12.3.exe` *(Windows NSIS Unpacked Multi-File 인스톨러)*
-  - Electron 포터블: `AhBi_BaroFix-Portable-v0.12.3.exe` *(무설치 단일 실행 파일)*
-  - Tauri v2 설치판: `AhBi_BaroFix-Tauri-Setup-v0.12.3.exe` *(WebView2 기반 초경량 NSIS 인스톨러)*
-  - Tauri v2 포터블: `AhBi_BaroFix-Tauri-Portable-v0.12.3.exe` *(WebView2 기반 초경량 단일 실행 파일)*
+  - Electron 설치판: `AhBi_BaroFix-Setup-v0.12.4.exe` *(Windows NSIS Unpacked Multi-File 인스톨러)*
+  - Electron 포터블: `AhBi_BaroFix-Portable-v0.12.4.exe` *(무설치 단일 실행 파일)*
+  - Tauri v2 설치판: `AhBi_BaroFix-Tauri-Setup-v0.12.4.exe` *(WebView2 기반 초경량 NSIS 인스톨러)*
+  - Tauri v2 포터블: `AhBi_BaroFix-Tauri-Portable-v0.12.4.exe` *(WebView2 기반 초경량 단일 실행 파일)*
 - **무인(자동) 설치 명령 옵션**:  
-  `AhBi_BaroFix-Setup-v0.12.3.exe /S` 또는 `AhBi_BaroFix-Tauri-Setup-v0.12.3.exe /S`
+  `AhBi_BaroFix-Setup-v0.12.4.exe /S` 또는 `AhBi_BaroFix-Tauri-Setup-v0.12.4.exe /S`
 
 ---
 
 ### 6. 버전정보
 - **앱 이름**: AhBi_BaroFix
-- **최신 버전**: `v0.12.3` (Semantic Versioning 2.0.0)
+- **최신 버전**: `v0.12.4` (Semantic Versioning 2.0.0)
 - **배포 형태**: Windows NSIS Setup 2종 + Single-File Portable 2종 (Electron / Tauri v2)
 - **자동 업데이트**: GitHub Releases API 실시간 SemVer 비교, 환경별(Setup/Portable) 자동 추천 및 데스크톱 인앱 PE 검증 자동 다운로드·설치 지원
 
@@ -99,6 +100,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 ---
 
 ### 9. 전체 업데이트 (이전 기록 포함 · 기능 개선 내역)
+- **v0.12.4**: 심층 자가 점검 감사 기반 Electron/Tauri `save-file` 경로 탈출 차단 및 `clean_win_path` 보강, IPC·PowerShell 입력/날짜/GUID 검증(`safePayload`) 전수 적용, CMD `EditionID` 정규식·`winpeDialog` HTML 안전성 수정, 도메인 격리 기준선(`maxIso`)·빠른/심층 프로브 게이트·동적 `$sysDrv` 정합화 및 `TS-01`~`TS-08` 27개 단위 테스트(`npm test`) 구축
 - **v0.12.3**: 재부팅 복귀 후 Windows 부팅 경과 시간(`LastBootUpTime`)·`TrustedInstaller` 활성 여부 기반 `5~18초` 가변 안정화 대기 카운트다운, **바로 재검증 시작** 즉시 건너뛰기 UI, 안정화 완료 기준선 재설정 및 비재부팅 즉시 재검증 `2초` 반영 대기 추가
 - **v0.12.2**: 8대 점검 영역 카드 설명 최신화, 영역별 세부 점검 목록 **항목 보기/펼치기** 아코디언 및 심층 스캔용 **`DISM·WMI 고속 제외`** 토글(Live/WinPE 실행·예상 시간 연동) 추가
 - **v0.12.1**: 심층 자가 점검 감사 기반 PowerShell 5.1 정규식 백슬래시 누락 43개소(CPU 이름 `'s'` 유실·`Defender ExclusionPath`·`powercfg /requests`·전원 플랜 파싱 등) 전수 수정, WinPE 오프라인 복구 27종 완성(`fixWinRE`·`fixPnP`·`defenderScan` 추가), `scanIntelligence.ts` 클러스터 오분류 해소, `SAM` 하이브 검증 언로드·동적 `ControlSet` 보강 및 공식 문서/버전 일원화
@@ -150,7 +152,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 ## 2️⃣ [HTML 편집 모드]
 
 > 구글 블로거 글쓰기 화면 상단 좌측의 **연필 아이콘 ➔ HTML 보기**로 전환한 뒤 아래 코드를 전체 복사하여 붙여넣기 하세요.  
-> **제목 입력란**에는 `[공식 배포] AhBi_BaroFix v0.12.3 - Windows 자동 오류 진단 및 182개 원클릭 복구 스위트` 를 입력하세요.
+> **제목 입력란**에는 `[공식 배포] AhBi_BaroFix v0.12.4 - Windows 자동 오류 진단 및 182개 원클릭 복구 스위트` 를 입력하세요.
 
 ```html
 <div style="font-family:'Pretendard','Malgun Gothic',-apple-system,BlinkMacSystemFont,sans-serif;max-width:860px;margin:0 auto;color:#1e293b;line-height:1.75;font-size:15px;">
@@ -158,10 +160,10 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   <!-- 1. 제목 배너 -->
   <div style="background:linear-gradient(135deg,#0f172a 0%,#1e1b4b 55%,#312e81 100%);color:#f8fafc;padding:28px 26px;border-radius:16px;margin-bottom:24px;box-shadow:0 12px 30px rgba(15,23,42,0.18);">
     <div style="display:inline-block;background:rgba(99,102,241,0.28);border:1px solid rgba(129,140,248,0.45);color:#c7d2fe;font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;letter-spacing:0.6px;margin-bottom:10px;">
-      OFFICIAL RELEASE · v0.12.3
+      OFFICIAL RELEASE · v0.12.4
     </div>
     <h1 style="margin:0 0 8px 0;font-size:24px;line-height:1.35;color:#ffffff;font-weight:800;">
-      AhBi_BaroFix v0.12.3 — Windows 자동 오류 진단 &amp; 182개 원클릭 복구 스위트
+      AhBi_BaroFix v0.12.4 — Windows 자동 오류 진단 &amp; 182개 원클릭 복구 스위트
     </h1>
     <p style="margin:0;color:#cbd5e1;font-size:14px;">
       Windows 10/11 실시간 환경과 WinPE · 멀티부팅 오프라인 환경까지 완벽 지원하는 통합 진단 및 자동 복구 도구
@@ -181,10 +183,11 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 
   <!-- 3. 업데이트 (최신 v0.10.0 하이라이트) -->
   <h2 style="font-size:19px;color:#0f172a;border-left:4px solid #4f46e5;padding-left:12px;margin:26px 0 12px 0;">
-    2. 최신 업데이트 핵심 요약 (v0.12.3)
+    2. 최신 업데이트 핵심 요약 (v0.12.4)
   </h2>
   <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:18px 20px;margin-bottom:20px;">
     <ul style="margin:0;padding-left:20px;">
+      <li style="margin-bottom:8px;"><strong>심층 자가 점검 감사 · 런타임/보안 방어 &amp; 자동 단위 테스트 스위트 (v0.12.4)</strong>: Electron/Tauri <code>save-file</code> 경로 탈출 차단 및 IPC·PowerShell 입력/GUID/날짜 검증(<code>safePayload</code>)을 전수 적용하고, CMD <code>EditionID</code> 파싱·<code>winpeDialog</code> 이스케이프·도메인 격리 기준선·빠른/심층(<code>49/92</code>) 프로브 정합화 및 27종 자동 단위 테스트(<code>npm test</code>)를 구축했습니다.</li>
       <li style="margin-bottom:8px;"><strong>재부팅 후 부팅 경과·<code>TrustedInstaller</code> 기반 가변 안정화 대기 &amp; 즉시 건너뛰기 (v0.12.3)</strong>: 재부팅 복귀 시 부팅 경과 시간(<code>35초</code> 기준)과 <code>TrustedInstaller</code> 활성 여부를 측정해 <code>5~18초</code>만 가변 안정화 대기(<strong>바로 재검증 시작</strong> 건너뛰기 및 비재부팅 <code>2초</code> 반영 대기 지원) 후 기준선을 갱신해 오진 없는 해결 검증을 수행합니다.</li>
       <li style="margin-bottom:8px;"><strong>점검 영역 설명 최신화 · 세부 항목 펼치기 &amp; DISM·WMI 고속 제외 (v0.12.2)</strong>: 8대 점검 영역 카드 설명에 최신 프로브(EFI ESP·BCD·<code>fltMC</code>·SSD 수명·임시 프로필·방화벽 등)를 반영하고, 카드별 <strong>항목 보기</strong> 아코디언과 심층 스캔용 <strong>DISM·WMI 고속 제외</strong> 토글(Live/WinPE·소요 시간 연동)을 추가했습니다.</li>
       <li style="margin-bottom:8px;"><strong>심층 자가 점검 감사 · PowerShell 정규식 복원 &amp; 오프라인 복구 27종 완성 (v0.12.1)</strong>: PowerShell 5.1 스크립트 내 JS 템플릿 이스케이프 누락 43개소(CPU 명칭 <code>'s'</code> 유실, <code>Defender ExclusionPath</code> 예외, <code>powercfg /requests</code>, 전원 플랜 파싱 등)를 수정하고, <code>fixWinRE</code>·<code>fixPnP</code>·<code>defenderScan</code> 오프라인 복구(총 27종), 클러스터 오분류 수정 및 <code>SAM</code> 하이브 검증 언로드를 반영했습니다.</li>
@@ -217,7 +220,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   </h2>
   <div style="background:#0f172a;border:1px solid #334155;border-radius:14px;padding:18px;color:#e2e8f0;margin-bottom:20px;">
     <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1e293b;padding-bottom:10px;margin-bottom:14px;font-size:12px;">
-      <span style="font-weight:800;color:#ffffff;">AhBi_BaroFix v0.12.3 — Auto-Diagnostics &amp; One-Click Fix Suite</span>
+      <span style="font-weight:800;color:#ffffff;">AhBi_BaroFix v0.12.4 — Auto-Diagnostics &amp; One-Click Fix Suite</span>
       <span style="background:#10b981;color:#022c22;font-weight:700;padding:2px 8px;border-radius:6px;font-size:11px;">ADMIN READY · WinPE/Live</span>
     </div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;font-size:12px;">
@@ -252,8 +255,8 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
       AhBi_BaroFix Setup &amp; Portable 다운로드 (GitHub Releases)
     </a>
     <p style="margin:12px 0 0 0;font-size:12px;color:#475569;">
-      설치판: <code>AhBi_BaroFix-Setup-v0.12.3.exe</code> · <code>AhBi_BaroFix-Tauri-Setup-v0.12.3.exe</code> (무인 설치 <code>/S</code>)<br/>
-      포터블: <code>AhBi_BaroFix-Portable-v0.12.3.exe</code> · <code>AhBi_BaroFix-Tauri-Portable-v0.12.3.exe</code>
+      설치판: <code>AhBi_BaroFix-Setup-v0.12.4.exe</code> · <code>AhBi_BaroFix-Tauri-Setup-v0.12.4.exe</code> (무인 설치 <code>/S</code>)<br/>
+      포터블: <code>AhBi_BaroFix-Portable-v0.12.4.exe</code> · <code>AhBi_BaroFix-Tauri-Portable-v0.12.4.exe</code>
     </p>
   </div>
 
@@ -269,7 +272,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
       </tr>
       <tr>
         <th style="text-align:left;padding:10px 12px;border:1px solid #e2e8f0;">현재 버전</th>
-        <td style="padding:10px 12px;border:1px solid #e2e8f0;"><strong>v0.12.3</strong> (SemVer 2.0.0)</td>
+        <td style="padding:10px 12px;border:1px solid #e2e8f0;"><strong>v0.12.4</strong> (SemVer 2.0.0)</td>
       </tr>
       <tr style="background:#f8fafc;">
         <th style="text-align:left;padding:10px 12px;border:1px solid #e2e8f0;">패키징 방식</th>
@@ -314,6 +317,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   </h2>
   <div style="border:1px solid #e2e8f0;border-radius:12px;padding:16px 20px;margin-bottom:22px;font-size:14px;">
     <ul style="margin:0;padding-left:20px;">
+      <li style="margin-bottom:8px;"><strong>v0.12.4</strong> — 심층 자가 점검 감사 기반 Electron/Tauri <code>save-file</code> 경로 탈출 차단 및 <code>clean_win_path</code> 보강, IPC·PowerShell 입력/날짜/GUID 검증(<code>safePayload</code>) 전수 적용, CMD <code>EditionID</code>·<code>winpeDialog</code> 수정, 도메인 격리 기준선(<code>maxIso</code>)·빠른/심층 프로브·동적 <code>$sysDrv</code> 정합화 및 27종 단위 테스트(<code>npm test</code>) 구축</li>
       <li style="margin-bottom:8px;"><strong>v0.12.3</strong> — 재부팅 복귀 후 Windows 부팅 경과 시간·<code>TrustedInstaller</code> 활성 여부 기반 <code>5~18초</code> 가변 안정화 대기 카운트다운, <strong>바로 재검증 시작</strong> 즉시 건너뛰기 UI, 기준선 재설정 및 비재부팅 즉시 재검증 <code>2초</code> 대기 추가</li>
       <li style="margin-bottom:8px;"><strong>v0.12.2</strong> — 8대 점검 영역 카드 설명 최신화, 영역별 세부 점검 목록 <strong>항목 보기/펼치기</strong> 아코디언 및 심층 스캔용 <strong>DISM·WMI 고속 제외</strong> 토글 추가</li>
       <li style="margin-bottom:8px;"><strong>v0.12.1</strong> — 심층 자가 점검 감사 기반 PowerShell 5.1 정규식 이스케이프 누락 43개소 수정, WinPE 오프라인 복구 27종 완비(<code>fixWinRE</code>·<code>fixPnP</code>·<code>defenderScan</code>), 클러스터 오분류 해소, <code>SAM</code> 검증 언로드·동적 <code>ControlSet</code> 보강 및 문서/버전 일원화</li>

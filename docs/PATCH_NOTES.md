@@ -1,3 +1,23 @@
+# 🛠 AhBi_BaroFix v0.12.4 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.12.4 (Deep Self-Audit Runtime/Security Hardening, Scanner Probe Parity & Automated Unit Test Suite)
+- **배포일**: 2026년 12월 17일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 심층 자가 점검(Self-Reflection Audit) 코드·보안·런타임 오류 7종 수정
+- **Electron / PowerShell IPC 입력 검증·인젝션 방어 (`main.js`, `powerShellCommands.ts`)**: `save-file` 핸들러에 `path.basename` 및 `.`/`..` 경로 탈출 차단 가드를 추가하고, `execute-system-action`·`getPowerShellCommandForAction` 내 미보호 `payload.*` 참조 전수 제거(`safePayload`), GUID·`HH:mm`·ISO 날짜·정수 범위 클램핑 및 PowerShell 문자열 이스케이프(`escapePsString`)를 전수 적용했습니다.
+- **Tauri 데스크톱 파일·경로 처리 보강 (`src-tauri/src/lib.rs`)**: `get_path("exe")` 반환 시 Windows Verbatim 접두사(`\\?\`)를 `clean_win_path`로 정화하고, `save_file` 파일명 순수 이름 추출·경로 탈출 차단 및 문서 폴더 미탐지 시 `C:\AhBiYout_Data` 폴백을 추가했습니다.
+- **부트스트래퍼 · WinPE 대화상자 결함 수정 (`systemBootstrapper.ts`, `winpeDialog.ts`)**: CMD 폴백 `EditionID` 정규식의 이중 이스케이프(`\s+` 복원) 결함을 수정하고, WinPE 파일 탐색기의 잘못된 `focus` 속성을 `autofocus`로 교정하며 파일 필터 명칭/확장자에 `escapeHtml`을 적용했습니다.
+- **기준선 디스크 병합 & 도메인 격리 (`remediationBaselineService.ts`)**: `hydrateRemediationBaselineFromDisk()`에서 `fixCutoffs` 키가 `maxIso`로 병합되도록 보완하고, `getEffectiveDomainEventCutoff()`가 전역 `lastRebootResumedAt`을 섞어 무관한 도메인 이벤트를 가리던 문제를 도메인별 컷오프로 격리했습니다.
+- **자동 스캔 빠른/심층 게이트 및 동적 `$sysDrv` 정합화 (`windowsAutoScanner.ts`)**: `LiveKernelReports`(`chk_livekernel_dumps`)와 `NTFS Dirty`(`chk_ntfs_dirty_bit`)를 `depth === 'deep'` 전용으로 정렬해 빠른(49)·심층(92) 명세와 100% 일치시키고, 하드코딩된 `C:\hiberfil.sys` 경로를 동적 `$sysDrv` 기반으로 교정했습니다.
+
+### 2. 테스트 시나리오 작성 및 자동 단위 테스트 스위트 구축 (`docs/TEST_SCENARIOS.md`, `tests/core.unit.test.ts`, `npm test`)
+- **테스트 시나리오 8대 스위트(`TS-01`~`TS-08`, 27개 단위 테스트) 신설**: `powerShellCommands`, `remediationBaselineService`, `windowsAutoScanner`, `scanIntelligence`, `gitHubUpdaterService`, `fixCommandCatalog`, `systemBootstrapper` 및 Electron/Tauri/WinPE 회귀 보안 항목을 `esbuild` + Node.js `node:test` 기반 `npm test`로 자동 검증합니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.12.3 (PATCH) 노트 (Patch Notes)
 
 ## 📅 패치 개요

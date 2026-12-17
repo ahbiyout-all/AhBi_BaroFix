@@ -365,12 +365,21 @@ export const hydrateRemediationBaselineFromDisk = async (): Promise<RemediationB
         const best = maxIso(disk.domainCutoffs?.[dom], local.domainCutoffs?.[dom]);
         if (best) mergedDomainCutoffs[dom] = best;
       }
+      const mergedFixCutoffs: Record<string, string> = {};
+      const fixKeys = new Set([
+        ...Object.keys(disk.fixCutoffs || {}),
+        ...Object.keys(local.fixCutoffs || {})
+      ]);
+      for (const fk of fixKeys) {
+        const bestFix = maxIso(disk.fixCutoffs?.[fk], local.fixCutoffs?.[fk]);
+        if (bestFix) mergedFixCutoffs[fk] = bestFix;
+      }
       const merged: RemediationBaselineState = {
         version: 1,
         lastRemediationAt: maxIso(disk.lastRemediationAt, local.lastRemediationAt) || undefined,
         lastRebootResumedAt: maxIso(disk.lastRebootResumedAt, local.lastRebootResumedAt) || undefined,
         domainCutoffs: mergedDomainCutoffs,
-        fixCutoffs: { ...(disk.fixCutoffs || {}), ...(local.fixCutoffs || {}) },
+        fixCutoffs: mergedFixCutoffs,
         recentFixes: (local.recentFixes.length >= (disk.recentFixes?.length || 0)
           ? local.recentFixes
           : disk.recentFixes || []
@@ -462,7 +471,6 @@ export const recordPostRebootBaselineCutoff = (
 export const getEffectiveDomainEventCutoff = (domain: ScanDomainId): DomainEventCutoff => {
   const state = readRemediationBaseline();
   const domIso = state.domainCutoffs[domain] || null;
-  const resumedIso = state.lastRebootResumedAt || null;
 
   if (!domIso) {
     return {
@@ -475,7 +483,7 @@ export const getEffectiveDomainEventCutoff = (domain: ScanDomainId): DomainEvent
 
   // For BSOD / Kernel-Power 41 / LiveKernelEvent / Minidump:
   // Use the fix application time (recorded before reboot) if earlier than resumedAt,
-  // OR resumedAt if no earlier fix timestamp exists, so any crash DURING reboot is still caught,
+  // OR domIso if no earlier fix timestamp exists, so any crash DURING reboot is still caught,
   // while pre-fix crashes are cleanly excluded!
   const recentFixForDomain = state.recentFixes.find((f) => f.domains.includes(domain));
   const bsodCutoffIso =
@@ -483,13 +491,12 @@ export const getEffectiveDomainEventCutoff = (domain: ScanDomainId): DomainEvent
       ? recentFixForDomain?.appliedAt || domIso
       : domIso;
 
-  // For runtime warnings/errors (WU 20/25, NDIS/Tcpip, System Level 1-2, AppCrash, ShellCrash):
-  // Advance up to post-reboot resume timestamp when a reboot finalized the fix so transient
-  // shutdown/startup unload events do not trigger false alarms.
-  const runtimeEventCutoffIso = maxIso(domIso, resumedIso);
+  // Use domain-scoped cutoff (already stamped with resumedAt only for participating domains)
+  // so a reboot for an unrelated domain cannot suppress newer events in this domain.
+  const runtimeEventCutoffIso = domIso;
 
   // For Diagnostics-Performance boot checks (Event 100 / 101-103):
-  const bootPerfCutoffIso = maxIso(domIso, resumedIso);
+  const bootPerfCutoffIso = domIso;
 
   return {
     bsodCutoffIso,

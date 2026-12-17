@@ -461,11 +461,11 @@ export const AppDialog = {
             <div class="p-3 bg-[#0f172a] border-t border-slate-800 flex flex-col gap-2">
               <div class="flex items-center gap-2 text-[12px]">
                 <span class="text-slate-400 select-none">${isDirectoryOnly ? (lang === 'KO' ? '선택할 폴더:' : 'Folder:') : (lang === 'KO' ? '파일명:' : 'File name:')}</span>
-                <input type="text" id="explorer-selected-input" value="${escapeHtml(selectedItemName)}" ${isDirectoryOnly ? 'disabled class="flex-1 bg-slate-900 border border-slate-800 rounded px-2.5 py-1.5 font-mono text-[12px] text-slate-400 cursor-not-allowed"' : 'class="flex-1 bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 font-mono text-[12px] text-white focus:outline-none focus:border-indigo-500" focus'} />
+                <input type="text" id="explorer-selected-input" value="${escapeHtml(selectedItemName)}" ${isDirectoryOnly ? 'disabled class="flex-1 bg-slate-900 border border-slate-800 rounded px-2.5 py-1.5 font-mono text-[12px] text-slate-400 cursor-not-allowed"' : 'class="flex-1 bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 font-mono text-[12px] text-white focus:outline-none focus:border-indigo-500" autofocus'} />
                 
                 ${options.filters && options.filters.length > 0 ? `
                   <div class="bg-slate-900/60 text-slate-400 text-[11px] px-2 py-1.5 border border-slate-800 rounded font-mono truncate max-w-[150px]">
-                    ${options.filters[0].name} (*.${options.filters[0].extensions.join(', *.')})
+                    ${escapeHtml(options.filters[0].name)} (*.${options.filters[0].extensions.map(ext => escapeHtml(ext)).join(', *.')})
                   </div>
                 ` : ''}
               </div>

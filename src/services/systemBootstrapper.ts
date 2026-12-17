@@ -568,7 +568,7 @@ export const bootstrapSystemEnv = async (): Promise<SystemBootstrapData> => {
           } else if (out.includes('IS_PE=NO')) {
             data.isWinPE = false;
           }
-          const edMatch = out.match(/EditionID\\s+REG_SZ\\s+(\\w+)/);
+          const edMatch = out.match(/EditionID\s+REG_SZ\s+(\w+)/);
           if (edMatch) data.editionId = edMatch[1];
           const userMatch = out.match(/USER=(.+)/);
           if (userMatch) data.user = userMatch[1].trim();
