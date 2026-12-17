@@ -994,4 +994,56 @@ describe('TS-10: Post-Reboot Error Collection Startup Popup & Telemetry State', 
   });
 });
 
+describe('TS-11: Advanced Post-Reboot Collection & Background Resilience', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+    useAppStore.getState().setPostRebootCollection(null);
+    useModalStore.getState().closeModal();
+  });
+
+  it('TS-11-1: PostRebootCollectionModal source contains background hiding and continue in background copy', () => {
+    const modalCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'modals', 'shell', 'PostRebootCollectionModal.tsx'),
+      'utf8'
+    );
+    assert.ok(modalCode.includes('창 숨기기'));
+    assert.ok(modalCode.includes('백그라운드 계속'));
+    assert.ok(modalCode.includes('Hide (Continue in Background)'));
+  });
+
+  it('TS-11-2: app store handles post-reboot collection error stage and errorMessage cleanly', () => {
+    useAppStore.getState().setPostRebootCollection({
+      active: true,
+      sessionId: 'rb_err_1',
+      stage: 'collecting',
+      targetDrive: 'C:',
+      startedAt: '2026-12-17T03:00:00.000Z',
+      appliedBeforeRebootCount: 1,
+      queuedFixTotal: 1,
+      queuedFixIndex: 1,
+      resumedAppliedCount: 0,
+      resumedFailedCount: 1,
+      selectedDomains: [...ALL_SCAN_DOMAIN_IDS],
+      scanPercent: 45,
+      completedDomains: 3,
+      totalDomains: ALL_SCAN_DOMAIN_IDS.length,
+      activeDomainTitles: ['업데이트'],
+      collectedIssueCount: 2,
+      domainStatuses: {},
+      beforeCount: 3,
+      beforeScore: 70
+    });
+
+    useAppStore.getState().patchPostRebootCollection({
+      stage: 'error',
+      errorMessage: 'PowerShell execution failed in WinPE'
+    });
+
+    const current = useAppStore.getState().postRebootCollection;
+    assert.equal(current?.stage, 'error');
+    assert.equal(current?.errorMessage, 'PowerShell execution failed in WinPE');
+  });
+});
+
+
 

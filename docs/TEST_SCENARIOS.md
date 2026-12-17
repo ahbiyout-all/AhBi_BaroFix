@@ -21,6 +21,7 @@
 | **TS-08** | `main.js`, `lib.rs`, `winpeDialog.ts` | Electron/Tauri `save-file` 경로 탈출 차단, `clean_win_path`, `winpeDialog` XSS 이스케이프 및 `autofocus` 회귀 검증 | 3 |
 | **TS-09** | `windowsAutoScanner.ts`, `systemBootstrapper.ts`, `ModalRenderer.tsx`, `rebootResumeService.ts` | WinPE 무-PowerShell CMD 폴백 스캔, 오선택 드라이브 검출, 프로브 실패 은폐 차단, CMD 다중 드라이브 탐색, `run_cmd`/쓰기 가능 Temp, `REBOOT_GUIDANCE` 정적 번들·세션 정규화 검증 | 7 |
 | **TS-10** | `rebootResumeService.ts`, `PostRebootCollectionModal.tsx`, `ModalRenderer.tsx`, `useAppStore.ts` | 재부팅 직후 부팅 동기 감지(`?resumeReboot=1`/Tauri/`rebooting`), 폴백 세션 생성, `POST_REBOOT_COLLECTION` 정적 번들·진행 상태 전이 검증 | 2 |
+| **TS-11** | `PostRebootCollectionModal.tsx`, `useAppStore.ts` | 재부팅 후 오류 수집 모달 백그라운드 숨기기·계속 실행 안내 및 에러 상태 관리 견고성 검증 | 2 |
 
 ---
 
@@ -86,4 +87,9 @@
 ### TS-10. 재부팅 직후 앱 오류 수집 팝업 · 동기 부팅 감지 및 상태 전이 (`rebootResumeService.ts`, `ModalRenderer.tsx`, `useAppStore.ts`)
 - **TS-10-1 (재부팅 직후 부팅 동기 트리거 감지 & 폴백 세션 생성)**: `getStartupPostRebootCandidate()`가 부트스트랩 비동기 대기 전에도 `?resumeReboot=1` URL 파라미터, `window.__TAURI_RESUME_REBOOT__`, `localStorage`의 `status: 'rebooting'` 세션을 즉시 판별해 팝업 표시를 지시하고, `createFallbackPostRebootResumeSession('d:')`가 디스크 파일 누락 시에도 `shouldVerifyRescan: true`와 정규화된 `'D'` 드라이브 세션을 생성하는지 검증한다.
 - **TS-10-2 (`POST_REBOOT_COLLECTION` 정적 번들 & 수집 단계 상태 전이)**: `ModalRenderer.tsx`가 `PostRebootCollectionModal`을 정적 import(`React.lazy` 미사용)하고 `useModalStore`가 `'POST_REBOOT_COLLECTION'`을 정상 오픈하며, `useAppStore.postRebootCollection`이 `initializing` → `stabilizing` → `collecting`(8개 영역 상태·실시간 수집 건수) → `completed`(사전/사후 비교 점수 및 해소 건수)로 손실 없이 전이되는지 검증한다.
+
+### TS-11. 재부팅 후 수집 모달 백그라운드 숨기기 및 에러 상태 관리 (`PostRebootCollectionModal.tsx`, `useAppStore.ts`)
+- **TS-11-1 (백그라운드 계속 실행 안내 텍스트 검증)**: `PostRebootCollectionModal` 컴포넌트 소스에 사용자가 팝업을 숨겨도 백그라운드에서 수집이 계속 진행된다는 안내 문구(`창 숨기기 (백그라운드 계속)`)와 재열기 컨트롤이 포함되어 있는지 검증한다.
+- **TS-11-2 (수집 중 에러 상태 및 메시지 격리)**: `useAppStore`의 `postRebootCollection` 상태 관리에서 `stage: 'error'`와 `errorMessage`가 발생할 때 크래시 없이 안전하게 에러 배너와 메시지가 렌더링되도록 상태 전이가 이루어지는지 검증한다.
+
 
