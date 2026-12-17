@@ -170,57 +170,57 @@ export const SCAN_DOMAINS_META: ScanDomainMeta[] = [
     id: 'update_store',
     titleKo: 'Windows 업데이트 · 스토어 · 설치',
     titleEn: 'Windows Update, Store & Installer',
-    descKo: 'WU/BITS/CryptSvc, 0x800 오류 코드, 정책 잠금, msiexec, Store/DO 캐시',
-    descEn: 'WU/BITS/CryptSvc, 0x800 error codes, WSUS policies, msiexec, Store & DO caches'
+    descKo: 'WU/BITS/CryptSvc, 0x800 오류, 정책, CBS/Panther, 최근 KB, EFI 공간, 시간 동기화',
+    descEn: 'WU/BITS/CryptSvc, 0x800 errors, policies, CBS/Panther, recent KB, EFI ESP & time sync'
   },
   {
     id: 'network_dns',
     titleKo: '네트워크 · 인터넷 · DNS',
     titleEn: 'Network, Internet & DNS',
-    descKo: 'DHCP/NLA, WinHTTP 프록시, DNS 해석, Wi-Fi 자동 구성, Hosts, NDIS 드라이버',
-    descEn: 'DHCP/NLA, WinHTTP proxy, DNS lookup, WLAN AutoConfig, Hosts & NDIS errors'
+    descKo: 'DHCP/NLA, WinHTTP/프록시, DNS·TCP 자동 튜닝, Wi-Fi, Hosts, NDIS, 프로필',
+    descEn: 'DHCP/NLA, WinHTTP/proxy, DNS & TCP auto-tuning, WLAN, Hosts, NDIS & profiles'
   },
   {
     id: 'bsod_driver',
     titleKo: '블루스크린(BSOD) 코드 · 커널 · 드라이버',
     titleEn: 'BSOD Stop Codes, Kernel & Drivers',
-    descKo: '블루스크린(BugCheck·덤프) 스톱 코드 점검, WHEA 하드웨어 오류, 덤프 설정, LKE 141/117, PnP 오류',
-    descEn: 'BSOD BugCheck & .dmp stop code inspection, WHEA hardware faults, dump config, LKE 141/117 & PnP'
+    descKo: 'BSOD 스톱 코드·.dmp, WHEA 하드웨어, LKE 141/117, 덤프 설정, fltMC 미니필터, GPU·PnP',
+    descEn: 'BSOD stop codes & .dmp, WHEA faults, LKE 141/117, dump config, fltMC, GPU & PnP'
   },
   {
     id: 'apps_runtime',
     titleKo: '응용프로그램 · 런타임 · 셸 충돌',
     titleEn: 'Apps, Runtime & Shell Crashes',
-    descKo: '앱 충돌(1000/1002/.NET 1026), WER 보고서, FontCache, 시작메뉴·탐색기 충돌',
-    descEn: 'App crashes (1000/1002/.NET 1026), WER logs, FontCache, Start & Shell crashes'
+    descKo: '앱 충돌(1000/1002/.NET), WER 보고서, FontCache, 시작메뉴·탐색기, 임시 프로필(.bak)',
+    descEn: 'App crashes (1000/1002/.NET), WER logs, FontCache, Start/Shell & temp profile (.bak)'
   },
   {
     id: 'integrity_disk',
     titleKo: '시스템 무결성 · 디스크 · 복원',
     titleEn: 'OS Integrity, Disk & Restore',
-    descKo: 'pending.xml, SMART 디스크, C: 여유공간, Windows.old, VSS 복원, DISM · WMI',
-    descEn: 'pending.xml, SMART health, C: space, Windows.old, VSS restore, DISM & WMI'
+    descKo: 'pending.xml, SMART·SSD 수명/온도, NTFS Dirty, BCD/WinRE, VSS 복원지점, DISM · WMI',
+    descEn: 'pending.xml, SMART/SSD wear & temp, NTFS Dirty, BCD/WinRE, VSS points, DISM & WMI'
   },
   {
     id: 'perf_power',
     titleKo: '성능 · 부팅 · 캐시 · 전원',
     titleEn: 'Performance, Boot, Cache & Power',
-    descKo: '부팅 지연, 시작/메모리, 페이지파일, TEMP/DirectX, TdrDelay, USB절전, 전원계획',
-    descEn: 'Boot delay, Startup/RAM, Pagefile, TEMP/DirectX, TdrDelay, USB suspend & Power'
+    descKo: '부팅 지연, 시작/RAM/페이지파일, powercfg 절전 방해, TEMP/DirectX, TdrDelay, 안정성 지수',
+    descEn: 'Boot delay, Startup/RAM/Pagefile, powercfg wake/blockers, TEMP/DX, TdrDelay & reliability'
   },
   {
     id: 'peripherals_audio',
     titleKo: '오디오 · 블루투스 · 프린터 · 시간',
     titleEn: 'Audio, Bluetooth, Printer & Time',
-    descKo: 'Windows 오디오, Bluetooth 서비스, 인쇄 스풀러 대기열, w32time, 한글/터치 IME',
-    descEn: 'Windows Audio, Bluetooth support, Print Spooler queue, Time sync & IME service'
+    descKo: 'Windows 오디오, Bluetooth, 인쇄 스풀러, PrintService 오류 로그, w32time, 한글/터치 IME',
+    descEn: 'Windows Audio, Bluetooth, Print Spooler, PrintService event log, w32time & IME'
   },
   {
     id: 'security_shell',
     titleKo: '보안(Defender) · 정책 · 탐색기',
     titleEn: 'Security, Policy & Explorer',
-    descKo: 'Defender 실시간/정의, 보안센터, 방화벽, SMBv1, UAC/작업관리자, 검색·아이콘/썸네일',
-    descEn: 'Defender RT/Sigs, wscsvc, Firewall, SMBv1, UAC/TaskMgr, WSearch & Explorer caches'
+    descKo: 'Defender 실시간·위험 예외, 방화벽 프로필, SecureBoot·TPM·VBS, 예약 작업, SMBv1·UAC',
+    descEn: 'Defender RT/exclusions, Firewall profiles, SecureBoot/TPM/VBS, Tasks, SMBv1 & UAC'
   }
 ];
 
@@ -3353,8 +3353,12 @@ const scanAppsAndRuntimeLive = async (depth: ScanDepth): Promise<DomainScanResul
 };
 
 // 5. OS Integrity, Disk & Restore
-const scanIntegrityAndDiskLive = async (depth: ScanDepth): Promise<DomainScanResult> => {
+const scanIntegrityAndDiskLive = async (
+  depth: ScanDepth,
+  skipHeavyChecks: boolean = false
+): Promise<DomainScanResult> => {
   const startedAt = Date.now();
+  const skipHeavyFlag = skipHeavyChecks ? '1' : '0';
   const script = `
     $ErrorActionPreference = "SilentlyContinue"
     $pendingXml = Test-Path "$env:windir\\WinSxS\\pending.xml"
@@ -3392,12 +3396,14 @@ const scanIntegrityAndDiskLive = async (depth: ScanDepth): Promise<DomainScanRes
       if ($dirtyOut -match "is Dirty|더티 상태") { $ntfsDirty = $true }
     } catch {}
     if ("${depth}" -eq "deep") {
-      try {
-        $wmiRes = (winmgmt /verifyrepository 2>&1 | Out-String)
-        if ($wmiRes -match "inconsistent" -or $wmiRes -match "일치하지") { $wmiOk = $false }
-      } catch {}
-      $dismOut = (dism.exe /Online /Cleanup-Image /CheckHealth 2>&1 | Out-String)
-      $dismCorrupt = ($dismOut -match "repairable" -or $dismOut -match "복구 가능" -or $dismOut -match "corrupted" -or $dismOut -match "손상")
+      if ("${skipHeavyFlag}" -ne "1") {
+        try {
+          $wmiRes = (winmgmt /verifyrepository 2>&1 | Out-String)
+          if ($wmiRes -match "inconsistent" -or $wmiRes -match "일치하지") { $wmiOk = $false }
+        } catch {}
+        $dismOut = (dism.exe /Online /Cleanup-Image /CheckHealth 2>&1 | Out-String)
+        $dismCorrupt = ($dismOut -match "repairable" -or $dismOut -match "복구 가능" -or $dismOut -match "corrupted" -or $dismOut -match "손상")
+      }
       try {
         $reOut = (reagentc.exe /info 2>&1 | Out-String)
         if ($reOut -match "Disabled") { $winreEnabled = $false }
@@ -3669,61 +3675,63 @@ const scanIntegrityAndDiskLive = async (depth: ScanDepth): Promise<DomainScanRes
     }
 
     if (depth === 'deep') {
-      // 8. DISM CheckHealth
-      const dismBad = Boolean(data.dismCorrupt);
-      checks.push({
-        id: 'chk_dism_health',
-        labelKo: 'DISM 구성 요소 저장소 무결성 (심층)',
-        labelEn: 'DISM Component Store Health (Deep)',
-        measuredKo: dismBad ? '복구 가능 손상 플래그 감지' : '정상 (Healthy)',
-        measuredEn: dismBad ? 'Repairable corruption flagged' : 'Healthy',
-        status: dismBad ? 'failed' : 'passed',
-        deepOnly: true
-      });
-      if (dismBad) {
-        issues.push({
-          id: 'int_dism_repairable',
-          domain: 'integrity_disk',
-          severity: 'critical',
-          titleKo: 'Windows 구성 요소 저장소(DISM) 손상이 감지되었습니다',
-          titleEn: 'Windows Component Store (DISM) corruption flagged',
-          evidenceKo: 'DISM /CheckHealth 검사에서 복구 가능 손상 플래그 반환',
-          evidenceEn: 'DISM /CheckHealth reported repairable store corruption',
-          impactKo: '핵심 OS 시스템 파일 손상으로 블루스크린·앱 충돌·업데이트 오류가 발생할 수 있습니다.',
-          impactEn: 'Corrupted component store can trigger BSODs and failed updates.',
-          recommendedFixKey: 'dism',
-          needsReboot: true,
-          safeToBatch: false,
-          estimatedSec: 90
+      if (!skipHeavyChecks) {
+        // 8. DISM CheckHealth
+        const dismBad = Boolean(data.dismCorrupt);
+        checks.push({
+          id: 'chk_dism_health',
+          labelKo: 'DISM 구성 요소 저장소 무결성 (심층)',
+          labelEn: 'DISM Component Store Health (Deep)',
+          measuredKo: dismBad ? '복구 가능 손상 플래그 감지' : '정상 (Healthy)',
+          measuredEn: dismBad ? 'Repairable corruption flagged' : 'Healthy',
+          status: dismBad ? 'failed' : 'passed',
+          deepOnly: true
         });
-      }
+        if (dismBad) {
+          issues.push({
+            id: 'int_dism_repairable',
+            domain: 'integrity_disk',
+            severity: 'critical',
+            titleKo: 'Windows 구성 요소 저장소(DISM) 손상이 감지되었습니다',
+            titleEn: 'Windows Component Store (DISM) corruption flagged',
+            evidenceKo: 'DISM /CheckHealth 검사에서 복구 가능 손상 플래그 반환',
+            evidenceEn: 'DISM /CheckHealth reported repairable store corruption',
+            impactKo: '핵심 OS 시스템 파일 손상으로 블루스크린·앱 충돌·업데이트 오류가 발생할 수 있습니다.',
+            impactEn: 'Corrupted component store can trigger BSODs and failed updates.',
+            recommendedFixKey: 'dism',
+            needsReboot: true,
+            safeToBatch: false,
+            estimatedSec: 90
+          });
+        }
 
-      // 9. WMI Repository
-      checks.push({
-        id: 'chk_wmi_repo',
-        labelKo: 'WMI 시스템 관리 저장소 (심층)',
-        labelEn: 'WMI Repository Consistency (Deep)',
-        measuredKo: data.wmiOk === false ? '일관성 오류(Inconsistent)' : '일관성 정상',
-        measuredEn: data.wmiOk === false ? 'Inconsistent' : 'Consistent',
-        status: data.wmiOk === false ? 'warning' : 'passed',
-        deepOnly: true
-      });
-      if (data.wmiOk === false) {
-        issues.push({
-          id: 'int_wmi_inconsistent',
-          domain: 'integrity_disk',
-          severity: 'warning',
-          titleKo: 'WMI 시스템 관리 저장소 일관성 오류가 감지되었습니다',
-          titleEn: 'WMI Repository inconsistency detected',
-          evidenceKo: 'winmgmt /verifyrepository 점검 결과 불일치 보고',
-          evidenceEn: 'winmgmt /verifyrepository reported inconsistent repository',
-          impactKo: '시스템 정보 조회, 보안 센터 상태 보고 및 관리 도구 작동이 실패할 수 있습니다.',
-          impactEn: 'Breaks system telemetry queries and hardware monitoring utilities.',
-          recommendedFixKey: 'resetWMI',
-          needsReboot: doesFixRequireReboot('resetWMI'),
-          safeToBatch: false,
-          estimatedSec: 12
+        // 9. WMI Repository
+        checks.push({
+          id: 'chk_wmi_repo',
+          labelKo: 'WMI 시스템 관리 저장소 (심층)',
+          labelEn: 'WMI Repository Consistency (Deep)',
+          measuredKo: data.wmiOk === false ? '일관성 오류(Inconsistent)' : '일관성 정상',
+          measuredEn: data.wmiOk === false ? 'Inconsistent' : 'Consistent',
+          status: data.wmiOk === false ? 'warning' : 'passed',
+          deepOnly: true
         });
+        if (data.wmiOk === false) {
+          issues.push({
+            id: 'int_wmi_inconsistent',
+            domain: 'integrity_disk',
+            severity: 'warning',
+            titleKo: 'WMI 시스템 관리 저장소 일관성 오류가 감지되었습니다',
+            titleEn: 'WMI Repository inconsistency detected',
+            evidenceKo: 'winmgmt /verifyrepository 점검 결과 불일치 보고',
+            evidenceEn: 'winmgmt /verifyrepository reported inconsistent repository',
+            impactKo: '시스템 정보 조회, 보안 센터 상태 보고 및 관리 도구 작동이 실패할 수 있습니다.',
+            impactEn: 'Breaks system telemetry queries and hardware monitoring utilities.',
+            recommendedFixKey: 'resetWMI',
+            needsReboot: doesFixRequireReboot('resetWMI'),
+            safeToBatch: false,
+            estimatedSec: 12
+          });
+        }
       }
 
       // 10. Windows Recovery Environment (WinRE)
@@ -6303,9 +6311,41 @@ const PREVIEW_PROBE_SPECS: PreviewProbeSpec[] = [
   }
 ];
 
-export const getProbeCountSummary = () => ({
+export const HEAVY_INTEGRITY_CHECK_IDS = new Set<string>(['chk_dism_health', 'chk_wmi_repo']);
+
+export interface DomainProbeDescriptor {
+  checkId: string;
+  domain: ScanDomainId;
+  labelKo: string;
+  labelEn: string;
+  deepOnly: boolean;
+  isHeavy: boolean;
+}
+
+export const getDomainProbeSpecs = (
+  domain: ScanDomainId,
+  depth: ScanDepth,
+  skipHeavyChecks: boolean = false
+): DomainProbeDescriptor[] =>
+  PREVIEW_PROBE_SPECS.filter(
+    (s) =>
+      s.domain === domain &&
+      (depth === 'deep' || !s.deepOnly) &&
+      (!skipHeavyChecks || !HEAVY_INTEGRITY_CHECK_IDS.has(s.checkId))
+  ).map((s) => ({
+    checkId: s.checkId,
+    domain: s.domain,
+    labelKo: s.labelKo,
+    labelEn: s.labelEn,
+    deepOnly: Boolean(s.deepOnly),
+    isHeavy: HEAVY_INTEGRITY_CHECK_IDS.has(s.checkId)
+  }));
+
+export const getProbeCountSummary = (skipHeavyChecks: boolean = false) => ({
   quick: PREVIEW_PROBE_SPECS.filter((s) => !s.deepOnly).length,
-  deep: PREVIEW_PROBE_SPECS.length
+  deep: PREVIEW_PROBE_SPECS.filter(
+    (s) => !skipHeavyChecks || !HEAVY_INTEGRITY_CHECK_IDS.has(s.checkId)
+  ).length
 });
 
 export interface ScanDurationEstimate {
@@ -6332,14 +6372,18 @@ export const estimateScanDurationRange = (
   domains: ScanDomainId[],
   depth: ScanDepth,
   isLive: boolean,
-  isOfflineTarget: boolean
+  isOfflineTarget: boolean,
+  skipHeavyChecks: boolean = false
 ): ScanDurationEstimate => {
   if (domains.length === 0) {
     return { minSec: 0, maxSec: 0, probeCount: 0 };
   }
   const selectedSet = new Set(domains);
   const probeCount = PREVIEW_PROBE_SPECS.filter(
-    (s) => selectedSet.has(s.domain) && (depth === 'deep' || !s.deepOnly)
+    (s) =>
+      selectedSet.has(s.domain) &&
+      (depth === 'deep' || !s.deepOnly) &&
+      (!skipHeavyChecks || !HEAVY_INTEGRITY_CHECK_IDS.has(s.checkId))
   ).length;
 
   if (!isLive) {
@@ -6353,8 +6397,12 @@ export const estimateScanDurationRange = (
   let sumMax = 0;
   for (const d of domains) {
     const w = DOMAIN_DURATION_WEIGHTS[d];
-    const dMin = depth === 'deep' ? w.deepMin : w.quickMin;
-    const dMax = depth === 'deep' ? w.deepMax : w.quickMax;
+    let dMin = depth === 'deep' ? w.deepMin : w.quickMin;
+    let dMax = depth === 'deep' ? w.deepMax : w.quickMax;
+    if (skipHeavyChecks && depth === 'deep' && d === 'integrity_disk') {
+      dMin = 2.2;
+      dMax = 3.6;
+    }
     const modeFactor = isOfflineTarget && d !== 'integrity_disk' ? 0.65 : 1;
     sumMin += dMin * modeFactor;
     sumMax += dMax * modeFactor;
@@ -6369,13 +6417,17 @@ export const estimateScanDurationRange = (
 const scanDomainPreview = async (
   domain: ScanDomainId,
   depth: ScanDepth,
-  resolvedKeys: Set<string>
+  resolvedKeys: Set<string>,
+  skipHeavyChecks: boolean = false
 ): Promise<DomainScanResult> => {
   const startedAt = Date.now();
   await new Promise((r) => setTimeout(r, depth === 'deep' ? 140 : 70));
 
   const specs = PREVIEW_PROBE_SPECS.filter(
-    (s) => s.domain === domain && (depth === 'deep' || !s.deepOnly)
+    (s) =>
+      s.domain === domain &&
+      (depth === 'deep' || !s.deepOnly) &&
+      (!skipHeavyChecks || !HEAVY_INTEGRITY_CHECK_IDS.has(s.checkId))
   );
 
   const checks: ScanCheckDetail[] = [];
@@ -6673,7 +6725,8 @@ const fetchSystemTelemetryOfflineWinPE = async (
 const scanDomainOfflineWinPE = async (
   domain: ScanDomainId,
   depth: ScanDepth,
-  targetDrive: string
+  targetDrive: string,
+  skipHeavyChecks: boolean = false
 ): Promise<DomainScanResult> => {
   const startedAt = Date.now();
   const safeDrive = normalizeTargetDrive(targetDrive);
@@ -7500,12 +7553,14 @@ const scanDomainOfflineWinPE = async (
       $bcdRecoveryOff = $false
       $winreImgExists = Test-Path "$drv\\Windows\\System32\\Recovery\\Winre.wim"
       if ("${depth}" -eq "deep" -and (Test-Path "$drv\\Windows")) {
-        $scratch = "$drv\\Windows\\Temp"
-        if (-not (Test-Path $scratch)) { New-Item -ItemType Directory -Path $scratch -Force | Out-Null }
-        $dismOut = (dism.exe /Image:$drv\\ /ScratchDir:"$scratch" /Cleanup-Image /CheckHealth 2>&1 | Out-String)
-        $dismExit = $LASTEXITCODE
-        $dismChecked = $true
-        $dismCorrupt = ($dismOut -match "repairable" -or $dismOut -match "복구 가능" -or $dismOut -match "corrupted" -or $dismOut -match "손상")
+        if ("${skipHeavyChecks ? '1' : '0'}" -ne "1") {
+          $scratch = "$drv\\Windows\\Temp"
+          if (-not (Test-Path $scratch)) { New-Item -ItemType Directory -Path $scratch -Force | Out-Null }
+          $dismOut = (dism.exe /Image:$drv\\ /ScratchDir:"$scratch" /Cleanup-Image /CheckHealth 2>&1 | Out-String)
+          $dismExit = $LASTEXITCODE
+          $dismChecked = $true
+          $dismCorrupt = ($dismOut -match "repairable" -or $dismOut -match "복구 가능" -or $dismOut -match "corrupted" -or $dismOut -match "손상")
+        }
         try {
           $sysEvtx = "$drv\\Windows\\System32\\winevt\\Logs\\System.evtx"
           if (Test-Path $sysEvtx) {
@@ -7650,9 +7705,9 @@ const scanDomainOfflineWinPE = async (
         }
       );
       if (depth === 'deep') {
-        const dismStatus = dismCorrupt ? 'failed' : !dismChecked || dismExit !== 0 ? 'warning' : 'passed';
-        checks.push(
-          {
+        if (!skipHeavyChecks) {
+          const dismStatus = dismCorrupt ? 'failed' : !dismChecked || dismExit !== 0 ? 'warning' : 'passed';
+          checks.push({
             id: 'chk_dism_health',
             labelKo: `오프라인 DISM /Image:${safeDrive} 무결성 (심층)`,
             labelEn: `Offline DISM /Image:${safeDrive} CheckHealth (Deep)`,
@@ -7672,7 +7727,9 @@ const scanDomainOfflineWinPE = async (
               : 'Healthy',
             status: dismStatus,
             deepOnly: true
-          },
+          });
+        }
+        checks.push(
           {
             id: 'chk_winre_status',
             labelKo: `${safeDrive} WinRE 복구 이미지(Winre.wim) 존재 여부`,
@@ -8209,14 +8266,15 @@ export const scanWindowsDomain = async (
   domain: ScanDomainId,
   depth: ScanDepth,
   resolvedPreviewKeys: Set<string>,
-  overrideTargetDrive?: string
+  overrideTargetDrive?: string,
+  skipHeavyChecks: boolean = false
 ): Promise<DomainScanResult> => {
   const ctx = getRuntimeScanContext(overrideTargetDrive);
   if (!ctx.isLive) {
-    return scanDomainPreview(domain, depth, resolvedPreviewKeys);
+    return scanDomainPreview(domain, depth, resolvedPreviewKeys, skipHeavyChecks);
   }
   if (ctx.isOfflineTarget) {
-    return scanDomainOfflineWinPE(domain, depth, ctx.targetDrive);
+    return scanDomainOfflineWinPE(domain, depth, ctx.targetDrive, skipHeavyChecks);
   }
   switch (domain) {
     case 'update_store':
@@ -8228,7 +8286,7 @@ export const scanWindowsDomain = async (
     case 'apps_runtime':
       return scanAppsAndRuntimeLive(depth);
     case 'integrity_disk':
-      return scanIntegrityAndDiskLive(depth);
+      return scanIntegrityAndDiskLive(depth, skipHeavyChecks);
     case 'perf_power':
       return scanPerfAndPowerLive(depth);
     case 'peripherals_audio':
@@ -8307,7 +8365,8 @@ export const runWindowsAutoScan = async (
   resolvedPreviewKeys: Set<string> = new Set(),
   depth: ScanDepth = 'deep',
   onDomainComplete?: (domainResult: DomainScanResult, partialSummaries: DomainScanResult[]) => void,
-  overrideTargetDrive?: string
+  overrideTargetDrive?: string,
+  skipHeavyChecks: boolean = false
 ): Promise<FullScanReport | null> => {
   const startedAt = Date.now();
   const ctx = getRuntimeScanContext(overrideTargetDrive);
@@ -8382,7 +8441,7 @@ export const runWindowsAutoScan = async (
       domainStates[domain] = 'running';
       emitProgress(domain);
 
-      const result = await scanWindowsDomain(domain, depth, resolvedPreviewKeys, ctx.targetDrive);
+      const result = await scanWindowsDomain(domain, depth, resolvedPreviewKeys, ctx.targetDrive, skipHeavyChecks);
       activeDomainsSet.delete(domain);
       if (shouldCancel?.()) return;
 

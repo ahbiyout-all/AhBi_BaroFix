@@ -440,3 +440,67 @@ export const triggerSystemOsReboot = async (delaySec = 2): Promise<{ success: bo
   const safeDelay = Math.max(0, Math.min(300, Math.floor(delaySec)));
   return await systemApi.executeSystemAction('system-reboot', { delaySec: safeDelay });
 };
+
+export interface PostRebootStabilizationInfo {
+  waitSec: number;
+  uptimeSec: number | null;
+  trustedInstallerRunning: boolean;
+}
+
+/**
+ * Probes current OS boot uptime and TrustedInstaller servicing activity after reboot
+ * so verification scans wait only as long as needed for Windows services & logs to settle.
+ */
+export const probePostRebootStabilizationNeed = async (): Promise<PostRebootStabilizationInfo> => {
+  if (!isDesktopWindowsBridge()) {
+    return {
+      waitSec: 3,
+      uptimeSec: 18,
+      trustedInstallerRunning: false
+    };
+  }
+
+  try {
+    const ps = `
+      $ErrorActionPreference = 'SilentlyContinue'
+      $uptimeSec = -1
+      try {
+        $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
+        if ($os -and $os.LastBootUpTime) {
+          $uptimeSec = [int][Math]::Max(0, ((Get-Date) - $os.LastBootUpTime).TotalSeconds)
+        }
+      } catch {}
+      $tiRunning = 0
+      try {
+        $svc = Get-Service -Name 'TrustedInstaller' -ErrorAction SilentlyContinue
+        if ($svc -and $svc.Status -eq 'Running') { $tiRunning = 1 }
+      } catch {}
+      Write-Output ("BOOTPROBE|UPTIME={0}|TI={1}" -f $uptimeSec, $tiRunning)
+    `.trim();
+    const res = await systemApi.runPowerShell(ps, 'RebootResume:ProbeStabilization');
+    const match = res.output?.match(/BOOTPROBE\|UPTIME=(-?\d+)\|TI=([01])/i);
+    if (match) {
+      const parsedUptime = Number(match[1]);
+      const uptimeSec = Number.isFinite(parsedUptime) && parsedUptime >= 0 ? parsedUptime : null;
+      const trustedInstallerRunning = match[2] === '1';
+
+      let waitSec = 0;
+      if (uptimeSec !== null) {
+        if (uptimeSec < 35) {
+          waitSec = Math.min(18, Math.max(5, Math.ceil(35 - uptimeSec)));
+        }
+      } else {
+        waitSec = 10;
+      }
+      if (trustedInstallerRunning) {
+        waitSec = Math.min(18, Math.max(waitSec, 10));
+      }
+      return { waitSec, uptimeSec, trustedInstallerRunning };
+    }
+  } catch {
+    // Fall back to a conservative stabilization window if the OS probe fails
+  }
+
+  return { waitSec: 10, uptimeSec: null, trustedInstallerRunning: false };
+};
+

@@ -1,3 +1,35 @@
+# 🛠 AhBi_BaroFix v0.12.3 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.12.3 (Adaptive Post-Reboot Windows Boot Stabilization Wait, Immediate Skip UI & Non-Reboot Settle Delay)
+- **배포일**: 2026년 12월 17일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 재부팅 후 부팅 경과 시간 · `TrustedInstaller` 기반 가변 안정화 대기 (`rebootResumeService.ts`, `AutoDiagnosticsPanel.tsx`)
+- **`probePostRebootStabilizationNeed()` 도입**: 재부팅 복귀 직후 무조건 고정 시간을 기다리지 않고, `Win32_OperatingSystem.LastBootUpTime` 기준 Windows 부팅 경과 시간과 `TrustedInstaller` 서비스 활성 여부를 실시간 조회해 필요한 시간만 가변 대기합니다(부팅 `35초` 미만 시 `5~18초` 자동 산출, `TrustedInstaller` 실행 중이면 최소 `10~18초` 확보, 이미 충분히 부팅 완료 시 `0초` 즉시 진행).
+- **실시간 카운트다운 및 `바로 재검증 시작` 건너뛰기 UI**: 안정화 대기 중 부팅 경과 시간, `TrustedInstaller` 상태, 다음 단계와 진행 바를 표시하며 사용자가 원할 때 언제든 **대기 건너뛰고 바로 시작 / 바로 재검증 시작** 버튼으로 즉시 이어서 실행할 수 있습니다(전역 클릭 차단 없이 즉시 응답).
+- **기준선 재계산 및 즉시 재검증 2초 안정화 반영**: 재부팅 안정화 대기 및 잔여 복구 완료 직후 `recordPostRebootBaselineCutoff()`을 최신 시각으로 갱신해 부팅 안정화 과정의 일시적 서비스 로그 노이즈를 차단(사전 `bsod_driver` 기준선 보존)하고, 비재부팅 즉시 재검증 전에도 `2초` 서비스·레지스트리 반영 대기 후 스캔을 시작합니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.12.2 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.12.2 (8-Domain Scope Description Refresh, Expandable Per-Domain Probe Viewer & Fast DISM/WMI Skip Toggle)
+- **배포일**: 2026년 12월 16일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 점검 대상 8대 영역 설명 최신화 · 세부 항목 펼치기 UI (`windowsAutoScanner.ts`, `AutoDiagnosticsPanel.tsx`)
+- **영역 카드 설명(`SCAN_DOMAINS_META`) 전면 동기화**: `v0.11.0~v0.12.0`에 추가된 `CBS/Panther`, 최근 KB, EFI 공간, `TCP` 자동 튜닝, `fltMC` 미니필터, GPU·SetupAPI, 임시 프로필(`.bak`), `SSD` 수명/온도·`NTFS Dirty`, `BCD/WinRE`·복원지점, `powercfg` 절전 방해, `PrintService` 오류 로그, `Defender` 위험 예외·방화벽 프로필·`SecureBoot/TPM/VBS`·예약 작업 항목을 8개 영역 요약 설명에 반영했습니다.
+- **영역별 세부 항목 아코디언(`getDomainProbeSpecs`) 추가**: 8대 영역을 무리하게 쪼개지 않고도 각 영역 카드의 **항목 보기 / 접기** 버튼 및 상단의 **세부 항목 펼치기 / 접기** 일괄 토글을 통해 현재 깊이(`빠른 점검`/`심층`)에서 실제 수행될 세부 점검 목록과 개수를 바로 확인할 수 있습니다.
+
+### 2. 심층 스캔 고속 옵션 — `DISM·WMI 고속 제외` 토글 (`windowsAutoScanner.ts`, `AutoDiagnosticsPanel.tsx`)
+- **`skipHeavyChecks` 실행 분기 및 시간 예측 연동**: 심층 스캔 시 소요 시간이 큰 `DISM /CheckHealth` 및 `winmgmt /verifyrepository` 검사를 선택적으로 건너뛰어(`DISM·WMI 고속 제외`), 나머지 90개 심층 프로브(BSOD·EFI/BCD·드라이버·로그·보안 등)만 빠르게 점검할 수 있도록 Live·오프라인(WinPE)·예상 소요 시간 산출(`estimateScanDurationRange`)과 항목 수 집계를 연동했습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.12.1 (PATCH) 노트 (Patch Notes)
 
 ## 📅 패치 개요

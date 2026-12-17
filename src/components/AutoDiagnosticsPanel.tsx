@@ -23,6 +23,7 @@ import {
   formatDiagnosticReportJson,
   formatDiagnosticReportHtml,
   getProbeCountSummary,
+  getDomainProbeSpecs,
   estimateScanDurationRange,
   getRuntimeScanContext,
   RuntimeScanContext,
@@ -77,6 +78,7 @@ import {
   isLockClearingPreRebootKey,
   isServicingFixKey,
   persistResumeSessionToDisk,
+  probePostRebootStabilizationNeed,
   serializeScanIssue
 } from '@/services/rebootResumeService';
 import {
@@ -84,7 +86,8 @@ import {
   clearRemediationBaseline,
   getAffectedDomainsForFix,
   readRemediationBaseline,
-  recordFixAppliedBaseline
+  recordFixAppliedBaseline,
+  recordPostRebootBaselineCutoff
 } from '@/services/remediationBaselineService';
 import { Language } from '@/types';
 import {
@@ -304,6 +307,8 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
   const [phase, setPhase] = useState<PanelPhase>('idle');
   const [scanDepth, setScanDepth] = useState<ScanDepth>('deep');
   const [selectedDomains, setSelectedDomains] = useState<ScanDomainId[]>(() => [...ALL_SCAN_DOMAIN_IDS]);
+  const [skipHeavyChecks, setSkipHeavyChecks] = useState<boolean>(false);
+  const [expandedScopeDomains, setExpandedScopeDomains] = useState<Record<string, boolean>>({});
 
   const [scanProgress, setScanProgress] = useState<ScanProgressPayload>({
     percent: 0,
@@ -369,7 +374,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     autoBackupRegistry: boolean;
   } | null>(null);
 
-  const probeCounts = useMemo(() => getProbeCountSummary(), []);
+  const probeCounts = useMemo(() => getProbeCountSummary(skipHeavyChecks), [skipHeavyChecks]);
   const runtimeCtx = useMemo(
     () => getRuntimeScanContext(targetDrive),
     [targetDrive, bootDrive, isWinPE]
@@ -394,9 +399,10 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
         selectedDomains,
         scanDepth,
         runtimeCtx.isLive,
-        runtimeCtx.isOfflineTarget
+        runtimeCtx.isOfflineTarget,
+        skipHeavyChecks
       ),
-    [selectedDomains, scanDepth, runtimeCtx.isLive, runtimeCtx.isOfflineTarget]
+    [selectedDomains, scanDepth, runtimeCtx.isLive, runtimeCtx.isOfflineTarget, skipHeavyChecks]
   );
 
   const driveOptions = useMemo(() => {
@@ -429,6 +435,8 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
 
   const resolvedPreviewKeysRef = useRef<Set<string>>(new Set());
   const cancelRequestedRef = useRef<boolean>(false);
+  const skipStabilizeWaitRef = useRef<boolean>(false);
+  const isMountedRef = useRef<boolean>(true);
   const onExecuteFixRef = useRef(onExecuteFix);
   onExecuteFixRef.current = onExecuteFix;
   const onRebootRequiredRef = useRef(onRebootRequired);
@@ -436,12 +444,28 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
   const initialAutoScanArmedRef = useRef<boolean>(autoScanOnLaunch);
   const handledResumeSessionIdRef = useRef<string | null>(null);
 
+  const [stabilizeWait, setStabilizeWait] = useState<{
+    remainingSec: number;
+    totalSec: number;
+    uptimeSec: number | null;
+    trustedInstallerRunning: boolean;
+    hasRemainingFixes: boolean;
+  } | null>(null);
+
   const isBusy =
+    stabilizeWait !== null ||
     phase === 'scanning' ||
     phase === 'applying' ||
     phase === 'verifying' ||
     rescanningDomainId !== null ||
     isAuditingHive;
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     const onCancelEvent = () => {
@@ -452,7 +476,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!isBusy) {
+    if (!isBusy || stabilizeWait !== null) {
       if (useAppStore.getState().activeTaskLock?.source === 'diagnostics') {
         setActiveTaskLock(null);
       }
@@ -518,6 +542,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     }
   }, [
     isBusy,
+    stabilizeWait,
     phase,
     rescanningDomainId,
     scanDepth,
@@ -590,6 +615,22 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     if (isBusy) return;
     setActiveProfileId('custom');
     setSelectedDomains(allDomainsSelected ? [] : [...ALL_SCAN_DOMAIN_IDS]);
+  };
+
+  const allScopeProbesExpanded = SCAN_DOMAINS_META.every((d) => Boolean(expandedScopeDomains[d.id]));
+  const handleToggleScopeDomainDetails = (domainId: ScanDomainId) => {
+    setExpandedScopeDomains((prev) => ({
+      ...prev,
+      [domainId]: !prev[domainId]
+    }));
+  };
+  const handleToggleAllScopeProbes = () => {
+    const nextState = !allScopeProbesExpanded;
+    const next: Record<string, boolean> = {};
+    SCAN_DOMAINS_META.forEach((d) => {
+      next[d.id] = nextState;
+    });
+    setExpandedScopeDomains(next);
   };
 
   const toggleAuditDomain = (domainId: ScanDomainId) => {
@@ -944,7 +985,8 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
       resolvedPreviewKeysRef.current,
       effectiveDepth,
       (_domRes, partial) => setStreamingDomains(partial),
-      effectiveDrive
+      effectiveDrive,
+      skipHeavyChecks
     );
 
     if (!result) {
@@ -1039,6 +1081,43 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
         .filter((f) => f.succeeded)
         .forEach((f) => resolvedPreviewKeysRef.current.add(f.fixKey));
 
+      // Adaptive post-reboot stabilization wait based on OS boot uptime & TrustedInstaller servicing
+      const probe = await probePostRebootStabilizationNeed();
+      if (!isMountedRef.current) return;
+
+      if (probe.waitSec > 0) {
+        skipStabilizeWaitRef.current = false;
+        setStabilizeWait({
+          remainingSec: probe.waitSec,
+          totalSec: probe.waitSec,
+          uptimeSec: probe.uptimeSec,
+          trustedInstallerRunning: probe.trustedInstallerRunning,
+          hasRemainingFixes: session.remainingIssues.length > 0
+        });
+        setStatusBanner({
+          id: `autoscan-resume-stabilize-${Date.now()}`,
+          title: isKo ? '재부팅 직후 Windows 안정화 대기 중' : 'Waiting for Windows Boot Stabilization',
+          message: isKo
+            ? `부팅 후 지연 서비스·이벤트 로그·모듈 설치기 반영이 완료될 때까지 ${probe.waitSec}초간 대기합니다 (원하면 바로 시작 가능).`
+            : `Allowing ${probe.waitSec}s for delayed services, event logs, and installers to flush after reboot (can be skipped).`,
+          type: 'running',
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+        });
+
+        for (let rem = probe.waitSec; rem > 0; rem--) {
+          if (!isMountedRef.current || skipStabilizeWaitRef.current) break;
+          setStabilizeWait((prev) => (prev ? { ...prev, remainingSec: rem } : null));
+          for (let slice = 0; slice < 5; slice++) {
+            if (!isMountedRef.current || skipStabilizeWaitRef.current) break;
+            await new Promise((resolve) => setTimeout(resolve, 200));
+          }
+        }
+        if (isMountedRef.current) {
+          setStabilizeWait(null);
+        }
+        if (!isMountedRef.current) return;
+      }
+
       let resumedAppliedCount = 0;
       let resumedFailedCount = 0;
       const allCompletedFixes: CompletedRebootFixItem[] = [...session.completedFixes];
@@ -1090,6 +1169,27 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
       }
 
       if (session.shouldVerifyRescan) {
+        // Refresh post-reboot baseline cutoff after stabilization wait & queued fixes
+        // so transient boot-startup log noise is filtered while preserving pre-reboot BSOD cutoffs.
+        const succeededFixKeys = allCompletedFixes.filter((f) => f.succeeded).map((f) => f.fixKey);
+        if (succeededFixKeys.length > 0) {
+          const coveredDomains = new Set<ScanDomainId>();
+          succeededFixKeys.forEach((fk) => {
+            getAffectedDomainsForFix(fk).forEach((d) => coveredDomains.add(d));
+          });
+          (session.beforeIssues || []).forEach((bi) => {
+            if (succeededFixKeys.includes(bi.recommendedFixKey)) {
+              coveredDomains.add(bi.domain);
+            }
+          });
+          session.remainingIssues.forEach((ri) => {
+            if (succeededFixKeys.includes(ri.recommendedFixKey)) {
+              coveredDomains.add(ri.domain);
+            }
+          });
+          recordPostRebootBaselineCutoff(succeededFixKeys, Array.from(coveredDomains), new Date().toISOString());
+        }
+
         setScanningDomainsOrder(effectiveDomains);
         setScanProgress({
           percent: 0,
@@ -1119,7 +1219,8 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
           resolvedPreviewKeysRef.current,
           effectiveDepth,
           (_domRes, partial) => setStreamingDomains(partial),
-          effectiveDrive
+          effectiveDrive,
+          skipHeavyChecks
         );
 
         const completedSession: RebootResumeSession = {
@@ -1235,7 +1336,8 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
         domainId,
         report.scanDepth,
         resolvedPreviewKeysRef.current,
-        report.targetDrive
+        report.targetDrive,
+        skipHeavyChecks
       );
       const updatedSummaries = report.domainSummaries.map((d) =>
         d.domain === domainId ? updatedDom : d
@@ -1757,13 +1859,16 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     setStreamingDomains([]);
     setStatusBanner({
       id: `autoscan-verify-${Date.now()}`,
-      title: isKo ? '해결 후 자동 재검증 스캔 중' : 'Running Verification Rescan',
+      title: isKo ? '해결 후 자동 재검증 준비 및 스캔 중' : 'Settling & Running Verification Rescan',
       message: isKo
-        ? `${appliedCount}건 적용 완료 · 문제가 정상 해소되었는지 다시 점검합니다...`
-        : `${appliedCount} fix(es) applied · Re-scanning Windows to verify resolution...`,
+        ? `${appliedCount}건 적용 완료 · 서비스·레지스트리 변경 반영(2초) 후 문제가 정상 해소되었는지 다시 점검합니다...`
+        : `${appliedCount} fix(es) applied · Waiting 2s for service/registry flush before verifying resolution...`,
       type: 'running',
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
     });
+
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    if (!isMountedRef.current) return;
 
     const verifiedReport = await runWindowsAutoScan(
       report.selectedDomains,
@@ -1772,7 +1877,8 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
       resolvedPreviewKeysRef.current,
       report.scanDepth,
       (_domRes, partial) => setStreamingDomains(partial),
-      report.targetDrive
+      report.targetDrive,
+      skipHeavyChecks
     );
 
     if (verifiedReport) {
@@ -2842,14 +2948,59 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
               <span className={`ml-2 font-normal ${mutedText}`}>
                 · {scanDepth === 'deep'
                   ? (isKo
-                      ? `심층(${probeCounts.deep}항목): 8개 영역 전체 · 블루스크린(BSOD) 코드·덤프 · DISM · WMI · NDIS · WinRE 정밀 점검`
-                      : `Deep (${probeCounts.deep} probes): All 8 areas including BSOD stop codes, DISM, WMI, NDIS, WinRE & shell diagnostics`)
+                      ? `심층(${probeCounts.deep}항목${skipHeavyChecks ? ' · DISM/WMI 제외' : ''}): 8개 영역 전체 · 블루스크린(BSOD)·EFI/BCD·드라이버·보안 정밀 점검`
+                      : `Deep (${probeCounts.deep} probes${skipHeavyChecks ? ' · DISM/WMI skipped' : ''}): All 8 areas including BSOD, EFI/BCD, drivers & security`)
                   : (isKo
-                      ? `빠른 점검(${probeCounts.quick}항목): 업데이트 · 게이트웨이 · 블루스크린(BSOD) 코드 · 앱 충돌 · 디스크 · 빠른 시작 · 주변장치 · 보안`
-                      : `Quick (${probeCounts.quick} probes): Update, Gateway, BSOD stop codes, App crashes, Disk, Fast Startup, Peripherals & Security`)}
+                      ? `빠른 점검(${probeCounts.quick}항목): 업데이트 · 게이트웨이 · 블루스크린(BSOD) · 앱 충돌 · 디스크 · 빠른 시작 · 주변장치 · 보안`
+                      : `Quick (${probeCounts.quick} probes): Update, Gateway, BSOD, App crashes, Disk, Fast Startup, Peripherals & Security`)}
               </span>
             </span>
-            <div className="flex items-center gap-2.5 shrink-0">
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              {scanDepth === 'deep' && (
+                <label
+                  title={
+                    isKo
+                      ? '소요 시간이 긴 DISM 저장소 검사 및 WMI 일관성 검증을 건너뛰고 나머지 심층 항목을 빠르게 점검합니다.'
+                      : 'Skip time-consuming DISM store check and WMI verification for a faster deep scan.'
+                  }
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 min-h-[28px] rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
+                    skipHeavyChecks
+                      ? isLight
+                        ? 'bg-amber-50 border-amber-300 text-amber-900'
+                        : 'bg-amber-950/30 border-amber-500/40 text-amber-200'
+                      : isLight
+                      ? 'bg-slate-50 border-slate-300 text-slate-700 hover:bg-slate-100'
+                      : 'bg-white/5 border-white/15 text-slate-300 hover:bg-white/10'
+                  } ${isBusy ? 'opacity-50 cursor-not-allowed' : ''}`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={skipHeavyChecks}
+                    disabled={isBusy}
+                    onChange={(e) => setSkipHeavyChecks(e.target.checked)}
+                    className="w-3.5 h-3.5 accent-amber-600 rounded cursor-pointer"
+                  />
+                  <span>{isKo ? 'DISM·WMI 고속 제외' : 'Skip DISM/WMI'}</span>
+                </label>
+              )}
+              <button
+                type="button"
+                onClick={handleToggleAllScopeProbes}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 min-h-[28px] rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  isLight
+                    ? 'bg-slate-50 border-slate-300 text-slate-700 hover:bg-slate-100'
+                    : 'bg-white/5 border-white/15 text-slate-300 hover:bg-white/10'
+                }`}
+              >
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform ${allScopeProbesExpanded ? 'rotate-180' : ''}`}
+                />
+                <span>
+                  {allScopeProbesExpanded
+                    ? (isKo ? '세부 항목 접기' : 'Hide Probes')
+                    : (isKo ? '세부 항목 펼치기' : 'Show Probes')}
+                </span>
+              </button>
               <span className={`text-xs font-mono tabular-nums ${mutedText}`}>
                 {isKo ? `${selectedDomains.length} / ${SCAN_DOMAINS_META.length} 영역 선택됨` : `${selectedDomains.length} / ${SCAN_DOMAINS_META.length} selected`}
               </span>
@@ -2870,13 +3021,15 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 items-start">
             {SCAN_DOMAINS_META.map((dom) => {
               const checked = selectedDomains.includes(dom.id);
+              const isExpanded = Boolean(expandedScopeDomains[dom.id]);
+              const domProbes = getDomainProbeSpecs(dom.id, scanDepth, skipHeavyChecks);
               return (
-                <label
+                <div
                   key={dom.id}
-                  className={`flex items-start gap-2.5 p-3 rounded-xl border transition-colors cursor-pointer ${
+                  className={`rounded-xl border transition-colors ${
                     checked
                       ? isLight
                         ? 'bg-emerald-50/70 border-emerald-400 text-slate-900'
@@ -2884,24 +3037,158 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
                       : isLight
                       ? 'bg-slate-50 border-slate-200 text-slate-600'
                       : 'bg-slate-950/50 border-white/10 text-slate-400'
-                  } ${isBusy ? 'opacity-60 cursor-not-allowed' : ''}`}
+                  } ${isBusy ? 'opacity-70' : ''}`}
                 >
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    disabled={isBusy}
-                    onChange={() => toggleDomain(dom.id)}
-                    className="mt-0.5 w-4 h-4 accent-emerald-600 rounded cursor-pointer shrink-0"
-                  />
-                  <div className="min-w-0">
-                    <div className="text-xs font-bold leading-snug">{isKo ? dom.titleKo : dom.titleEn}</div>
-                    <p className={`text-[11px] mt-0.5 leading-snug ${mutedText}`}>{isKo ? dom.descKo : dom.descEn}</p>
+                  <label
+                    className={`flex items-start gap-2.5 p-3 pb-2 ${
+                      isBusy ? 'cursor-not-allowed' : 'cursor-pointer'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={isBusy}
+                      onChange={() => toggleDomain(dom.id)}
+                      className="mt-0.5 w-4 h-4 accent-emerald-600 rounded cursor-pointer shrink-0"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-bold leading-snug">{isKo ? dom.titleKo : dom.titleEn}</div>
+                      <p className={`text-[11px] mt-0.5 leading-snug ${mutedText}`}>{isKo ? dom.descKo : dom.descEn}</p>
+                    </div>
+                  </label>
+                  <div
+                    className={`px-3 pb-2 flex items-center justify-between text-[11px] ${mutedText}`}
+                  >
+                    <span className="font-mono tabular-nums">
+                      {isKo ? `${domProbes.length}개 항목` : `${domProbes.length} probes`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleScopeDomainDetails(dom.id)}
+                      className={`inline-flex items-center gap-1 py-0.5 px-1.5 rounded text-[11px] font-medium cursor-pointer transition-colors ${
+                        isLight
+                          ? 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+                          : 'text-slate-300 hover:text-white hover:bg-white/10'
+                      }`}
+                    >
+                      <span>{isExpanded ? (isKo ? '접기' : 'Hide') : (isKo ? '항목 보기' : 'Details')}</span>
+                      <ChevronDown
+                        className={`w-3 h-3 transition-transform ${isExpanded ? 'rotate-180' : ''}`}
+                      />
+                    </button>
                   </div>
-                </label>
+                  {isExpanded && (
+                    <div
+                      className={`px-3 py-2 border-t text-[11px] space-y-1 max-h-52 overflow-y-auto ${
+                        isLight ? 'border-slate-200/80 bg-white/60' : 'border-white/10 bg-slate-950/40'
+                      }`}
+                    >
+                      {domProbes.map((probe) => (
+                        <div key={probe.checkId} className="flex items-start justify-between gap-2 leading-snug">
+                          <span className="min-w-0 break-words">
+                            · {isKo ? probe.labelKo : probe.labelEn}
+                          </span>
+                        </div>
+                      ))}
+                      {skipHeavyChecks && scanDepth === 'deep' && dom.id === 'integrity_disk' && (
+                        <div className={`pt-1 text-[10.5px] ${isLight ? 'text-amber-700' : 'text-amber-300'}`}>
+                          {isKo ? '· DISM · WMI 정밀 검사 고속 제외됨' : '· DISM & WMI checks skipped for speed'}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
               );
             })}
           </div>
         </div>
+
+        {/* Post-Reboot OS Stabilization Countdown Card */}
+        {stabilizeWait && (() => {
+          const pct = Math.max(
+            6,
+            Math.min(100, Math.round(((stabilizeWait.totalSec - stabilizeWait.remainingSec) / Math.max(1, stabilizeWait.totalSec)) * 100))
+          );
+          return (
+            <div
+              role="status"
+              aria-live="polite"
+              className={`p-4 rounded-xl border space-y-3 ${
+                isLight ? 'bg-amber-50/75 border-amber-300 text-slate-900' : 'bg-amber-950/25 border-amber-500/35 text-slate-100'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <Clock className={`w-4 h-4 mt-0.5 shrink-0 animate-pulse ${isLight ? 'text-amber-700' : 'text-amber-300'}`} />
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="text-xs font-bold">
+                      {isKo ? 'Windows 서비스·로그 안정화 대기 중' : 'Waiting for Windows Boot Stabilization'}
+                    </div>
+                    <p className={`text-[11px] leading-relaxed ${mutedText}`}>
+                      {isKo
+                        ? '재부팅 직후 지연 시작 서비스·이벤트 로그·시스템 기록이 정상 반영될 때까지 잠시 대기한 뒤 후속 작업을 시작합니다.'
+                        : 'Allowing delayed services, event logs, and installers to flush after reboot before continuing.'}
+                    </p>
+                    <div className={`text-[11px] font-mono tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5 pt-0.5 ${mutedText}`}>
+                      {stabilizeWait.uptimeSec !== null && (
+                        <span>
+                          {isKo ? `부팅 경과 ${stabilizeWait.uptimeSec}초` : `Boot uptime ${stabilizeWait.uptimeSec}s`}
+                        </span>
+                      )}
+                      {stabilizeWait.uptimeSec !== null && stabilizeWait.trustedInstallerRunning && (
+                        <span aria-hidden="true">·</span>
+                      )}
+                      {stabilizeWait.trustedInstallerRunning && (
+                        <span className={isLight ? 'text-amber-800 font-semibold' : 'text-amber-300 font-semibold'}>
+                          {isKo ? 'TrustedInstaller 활성' : 'TrustedInstaller active'}
+                        </span>
+                      )}
+                      {(stabilizeWait.uptimeSec !== null || stabilizeWait.trustedInstallerRunning) && (
+                        <span aria-hidden="true">·</span>
+                      )}
+                      <span>
+                        {stabilizeWait.hasRemainingFixes
+                          ? (isKo ? '다음: 잔여 복구 및 재검증' : 'Next: Queued fixes & verification')
+                          : (isKo ? '다음: 해결 여부 자동 재검증' : 'Next: Verification rescan')}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-3 shrink-0">
+                  <span className={`text-sm font-mono tabular-nums font-bold ${isLight ? 'text-amber-800' : 'text-amber-300'}`}>
+                    {isKo ? `${stabilizeWait.remainingSec}초 남음` : `${stabilizeWait.remainingSec}s left`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      skipStabilizeWaitRef.current = true;
+                    }}
+                    className={`px-3 py-1.5 min-h-[36px] rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                      isLight
+                        ? 'bg-white border-amber-400 text-amber-900 hover:bg-amber-100'
+                        : 'bg-amber-500/20 border-amber-400/50 text-amber-100 hover:bg-amber-500/35'
+                    }`}
+                  >
+                    <Play className="w-3.5 h-3.5" />
+                    <span>
+                      {stabilizeWait.hasRemainingFixes
+                        ? (isKo ? '대기 건너뛰고 바로 시작' : 'Skip Wait & Start')
+                        : (isKo ? '바로 재검증 시작' : 'Start Verification Now')}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              <div className={`w-full h-2 rounded-full overflow-hidden ${isLight ? 'bg-amber-200/70' : 'bg-white/10'}`}>
+                <div
+                  className="h-full bg-amber-500 transition-all duration-300"
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Scanning / Verifying Progress Bar + Live Parallel Domain Matrix & Elapsed Timer */}
         {(phase === 'scanning' || phase === 'verifying') && (() => {
