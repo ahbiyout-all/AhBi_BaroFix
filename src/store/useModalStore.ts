@@ -4,7 +4,8 @@ export type ModalType =
   | 'HELP_DETAIL'
   | 'GITHUB_UPDATE'
   | 'WIZARD_GUIDE'
-  | 'REBOOT_GUIDANCE';
+  | 'REBOOT_GUIDANCE'
+  | 'POST_REBOOT_COLLECTION';
 
 interface ModalState {
   activeModal: ModalType | null;

@@ -2080,33 +2080,7 @@ export const systemApi = {
     if (isTauri()) {
       try {
         if (!normalizedCmd) return { success: true, output: '' };
-        const bytes = new TextEncoder().encode(normalizedCmd);
-        let bin = '';
-        for (let i = 0; i < bytes.length; i++) {
-          bin += String.fromCharCode(bytes[i]);
-        }
-        const cmdB64 = btoa(bin);
-        const script = `
-          $cmdText = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${cmdB64}'))
-          $psi = New-Object System.Diagnostics.ProcessStartInfo
-          $psi.FileName = 'cmd.exe'
-          $psi.Arguments = "/d /s /c \`"$cmdText\`""
-          $psi.UseShellExecute = $false
-          $psi.RedirectStandardOutput = $true
-          $psi.RedirectStandardError = $true
-          $psi.CreateNoWindow = $true
-          $proc = [System.Diagnostics.Process]::Start($psi)
-          $stdout = $proc.StandardOutput.ReadToEnd()
-          $stderr = $proc.StandardError.ReadToEnd()
-          $proc.WaitForExit()
-          if ($stdout) { Write-Output $stdout.TrimEnd() }
-          if ($proc.ExitCode -ne 0) {
-            $errMsg = if ($stderr -and $stderr.Trim()) { $stderr.Trim() } else { "CMD exited with code $($proc.ExitCode)" }
-            Write-Output "::ERROR::$errMsg"
-            exit $proc.ExitCode
-          }
-        `.trim();
-        return await invoke<{ success: boolean; output?: string; error?: string }>('run_powershell', { script });
+        return await invoke<{ success: boolean; output?: string; error?: string }>('run_cmd', { command: normalizedCmd });
       } catch (error: any) {
         return { success: false, error: error.toString() };
       }

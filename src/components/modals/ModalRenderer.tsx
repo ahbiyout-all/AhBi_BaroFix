@@ -1,18 +1,16 @@
-import React, { useState, useEffect, useRef, Suspense } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useModalStore, ModalType } from '@/store/useModalStore';
 import { useAppStore } from '@/store/useAppStore';
 import { RunSystemAction, LogEntry } from '@/types';
 import { CURRENT_APP_VERSION } from '@/services/gitHubUpdaterService';
 import ModalWrapper from './ModalWrapper';
-import LazyFallback from '@/components/LazyFallback';
 import { QuickModalLauncher } from './QuickModalLauncher';
 import { ModalErrorBoundary } from './ModalErrorBoundary';
-
-// Lazy loaded shell & help modals
-const HelpDetailModal = React.lazy(() => import('./shell/HelpDetailModal'));
-const GitHubUpdateModal = React.lazy(() => import('./shell/GitHubUpdateModal'));
-const WizardGuideModal = React.lazy(() => import('./shell/WizardGuideModal'));
-const RebootGuidanceModal = React.lazy(() => import('./shell/RebootGuidanceModal'));
+import HelpDetailModal from './shell/HelpDetailModal';
+import GitHubUpdateModal from './shell/GitHubUpdateModal';
+import WizardGuideModal from './shell/WizardGuideModal';
+import RebootGuidanceModal from './shell/RebootGuidanceModal';
+import PostRebootCollectionModal from './shell/PostRebootCollectionModal';
 
 interface ModalRendererProps {
   runSystemAction: RunSystemAction;
@@ -76,17 +74,7 @@ const ModalRenderer: React.FC<ModalRendererProps> = ({ addLog }) => {
       />
 
       {activeModal && (
-        <Suspense
-          fallback={
-            <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/60 backdrop-blur-md animate-in fade-in">
-              <LazyFallback
-                isModal={true}
-                message={lang === 'KO' ? '기능 위저드 모듈 로딩 중...' : 'Loading Modal Module...'}
-              />
-            </div>
-          }
-        >
-          <ModalErrorBoundary key={activeModal} modalName={activeModal} onClose={closeModal} lang={lang}>
+        <ModalErrorBoundary key={activeModal} modalName={activeModal} onClose={closeModal} lang={lang}>
             {activeModal === 'HELP_DETAIL' && (
               <ModalWrapper isOpen={true} onClose={closeModal} type="center">
                 <HelpDetailModal
@@ -146,8 +134,31 @@ const ModalRenderer: React.FC<ModalRendererProps> = ({ addLog }) => {
                 />
               </ModalWrapper>
             )}
-          </ModalErrorBoundary>
-        </Suspense>
+            {activeModal === 'POST_REBOOT_COLLECTION' && (
+              <ModalWrapper
+                isOpen={true}
+                onClose={() => {
+                  const state = useAppStore.getState();
+                  if (
+                    state.postRebootCollection?.stage === 'completed' ||
+                    state.postRebootCollection?.stage === 'error'
+                  ) {
+                    state.setPostRebootCollection(null);
+                  }
+                  closeModal();
+                }}
+                type="center"
+                maxWidth="max-w-2xl"
+                preventCloseOnOutsideClick={true}
+              >
+                <PostRebootCollectionModal
+                  isOpen={true}
+                  onClose={closeModal}
+                  lang={lang}
+                />
+              </ModalWrapper>
+            )}
+        </ModalErrorBoundary>
       )}
     </>
   );

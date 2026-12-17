@@ -199,6 +199,60 @@ let bootstrapPromise: Promise<SystemBootstrapData> | null = null;
 
 export const getCachedBootstrapData = (): SystemBootstrapData | null => cachedBootstrap;
 
+const detectWinDrivesViaCmd = async (isWinPeHint: boolean = true): Promise<WinpeDriveInfo[]> => {
+  const letters = 'CDEFGHIJKLMNOPQRSTUVWYZ'.split('');
+  const probeChunks = letters
+    .map(
+      (l) =>
+        `if exist ${l}:\\Windows\\System32\\ (if exist ${l}:\\Windows\\System32\\config\\SYSTEM (if exist ${l}:\\Windows\\System32\\config\\SOFTWARE (echo WINDRV=${l}^|1) else (echo WINDRV=${l}^|0)) else (echo WINDRV=${l}^|0))`
+    )
+    .join(' & ');
+  const cmd = `@echo off & setlocal enabledelayedexpansion & ${probeChunks}`;
+  try {
+    const res = await systemApi.runCmd(cmd);
+    const out = String(res?.output || '');
+    const parsed: WinpeDriveInfo[] = [];
+    for (const rawLine of out.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line.startsWith('WINDRV=')) continue;
+      const payload = line.slice('WINDRV='.length);
+      const [drvRaw, hiveFlag] = payload.split('|');
+      const drv = String(drvRaw || '').replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 1);
+      if (!drv) continue;
+      const hiveReady = hiveFlag === '1';
+      let name = 'Windows (Offline)';
+      let version = 'Active';
+      if (hiveReady && isWinPeHint) {
+        const tmpKey = `AhBiBoot_${drv}_${Math.floor(100 + Math.random() * 899)}`;
+        const qCmd = `reg load HKLM\\${tmpKey} "${drv}:\\Windows\\System32\\config\\SOFTWARE" >nul 2>&1 && (reg query "HKLM\\${tmpKey}\\Microsoft\\Windows NT\\CurrentVersion" /v ProductName 2>nul & reg query "HKLM\\${tmpKey}\\Microsoft\\Windows NT\\CurrentVersion" /v DisplayVersion 2>nul & reg query "HKLM\\${tmpKey}\\Microsoft\\Windows NT\\CurrentVersion" /v CurrentBuild 2>nul & reg unload HKLM\\${tmpKey} >nul 2>&1)`;
+        const qRes = await systemApi.runCmd(qCmd).catch(() => null);
+        const qOut = String(qRes?.output || '');
+        const pnMatch = qOut.match(/ProductName\s+REG_SZ\s+(.+)/i);
+        const dvMatch = qOut.match(/DisplayVersion\s+REG_SZ\s+(.+)/i);
+        const cbMatch = qOut.match(/CurrentBuild\s+REG_SZ\s+(\d+)/i);
+        if (pnMatch && pnMatch[1]) name = pnMatch[1].trim();
+        if (dvMatch && dvMatch[1]) version = dvMatch[1].trim();
+        else if (cbMatch && cbMatch[1]) version = cbMatch[1].trim();
+        if (cbMatch && parseInt(cbMatch[1], 10) >= 22000 && name.includes('Windows 10')) {
+          name = name.replace(/Windows 10/g, 'Windows 11');
+        }
+      }
+      parsed.push({
+        drive: drv,
+        name,
+        version,
+        busType: 'Fixed',
+        hiveReady,
+        isBooted: !isWinPeHint && drv === 'C'
+      });
+    }
+    parsed.sort((a, b) => Number(Boolean(b.hiveReady)) - Number(Boolean(a.hiveReady)));
+    return parsed;
+  } catch {
+    return [];
+  }
+};
+
 export const refreshDetectedWindowsDrives = async (): Promise<WinpeDriveInfo[]> => {
   const script = `
     $ErrorActionPreference = "SilentlyContinue"
@@ -229,6 +283,14 @@ export const refreshDetectedWindowsDrives = async (): Promise<WinpeDriveInfo[]> 
     }
   } catch {
     // Fallback below
+  }
+
+  const cmdDrives = await detectWinDrivesViaCmd(Boolean(cachedBootstrap?.isWinPE ?? true));
+  if (cmdDrives.length > 0) {
+    if (cachedBootstrap) {
+      cachedBootstrap.winDrives = cmdDrives;
+    }
+    return cmdDrives;
   }
 
   return cachedBootstrap?.winDrives && cachedBootstrap.winDrives.length > 0
@@ -362,6 +424,34 @@ export const probeManualWindowsDrive = async (
         };
       }
     }
+    const cmdProbe = await systemApi
+      .runCmd(
+        `if not exist ${letter}:\\ (echo PROBE_ERR=Drive ${letter}: not accessible) else (if exist ${letter}:\\Windows\\System32 (echo PROBE_WIN=1) else (echo PROBE_WIN=0) & if exist ${letter}:\\Windows\\System32\\config\\SYSTEM (if exist ${letter}:\\Windows\\System32\\config\\SOFTWARE (echo PROBE_HIVE=1) else (echo PROBE_HIVE=0)) else (echo PROBE_HIVE=0))`
+      )
+      .catch(() => null);
+    const cmdOut = String(cmdProbe?.output || '');
+    if (cmdOut.includes('PROBE_WIN=1')) {
+      const hiveOk = cmdOut.includes('PROBE_HIVE=1');
+      const info: WinpeDriveInfo = {
+        drive: letter,
+        name: 'Windows',
+        version: 'Active',
+        busType: 'Fixed',
+        hiveReady: hiveOk,
+        isBooted: !cachedBootstrap?.isWinPE && `${letter}:` === (cachedBootstrap?.bootDrive || 'C:')
+      };
+      if (cachedBootstrap) {
+        const existing = cachedBootstrap.winDrives || [];
+        cachedBootstrap.winDrives = [info, ...existing.filter((d) => d.drive !== info.drive)];
+      }
+      return {
+        found: true,
+        hasWindowsDir: true,
+        hiveReady: hiveOk,
+        driveInfo: info
+      };
+    }
+
     return {
       found: false,
       hasWindowsDir: false,
@@ -556,15 +646,14 @@ export const bootstrapSystemEnv = async (): Promise<SystemBootstrapData> => {
         }
         systemApi.runCmd(`echo "WebClient" > "${data.basePath}\\Temp\\query"`).catch(() => {});
       } else {
-        const cmdScript = `(if exist X:\\Windows\\System32\\winpe.bmp (echo IS_PE=YES) else (echo IS_PE=NO)) & reg query "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion" /v EditionID & echo USER=%USERNAME% & (net session >nul 2>&1 && echo IS_ADMIN=YES || echo IS_ADMIN=NO)`;
+        const cmdScript = `(if exist X:\\Windows\\System32\\winpe.bmp (echo IS_PE=YES) else (reg query "HKLM\\SYSTEM\\CurrentControlSet\\Control\\MiniNT" >nul 2>&1 && echo IS_PE=YES || echo IS_PE=NO)) & reg query "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion" /v EditionID & echo USER=%USERNAME% & (net session >nul 2>&1 && echo IS_ADMIN=YES || echo IS_ADMIN=NO)`;
         const cmdResult = await systemApi.runCmd(cmdScript).catch(() => ({ success: false, output: '' }));
-        
+
         if (cmdResult.output) {
           const out = cmdResult.output;
           if (out.includes('IS_PE=YES')) {
             data.isWinPE = true;
             data.bootDrive = 'X:';
-            data.basePath = 'C:\\AhBiYout_Data';
           } else if (out.includes('IS_PE=NO')) {
             data.isWinPE = false;
           }
@@ -575,7 +664,15 @@ export const bootstrapSystemEnv = async (): Promise<SystemBootstrapData> => {
           if (data.isWinPE || out.includes('IS_ADMIN=YES')) data.isAdmin = true;
           else if (out.includes('IS_ADMIN=NO')) data.isAdmin = false;
         }
-        data.winDrives = [{ drive: 'C', name: 'Windows 10/11', version: 'Active' }];
+
+        const cmdDrives = await detectWinDrivesViaCmd(data.isWinPE);
+        if (cmdDrives.length > 0) {
+          data.winDrives = cmdDrives;
+          data.targetDrive = `${cmdDrives[0].drive}:`;
+        } else {
+          data.winDrives = [{ drive: 'C', name: 'Windows 10/11', version: 'Active' }];
+        }
+        data.basePath = data.isWinPE ? `${data.targetDrive}\\AhBiYout_Data` : data.basePath;
       }
     } catch (e) {
       console.error("Bootstrap critical failure:", e);

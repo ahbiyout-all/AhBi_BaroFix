@@ -1,7 +1,7 @@
 # 🧪 AhBi_BaroFix 단위 테스트 시나리오 (Unit Test Scenarios)
 
-**문서 식별자**: `DOC-AHBI-TEST-SCENARIOS-v0.12.4`  
-**기준 버전**: AhBi_BaroFix v0.12.4  
+**문서 식별자**: `DOC-AHBI-TEST-SCENARIOS-v0.13.0`  
+**기준 버전**: AhBi_BaroFix v0.13.0  
 **테스트 러너**: `npm test` (`scripts/run_unit_tests.mjs` ➔ `esbuild` TS 번들 + Node.js `node:test` / `node:assert/strict`)  
 **테스트 스위트 경로**: `tests/core.unit.test.ts`
 
@@ -19,6 +19,8 @@
 | **TS-06** | `fixCommandCatalog.ts` | WinPE 오프라인 복구 27종 정합성 및 대상 드라이브 경로 전환, `.reg` 백업 키 추출·인용부호 이스케이프 | 3 |
 | **TS-07** | `systemBootstrapper.ts` | WinPE CMD 폴백 `EditionID`/`IS_PE`/`USER`/`IS_ADMIN` 파싱 및 정규식 검증 | 2 |
 | **TS-08** | `main.js`, `lib.rs`, `winpeDialog.ts` | Electron/Tauri `save-file` 경로 탈출 차단, `clean_win_path`, `winpeDialog` XSS 이스케이프 및 `autofocus` 회귀 검증 | 3 |
+| **TS-09** | `windowsAutoScanner.ts`, `systemBootstrapper.ts`, `ModalRenderer.tsx`, `rebootResumeService.ts` | WinPE 무-PowerShell CMD 폴백 스캔, 오선택 드라이브 검출, 프로브 실패 은폐 차단, CMD 다중 드라이브 탐색, `run_cmd`/쓰기 가능 Temp, `REBOOT_GUIDANCE` 정적 번들·세션 정규화 검증 | 7 |
+| **TS-10** | `rebootResumeService.ts`, `PostRebootCollectionModal.tsx`, `ModalRenderer.tsx`, `useAppStore.ts` | 재부팅 직후 부팅 동기 감지(`?resumeReboot=1`/Tauri/`rebooting`), 폴백 세션 생성, `POST_REBOOT_COLLECTION` 정적 번들·진행 상태 전이 검증 | 2 |
 
 ---
 
@@ -71,3 +73,17 @@
 - **TS-08-1 (`main.js` 방어 회귀)**: `save-file` 핸들러에 `path.basename` 및 `..`/`.` 거절 가드가 존재하고, `execute-system-action` 내에 미보호 `payload.` 참조가 남아 있지 않은지 검증한다.
 - **TS-08-2 (`src-tauri/src/lib.rs` 경로 정화 회귀)**: `get_path`의 `"exe"` 분기가 `clean_win_path`를 호출하고 `save_file`이 `file_name()` 정화 및 `C:\AhBiYout_Data` 폴백을 갖추었는지 검증한다.
 - **TS-08-3 (`winpeDialog.ts` HTML 안전성 회귀)**: 파일 탐색기 필터 렌더링에 `escapeHtml(options.filters[0].name)`와 유효한 `autofocus` 속성이 적용되어 있는지 검증한다.
+
+### TS-09. WinPE CMD 폴백 스캔 · 프로브 실패 가드 · 다중 드라이브 탐색 (`windowsAutoScanner.ts`, `systemBootstrapper.ts`, `main.js`, `lib.rs`)
+- **TS-09-1 (`hasPowerShell=false` WinPE CMD 네이티브 스캔)**: PowerShell 호출 없이 `runCmd`만으로 `D:` 오프라인 `pending.xml`, `SYSTEM` 하이브 `wuauserv Start=4`, `System.evtx` Stop 코드(`0x0000007b`)를 정밀 탐지하고 `totalChecks >= 9` 및 복구 이슈를 생성하는지 검증한다.
+- **TS-09-2 (PowerShell 실패 시 CMD 자동 폴백)**: `hasPowerShell=true` 상태에서 `runPowerShell`이 `ENOENT` 등으로 실패할 때 0건 정상 오탐 없이 `scanDomainOfflineWinPECmd`로 자동 전환해 오프라인 OS 텔레메트리와 프로브를 완주하는지 검증한다.
+- **TS-09-3 (오선택 WinPE 대상 드라이브 경고)**: `\Windows\System32`가 없는 드라이브 선택 시 `chk_winpe_target_missing` 및 `winpe_no_os_on_drive_*` 치명 이슈와 `summarizeProbeFailures().allProbesFailed === true`를 반환하는지 검증한다.
+- **TS-09-4 (PS+CMD 전면 실패 시 정상 오탐 차단)**: PS와 CMD 모두 실패하면 모든 영역에 `chk_winpe_probe_status`를 기록하고 `summarizeProbeFailures()`가 `allProbesFailed: true`와 오류 사유를 반환해 UI가 "모두 정상"으로 오인 표시하지 않도록 보장한다.
+- **TS-09-5 (CMD 다중 드라이브 탐색)**: `refreshDetectedWindowsDrives()`가 PowerShell 미사용 환경에서 `WINDRV=D|1` 및 `reg load` `CurrentBuild=22631+`를 파싱해 `D:` Windows 11 볼륨을 식별하는지 검증한다.
+- **TS-09-6 (Electron 쓰기 가능 Temp 탐색 & Tauri 네이티브 `run_cmd`)**: `main.js` `isWritableDir` 및 `X:\Windows\Temp` 폴백, `src-tauri/src/lib.rs`의 `run_cmd` Tauri 커맨드 등록, `systemApi.ts`의 직접 호출 브리지 회귀를 검증한다.
+- **TS-09-7 (`REBOOT_GUIDANCE` 정적 번들 & 재부팅 세션 정규화)**: `ModalRenderer.tsx`가 `RebootGuidanceModal` 등 핵심 셸 모달을 동적 청크 실패 위험 없는 정적 import로 포함하고, `normalizeRebootResumeSession`·`readLocalResumeSession`이 `completedFixes`/`remainingIssues`/`selectedDomains` 누락 레거시 JSON을 안전하게 기본값으로 정규화하는지 검증한다.
+
+### TS-10. 재부팅 직후 앱 오류 수집 팝업 · 동기 부팅 감지 및 상태 전이 (`rebootResumeService.ts`, `ModalRenderer.tsx`, `useAppStore.ts`)
+- **TS-10-1 (재부팅 직후 부팅 동기 트리거 감지 & 폴백 세션 생성)**: `getStartupPostRebootCandidate()`가 부트스트랩 비동기 대기 전에도 `?resumeReboot=1` URL 파라미터, `window.__TAURI_RESUME_REBOOT__`, `localStorage`의 `status: 'rebooting'` 세션을 즉시 판별해 팝업 표시를 지시하고, `createFallbackPostRebootResumeSession('d:')`가 디스크 파일 누락 시에도 `shouldVerifyRescan: true`와 정규화된 `'D'` 드라이브 세션을 생성하는지 검증한다.
+- **TS-10-2 (`POST_REBOOT_COLLECTION` 정적 번들 & 수집 단계 상태 전이)**: `ModalRenderer.tsx`가 `PostRebootCollectionModal`을 정적 import(`React.lazy` 미사용)하고 `useModalStore`가 `'POST_REBOOT_COLLECTION'`을 정상 오픈하며, `useAppStore.postRebootCollection`이 `initializing` → `stabilizing` → `collecting`(8개 영역 상태·실시간 수집 건수) → `completed`(사전/사후 비교 점수 및 해소 건수)로 손실 없이 전이되는지 검증한다.
+

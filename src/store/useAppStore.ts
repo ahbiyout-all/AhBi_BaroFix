@@ -9,8 +9,50 @@ import {
 } from '@/types';
 import { safeStorage } from '@/utils/safeStorage';
 import type { RebootResumeSession } from '@/services/rebootResumeService';
+import type { ScanDomainId } from '@/services/windowsAutoScanner';
 
 import { PathManager } from '@/utils/pathManager';
+
+export type PostRebootCollectionStage =
+  | 'initializing'
+  | 'stabilizing'
+  | 'applying'
+  | 'collecting'
+  | 'completed'
+  | 'error';
+
+export interface PostRebootCollectionState {
+  active: boolean;
+  sessionId: string;
+  stage: PostRebootCollectionStage;
+  targetDrive: string;
+  startedAt: string;
+  stabilizeRemainingSec?: number;
+  stabilizeTotalSec?: number;
+  uptimeSec?: number | null;
+  trustedInstallerRunning?: boolean;
+  appliedBeforeRebootCount: number;
+  queuedFixTotal: number;
+  queuedFixIndex: number;
+  currentFixTitle?: string;
+  resumedAppliedCount: number;
+  resumedFailedCount: number;
+  selectedDomains: ScanDomainId[];
+  scanPercent: number;
+  completedDomains: number;
+  totalDomains: number;
+  activeDomainTitles: string[];
+  collectedIssueCount: number;
+  domainStatuses: Partial<Record<ScanDomainId, 'pending' | 'running' | 'done'>>;
+  beforeCount: number;
+  afterCount?: number;
+  beforeScore: number;
+  afterScore?: number;
+  resolvedCount?: number;
+  historicalExcludedCount?: number;
+  probeFailedAll?: boolean;
+  errorMessage?: string;
+}
 
 export interface WinpeDriveInfo {
   drive: string;
@@ -96,6 +138,9 @@ interface AppState {
   setPostRebootContinueRequest: (session: RebootResumeSession | null) => void;
   simulatedRebootOverlay: { active: boolean; session: RebootResumeSession | null };
   setSimulatedRebootOverlay: (overlay: { active: boolean; session: RebootResumeSession | null }) => void;
+  postRebootCollection: PostRebootCollectionState | null;
+  setPostRebootCollection: (state: PostRebootCollectionState | null) => void;
+  patchPostRebootCollection: (patch: Partial<PostRebootCollectionState>) => void;
   activeTaskLock: ActiveTaskLock | null;
   setActiveTaskLock: (lock: ActiveTaskLock | null) => void;
 }
@@ -281,6 +326,14 @@ export const useAppStore = create<AppState>((set) => ({
   setPostRebootContinueRequest: (postRebootContinueRequest) => set({ postRebootContinueRequest }),
   simulatedRebootOverlay: { active: false, session: null },
   setSimulatedRebootOverlay: (simulatedRebootOverlay) => set({ simulatedRebootOverlay }),
+  postRebootCollection: null,
+  setPostRebootCollection: (postRebootCollection) => set({ postRebootCollection }),
+  patchPostRebootCollection: (patch) =>
+    set((state) =>
+      state.postRebootCollection
+        ? { postRebootCollection: { ...state.postRebootCollection, ...patch } }
+        : {}
+    ),
   activeTaskLock: null,
   setActiveTaskLock: (activeTaskLock) => set({ activeTaskLock }),
 }));

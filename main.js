@@ -51,23 +51,40 @@ try {
   fs.appendFileSync(logPath, `${new Date().toISOString()} - App Starting... (Path: ${appPath})\n`);
 } catch (e) {}
 
-function getTempPath() {
+function isWritableDir(dirPath) {
   try {
-    const p = app.getPath('temp');
-    if (fs.existsSync(p)) return p;
+    if (!dirPath) return false;
+    if (!fs.existsSync(dirPath)) {
+      fs.mkdirSync(dirPath, { recursive: true });
+    }
+    const testFile = path.join(dirPath, `ahbi_wtest_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.tmp`);
+    fs.writeFileSync(testFile, 'ok');
+    fs.unlinkSync(testFile);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+function getTempPath() {
+  const os = require('os');
+  const candidates = [];
+  try {
+    const electronTemp = app.getPath('temp');
+    if (electronTemp) candidates.push(electronTemp);
   } catch (e) {}
-  
-  // Fallback paths for WinPE
-  const fallbacks = ['X:\\Windows\\Temp', 'B:\\Temp', 'C:\\Windows\\Temp', appPath];
-  for (const f of fallbacks) {
-    try {
-      if (fs.existsSync(f)) {
-        const testFile = path.join(f, `test_${Date.now()}.tmp`);
-        fs.writeFileSync(testFile, 'test');
-        fs.unlinkSync(testFile);
-        return f;
-      }
-    } catch (e) {}
+  try {
+    const osTemp = os.tmpdir();
+    if (osTemp) candidates.push(osTemp);
+  } catch (e) {}
+
+  // Fallback paths for WinPE RAMDisk & read-only boot media
+  candidates.push('X:\\Windows\\Temp', 'X:\\Temp', 'B:\\Temp', 'C:\\AhBiYout_Data\\Temp', 'C:\\Windows\\Temp', appPath);
+
+  for (const candidate of candidates) {
+    if (isWritableDir(candidate)) {
+      return candidate;
+    }
   }
   return appPath;
 }

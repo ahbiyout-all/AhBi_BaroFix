@@ -21,6 +21,7 @@ import {
   getProbeCountSummary,
   normalizeScanDomainList,
   runWindowsAutoScan,
+  summarizeProbeFailures,
   type FullScanReport,
   type ScanIssue
 } from '@/services/windowsAutoScanner';
@@ -45,7 +46,16 @@ import {
   getContextualFixCommandSpec,
   isFixSupportedOffline
 } from '@/services/fixCommandCatalog';
-import { bootstrapSystemEnv } from '@/services/systemBootstrapper';
+import { bootstrapSystemEnv, refreshDetectedWindowsDrives } from '@/services/systemBootstrapper';
+import {
+  REBOOT_RESUME_STORAGE_KEY,
+  createFallbackPostRebootResumeSession,
+  getStartupPostRebootCandidate,
+  normalizeRebootResumeSession,
+  readLocalResumeSession
+} from '@/services/rebootResumeService';
+import { useAppStore } from '@/store/useAppStore';
+import { useModalStore } from '@/store/useModalStore';
 
 const ROOT_DIR = process.cwd();
 
@@ -585,3 +595,403 @@ describe('TS-08: Audited Security & Path Handling Regressions', () => {
     assert.ok(winpeDialog.includes('escapeHtml(ext)'));
   });
 });
+
+describe('TS-09: WinPE CMD Fallback, Probe-Failure Guard & Multi-Drive Discovery', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+    useAppStore.setState({
+      isWinPE: false,
+      hasPowerShell: true,
+      bootDrive: 'C:',
+      targetDrive: 'C:',
+      isBootstrapReady: true,
+      isAdmin: true,
+      detectedDrives: []
+    });
+  });
+
+  it('TS-09-1: runs WinPE CMD offline scan without invoking PowerShell when hasPowerShell=false and detects pending/BSOD issues', async () => {
+    let psCalls = 0;
+    let cmdCalls = 0;
+    useAppStore.setState({
+      isWinPE: true,
+      hasPowerShell: false,
+      bootDrive: 'X:',
+      targetDrive: 'D:',
+      isBootstrapReady: true,
+      isAdmin: true
+    });
+
+    (globalThis as any).window.electron = {
+      runPowerShell: async () => {
+        psCalls++;
+        return { success: false, output: '', error: 'PowerShell should not be invoked' };
+      },
+      runCmd: async (cmd: string) => {
+        cmdCalls++;
+        if (cmd.includes('==SW_REG==')) {
+          return {
+            success: true,
+            output: [
+              '==SW_REG==',
+              '    ProductName    REG_SZ    Windows 10 Pro',
+              '    DisplayVersion    REG_SZ    24H2',
+              '    CurrentBuild    REG_SZ    26100',
+              '    UBR    REG_DWORD    0x000006d8',
+              '==DISKFREE==',
+              'Total free bytes        : 64424509440',
+              'Total bytes             : 256000000000',
+              '==PENDING==',
+              'YES',
+              '==MEM=='
+            ].join('\r\n')
+          };
+        }
+        if (cmd.includes('==WUDIR==')) {
+          return {
+            success: true,
+            output: [
+              '==WIN_EXISTS==',
+              'YES',
+              '==PENDING==',
+              'YES',
+              '==CATROOT==',
+              'YES',
+              '==WUDIR==',
+              '    12 File(s)   104857600 bytes',
+              '==SYS_HIVE==',
+              'LOADED=1',
+              '    Current    REG_DWORD    0x1',
+              'HKEY_LOCAL_MACHINE\\x\\ControlSet001\\Services\\wuauserv',
+              '    Start    REG_DWORD    0x4',
+              '==SW_HIVE==',
+              'LOADED=1'
+            ].join('\r\n')
+          };
+        }
+        if (cmd.includes('==WEVT_BSOD==')) {
+          return {
+            success: true,
+            output: [
+              '==WIN_EXISTS==',
+              'YES',
+              '==MINIDUMP_DIR==',
+              '    1 File(s)   1048576 bytes',
+              '==MEMDMP==',
+              '==SYS_HIVE==',
+              'LOADED=1',
+              '    Current    REG_DWORD    0x1',
+              '    CrashDumpEnabled    REG_DWORD    0x0',
+              '==WEVT_BSOD==',
+              'Event[0]:',
+              '  The computer has rebooted from a bugcheck. The bugcheck was: 0x0000007b (0xffff, 0x0, 0x0, 0x0).'
+            ].join('\r\n')
+          };
+        }
+        return {
+          success: true,
+          output: ['==WIN_EXISTS==', 'YES', '==DISKFREE==', 'Total free bytes : 64424509440', '==SYS_HIVE==', 'LOADED=1', '==SW_HIVE==', 'LOADED=1'].join('\r\n')
+        };
+      },
+      checkIsAdmin: async () => true
+    };
+
+    const report = await runWindowsAutoScan(['update_store', 'bsod_driver', 'integrity_disk'], undefined, undefined, undefined, 'quick', undefined, 'D:');
+    assert.ok(report);
+    assert.equal(psCalls, 0);
+    assert.ok(cmdCalls >= 4);
+    assert.equal(report.isWinPE, true);
+    assert.equal(report.targetDrive, 'D:');
+    assert.ok(report.totalChecks >= 9);
+    assert.ok(report.issues.some((i) => i.id === 'svc_wu_pending_winpe'));
+    assert.ok(report.issues.some((i) => i.id === 'svc_wu_disabled_offline'));
+    assert.ok(report.issues.some((i) => i.id === 'bsod_code_0x0000007b'));
+    assert.equal(summarizeProbeFailures(report).allProbesFailed, false);
+  });
+
+  it('TS-09-2: seamlessly falls back from failed WinPE PowerShell probe to CMD scanner instead of returning 0-issue success', async () => {
+    useAppStore.setState({
+      isWinPE: true,
+      hasPowerShell: true,
+      bootDrive: 'X:',
+      targetDrive: 'D:',
+      isBootstrapReady: true,
+      isAdmin: true
+    });
+
+    (globalThis as any).window.electron = {
+      runPowerShell: async () => ({ success: false, output: '', error: 'ENOENT spawn powershell.exe' }),
+      runCmd: async (cmd: string) => {
+        if (cmd.includes('==SW_REG==')) {
+          return {
+            success: true,
+            output: '==SW_REG==\r\nProductName REG_SZ Windows 10 Pro\r\nCurrentBuild REG_SZ 22631\r\n==DISKFREE==\r\nTotal free bytes : 53687091200\r\n==PENDING==\r\nNO'
+          };
+        }
+        return {
+          success: true,
+          output: '==WIN_EXISTS==\r\nYES\r\n==PENDING==\r\nNO\r\n==CATROOT==\r\nYES\r\n==SYS_HIVE==\r\nLOADED=1\r\n==SW_HIVE==\r\nLOADED=1'
+        };
+      },
+      checkIsAdmin: async () => true
+    };
+
+    const report = await runWindowsAutoScan(['update_store', 'security_shell'], undefined, undefined, undefined, 'quick', undefined, 'D:');
+    assert.ok(report);
+    assert.ok(report.totalChecks >= 4);
+    assert.ok(report.telemetry.osCaption.includes('Windows 11 Pro'));
+    const probeSummary = summarizeProbeFailures(report);
+    assert.equal(probeSummary.allProbesFailed, false);
+    assert.equal(probeSummary.anyProbeFailed, false);
+  });
+
+  it('TS-09-3: flags wrong WinPE target drive missing \\Windows\\System32 and triggers allProbesFailed', async () => {
+    useAppStore.setState({
+      isWinPE: true,
+      hasPowerShell: false,
+      bootDrive: 'X:',
+      targetDrive: 'C:',
+      isBootstrapReady: true,
+      isAdmin: true
+    });
+
+    (globalThis as any).window.electron = {
+      runPowerShell: async () => ({ success: false, output: '' }),
+      runCmd: async (cmd: string) => {
+        if (cmd.includes('==SW_REG==')) {
+          return { success: true, output: '==SW_REG==\r\n==DISKFREE==\r\n==PENDING==\r\nNO' };
+        }
+        return { success: true, output: '==WIN_EXISTS==\r\nNO' };
+      },
+      checkIsAdmin: async () => true
+    };
+
+    const report = await runWindowsAutoScan(['update_store', 'integrity_disk'], undefined, undefined, undefined, 'quick', undefined, 'C:');
+    assert.ok(report);
+    assert.ok(report.issues.some((i) => i.id.startsWith('winpe_no_os_on_drive_')));
+    assert.ok(report.domainSummaries.every((d) => d.checks.some((c) => c.id === 'chk_winpe_target_missing')));
+    const probeSummary = summarizeProbeFailures(report);
+    assert.equal(probeSummary.allProbesFailed, true);
+  });
+
+  it('TS-09-4: summarizeProbeFailures flags total PS+CMD failure so UI never displays false normal completion', async () => {
+    useAppStore.setState({
+      isWinPE: true,
+      hasPowerShell: true,
+      bootDrive: 'X:',
+      targetDrive: 'D:',
+      isBootstrapReady: true,
+      isAdmin: true
+    });
+
+    (globalThis as any).window.electron = {
+      runPowerShell: async () => ({ success: false, output: '', error: 'PS blocked in WinPE' }),
+      runCmd: async () => ({ success: false, output: '', error: 'CMD temp dir unavailable' }),
+      checkIsAdmin: async () => true
+    };
+
+    const report = await runWindowsAutoScan(['update_store', 'network_dns'], undefined, undefined, undefined, 'quick', undefined, 'D:');
+    assert.ok(report);
+    const probeSummary = summarizeProbeFailures(report);
+    assert.equal(probeSummary.allProbesFailed, true);
+    assert.equal(probeSummary.anyProbeFailed, true);
+    assert.equal(probeSummary.failedDomainCount, 2);
+    assert.ok(probeSummary.firstErrorKo.includes('PS blocked in WinPE'));
+  });
+
+  it('TS-09-5: refreshDetectedWindowsDrives discovers offline Windows partition via CMD fallback when PowerShell fails', async () => {
+    useAppStore.setState({ isWinPE: true, hasPowerShell: false, bootDrive: 'X:' });
+    (globalThis as any).window.electron = {
+      runPowerShell: async () => ({ success: false, output: '' }),
+      runCmd: async (cmd: string) => {
+        if (cmd.includes('WINDRV=')) {
+          return { success: true, output: 'WINDRV=D|1\r\n' };
+        }
+        if (cmd.includes('reg load')) {
+          return {
+            success: true,
+            output: [
+              '    ProductName    REG_SZ    Windows 10 Enterprise',
+              '    DisplayVersion    REG_SZ    24H2',
+              '    CurrentBuild    REG_SZ    26100'
+            ].join('\r\n')
+          };
+        }
+        return { success: true, output: '' };
+      },
+      checkIsAdmin: async () => true
+    };
+
+    const drives = await refreshDetectedWindowsDrives();
+    assert.equal(drives.length, 1);
+    assert.equal(drives[0].drive, 'D');
+    assert.equal(drives[0].hiveReady, true);
+    assert.equal(drives[0].name, 'Windows 11 Enterprise');
+    assert.equal(drives[0].version, '24H2');
+  });
+
+  it('TS-09-6: WinPE runtime bridges verify writable temp probing (main.js) and native Tauri run_cmd execution', () => {
+    const mainJs = fs.readFileSync(path.join(ROOT_DIR, 'main.js'), 'utf8');
+    const libRs = fs.readFileSync(path.join(ROOT_DIR, 'src-tauri', 'src', 'lib.rs'), 'utf8');
+    const sysApi = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'systemApi.ts'), 'utf8');
+
+    assert.ok(mainJs.includes('isWritableDir'));
+    assert.ok(mainJs.includes('X:\\\\Windows\\\\Temp'));
+    assert.ok(libRs.includes('async fn run_cmd'));
+    assert.ok(libRs.includes('run_cmd,'));
+    assert.ok(sysApi.includes("('run_cmd', { command: normalizedCmd })"));
+  });
+
+  it('TS-09-7: statically bundles RebootGuidanceModal in ModalRenderer and normalizes partial resume sessions', () => {
+    const renderer = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'modals', 'ModalRenderer.tsx'), 'utf8');
+    assert.ok(renderer.includes("import RebootGuidanceModal from './shell/RebootGuidanceModal'"));
+    assert.equal(renderer.includes('React.lazy'), false);
+
+    window.localStorage.setItem(
+      REBOOT_RESUME_STORAGE_KEY,
+      JSON.stringify({ sessionId: 'legacy_partial_1', targetDrive: 'd:' })
+    );
+    const parsed = readLocalResumeSession();
+    assert.ok(parsed);
+    assert.equal(parsed.targetDrive, 'D');
+    assert.deepEqual(parsed.completedFixes, []);
+    assert.deepEqual(parsed.remainingIssues, []);
+    assert.equal(parsed.selectedDomains.length, ALL_SCAN_DOMAIN_IDS.length);
+
+    const normalized = normalizeRebootResumeSession(undefined, 'e:');
+    assert.equal(normalized.targetDrive, 'E');
+    assert.equal(normalized.autoRebootDelaySec, 15);
+  });
+});
+
+describe('TS-10: Post-Reboot Error Collection Startup Popup & Telemetry State', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+    useAppStore.getState().setPostRebootCollection(null);
+    useModalStore.getState().closeModal();
+  });
+
+  it('TS-10-1: synchronously detects startup post-reboot triggers (?resumeReboot=1, Tauri flag, rebooting session) and builds fallback session', () => {
+    assert.equal(getStartupPostRebootCandidate().shouldShowPopupOnBoot, false);
+
+    (globalThis as any).window.location.search = '?resumeReboot=1';
+    const urlCand = getStartupPostRebootCandidate();
+    assert.equal(urlCand.shouldShowPopupOnBoot, true);
+    assert.equal(urlCand.launchedWithResumeArg, true);
+    assert.equal(urlCand.localSession, null);
+
+    resetTestEnvironment();
+    (globalThis as any).window.__TAURI_RESUME_REBOOT__ = true;
+    const tauriCand = getStartupPostRebootCandidate();
+    assert.equal(tauriCand.shouldShowPopupOnBoot, true);
+    assert.equal(tauriCand.launchedWithResumeArg, true);
+
+    resetTestEnvironment();
+    window.localStorage.setItem(
+      REBOOT_RESUME_STORAGE_KEY,
+      JSON.stringify({
+        sessionId: 'boot_sess_1',
+        status: 'rebooting',
+        sourceTab: 'extra',
+        targetDrive: 'd:',
+        queuedFixes: ['dism', 'sfc'],
+        beforeScore: 72
+      })
+    );
+    const localCand = getStartupPostRebootCandidate();
+    assert.equal(localCand.shouldShowPopupOnBoot, true);
+    assert.equal(localCand.launchedWithResumeArg, false);
+    assert.equal(localCand.localSession?.sessionId, 'boot_sess_1');
+    assert.equal(localCand.localSession?.featureTab, 'auto_scan');
+
+    const fallback = createFallbackPostRebootResumeSession('d:');
+    assert.equal(fallback.status, 'resumed');
+    assert.equal(fallback.shouldVerifyRescan, true);
+    assert.equal(fallback.targetDrive, 'D');
+    assert.equal(fallback.selectedDomains.length, ALL_SCAN_DOMAIN_IDS.length);
+  });
+
+  it('TS-10-2: statically bundles PostRebootCollectionModal and transitions postRebootCollection telemetry lifecycle cleanly', () => {
+    const renderer = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'modals', 'ModalRenderer.tsx'), 'utf8');
+    assert.ok(renderer.includes("import PostRebootCollectionModal from './shell/PostRebootCollectionModal'"));
+    assert.ok(renderer.includes("activeModal === 'POST_REBOOT_COLLECTION'"));
+    assert.equal(renderer.includes('React.lazy'), false);
+
+    useModalStore.getState().openModal('POST_REBOOT_COLLECTION');
+    assert.equal(useModalStore.getState().activeModal, 'POST_REBOOT_COLLECTION');
+
+    useAppStore.getState().setPostRebootCollection({
+      active: true,
+      sessionId: 'rb_test_1',
+      stage: 'initializing',
+      targetDrive: 'C:',
+      startedAt: '2026-12-17T03:00:00.000Z',
+      appliedBeforeRebootCount: 2,
+      queuedFixTotal: 1,
+      queuedFixIndex: 0,
+      resumedAppliedCount: 0,
+      resumedFailedCount: 0,
+      selectedDomains: [...ALL_SCAN_DOMAIN_IDS],
+      scanPercent: 0,
+      completedDomains: 0,
+      totalDomains: ALL_SCAN_DOMAIN_IDS.length,
+      activeDomainTitles: [],
+      collectedIssueCount: 0,
+      domainStatuses: {
+        update_store: 'pending',
+        network_dns: 'pending',
+        bsod_driver: 'pending',
+        apps_runtime: 'pending',
+        integrity_disk: 'pending',
+        perf_power: 'pending',
+        peripherals_audio: 'pending',
+        security_shell: 'pending'
+      },
+      beforeCount: 5,
+      beforeScore: 68
+    });
+
+    useAppStore.getState().patchPostRebootCollection({
+      stage: 'stabilizing',
+      stabilizeTotalSec: 12,
+      stabilizeRemainingSec: 8,
+      uptimeSec: 14,
+      trustedInstallerRunning: true
+    });
+    assert.equal(useAppStore.getState().postRebootCollection?.stage, 'stabilizing');
+    assert.equal(useAppStore.getState().postRebootCollection?.stabilizeRemainingSec, 8);
+
+    useAppStore.getState().patchPostRebootCollection({
+      stage: 'collecting',
+      scanPercent: 68,
+      completedDomains: 5,
+      activeDomainTitles: ['네트워크 · DNS'],
+      collectedIssueCount: 3,
+      domainStatuses: {
+        ...useAppStore.getState().postRebootCollection!.domainStatuses,
+        update_store: 'done',
+        network_dns: 'running'
+      }
+    });
+    assert.equal(useAppStore.getState().postRebootCollection?.collectedIssueCount, 3);
+    assert.equal(useAppStore.getState().postRebootCollection?.domainStatuses.update_store, 'done');
+
+    useAppStore.getState().patchPostRebootCollection({
+      active: false,
+      stage: 'completed',
+      scanPercent: 100,
+      completedDomains: 8,
+      afterCount: 1,
+      resolvedCount: 4,
+      historicalExcludedCount: 6,
+      afterScore: 95
+    });
+    const completed = useAppStore.getState().postRebootCollection;
+    assert.equal(completed?.active, false);
+    assert.equal(completed?.stage, 'completed');
+    assert.equal(completed?.resolvedCount, 4);
+    assert.equal(completed?.afterScore, 95);
+  });
+});
+
+

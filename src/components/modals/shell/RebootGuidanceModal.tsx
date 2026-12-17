@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Language } from '@/types';
 import { THEMES } from '@/constants';
 import { useAppStore } from '@/store/useAppStore';
@@ -7,6 +7,7 @@ import {
   clearDiskResumeSession,
   createRebootResumeSession,
   isDesktopWindowsBridge,
+  normalizeRebootResumeSession,
   persistResumeSessionToDisk,
   registerPostRebootAutoLaunch,
   triggerSystemOsReboot,
@@ -55,17 +56,20 @@ export const RebootGuidanceModal: React.FC<RebootGuidanceModalProps> = ({
   } = useAppStore();
   const isLight = Boolean(THEMES[themeId]?.isLight);
 
-  const effectiveSession = React.useMemo<RebootResumeSession>(
+  const effectiveSession = useMemo<RebootResumeSession>(
     () =>
-      session ||
-      pendingRebootNotice ||
-      createRebootResumeSession({
-        source: 'manual',
-        featureTab: 'auto_scan',
-        targetDrive,
-        completedFixes: [],
-        shouldVerifyRescan: false
-      }),
+      normalizeRebootResumeSession(
+        session ||
+          pendingRebootNotice ||
+          createRebootResumeSession({
+            source: 'manual',
+            featureTab: 'auto_scan',
+            targetDrive,
+            completedFixes: [],
+            shouldVerifyRescan: false
+          }),
+        targetDrive
+      ),
     [session, pendingRebootNotice, targetDrive]
   );
 
@@ -323,9 +327,9 @@ export const RebootGuidanceModal: React.FC<RebootGuidanceModalProps> = ({
           </div>
 
           <ul className="space-y-1.5 text-xs">
-            {effectiveSession.completedFixes.slice(0, 6).map((fix) => (
+            {effectiveSession.completedFixes.slice(0, 6).map((fix, idx) => (
               <li
-                key={fix.fixKey}
+                key={`${fix.fixKey}-${idx}`}
                 className={`flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg border ${
                   isLight ? 'bg-white border-slate-200' : 'bg-slate-900/70 border-white/10'
                 }`}
@@ -381,7 +385,7 @@ export const RebootGuidanceModal: React.FC<RebootGuidanceModalProps> = ({
               <ul className="space-y-1 text-xs">
                 {effectiveSession.remainingIssues.map((iss, idx) => (
                   <li
-                    key={iss.id}
+                    key={`${iss.id}-${idx}`}
                     className={`flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg border ${
                       isLight ? 'bg-white border-indigo-200' : 'bg-slate-900/70 border-indigo-500/20'
                     }`}

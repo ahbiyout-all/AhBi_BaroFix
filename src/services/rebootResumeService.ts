@@ -166,6 +166,50 @@ export const isLaunchedWithResumeArg = (): boolean => {
   return false;
 };
 
+export interface StartupPostRebootCandidate {
+  launchedWithResumeArg: boolean;
+  localSession: RebootResumeSession | null;
+  shouldShowPopupOnBoot: boolean;
+}
+
+/**
+ * Synchronously checks before async OS bootstrap finishes whether this launch
+ * originated from a post-reboot auto-resume trigger so the app can immediately
+ * show the "collecting errors after reboot" popup window.
+ */
+export const getStartupPostRebootCandidate = (): StartupPostRebootCandidate => {
+  const launchedWithResumeArg = isLaunchedWithResumeArg();
+  const localSession = readLocalResumeSession();
+  const shouldShowPopupOnBoot =
+    launchedWithResumeArg || localSession?.status === 'rebooting';
+  return {
+    launchedWithResumeArg,
+    localSession,
+    shouldShowPopupOnBoot
+  };
+};
+
+export const createFallbackPostRebootResumeSession = (
+  targetDrive: string = 'C'
+): RebootResumeSession => ({
+  ...createRebootResumeSession({
+    source: 'auto_scan',
+    featureTab: 'auto_scan',
+    targetDrive,
+    scanDepth: 'quick',
+    selectedDomains: [...ALL_SCAN_DOMAIN_IDS],
+    beforeCount: 0,
+    beforeScore: 100,
+    completedFixes: [],
+    beforeIssues: [],
+    remainingIssues: [],
+    shouldVerifyRescan: true,
+    autoLaunchEnabled: true
+  }),
+  status: 'resumed',
+  resumedAt: new Date().toISOString()
+});
+
 export const createRebootResumeSession = (params: {
   source: RebootResumeSource;
   featureTab: ResumeFeatureTab;
@@ -205,13 +249,68 @@ export const createRebootResumeSession = (params: {
   status: 'pending_reboot'
 });
 
+export const normalizeRebootResumeSession = (
+  raw: Partial<RebootResumeSession> | null | undefined,
+  fallbackDrive: string = 'C'
+): RebootResumeSession => {
+  const cleanDrive = (raw?.targetDrive || fallbackDrive || 'C')
+    .replace(/[^A-Za-z]/g, '')
+    .toUpperCase()
+    .slice(0, 1) || 'C';
+  const completedFixes = Array.isArray(raw?.completedFixes) ? raw.completedFixes.filter(Boolean) : [];
+  const beforeIssues = Array.isArray(raw?.beforeIssues) ? raw.beforeIssues.filter(Boolean) : [];
+  const remainingIssues = Array.isArray(raw?.remainingIssues) ? raw.remainingIssues.filter(Boolean) : [];
+  const selectedDomains =
+    Array.isArray(raw?.selectedDomains) && raw.selectedDomains.length > 0
+      ? [...raw.selectedDomains]
+      : [...ALL_SCAN_DOMAIN_IDS];
+
+  return {
+    sessionId:
+      typeof raw?.sessionId === 'string' && raw.sessionId.trim()
+        ? raw.sessionId
+        : `reboot_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    createdAt:
+      typeof raw?.createdAt === 'string' && raw.createdAt.trim()
+        ? raw.createdAt
+        : new Date().toISOString(),
+    source: raw?.source || 'manual',
+    featureTab: raw?.featureTab || 'auto_scan',
+    targetDrive: cleanDrive,
+    scanDepth: raw?.scanDepth === 'quick' ? 'quick' : 'deep',
+    selectedDomains,
+    beforeCount: Number.isFinite(Number(raw?.beforeCount)) ? Number(raw?.beforeCount) : 0,
+    beforeScore: Number.isFinite(Number(raw?.beforeScore)) ? Number(raw?.beforeScore) : 100,
+    appliedBeforeRebootCount: Number.isFinite(Number(raw?.appliedBeforeRebootCount))
+      ? Number(raw?.appliedBeforeRebootCount)
+      : completedFixes.filter((f) => f.succeeded).length,
+    failedBeforeRebootCount: Number.isFinite(Number(raw?.failedBeforeRebootCount))
+      ? Number(raw?.failedBeforeRebootCount)
+      : completedFixes.filter((f) => !f.succeeded).length,
+    completedFixes,
+    beforeIssues,
+    remainingIssues,
+    shouldVerifyRescan: Boolean(raw?.shouldVerifyRescan),
+    autoLaunchEnabled: typeof raw?.autoLaunchEnabled === 'boolean' ? raw.autoLaunchEnabled : true,
+    autoRebootDelaySec:
+      Number.isFinite(Number(raw?.autoRebootDelaySec)) && Number(raw?.autoRebootDelaySec) > 0
+        ? Math.round(Number(raw?.autoRebootDelaySec))
+        : 15,
+    status: raw?.status || 'pending_reboot',
+    resumedAt: raw?.resumedAt,
+    completedAt: raw?.completedAt,
+    resumedAppliedCount: raw?.resumedAppliedCount,
+    resumedFailedCount: raw?.resumedFailedCount
+  };
+};
+
 export const readLocalResumeSession = (): RebootResumeSession | null => {
   try {
     const raw = safeStorage.getItem(REBOOT_RESUME_STORAGE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as RebootResumeSession;
+    const parsed = JSON.parse(raw) as Partial<RebootResumeSession>;
     if (!parsed || typeof parsed !== 'object' || !parsed.sessionId) return null;
-    return parsed;
+    return normalizeRebootResumeSession(parsed);
   } catch {
     return null;
   }
@@ -280,10 +379,11 @@ export const readDiskResumeSession = async (): Promise<RebootResumeSession | nul
     `.trim();
     const res = await systemApi.runPowerShell(ps, 'RebootResume:ReadDisk');
     if (res.success && res.output && res.output.trim().startsWith('{')) {
-      const parsed = JSON.parse(res.output.trim()) as RebootResumeSession;
+      const parsed = JSON.parse(res.output.trim()) as Partial<RebootResumeSession>;
       if (parsed && parsed.sessionId) {
-        saveLocalResumeSession(parsed);
-        return parsed;
+        const normalized = normalizeRebootResumeSession(parsed);
+        saveLocalResumeSession(normalized);
+        return normalized;
       }
     }
   } catch {

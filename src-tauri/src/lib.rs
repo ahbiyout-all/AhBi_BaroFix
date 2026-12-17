@@ -90,6 +90,64 @@ async fn run_powershell(script: String) -> CommandResult {
 }
 
 #[command]
+async fn run_cmd(command: String) -> CommandResult {
+    let trimmed = command.trim().to_string();
+    if trimmed.is_empty() {
+        return CommandResult {
+            success: true,
+            output: Some(String::new()),
+            error: None,
+        };
+    }
+
+    let output = tauri::async_runtime::spawn_blocking(move || {
+        let cmd_paths = [
+            "cmd.exe",
+            "X:\\Windows\\System32\\cmd.exe",
+            "C:\\Windows\\System32\\cmd.exe"
+        ];
+        let wrapped = format!("chcp 65001 >nul & {}", trimmed);
+        for cmd_bin in cmd_paths.iter() {
+            if let Ok(out) = Command::new(cmd_bin)
+                .creation_flags(CREATE_NO_WINDOW)
+                .raw_arg("/d /s /c")
+                .raw_arg(&format!("\"{}\"", wrapped))
+                .output()
+            {
+                return Some(out);
+            }
+        }
+        None
+    })
+    .await
+    .unwrap_or(None);
+
+    match output {
+        Some(out) => {
+            let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+            let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+            let clean_err = stderr.trim().to_string();
+            CommandResult {
+                success: out.status.success(),
+                output: if stdout.is_empty() { None } else { Some(stdout) },
+                error: if !clean_err.is_empty() {
+                    Some(clean_err)
+                } else if !out.status.success() {
+                    Some(format!("CMD exited with code {}", out.status.code().unwrap_or(-1)))
+                } else {
+                    None
+                },
+            }
+        }
+        None => CommandResult {
+            success: false,
+            output: None,
+            error: Some("cmd.exe 실행 파일을 찾을 수 없습니다.".to_string()),
+        },
+    }
+}
+
+#[command]
 async fn run_cpp_sidecar(action: String, payload_json: String) -> CommandResult {
     let mut candidate_paths: Vec<std::path::PathBuf> = Vec::new();
     if let Ok(exe_path) = std::env::current_exe() {
@@ -592,7 +650,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_log::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![run_powershell, run_cpp_sidecar, get_path, save_file, check_is_admin, restart_as_admin, quit_app, open_external_url])
+        .invoke_handler(tauri::generate_handler![run_powershell, run_cmd, run_cpp_sidecar, get_path, save_file, check_is_admin, restart_as_admin, quit_app, open_external_url])
         .setup(|app| {
             let args: Vec<String> = std::env::args().collect();
             let mut tab = "extra";

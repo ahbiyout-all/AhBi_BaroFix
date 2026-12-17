@@ -21,8 +21,14 @@ import { kernelBus } from '@/services/kernelBus';
 import { gitHubUpdaterService } from '@/services/gitHubUpdaterService';
 import { EngineerMenuBar } from '@/components/EngineerMenuBar';
 import AccessibleStatusBanner from '@/components/AccessibleStatusBanner';
-import { detectAndConsumeRebootResumeSession } from '@/services/rebootResumeService';
+import {
+  RebootResumeSession,
+  createFallbackPostRebootResumeSession,
+  detectAndConsumeRebootResumeSession,
+  getStartupPostRebootCandidate
+} from '@/services/rebootResumeService';
 import { hydrateRemediationBaselineFromDisk } from '@/services/remediationBaselineService';
+import { ALL_SCAN_DOMAIN_IDS } from '@/services/windowsAutoScanner';
 import { RotateCcw, Loader2 } from 'lucide-react';
 
 // Lazy Loaded One-Click Misc Fixes Module & Command Terminal
@@ -52,6 +58,7 @@ const App: React.FC = () => {
     pendingRebootNotice,
     setPendingRebootNotice,
     setPostRebootContinueRequest,
+    setPostRebootCollection,
     simulatedRebootOverlay,
     activeTaskLock
   } = useAppStore();
@@ -149,9 +156,48 @@ const App: React.FC = () => {
 
   const hasInitPaths = useRef(false);
   useEffect(() => {
+    const buildInitialCollectionState = (
+      session: RebootResumeSession | null,
+      fallbackDrive: string
+    ) => {
+      const domains =
+        session?.selectedDomains && session.selectedDomains.length > 0
+          ? [...session.selectedDomains]
+          : [...ALL_SCAN_DOMAIN_IDS];
+      return {
+        active: true,
+        sessionId: session?.sessionId || `boot_resume_${Date.now()}`,
+        stage: 'initializing' as const,
+        targetDrive: (session?.targetDrive || fallbackDrive || 'C').replace(/[^A-Za-z]/g, '').toUpperCase() || 'C',
+        startedAt: new Date().toISOString(),
+        appliedBeforeRebootCount: session?.appliedBeforeRebootCount ?? 0,
+        queuedFixTotal: session?.remainingIssues?.length ?? 0,
+        queuedFixIndex: 0,
+        resumedAppliedCount: 0,
+        resumedFailedCount: 0,
+        selectedDomains: domains,
+        scanPercent: 0,
+        completedDomains: 0,
+        totalDomains: domains.length,
+        activeDomainTitles: [],
+        collectedIssueCount: 0,
+        domainStatuses: Object.fromEntries(domains.map((d) => [d, 'pending' as const])),
+        beforeCount: session?.beforeCount ?? 0,
+        beforeScore: session?.beforeScore ?? 100
+      };
+    };
+
     const initPaths = async () => {
       if (hasInitPaths.current) return;
       hasInitPaths.current = true;
+      const bootCandidate = getStartupPostRebootCandidate();
+      if (bootCandidate.shouldShowPopupOnBoot) {
+        setPostRebootCollection(
+          buildInitialCollectionState(bootCandidate.localSession, useAppStore.getState().targetDrive)
+        );
+        openModal('POST_REBOOT_COLLECTION');
+      }
+
       try {
         const { bootstrapSystemEnv } = await import('@/services/systemBootstrapper');
         const envData = await bootstrapSystemEnv();
@@ -258,17 +304,47 @@ const App: React.FC = () => {
         await hydrateRemediationBaselineFromDisk().catch(() => {});
 
         // Detect and consume one-shot post-reboot resume state
-        const resumedSession = await detectAndConsumeRebootResumeSession();
-        if (resumedSession) {
-          if (typeof window !== 'undefined' && window.location.search.includes('resumeReboot=1')) {
-            try {
-              const urlObj = new URL(window.location.href);
-              urlObj.searchParams.delete('resumeReboot');
-              window.history.replaceState({}, '', urlObj.toString());
-            } catch {
-              // ignore URL cleanup error
-            }
+        const rawResumedSession = await detectAndConsumeRebootResumeSession();
+        const resumedSession =
+          rawResumedSession ||
+          (bootCandidate.launchedWithResumeArg
+            ? createFallbackPostRebootResumeSession(envData.targetDrive || useAppStore.getState().targetDrive)
+            : null);
+
+        if (typeof window !== 'undefined' && window.location.search.includes('resumeReboot=1')) {
+          try {
+            const urlObj = new URL(window.location.href);
+            urlObj.searchParams.delete('resumeReboot');
+            window.history.replaceState({}, '', urlObj.toString());
+          } catch {
+            // ignore URL cleanup error
           }
+        }
+
+        if (resumedSession) {
+          const existingCollection = useAppStore.getState().postRebootCollection;
+          if (!existingCollection) {
+            setPostRebootCollection(
+              buildInitialCollectionState(resumedSession, envData.targetDrive || useAppStore.getState().targetDrive)
+            );
+            openModal('POST_REBOOT_COLLECTION');
+          } else {
+            const domains =
+              resumedSession.selectedDomains && resumedSession.selectedDomains.length > 0
+                ? [...resumedSession.selectedDomains]
+                : [...ALL_SCAN_DOMAIN_IDS];
+            useAppStore.getState().patchPostRebootCollection({
+              sessionId: resumedSession.sessionId,
+              targetDrive: resumedSession.targetDrive || existingCollection.targetDrive,
+              appliedBeforeRebootCount: resumedSession.appliedBeforeRebootCount,
+              queuedFixTotal: resumedSession.remainingIssues.length,
+              selectedDomains: domains,
+              totalDomains: domains.length,
+              beforeCount: resumedSession.beforeCount,
+              beforeScore: resumedSession.beforeScore
+            });
+          }
+
           setActiveResumeSession(resumedSession);
           setPostRebootContinueRequest(resumedSession);
           setPendingRebootNotice(null);
@@ -300,6 +376,12 @@ const App: React.FC = () => {
       } catch (err) {
         console.error("Failed to initialize paths:", err);
         addLog(lang === 'KO' ? `경로 초기화 실패: ${err instanceof Error ? err.message : String(err)}` : `Path initialization failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+        if (useAppStore.getState().postRebootCollection) {
+          useAppStore.getState().patchPostRebootCollection({
+            stage: 'error',
+            errorMessage: err instanceof Error ? err.message : String(err)
+          });
+        }
       } finally {
         setIsBootstrapReady(true);
       }

@@ -119,7 +119,10 @@ const ExtraTab: React.FC<MiscTabProps> = ({
     setActiveResumeSession,
     setPendingRebootNotice,
     postRebootContinueRequest,
-    setPostRebootContinueRequest
+    setPostRebootContinueRequest,
+    postRebootCollection,
+    patchPostRebootCollection,
+    setPostRebootCollection
   } = useAppStore();
   const {
     issues: wizardIssues,
@@ -183,6 +186,13 @@ const ExtraTab: React.FC<MiscTabProps> = ({
       };
       setActiveResumeSession(completed);
       setPostRebootContinueRequest(null);
+      patchPostRebootCollection({
+        stage: 'completed',
+        scanPercent: 100,
+        afterCount: 0,
+        afterScore: completed.beforeScore,
+        resolvedCount: completed.appliedBeforeRebootCount
+      });
       void persistResumeSessionToDisk(completed);
       setStatusBanner({
         id: `resume-done-${Date.now()}`,
@@ -199,6 +209,7 @@ const ExtraTab: React.FC<MiscTabProps> = ({
     handleSelectFeatureTab,
     setActiveResumeSession,
     setPostRebootContinueRequest,
+    patchPostRebootCollection,
     setStatusBanner,
     lang
   ]);
@@ -2465,22 +2476,39 @@ const ExtraTab: React.FC<MiscTabProps> = ({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              setActiveResumeSession(null);
-              void clearDiskResumeSession();
-            }}
-            aria-label={lang === 'KO' ? '안내 닫기' : 'Dismiss'}
-            className={`inline-flex items-center gap-1 px-2.5 py-1 min-h-[30px] rounded-lg border text-xs font-semibold cursor-pointer transition-colors shrink-0 ${
-              isLight
-                ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
-                : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
-            }`}
-          >
-            <X className="w-3.5 h-3.5" />
-            <span>{lang === 'KO' ? '닫기' : 'Dismiss'}</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {postRebootCollection?.active && (
+              <button
+                type="button"
+                onClick={() => openModal('POST_REBOOT_COLLECTION')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1 min-h-[30px] rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
+                  isLight
+                    ? 'bg-white border-indigo-300 text-indigo-800 hover:bg-indigo-50'
+                    : 'bg-indigo-500/15 border-indigo-400/40 text-indigo-200 hover:bg-indigo-500/25'
+                }`}
+              >
+                <ScanSearch className="w-3.5 h-3.5" />
+                <span>{lang === 'KO' ? '오류 수집 현황 창 보기' : 'Show Collection Window'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setActiveResumeSession(null);
+                setPostRebootCollection(null);
+                void clearDiskResumeSession();
+              }}
+              aria-label={lang === 'KO' ? '안내 닫기' : 'Dismiss'}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 min-h-[30px] rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
+                isLight
+                  ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                  : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
+              }`}
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>{lang === 'KO' ? '닫기' : 'Dismiss'}</span>
+            </button>
+          </div>
         </div>
       )}
 

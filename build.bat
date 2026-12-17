@@ -6,7 +6,7 @@ chcp 65001 >nul
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
 
-title AhBi_BaroFix - Automated Build Suite (v0.12.4)
+title AhBi_BaroFix - Automated Build Suite (v0.12.5)
 color 0B
 
 echo =======================================================================
@@ -21,14 +21,14 @@ set "PATCH_VERSION="
 where node >nul 2>&1
 if %ERRORLEVEL% NEQ 0 goto FALLBACK_VERSION
 
-for /f "tokens=*" %%V in ('node -e "try { const fs=require('fs'); const txt=fs.readFileSync('docs/PATCH_NOTES.md','utf8'); const m=txt.match(/v\d+\.\d+\.\d+/i); console.log(m ? m[0] : 'v0.12.4'); } catch(e) { console.log('v0.12.4'); }"') do set "PATCH_VERSION=%%V"
+for /f "tokens=*" %%V in ('node -e "try { const fs=require('fs'); const txt=fs.readFileSync('docs/PATCH_NOTES.md','utf8'); const m=txt.match(/v\d+\.\d+\.\d+/i); console.log(m ? m[0] : 'v0.12.5'); } catch(e) { console.log('v0.12.5'); }"') do set "PATCH_VERSION=%%V"
 goto VERSION_DETECTED
 
 :FALLBACK_VERSION
-set "PATCH_VERSION=v0.12.4"
+set "PATCH_VERSION=v0.12.5"
 
 :VERSION_DETECTED
-if not defined PATCH_VERSION set "PATCH_VERSION=v0.12.4"
+if not defined PATCH_VERSION set "PATCH_VERSION=v0.12.5"
 set "CLEAN_VERSION=!PATCH_VERSION!"
 if "!CLEAN_VERSION:~0,1!"=="v" set "CLEAN_VERSION=!CLEAN_VERSION:~1!"
 

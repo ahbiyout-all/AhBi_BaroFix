@@ -100,7 +100,7 @@ const RebootToast: React.FC<RebootToastProps> = ({ t, runSystemAction, setShowRe
       <div className="flex items-center gap-2.5 min-w-0">
         <AlertTriangle className="w-4 h-4 shrink-0 text-white" />
         <div className="text-xs sm:text-sm font-bold truncate">
-          {pendingRebootNotice && pendingRebootNotice.remainingIssues.length > 0
+          {pendingRebootNotice && Array.isArray(pendingRebootNotice.remainingIssues) && pendingRebootNotice.remainingIssues.length > 0
             ? isKo
               ? `재부팅 필요 · 대기 중인 후속 복구 ${pendingRebootNotice.remainingIssues.length}건 및 재검증이 재부팅 후 자동 이어집니다`
               : `Reboot required · ${pendingRebootNotice.remainingIssues.length} queued fix(es) and verification will auto-resume`

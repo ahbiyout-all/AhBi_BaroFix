@@ -1,3 +1,57 @@
+# 🛠 AhBi_BaroFix v0.13.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.13.0 (Post-Reboot Startup Error Collection Popup & Live Telemetry Tracking)
+- **배포일**: 2026년 12월 17일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 재부팅 직후 시작 시 "앱 오류 수집 중" 전용 팝업 창 신설 (`PostRebootCollectionModal.tsx`, `ModalRenderer.tsx`, `App.tsx`, `useAppStore.ts`, `useModalStore.ts`)
+- **부팅 즉시 팝업 노출 (`getStartupPostRebootCandidate`)**: 오류 처리 후 자동 재부팅(`--resume-after-reboot` / `?resumeReboot=1` / `__TAURI_RESUME_REBOOT__` 또는 `rebooting` 상태)으로 앱이 시작될 때 `bootstrapSystemEnv()` 완료를 기다리지 않고 첫 부팅 단계부터 **`POST_REBOOT_COLLECTION` 전용 팝업 창**을 즉시 띄워 앱이 Windows 오류 데이터를 준비·수집 중임을 사용자에게 명확히 알립니다.
+- **디스크 복귀 세션 유실 방어 (`createFallbackPostRebootResumeSession`)**: `--resume-after-reboot` 인자로 자동 실행되었으나 `reboot_resume.json`이 누락·손상된 경우에도 폴백 복귀 세션을 즉시 구성해 수집 팝업과 사후 자동 검증이 멈추지 않고 이어지도록 보강했습니다.
+- **실시간 4단계 진행률 · 8대 영역 수집 현황 · 백그라운드 숨기기 (`ExtraTab.tsx`, `AutoDiagnosticsPanel.tsx`)**:
+  - `부팅 복귀` ➔ `안정화·후속 복구`(부팅 안정화 카운트다운 + **대기 건너뛰고 바로 오류 수집** 버튼, `ahbi-skip-stabilize-wait` 이벤트 연동) ➔ `앱 오류 수집`(8대 영역별 `대기/수집 중/완료` 상태 및 실시간 발견 이슈 수) ➔ `결과 확정`(재부팅 전·후 이슈/해소 건수/과거 노이즈 제외/건강 점수 비교 요약)까지 라이브 텔레메트리를 표시합니다.
+  - 수집 진행 중에는 **창 숨기기 (백그라운드 계속)** 버튼으로 창을 닫아도 백그라운드 수집을 중단하지 않으며, 상단 복귀 카드의 **오류 수집 현황 창 보기** 버튼으로 언제든 팝업을 다시 열 수 있습니다.
+
+### 2. 단위 테스트 확장 (`tests/core.unit.test.ts`, `docs/TEST_SCENARIOS.md`)
+- **`TS-10` (2종 단위 테스트, 총 36종) 추가**: 재부팅 직후 부팅 동기 감지·폴백 세션 생성(`TS-10-1`)과 `PostRebootCollectionModal` 정적 번들링·수집 단계 상태 전이(`TS-10-2`)를 검증하며 전체 문서(`USER_GUIDE.md`, `INDEX.md`, `GOOGLE_BLOG_POST.md`)를 `v0.13.0`으로 동기화했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.12.6 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.12.6 (REBOOT_GUIDANCE Static Modal Bundling & RebootResumeSession Normalization Fix)
+- **배포일**: 2026년 12월 17일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. `모달 모듈 로딩 중 오류 발생: REBOOT_GUIDANCE` 해결 (`ModalRenderer.tsx`, `RebootGuidanceModal.tsx`, `rebootResumeService.ts`, `RebootToast.tsx`)
+- **핵심 셸 모달 정적 번들링 전환 (`ModalRenderer.tsx`)**: 재부팅 안내(`RebootGuidanceModal`), 도움말 상세(`HelpDetailModal`), 업데이트(`GitHubUpdateModal`), 위저드 가이드(`WizardGuideModal`)를 `React.lazy` 비동기 청크 대신 정적 import로 전환해, 빌드·리로드 간 청크 해시 불일치 또는 오프라인/WinPE WebView 환경에서 발생하던 동적 모듈 로드 실패를 원천 차단했습니다.
+- **재부팅 복귀 세션 방어 정규화 (`rebootResumeService.ts`, `RebootGuidanceModal.tsx`, `RebootToast.tsx`)**: `normalizeRebootResumeSession()`을 도입해 `localStorage`·디스크(`reboot_resume.json`)·매개변수 세션에서 `completedFixes`, `remainingIssues`, `beforeIssues`, `selectedDomains`, `targetDrive`가 누락된 경우에도 `TypeError` 없이 안전하게 복원되며, `TS-09-7` 회귀 단위 테스트(총 34종)를 추가했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.12.5 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.12.5 (WinPE Native CMD Offline Auto-Scan Engine, Writable Temp Probing & Probe Failure Guard)
+- **배포일**: 2026년 12월 17일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. WinPE 환경 자동 스캔 즉시 종료 및 거짓 "모두 정상" 표시 결함 수정 (`main.js`, `lib.rs`, `systemApi.ts`, `systemBootstrapper.ts`, `windowsAutoScanner.ts`, `AutoDiagnosticsPanel.tsx`)
+- **Electron 쓰기 가능 Temp 디렉터리 실측 검증 (`main.js`)**: `isWritableDir()` 실측 쓰기/삭제 테스트를 도입해 읽기 전용 부팅 매체(`cdrom`·보호된 경로)에서 `getTempPath()`가 즉시 실패하던 문제를 해소하고 `X:\Windows\Temp`·`X:\Temp`·`B:\Temp` 등 쓰기 가능한 RAMDisk Temp를 자동 생성/선택하도록 보강했습니다.
+- **Tauri 네이티브 `run_cmd` 커맨드 신설 (`src-tauri/src/lib.rs`, `systemApi.ts`)**: `systemApi.runCmd()`가 내부적으로 `run_powershell`에 의존하던 구조를 분리해 Rust 측에서 `cmd.exe /d /s /c "chcp 65001 >nul & ..."`를 직접 실행하는 `run_cmd` 네이티브 커맨드를 구현했습니다.
+- **WinPE 무(無)-PowerShell CMD 다중 드라이브 탐색 (`systemBootstrapper.ts`)**: `detectWinDrivesViaCmd()`를 추가해 `C:`–`Z:` 파티션에서 `\Windows\System32` 및 `config\SYSTEM`·`SOFTWARE` 하이브를 직접 검색하고, `reg.exe load/query/unload`로 실제 OS 볼륨(`D:`, `E:` 등)과 `ProductName`/`DisplayVersion`/`CurrentBuild`를 자동 식별하도록 수정했습니다.
+- **WinPE CMD 네이티브 8대 영역 오프라인 스캔 엔진 (`windowsAutoScanner.ts`)**: PowerShell 미탑재 WinPE(`hasPowerShell=false`) 또는 PowerShell 실패 시 빈 결과를 반환하던 대신, CMD 네이티브 오프라인 진단(`fetchSystemTelemetryOfflineWinPECmd`, `scanDomainOfflineWinPECmd`)으로 `pending.xml`, `SoftwareDistribution`, `CBS.log`/`Panther`, `SYSTEM`/`SOFTWARE` 하이브 마운트 점검, `wevtutil` BSOD Stop 코드, `setupapi.dev.log`, `DISM /Image:`, `bcdedit /store`, `manage-bde`, `ProfileList\*.bak`, `Defender`/`UAC`/`Winlogon`을 실제 진단합니다.
+- **조기 클릭 부트스트랩 대기 & 프로브 실패 명시 경고 (`windowsAutoScanner.ts`, `AutoDiagnosticsPanel.tsx`)**: 앱 부팅 직후 부트스트랩 완료 전 **윈도우 자동 스캔 시작**을 클릭해도 Live 모드로 오진입하지 않도록 `bootstrapSystemEnv()` 완료를 선대기하고, Live 8개 도메인 실패 시 `chk_live_probe_status` 및 오선택 드라이브(`WIN_EXISTS=NO`) 시 `chk_winpe_target_missing`·`winpe_no_os_on_drive_*`를 기록하며, `summarizeProbeFailures()` 기반으로 전 영역/일부 프로브 실패 시 UI 배너·결과 카드에 빨간 오류/주의 경고를 명확히 표출합니다.
+
+### 2. WinPE 회귀 단위 테스트 시나리오 확장 (`docs/TEST_SCENARIOS.md`, `tests/core.unit.test.ts`)
+- **`TS-09` (6종 단위 테스트, 총 33종) 추가**: `hasPowerShell=false` WinPE CMD 스캔, PowerShell `ENOENT`→CMD 자동 폴백, 오선택 대상 드라이브 감지, PS+CMD 전면 실패 시 `allProbesFailed` 가드, CMD 다중 드라이브 탐색(`detectWinDrivesViaCmd`), `main.js`/`lib.rs` 브리지 회귀를 `npm test`로 검증합니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.12.4 (PATCH) 노트 (Patch Notes)
 
 ## 📅 패치 개요

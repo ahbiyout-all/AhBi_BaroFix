@@ -29,7 +29,8 @@ import {
   RuntimeScanContext,
   isLiveWindowsRuntime,
   lookupBsodStopCodes,
-  BSOD_STOP_CODE_CATALOG
+  BSOD_STOP_CODE_CATALOG,
+  summarizeProbeFailures
 } from '@/services/windowsAutoScanner';
 import {
   refreshDetectedWindowsDrives,
@@ -123,7 +124,8 @@ import {
   Clock,
   Cpu,
   ShieldAlert,
-  Database
+  Database,
+  XCircle
 } from 'lucide-react';
 
 interface AutoDiagnosticsPanelProps {
@@ -298,6 +300,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     setPendingRebootNotice,
     postRebootContinueRequest,
     setPostRebootContinueRequest,
+    patchPostRebootCollection,
     setActiveTaskLock
   } = useAppStore();
   const wizardIssues = useKnowledgeStore((s) => s.issues);
@@ -471,8 +474,15 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     const onCancelEvent = () => {
       cancelRequestedRef.current = true;
     };
+    const onSkipStabilizeEvent = () => {
+      skipStabilizeWaitRef.current = true;
+    };
     window.addEventListener('ahbi-cancel-active-scan', onCancelEvent);
-    return () => window.removeEventListener('ahbi-cancel-active-scan', onCancelEvent);
+    window.addEventListener('ahbi-skip-stabilize-wait', onSkipStabilizeEvent);
+    return () => {
+      window.removeEventListener('ahbi-cancel-active-scan', onCancelEvent);
+      window.removeEventListener('ahbi-skip-stabilize-wait', onSkipStabilizeEvent);
+    };
   }, []);
 
   useEffect(() => {
@@ -1012,20 +1022,43 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     setSelectedIssueIds(defaultSelected.length > 0 ? defaultSelected : activeIssues.map((i) => i.id));
     setPhase('diagnosed');
 
-    setStatusBanner({
-      id: `autoscan-done-${Date.now()}`,
-      title: isKo ? '윈도우 자동 스캔 완료' : 'Windows Auto-Scan Complete',
-      message:
-        activeIssues.length === 0
-          ? isKo
-            ? `${result.totalChecks}개 점검 항목 모두 정상 (건강 점수 ${result.overallHealthScore}/100)`
-            : `All ${result.totalChecks} checks passed (${result.overallHealthScore}/100 health).`
-          : isKo
-          ? `${result.totalChecks}개 항목 점검 완료 · 건강 점수 ${result.overallHealthScore}/100 · 문제 ${activeIssues.length}건 발견`
-          : `${result.totalChecks} checks complete · Score ${result.overallHealthScore}/100 · ${activeIssues.length} issue(s) found.`,
-      type: activeIssues.length === 0 ? 'success' : 'warning',
-      timestamp: result.timestamp
-    });
+    const probeSummary = summarizeProbeFailures(result);
+    setStatusBanner(
+      probeSummary.allProbesFailed
+        ? {
+            id: `autoscan-done-${Date.now()}`,
+            title: isKo ? '윈도우 진단 프로브 실행 실패' : 'Diagnostic Probe Execution Failed',
+            message: isKo
+              ? `${probeSummary.failedDomainCount}/${probeSummary.totalDomains}개 영역 프로브 실패 (${probeSummary.firstErrorKo}) · 대상 OS 드라이브(${result.targetDrive})·CMD/관리자 권한을 확인하세요.`
+              : `${probeSummary.failedDomainCount}/${probeSummary.totalDomains} domain probes failed (${probeSummary.firstErrorEn}) — verify target OS drive (${result.targetDrive}), CMD access, and Admin privileges.`,
+            type: 'error',
+            timestamp: result.timestamp
+          }
+        : probeSummary.anyProbeFailed && activeIssues.length === 0
+        ? {
+            id: `autoscan-done-${Date.now()}`,
+            title: isKo ? '윈도우 자동 스캔 일부 제한됨' : 'Windows Auto-Scan Partially Restricted',
+            message: isKo
+              ? `${probeSummary.failedDomainCount}개 영역 프로브 제한됨 (${probeSummary.firstErrorKo}) · 정상 판별을 위해 대상 드라이브·권한을 확인하세요.`
+              : `${probeSummary.failedDomainCount} domain probe(s) restricted (${probeSummary.firstErrorEn}) — verify target OS drive and privileges.`,
+            type: 'warning',
+            timestamp: result.timestamp
+          }
+        : {
+            id: `autoscan-done-${Date.now()}`,
+            title: isKo ? '윈도우 자동 스캔 완료' : 'Windows Auto-Scan Complete',
+            message:
+              activeIssues.length === 0
+                ? isKo
+                  ? `${result.totalChecks}개 점검 항목 모두 정상 (건강 점수 ${result.overallHealthScore}/100)`
+                  : `All ${result.totalChecks} checks passed (${result.overallHealthScore}/100 health).`
+                : isKo
+                ? `${result.totalChecks}개 항목 점검 완료 · 건강 점수 ${result.overallHealthScore}/100 · 문제 ${activeIssues.length}건 발견`
+                : `${result.totalChecks} checks complete · Score ${result.overallHealthScore}/100 · ${activeIssues.length} issue(s) found.`,
+            type: activeIssues.length === 0 ? 'success' : 'warning',
+            timestamp: result.timestamp
+          }
+    );
   };
 
   const handleStartScanRef = useRef(handleStartScan);
@@ -1094,6 +1127,15 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
           trustedInstallerRunning: probe.trustedInstallerRunning,
           hasRemainingFixes: session.remainingIssues.length > 0
         });
+        patchPostRebootCollection({
+          stage: 'stabilizing',
+          stabilizeRemainingSec: probe.waitSec,
+          stabilizeTotalSec: probe.waitSec,
+          uptimeSec: probe.uptimeSec,
+          trustedInstallerRunning: probe.trustedInstallerRunning,
+          queuedFixTotal: session.remainingIssues.length,
+          appliedBeforeRebootCount: session.appliedBeforeRebootCount
+        });
         setStatusBanner({
           id: `autoscan-resume-stabilize-${Date.now()}`,
           title: isKo ? '재부팅 직후 Windows 안정화 대기 중' : 'Waiting for Windows Boot Stabilization',
@@ -1107,6 +1149,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
         for (let rem = probe.waitSec; rem > 0; rem--) {
           if (!isMountedRef.current || skipStabilizeWaitRef.current) break;
           setStabilizeWait((prev) => (prev ? { ...prev, remainingSec: rem } : null));
+          patchPostRebootCollection({ stabilizeRemainingSec: rem });
           for (let slice = 0; slice < 5; slice++) {
             if (!isMountedRef.current || skipStabilizeWaitRef.current) break;
             await new Promise((resolve) => setTimeout(resolve, 200));
@@ -1124,6 +1167,12 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
 
       if (session.remainingIssues.length > 0) {
         setPhase('applying');
+        patchPostRebootCollection({
+          stage: 'applying',
+          queuedFixTotal: session.remainingIssues.length,
+          queuedFixIndex: 1,
+          currentFixTitle: isKo ? session.remainingIssues[0].titleKo : session.remainingIssues[0].titleEn
+        });
         const nextStates: Record<string, IssueApplyState> = {};
         session.remainingIssues.forEach((iss) => {
           nextStates[iss.id] = 'pending';
@@ -1132,10 +1181,15 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
 
         for (let idx = 0; idx < session.remainingIssues.length; idx++) {
           const rem = session.remainingIssues[idx];
+          const fixLabel = isKo ? rem.titleKo : rem.titleEn;
           setApplyProgress({
             currentIndex: idx + 1,
             totalCount: session.remainingIssues.length,
-            currentTitle: isKo ? rem.titleKo : rem.titleEn
+            currentTitle: fixLabel
+          });
+          patchPostRebootCollection({
+            queuedFixIndex: idx + 1,
+            currentFixTitle: fixLabel
           });
           setIssueStates((prev) => ({ ...prev, [rem.id]: 'applying' }));
 
@@ -1164,6 +1218,10 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
               [rem.id]: getFailureGuidanceReason(getRuntimeScanContext(effectiveDrive))
             }));
           }
+          patchPostRebootCollection({
+            resumedAppliedCount,
+            resumedFailedCount
+          });
         }
         setApplyProgress(null);
       }
@@ -1201,6 +1259,18 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
         });
         setStreamingDomains([]);
         setPhase('verifying');
+        patchPostRebootCollection({
+          stage: 'collecting',
+          selectedDomains: effectiveDomains,
+          scanPercent: 0,
+          completedDomains: 0,
+          totalDomains: effectiveDomains.length,
+          domainStatuses: Object.fromEntries(effectiveDomains.map((d) => [d, 'pending'])),
+          activeDomainTitles: [],
+          collectedIssueCount: 0,
+          resumedAppliedCount,
+          resumedFailedCount
+        });
 
         setStatusBanner({
           id: `autoscan-resume-verify-${Date.now()}`,
@@ -1214,11 +1284,37 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
 
         const verifiedReport = await runWindowsAutoScan(
           effectiveDomains,
-          (prog) => setScanProgress(prog),
+          (prog) => {
+            setScanProgress(prog);
+            const activeIds =
+              prog.activeDomains.length > 0
+                ? prog.activeDomains
+                : prog.currentDomain
+                ? [prog.currentDomain]
+                : [];
+            const activeDomainTitles = activeIds.map((domId) => {
+              const meta = SCAN_DOMAINS_META.find((m) => m.id === domId);
+              return meta ? (isKo ? meta.titleKo.split('·')[0].trim() : meta.titleEn.split(',')[0].trim()) : domId;
+            });
+            patchPostRebootCollection({
+              scanPercent: Math.round(prog.percent),
+              completedDomains: prog.completedCount,
+              totalDomains: prog.totalCount,
+              domainStatuses: prog.domainStates,
+              activeDomainTitles
+            });
+          },
           undefined,
           resolvedPreviewKeysRef.current,
           effectiveDepth,
-          (_domRes, partial) => setStreamingDomains(partial),
+          (_domRes, partial) => {
+            setStreamingDomains(partial);
+            const liveCount = partial.reduce(
+              (acc, d) => acc + d.issues.filter((i) => !ignoredIssueIds.includes(i.id)).length,
+              0
+            );
+            patchPostRebootCollection({ collectedIssueCount: liveCount });
+          },
           effectiveDrive,
           skipHeavyChecks
         );
@@ -1288,17 +1384,62 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
           });
           setPhase('verified');
 
-          setStatusBanner({
-            id: `autoscan-resume-done-${Date.now()}`,
-            title: isKo ? '재부팅 후 작업 결과 및 해결 여부 확인 완료' : 'Post-Reboot Verification Complete',
-            message: isKo
-              ? `해결 확인 ${itemAudits.filter((a) => a.outcome === 'resolved').length}/${itemAudits.length}건 · 잔여 오류 ${afterCount}건${historicalExcludedCount > 0 ? ` (이전 이벤트 ${historicalExcludedCount}건 제외)` : ''} · 건강도 ${session.beforeScore}→${verifiedReport.overallHealthScore}`
-              : `Confirmed resolved ${itemAudits.filter((a) => a.outcome === 'resolved').length}/${itemAudits.length} · Remaining: ${afterCount}${historicalExcludedCount > 0 ? ` (${historicalExcludedCount} historical excluded)` : ''} · Score ${session.beforeScore}→${verifiedReport.overallHealthScore}`,
-            type: afterCount === 0 && itemAudits.every((a) => a.outcome === 'resolved') ? 'success' : 'warning',
-            timestamp: verifiedReport.timestamp
+          const verifyProbeSummary = summarizeProbeFailures(verifiedReport);
+          patchPostRebootCollection({
+            stage: verifyProbeSummary.allProbesFailed ? 'error' : 'completed',
+            scanPercent: 100,
+            completedDomains: effectiveDomains.length,
+            totalDomains: effectiveDomains.length,
+            domainStatuses: Object.fromEntries(effectiveDomains.map((d) => [d, 'done'])),
+            activeDomainTitles: [],
+            beforeCount: effectiveBeforeCount,
+            afterCount,
+            beforeScore: session.beforeScore,
+            afterScore: verifiedReport.overallHealthScore,
+            collectedIssueCount: afterCount,
+            resolvedCount,
+            historicalExcludedCount,
+            resumedAppliedCount,
+            resumedFailedCount,
+            probeFailedAll: verifyProbeSummary.allProbesFailed,
+            errorMessage: verifyProbeSummary.allProbesFailed
+              ? (isKo ? verifyProbeSummary.firstErrorKo : verifyProbeSummary.firstErrorEn)
+              : undefined
           });
+          setStatusBanner(
+            verifyProbeSummary.allProbesFailed
+              ? {
+                  id: `autoscan-resume-done-${Date.now()}`,
+                  title: isKo ? '재부팅 후 재검증 프로브 실행 실패' : 'Post-Reboot Verification Probes Failed',
+                  message: isKo
+                    ? `${verifyProbeSummary.failedDomainCount}개 영역 프로브 실패 (${verifyProbeSummary.firstErrorKo}) · 대상 드라이브·CMD/관리자 권한을 확인하세요.`
+                    : `${verifyProbeSummary.failedDomainCount} domain probe(s) failed (${verifyProbeSummary.firstErrorEn}) — check target drive and privileges.`,
+                  type: 'error',
+                  timestamp: verifiedReport.timestamp
+                }
+              : {
+                  id: `autoscan-resume-done-${Date.now()}`,
+                  title: isKo ? '재부팅 후 작업 결과 및 해결 여부 확인 완료' : 'Post-Reboot Verification Complete',
+                  message: isKo
+                    ? `해결 확인 ${itemAudits.filter((a) => a.outcome === 'resolved').length}/${itemAudits.length}건 · 잔여 오류 ${afterCount}건${historicalExcludedCount > 0 ? ` (이전 이벤트 ${historicalExcludedCount}건 제외)` : ''} · 건강도 ${session.beforeScore}→${verifiedReport.overallHealthScore}`
+                    : `Confirmed resolved ${itemAudits.filter((a) => a.outcome === 'resolved').length}/${itemAudits.length} · Remaining: ${afterCount}${historicalExcludedCount > 0 ? ` (${historicalExcludedCount} historical excluded)` : ''} · Score ${session.beforeScore}→${verifiedReport.overallHealthScore}`,
+                  type:
+                    !verifyProbeSummary.anyProbeFailed &&
+                    afterCount === 0 &&
+                    itemAudits.every((a) => a.outcome === 'resolved')
+                      ? 'success'
+                      : 'warning',
+                  timestamp: verifiedReport.timestamp
+                }
+          );
         } else {
           setPhase('idle');
+          patchPostRebootCollection({
+            stage: 'error',
+            errorMessage: isKo
+              ? '재부팅 후 오류 수집 스캔이 중단되었습니다.'
+              : 'Post-reboot error collection scan was cancelled.'
+          });
         }
       } else {
         const completedSession: RebootResumeSession = {
@@ -1310,6 +1451,15 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
         };
         setActiveResumeSession(completedSession);
         await persistResumeSessionToDisk(completedSession);
+        patchPostRebootCollection({
+          stage: 'completed',
+          scanPercent: 100,
+          resumedAppliedCount,
+          resumedFailedCount,
+          resolvedCount: session.appliedBeforeRebootCount + resumedAppliedCount,
+          afterCount: 0,
+          afterScore: session.beforeScore
+        });
         setPhase('idle');
       }
     };
@@ -1325,6 +1475,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     setTargetDrive,
     setPostRebootContinueRequest,
     setActiveResumeSession,
+    patchPostRebootCollection,
     setStatusBanner
   ]);
 
@@ -1386,15 +1537,28 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
       setScanHistory(nextHistory);
 
       const domMeta = SCAN_DOMAINS_META.find((m) => m.id === domainId);
-      setStatusBanner({
-        id: `autoscan-dom-${domainId}-${Date.now()}`,
-        title: isKo ? '개별 영역 재스캔 완료' : 'Domain Re-Scan Complete',
-        message: isKo
-          ? `${domMeta?.titleKo || domainId}: ${updatedDom.healthyCount}/${updatedDom.totalChecks} 통과 (건강도 ${updatedDom.healthPercent}%)`
-          : `${domMeta?.titleEn || domainId}: ${updatedDom.healthyCount}/${updatedDom.totalChecks} passed (${updatedDom.healthPercent}%)`,
-        type: updatedDom.issues.length === 0 ? 'success' : 'warning',
-        timestamp: nextReport.timestamp
-      });
+      const domProbeSummary = summarizeProbeFailures([updatedDom]);
+      setStatusBanner(
+        domProbeSummary.allProbesFailed
+          ? {
+              id: `autoscan-dom-${domainId}-${Date.now()}`,
+              title: isKo ? '개별 영역 프로브 실행 실패' : 'Domain Probe Execution Failed',
+              message: isKo
+                ? `${domMeta?.titleKo || domainId}: ${domProbeSummary.firstErrorKo}`
+                : `${domMeta?.titleEn || domainId}: ${domProbeSummary.firstErrorEn}`,
+              type: 'error',
+              timestamp: nextReport.timestamp
+            }
+          : {
+              id: `autoscan-dom-${domainId}-${Date.now()}`,
+              title: isKo ? '개별 영역 재스캔 완료' : 'Domain Re-Scan Complete',
+              message: isKo
+                ? `${domMeta?.titleKo || domainId}: ${updatedDom.healthyCount}/${updatedDom.totalChecks} 통과 (건강도 ${updatedDom.healthPercent}%)`
+                : `${domMeta?.titleEn || domainId}: ${updatedDom.healthyCount}/${updatedDom.totalChecks} passed (${updatedDom.healthPercent}%)`,
+              type: updatedDom.issues.length === 0 && !domProbeSummary.anyProbeFailed ? 'success' : 'warning',
+              timestamp: nextReport.timestamp
+            }
+      );
     } finally {
       setRescanningDomainId(null);
     }
@@ -1515,6 +1679,8 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
   const ignoredReportIssues = report
     ? report.issues.filter((i) => ignoredIssueIds.includes(i.id))
     : [];
+
+  const reportProbeSummary = report ? summarizeProbeFailures(report) : null;
 
   const selectAllIssues = () => {
     setSelectedIssueIds(activeReportIssues.map((i) => i.id));
@@ -1911,15 +2077,28 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
       });
       setPhase('verified');
 
-      setStatusBanner({
-        id: `autoscan-verified-${Date.now()}`,
-        title: isKo ? '자동 해결 및 재검증 완료' : 'Auto-Fix & Verification Complete',
-        message: isKo
-          ? `해결 전 ${beforeCount}건 → 재스캔 후 ${afterCount}건 (${resolvedCount}건 해소${historicalExcludedCount > 0 ? ` · 이전 이벤트 ${historicalExcludedCount}건 제외` : ''} · 건강도 ${beforeScore}→${verifiedReport.overallHealthScore})`
-          : `Before: ${beforeCount} → After: ${afterCount} (${resolvedCount} resolved${historicalExcludedCount > 0 ? ` · ${historicalExcludedCount} historical excluded` : ''} · Score ${beforeScore}→${verifiedReport.overallHealthScore})`,
-        type: afterCount === 0 ? 'success' : 'warning',
-        timestamp: verifiedReport.timestamp
-      });
+      const batchProbeSummary = summarizeProbeFailures(verifiedReport);
+      setStatusBanner(
+        batchProbeSummary.allProbesFailed
+          ? {
+              id: `autoscan-verified-${Date.now()}`,
+              title: isKo ? '자동 해결 후 재검증 프로브 실패' : 'Verification Probes Failed',
+              message: isKo
+                ? `재검증 스캔 프로브 실행 실패 (${batchProbeSummary.firstErrorKo}) · 대상 드라이브와 권한을 확인하세요.`
+                : `Verification scan probes failed (${batchProbeSummary.firstErrorEn}) — check target drive and privileges.`,
+              type: 'error',
+              timestamp: verifiedReport.timestamp
+            }
+          : {
+              id: `autoscan-verified-${Date.now()}`,
+              title: isKo ? '자동 해결 및 재검증 완료' : 'Auto-Fix & Verification Complete',
+              message: isKo
+                ? `해결 전 ${beforeCount}건 → 재스캔 후 ${afterCount}건 (${resolvedCount}건 해소${historicalExcludedCount > 0 ? ` · 이전 이벤트 ${historicalExcludedCount}건 제외` : ''} · 건강도 ${beforeScore}→${verifiedReport.overallHealthScore})`
+                : `Before: ${beforeCount} → After: ${afterCount} (${resolvedCount} resolved${historicalExcludedCount > 0 ? ` · ${historicalExcludedCount} historical excluded` : ''} · Score ${beforeScore}→${verifiedReport.overallHealthScore})`,
+              type: afterCount === 0 && !batchProbeSummary.anyProbeFailed ? 'success' : 'warning',
+              timestamp: verifiedReport.timestamp
+            }
+      );
     } else {
       setPhase('diagnosed');
     }
@@ -4352,17 +4531,61 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
             {activeReportIssues.length === 0 && !showIgnored ? (
               <div
                 className={`p-6 rounded-xl border flex flex-wrap items-center justify-between gap-3 ${
-                  isLight ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900' : 'bg-emerald-950/25 border-emerald-500/30 text-emerald-100'
+                  reportProbeSummary?.allProbesFailed
+                    ? isLight
+                      ? 'bg-rose-50/80 border-rose-200 text-rose-900'
+                      : 'bg-rose-950/30 border-rose-500/35 text-rose-100'
+                    : reportProbeSummary?.anyProbeFailed
+                    ? isLight
+                      ? 'bg-amber-50/80 border-amber-200 text-amber-900'
+                      : 'bg-amber-950/30 border-amber-500/35 text-amber-100'
+                    : isLight
+                    ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
+                    : 'bg-emerald-950/25 border-emerald-500/30 text-emerald-100'
                 }`}
               >
                 <div className="flex items-center gap-3">
-                  <CheckCircle2 className="w-6 h-6 text-emerald-500 shrink-0" />
+                  {reportProbeSummary?.allProbesFailed ? (
+                    <XCircle className="w-6 h-6 text-rose-500 shrink-0" />
+                  ) : reportProbeSummary?.anyProbeFailed ? (
+                    <AlertTriangle className="w-6 h-6 text-amber-500 shrink-0" />
+                  ) : (
+                    <CheckCircle2 className="w-6 h-6 text-emerald-500 shrink-0" />
+                  )}
                   <div>
                     <div className="text-sm font-bold">
-                      {isKo ? '선택한 모든 Windows 영역이 정상 상태입니다' : 'All checked Windows areas look healthy'}
+                      {reportProbeSummary?.allProbesFailed
+                        ? isKo
+                          ? '진단 프로브 실행에 실패하여 Windows 상태를 판정할 수 없습니다'
+                          : 'Diagnostic probes failed — unable to verify Windows health'
+                        : reportProbeSummary?.anyProbeFailed
+                        ? isKo
+                          ? `${reportProbeSummary.failedDomainCount}개 영역의 프로브 실행이 제한되어 일부만 점검되었습니다`
+                          : `${reportProbeSummary.failedDomainCount} domain probe(s) were restricted — partial scan only`
+                        : isKo
+                        ? '선택한 모든 Windows 영역이 정상 상태입니다'
+                        : 'All checked Windows areas look healthy'}
                     </div>
-                    <p className={`text-xs mt-0.5 ${isLight ? 'text-emerald-800' : 'text-emerald-200/80'}`}>
-                      {isKo
+                    <p
+                      className={`text-xs mt-0.5 ${
+                        reportProbeSummary?.allProbesFailed
+                          ? isLight
+                            ? 'text-rose-800'
+                            : 'text-rose-200/85'
+                          : reportProbeSummary?.anyProbeFailed
+                          ? isLight
+                            ? 'text-amber-800'
+                            : 'text-amber-200/85'
+                          : isLight
+                          ? 'text-emerald-800'
+                          : 'text-emerald-200/80'
+                      }`}
+                    >
+                      {reportProbeSummary?.allProbesFailed || reportProbeSummary?.anyProbeFailed
+                        ? isKo
+                          ? `원인: ${reportProbeSummary.firstErrorKo} · 상단에서 올바른 대상 Windows 드라이브(${report.targetDrive}) 선택, CMD/PowerShell 실행 환경 및 관리자 권한을 확인하세요.`
+                          : `Reason: ${reportProbeSummary.firstErrorEn} — verify target OS drive (${report.targetDrive}), CMD/PowerShell access, and Admin privileges.`
+                        : isKo
                         ? `${report.totalChecks}개 세부 점검(${report.timestamp})에서 즉시 수리가 필요한 이상이 발견되지 않았습니다.`
                         : `${report.totalChecks} probes (${report.timestamp}) completed with zero active errors detected.`}
                     </p>
