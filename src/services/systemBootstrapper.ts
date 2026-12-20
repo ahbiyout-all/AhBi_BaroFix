@@ -198,6 +198,10 @@ let cachedBootstrap: SystemBootstrapData | null = null;
 let bootstrapPromise: Promise<SystemBootstrapData> | null = null;
 
 export const getCachedBootstrapData = (): SystemBootstrapData | null => cachedBootstrap;
+export const clearCachedBootstrapData = (): void => {
+  cachedBootstrap = null;
+  bootstrapPromise = null;
+};
 
 const detectWinDrivesViaCmd = async (isWinPeHint: boolean = true): Promise<WinpeDriveInfo[]> => {
   const letters = 'CDEFGHIJKLMNOPQRSTUVWYZ'.split('');

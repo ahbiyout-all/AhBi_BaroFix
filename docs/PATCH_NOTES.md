@@ -1,3 +1,33 @@
+# 🛠 AhBi_BaroFix v0.14.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.14.0 (Environment-Aware Diagnostics, Pre-Batch Rollback, WinPE EFI/BCD & Driver Removal, Summary-First Modular UI)
+- **배포일**: 2026년 12월 19일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 사용자 PC 환경 맞춤 진단 & 오진 방지 필터 (`environmentContextService.ts`, `windowsAutoScanner.ts`)
+- **타사 백신·방화벽 자동 인지 (`detectKnownThirdPartyAvFromList`, `detectKnownThirdPartyFwFromList`, `evaluateSecurityEnvironment`)**: `root\SecurityCenter2`(`AntiVirusProduct`, `FirewallProduct`) 및 실행 중인 보안 서비스를 조회해 `AhnLab V3`, `ALYac`, `Kaspersky`, `Bitdefender`, `ESET`, `Norton`, `Avast`, `AVG`, `McAfee`, `Trend Micro`, `Malwarebytes`, `Sophos`, `CrowdStrike`, `SentinelOne` 등이 활성화된 경우 `WinDefend`/`mpssvc` 중지·대기 및 방화벽 프로필 비활성 경고를 치명 오류로 오진하지 않고 정상 환경으로 설명·제외합니다.
+- **임시 USB · 사용자 사용중지 · 가상 어댑터 분리 (`classifyPnpFaultDevices`, `filterVirtualVpnAdapterNames`)**: `Code 45`(미연결)·`!Present`·`Code 21/47`(안전 제거/인식 중)·외장 USB/블루투스 주변장치, 사용자 수동 비활성화(`Code 22`), VPN/가상화 어댑터를 시스템 핵심 하드웨어 드라이버 오류와 분리 집계해 불필요한 PnP 복구를 방지합니다.
+- **환경 컨텍스트 요약 및 리포트 반영**: 스캔 결과(`report.environmentContext`)와 Markdown/HTML 리포트에 **PC 환경 맞춤 판정 적용됨** 항목 및 오진 방지 사유(`suppressedNotes`)를 자동 수록합니다.
+
+### 2. 일괄 복구 전 자동 백업 & 앱 내 원클릭 롤백 (`rollbackService.ts`, `RollbackManagerDrawer.tsx`)
+- **사전 자동 스냅샷 (`capturePreBatchRollbackSnapshot`)**: 일괄 복구 또는 레지스트리 변경 항목 실행 전 영향받는 정적 레지스트리 키(`.reg export`)와 관련 서비스의 시작 유형(`StartMode`)·상태(`Status`)를 자동 백업해 로컬 스냅샷 이력에 저장합니다.
+- **앱 내 원클릭 롤백 및 시스템 복원 연동 (`executeOneClickRollback`, `launchWindowsSystemRestoreUi`)**: `RollbackManagerDrawer` 서랍 UI에서 백업된 레지스트리·서비스 내역을 확인하고 확인 절차 후 **원클릭 롤백**(`reg import` + `Set-Service`)·스냅샷 삭제·`rstrui.exe` 실행을 바로 수행합니다. 모든 경로/키/서비스명에는 경로 탈출(`..`) 및 인젝션 차단 검증(`sanitizeRegFilePath`, `sanitizeRegKeyPath`, `sanitizeServiceName`)을 적용했습니다.
+
+### 3. WinPE · 오프라인 EFI/BCD 부트로더 자동 재구축 & 타사 드라이버 제거 (`winpeBootRecoveryService.ts`, `WinpeBootDriverDrawer.tsx`)
+- **EFI ESP · BCD 감사 및 자동 재구축 (`auditEfiAndBcd`, `rebuildEfiAndBcd`)**: GPT EFI 시스템 파티션(`{c12a7328-f81f-11d2-ba4b-00a0c93bc93b}`)을 임시 마운트(`try/finally` 안전 해제)해 `BCD` 백업 후 `UEFI` / `BIOS` / `ALL` 모드로 `bcdboot`, `bootsect`, `recoveryenabled Yes` 복구를 자동 실행합니다.
+- **타사 `oem*.inf` 드라이버 열거·안전 제거 (`enumerateThirdPartyDrivers`, `removeThirdPartyDriver`)**: 다국어(한글/영문) `dism /Image:<drive>:\ /Get-Drivers`(오프라인) 및 `pnputil /enum-drivers`(실시간) 출력을 파싱해 검색·제거 UI를 제공하며, 엄격한 정규식(`/^oem\d+\.inf$/i`) 검증으로 OS 기본 드라이버·악성 인자를 차단합니다.
+
+### 4. 요약 우선 뷰 전환 & 대형 진단 패널 모듈 분리 (`AutoDiagnosticsPanel.tsx`, `src/components/diagnostics/*`)
+- **3단 결과 뷰 전환(`summary` / `details` / `recovery`)**: 스캔 완료 시 기본으로 **`요약 (기본)`** 뷰(`DiagnosticResultsSummaryView`)를 표시해 핵심 점수·PC 환경 맞춤 필터·근본 원인 클러스터·일괄 복구 CTA를 우선 제시하고, 필요 시 **`상세 문제 · 8대 영역`**(`DiagnosticIssuesAuditView`)과 **`백업 롤백 · WinPE 복구`** 서랍으로 즉시 전환할 수 있게 개편했습니다.
+- **대형 모듈 구조 분리**: `AutoDiagnosticsPanel.tsx`에서 `DiagnosticResultsSummaryView.tsx`, `DiagnosticIssuesAuditView.tsx`, `ScanHistoryDrawer.tsx`, `BsodLookupDrawer.tsx`, `RollbackManagerDrawer.tsx`, `WinpeBootDriverDrawer.tsx` 6개 전용 컴포넌트를 분리해 유지보수성과 가독성을 개선했습니다.
+
+### 5. 단위 테스트 확장 (`tests/core.unit.test.ts`, `docs/TEST_SCENARIOS.md`)
+- **`TS-12`~`TS-14` (9종 단위 테스트, 총 47종) 추가**: 환경 맞춤 타사 백신/방화벽·임시 USB 분류(`TS-12`), 일괄 복구 전 자동 백업·원클릭 롤백·인젝션 차단(`TS-13`), WinPE EFI/BCD 감사·재구축·`oem*.inf` 드라이버 검증·다국어 파싱 및 요약 우선 모듈화 회귀(`TS-14`)를 추가하고 전체 문서를 `v0.14.0`으로 동기화했습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.13.0 (MINOR) 노트 (Patch Notes)
 
 ## 📅 패치 개요

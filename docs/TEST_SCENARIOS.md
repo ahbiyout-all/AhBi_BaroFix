@@ -1,7 +1,7 @@
 # 🧪 AhBi_BaroFix 단위 테스트 시나리오 (Unit Test Scenarios)
 
-**문서 식별자**: `DOC-AHBI-TEST-SCENARIOS-v0.13.0`  
-**기준 버전**: AhBi_BaroFix v0.13.0  
+**문서 식별자**: `DOC-AHBI-TEST-SCENARIOS-v0.14.0`  
+**기준 버전**: AhBi_BaroFix v0.14.0  
 **테스트 러너**: `npm test` (`scripts/run_unit_tests.mjs` ➔ `esbuild` TS 번들 + Node.js `node:test` / `node:assert/strict`)  
 **테스트 스위트 경로**: `tests/core.unit.test.ts`
 
@@ -22,6 +22,9 @@
 | **TS-09** | `windowsAutoScanner.ts`, `systemBootstrapper.ts`, `ModalRenderer.tsx`, `rebootResumeService.ts` | WinPE 무-PowerShell CMD 폴백 스캔, 오선택 드라이브 검출, 프로브 실패 은폐 차단, CMD 다중 드라이브 탐색, `run_cmd`/쓰기 가능 Temp, `REBOOT_GUIDANCE` 정적 번들·세션 정규화 검증 | 7 |
 | **TS-10** | `rebootResumeService.ts`, `PostRebootCollectionModal.tsx`, `ModalRenderer.tsx`, `useAppStore.ts` | 재부팅 직후 부팅 동기 감지(`?resumeReboot=1`/Tauri/`rebooting`), 폴백 세션 생성, `POST_REBOOT_COLLECTION` 정적 번들·진행 상태 전이 검증 | 2 |
 | **TS-11** | `PostRebootCollectionModal.tsx`, `useAppStore.ts` | 재부팅 후 오류 수집 모달 백그라운드 숨기기·계속 실행 안내 및 에러 상태 관리 견고성 검증 | 2 |
+| **TS-12** | `environmentContextService.ts`, `windowsAutoScanner.ts` | 타사 백신/방화벽 감지·Defender/방화벽 오진 억제, 임시 USB(`Code 45`)·사용중지(`Code 22`)·가상 어댑터 분리 및 Live 스캔 `environmentContext` 검증 | 4 |
+| **TS-13** | `rollbackService.ts` | 롤백 `.reg`/키/서비스명 보안 검증, 일괄 복구 전 스냅샷 캡처·복원 스크립트 생성 및 원클릭 롤백 라이프사이클 검증 | 2 |
+| **TS-14** | `winpeBootRecoveryService.ts`, `AutoDiagnosticsPanel.tsx` | 드라이브/`oem*.inf` 인젝션 방어, EFI/BCD 감사·재구축(`finally` ESP 해제), 한/영 DISM·pnputil 파싱·제거 및 요약 우선 모듈 구성 검증 | 3 |
 
 ---
 
@@ -92,4 +95,17 @@
 - **TS-11-1 (백그라운드 계속 실행 안내 텍스트 검증)**: `PostRebootCollectionModal` 컴포넌트 소스에 사용자가 팝업을 숨겨도 백그라운드에서 수집이 계속 진행된다는 안내 문구(`창 숨기기 (백그라운드 계속)`)와 재열기 컨트롤이 포함되어 있는지 검증한다.
 - **TS-11-2 (수집 중 에러 상태 및 메시지 격리)**: `useAppStore`의 `postRebootCollection` 상태 관리에서 `stage: 'error'`와 `errorMessage`가 발생할 때 크래시 없이 안전하게 에러 배너와 메시지가 렌더링되도록 상태 전이가 이루어지는지 검증한다.
 
+### TS-12. PC 환경 맞춤 진단: 타사 백신·방화벽 및 임시 USB/주변장치 분리 (`environmentContextService.ts`, `windowsAutoScanner.ts`)
+- **TS-12-1 (타사 백신·방화벽 및 가상/VPN 어댑터 감지)**: `AhnLab V3`, `ALYac`, `Kaspersky`, `Bitdefender`, `glasswire` 등 타사 보안 제품과 `WireGuard`/`Tailscale`/`vEthernet` 가상 어댑터를 식별하고 기본 `Windows Defender`/`Windows Firewall`은 제외하는지 검증한다.
+- **TS-12-2 (타사 보안 활성 시 Defender/방화벽 오진 억제)**: 타사 백신/방화벽이 활성 상태일 때 `defenderStopSuppressed`·`defenderStaleSuppressed`·`firewallStopSuppressed`·`firewallProfileSuppressed` 및 `notes`가 정확히 생성되고, 타사 보안 부재 시에는 정상적으로 경고하는지 검증한다.
+- **TS-12-3 (PnP 장치 오류 환경 분류)**: `Code 45`(미연결 USB), `Code 22`(사용자 수동 비활성), 가상 어댑터 노드를 핵심 하드웨어 드라이버 오류(`PCI\VEN_*`)와 분리하는지 검증한다.
+- **TS-12-4 (Live 스캔 통합 오진 방지)**: 타사 백신(`AhnLab V3`)과 미연결 USB(`Code 45`) 환경 목업으로 `runWindowsAutoScan`을 실행할 때 `sec_defender_stopped`, `sec_firewall_stopped`, `int_pnp_errors`가 억제되고 `report.environmentContext`에 기록되는지 검증한다.
 
+### TS-13. 일괄 복구 전 자동 백업 및 앱 내 원클릭 롤백 (`rollbackService.ts`)
+- **TS-13-1 (경로/키/서비스 인젝션 차단 및 대상 추출)**: `sanitizeRegFilePath`·`sanitizeRegKeyPath`·`sanitizeServiceName`이 `..` 경로 탈출·비`.reg` 확장자·명령 구분자(`;`, `"`)를 차단하고, 이슈 목록에서 `wuauserv`/`bits` 및 `CrashControl` 레지스트리 백업 대상과 스크립트를 정확히 생성하는지 검증한다.
+- **TS-13-2 (스냅샷 생성·복원 스크립트·원클릭 롤백 라이프사이클)**: `capturePreBatchRollbackSnapshot` → `buildRollbackRestoreScript`(`reg.exe import`, `Set-Service`) → `executeOneClickRollback` → `deleteRollbackSnapshot` 흐름이 상태 유실 없이 완료되는지 검증한다.
+
+### TS-14. WinPE EFI/BCD 부트로더 재구축 · 타사 드라이버 제거 · 요약 우선 모듈화 (`winpeBootRecoveryService.ts`, `AutoDiagnosticsPanel.tsx`)
+- **TS-14-1 (드라이브/`oem*.inf` 검증 및 스크립트 안전성)**: `sanitizeDriverInfName`이 `oem14.inf`만 허용하고 `acpi.inf` 및 `oem1.inf & whoami`를 거부하며, `buildEfiBcdAuditScript`/`buildEfiBcdRebuildScript`가 GPT ESP GUID, `bcdedit /export`, `bcdboot`, `bootsect`, `finally { Remove-PartitionAccessPath }`를 포함하는지 검증한다.
+- **TS-14-2 (한/영 DISM·pnputil 파싱 및 프리뷰 드라이버 제거)**: 한글 DISM 출력 및 영문 `pnputil` 출력에서 `oem*.inf`만 파싱하고, `removeThirdPartyDriver`가 비정상 INF를 거부하며 정상 타사 드라이버 제거를 반영하는지 검증한다.
+- **TS-14-3 (요약 우선 뷰 기본값 및 분리 모듈 구성)**: `AutoDiagnosticsPanel.tsx`가 기본 `resultsViewTab`을 `'summary'`로 초기화하고 `DiagnosticResultsSummaryView`, `DiagnosticIssuesAuditView`, `RollbackManagerDrawer`, `WinpeBootDriverDrawer`를 정적 조합하는지 검증한다.

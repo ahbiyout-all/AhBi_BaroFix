@@ -1,6 +1,6 @@
-# 📘 AhBi_BaroFix v0.12.5 사용자 가이드 (User Guide)
-**문서 식별자**: `DOC-AHBI-USER-GUIDE-v0.12.5`  
-**기준 버전**: AhBi_BaroFix v0.12.5  
+# 📘 AhBi_BaroFix v0.14.0 사용자 가이드 (User Guide)
+**문서 식별자**: `DOC-AHBI-USER-GUIDE-v0.14.0`  
+**기준 버전**: AhBi_BaroFix v0.14.0  
 **저작권**: Copyright © 1998-2026 AhBiYout. All Rights Reserved. ((주)청운정보시스템 / [cisnet.co.kr](https://www.cisnet.co.kr))  
 
 ---
@@ -21,6 +21,10 @@
    - 스캔 진행 중에는 **경과 시간 타이머**와 함께 병렬 실행 중인 모든 영역의 상태(`대기 · 점검 중 · 완료`)가 실시간으로 표시되며, 스캔·일괄 복구·커널 명령 실행 중에는 **전역 작업 잠금 및 진행률 카드(우측 상단)**가 표시되어 다른 중복 조작·단축키 실행을 방지합니다(자동 스캔 진행 중에는 카드의 **중지** 버튼으로 언제든 안전 취소 가능).
    - 스캔 결과는 근본 원인 그룹별로 정리되며 **1단계 안전 즉시 → 2단계 심층·드라이버 → 3단계 수동·재부팅** 순서의 권장 복구 로드맵과 **안전 일괄 복구**를 제공합니다.
    - WinPE 또는 멀티부팅 오프라인 볼륨 선택 시 `DISM /Image: /ScratchDir:`, `SFC /OFFBOOTDIR=/OFFWINDIR=`, `pending.xml`, 캐시·덤프 정리에 더해 오프라인 하이브 마운트·부트 복구(`enableMinidump`, `fixWUPolicies`, `fixDefender`, `fixWindowsUpdate`, `repairServices`, `fixWinRE`, `fixPnP`, `defenderScan`) 등 **27종 오프라인 지원 복구 명령**이 대상 드라이브 경로로 자동 전환 실행되며(PowerShell 미탑재 WinPE에서도 **CMD 네이티브 오프라인 진단/드라이브 탐색 엔진** 및 쓰기 가능 `X:\Windows\Temp` RAMDisk 자동 전환 지원 · 프로브 실패/대상 OS 미존재 시 거짓 정상 대신 빨간 오류 경고 표출 · 하이브 `try/finally` 안전 언로드 · 다국어 표준 SID · PowerShell 5.1 정규식 무결성 적용), 실행 중 서비스 제어·스토어 명령은 호스트 OS 보호를 위해 차단 안내합니다.
+   - **PC 환경 맞춤 판정 및 오진 방지 (`environmentContextService.ts`)**: `SecurityCenter2`에 등록된 타사 백신/방화벽(`AhnLab V3`, `ALYac`, `Kaspersky`, `Bitdefender`, `ESET` 등)이 활성화된 경우 `WinDefend`/`mpssvc` 대기 상태를 정상 환경으로 판정해 제외하며, 임시 분리된 USB/주변장치(`Code 45`, `!Present`, `Code 21/47`), 수동 사용중지(`Code 22`), VPN/가상 어댑터 오류를 핵심 하드웨어 드라이버 결함과 분리해 요약 카드와 리포트에 **PC 환경 맞춤 판정 적용됨** 항목으로 투명하게 표시합니다.
+   - **요약 우선 3단 뷰 전환 (`요약 (기본)` / `상세 문제 · 8대 영역` / `백업 롤백 · WinPE 복구`)**: 스캔 완료 시 핵심 건강 점수, 환경 맞춤 필터 요약, 근본 원인 클러스터와 안전 일괄 복구 버튼이 있는 요약 화면을 기본 노출하고, 상세 문제 감사/개별 영역 재스캔 및 복구·롤백 도구로 즉시 전환할 수 있습니다.
+   - **일괄 복구 전 자동 백업 & 앱 내 원클릭 롤백 (`RollbackManagerDrawer`)**: 일괄 복구 및 레지스트리 변경 항목 실행 전 영향받는 `.reg` 키와 서비스 시작 유형(`StartMode`)·상태(`Status`) 스냅샷을 자동 생성하며, 상단 롤백 관리자에서 스냅샷 조회·**원클릭 롤백**(`reg import` + `Set-Service`)·삭제·Windows 시스템 복원(`rstrui.exe`) 실행을 지원합니다.
+   - **WinPE · 오프라인 EFI/BCD 부트로더 자동 재구축 & 타사 드라이버 제거 (`WinpeBootDriverDrawer`)**: GPT EFI 시스템 파티션(ESP)을 안전하게 임시 마운트(`try/finally` 해제)하여 `BCD` 백업 후 `UEFI`/`BIOS`/`ALL` 모드로 `bcdboot`·`bootsect` 재구축을 수행하며, 한/영 `dism /Image:`·`pnputil` 기반 타사 `oem*.inf` 드라이버 열거·검색·안전 제거(엄격한 `oem*.inf` 검증)를 제공합니다.
    - 주의가 필요한 복구 항목 실행 전 **명령 미리보기, 복사 및 변경 레지스트리 자동 `.reg` 백업 확인 창**이 표시되며, 실행 실패 시 원인별 대처 안내와 **가이드 마법사/스크립트 복사** 도구가 제공됩니다.
    - 스캔 프로필을 저장/전환하거나, 이전 스캔 결과와 비교해 **해소됨·신규·재발** 상태를 추적하고 **Markdown / JSON / 인쇄용 HTML** 리포트로 내보낼 수 있습니다.
 2. **가이드 자동 재부팅 · 1회성 자동 복귀 · 사후 해결 검증**:
@@ -42,7 +46,7 @@
 ## 📦 3. 설치, 포터블, 창 제어 및 배포 안내 (Unpacked Multi-File · Tauri v2 · Portable · 방화벽)
 
 - **상단 우측 창 제어**: Electron 데스크톱 앱과 Tauri v2 데스크톱 앱 모두 상단 우측에서 **최소화 · 최대화/복원 · 닫기**를 바로 사용할 수 있습니다.
-- **설치판 및 포터블(무설치) 지원**: 표준 Electron 설치판(`AhBi_BaroFix-Setup-v0.12.5.exe`) · 포터블(`AhBi_BaroFix-Portable-v0.12.5.exe`)과 WebView2 기반 Tauri v2 설치판(`AhBi_BaroFix-Tauri-Setup-v0.12.5.exe`) · 포터블(`AhBi_BaroFix-Tauri-Portable-v0.12.5.exe`) 중 환경에 맞는 버전을 선택해 실행할 수 있으며, Win32 토큰 기반 관리자 판별과 네이티브 UAC 승격(`ShellExecuteW`)을 지원합니다.
+- **설치판 및 포터블(무설치) 지원**: 표준 Electron 설치판(`AhBi_BaroFix-Setup-v0.14.0.exe`) · 포터블(`AhBi_BaroFix-Portable-v0.14.0.exe`)과 WebView2 기반 Tauri v2 설치판(`AhBi_BaroFix-Tauri-Setup-v0.14.0.exe`) · 포터블(`AhBi_BaroFix-Tauri-Portable-v0.14.0.exe`) 중 환경에 맞는 버전을 선택해 실행할 수 있으며, Win32 토큰 기반 관리자 판별과 네이티브 UAC 승격(`ShellExecuteW`)을 지원합니다.
 - **기존 설치 감지**: 설치판 실행 시 이미 설치된 버전이 발견되면 **기존 버전 삭제 후 새로 설치 / 덮어쓰기 / 설치 중단** 중 선택해 진행할 수 있습니다.
-- **무인 설치(Silent Install)**: `AhBi_BaroFix-Setup-v0.12.5.exe /S` (또는 `AhBi_BaroFix-Tauri-Setup-v0.12.5.exe /S`, `install.bat /S`) 실행 시 확인 창 없이 자동으로 설치됩니다.
-- **방화벽 사전 등록**: 설치 중 Windows 방화벽에 **기본 이름(`AhBi_BaroFix`)**과 **버전 포함 이름(`AhBi_BaroFix v0.12.5`)** 규칙을 조용히 등록하며, 프로그램 제거 시 자동으로 정리됩니다.
+- **무인 설치(Silent Install)**: `AhBi_BaroFix-Setup-v0.14.0.exe /S` (또는 `AhBi_BaroFix-Tauri-Setup-v0.14.0.exe /S`, `install.bat /S`) 실행 시 확인 창 없이 자동으로 설치됩니다.
+- **방화벽 사전 등록**: 설치 중 Windows 방화벽에 **기본 이름(`AhBi_BaroFix`)**과 **버전 포함 이름(`AhBi_BaroFix v0.14.0`)** 규칙을 조용히 등록하며, 프로그램 제거 시 자동으로 정리됩니다.

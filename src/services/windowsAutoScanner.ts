@@ -15,6 +15,17 @@ import {
   getEffectiveDomainEventCutoff,
   readRemediationBaseline
 } from '@/services/remediationBaselineService';
+import {
+  EnvironmentContextSummary,
+  EnvironmentSuppressedNote,
+  PnpFaultDeviceInput,
+  buildPreviewEnvironmentContext,
+  classifyPnpFaultDevices,
+  detectKnownThirdPartyAvFromList,
+  detectKnownThirdPartyFwFromList,
+  evaluateSecurityEnvironment,
+  filterVirtualVpnAdapterNames
+} from '@/services/environmentContextService';
 
 const psDateFilterPrelude = (varName: string, isoCutoff?: string | null): string => {
   if (!isoCutoff) return `${varName} = $null`;
@@ -98,6 +109,12 @@ export interface SystemTelemetrySnapshot {
   osUbr?: string;
   recentHotfixes?: string[];
   shadowCopyCount?: number | null;
+  hasBattery?: boolean;
+  isDomainJoined?: boolean;
+  domainName?: string;
+  thirdPartyAvNames?: string[];
+  thirdPartyFwNames?: string[];
+  virtualAdapters?: string[];
 }
 
 export interface BsodEventRecord {
@@ -124,6 +141,7 @@ export interface DomainScanResult {
   issues: ScanIssue[];
   bsodEvents?: BsodEventRecord[];
   diagnosticEvents?: ExtractedDiagnosticEvent[];
+  envSuppressedNotes?: EnvironmentSuppressedNote[];
   historicalExcludedCount?: number;
   durationMs: number;
 }
@@ -138,6 +156,7 @@ export interface FullScanReport {
   targetDrive?: string;
   selectedDomains: ScanDomainId[];
   telemetry: SystemTelemetrySnapshot;
+  environmentContext?: EnvironmentContextSummary;
   overallHealthScore: number;
   totalChecks: number;
   totalHealthy: number;
@@ -1043,6 +1062,26 @@ const fetchSystemTelemetryLive = async (): Promise<SystemTelemetrySnapshot> => {
       $shadowCnt = @(Get-CimInstance Win32_ShadowCopy).Count
     } catch {}
 
+    $hasBat = $false
+    $isDomJoined = $false
+    $domName = ""
+    $scAvNames = @()
+    $scFwNames = @()
+    $avSvcNames = @()
+    $virtAdps = @()
+    try {
+      $hasBat = (@(Get-CimInstance Win32_Battery).Count -gt 0)
+      $cs = Get-CimInstance Win32_ComputerSystem | Select-Object -First 1
+      if ($cs) {
+        $isDomJoined = [bool]$cs.PartOfDomain
+        if ($cs.Domain) { $domName = [string]$cs.Domain }
+      }
+      $scAvNames = @(Get-CimInstance -Namespace "root\\SecurityCenter2" -ClassName AntiVirusProduct | ForEach-Object { [string]$_.displayName } | Where-Object { $_ })
+      $scFwNames = @(Get-CimInstance -Namespace "root\\SecurityCenter2" -ClassName FirewallProduct | ForEach-Object { [string]$_.displayName } | Where-Object { $_ })
+      $avSvcNames = @(Get-Service | Where-Object { $_.Status -eq 'Running' -and $_.Name -match '^(V3|ASDSvc|ALYac|AYRTSrv|AYUpdSrv|AVP|ekrn|bdagent|vsserv|Norton|Avast|AVG|McAfee|mfefire|MBAMService|CSFalcon|Sentinel)' } | ForEach-Object { [string]$_.Name })
+      $virtAdps = @(Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and ($_.Name -match 'WireGuard|Wintun|TAP|OpenVPN|ZeroTier|Tailscale|Hyper-V|vEthernet|VMware|VirtualBox|WSL' -or $_.InterfaceDescription -match 'WireGuard|Wintun|TAP|OpenVPN|Hyper-V|VMware|VirtualBox') } | ForEach-Object { [string]$_.Name })
+    } catch {}
+
     @{
       osCaption = [string]$os.Caption
       osBuild = [string]$os.BuildNumber
@@ -1069,12 +1108,27 @@ const fetchSystemTelemetryLive = async (): Promise<SystemTelemetrySnapshot> => {
       osUbr = $osUbr
       recentHotfixes = @($hotfixes)
       shadowCopyCount = $shadowCnt
-    } | ConvertTo-Json -Depth 2 -Compress
+      hasBattery = $hasBat
+      isDomainJoined = $isDomJoined
+      domainName = $domName
+      scAvNames = @($scAvNames)
+      scFwNames = @($scFwNames)
+      avSvcNames = @($avSvcNames)
+      virtAdps = @($virtAdps)
+    } | ConvertTo-Json -Depth 3 -Compress
   `.trim();
 
   const res = await systemApi.runPowerShell(script, 'AutoScan:Telemetry');
   const data = extractJson(res.output);
   if (data) {
+    const rawAv = Array.isArray(data.scAvNames) ? data.scAvNames : [];
+    const rawFw = Array.isArray(data.scFwNames) ? data.scFwNames : [];
+    const rawAvSvcs = Array.isArray(data.avSvcNames) ? data.avSvcNames : [];
+    const rawVirt = Array.isArray(data.virtAdps) ? data.virtAdps : [];
+    const avDetected = detectKnownThirdPartyAvFromList(rawAv, rawAvSvcs);
+    const fwDetected = detectKnownThirdPartyFwFromList(rawFw, rawAvSvcs, avDetected);
+    const virtDetected = filterVirtualVpnAdapterNames(rawVirt);
+
     return {
       osCaption: data.osCaption || 'Windows',
       osBuild: data.osBuild || 'Unknown',
@@ -1111,7 +1165,13 @@ const fetchSystemTelemetryLive = async (): Promise<SystemTelemetrySnapshot> => {
       shadowCopyCount:
         data.shadowCopyCount !== null && data.shadowCopyCount !== undefined
           ? Number(data.shadowCopyCount)
-          : null
+          : null,
+      hasBattery: Boolean(data.hasBattery) || (data.batteryHealthPct !== null && data.batteryHealthPct !== undefined),
+      isDomainJoined: Boolean(data.isDomainJoined),
+      domainName: data.domainName ? String(data.domainName) : undefined,
+      thirdPartyAvNames: avDetected,
+      thirdPartyFwNames: fwDetected,
+      virtualAdapters: virtDetected
     };
   }
   return {
@@ -2190,9 +2250,20 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
     $ErrorActionPreference = "SilentlyContinue"
     ${psDateFilterPrelude('$bsodCutoff', cutoff.bsodCutoffIso)}
     ${psDateFilterPrelude('$sysEvtCutoff', cutoff.runtimeEventCutoffIso)}
-    $pnpList = @(Get-CimInstance Win32_PnPEntity -Filter "ConfigManagerErrorCode != 0" | Select-Object -First 3 Name, ConfigManagerErrorCode)
-    $pnpErrors = @(Get-CimInstance Win32_PnPEntity -Filter "ConfigManagerErrorCode != 0").Count
-    $pnpNames = ($pnpList | ForEach-Object { "$($_.Name) (Code $($_.ConfigManagerErrorCode))" }) -join ", "
+    $pnpRawAll = @(Get-CimInstance Win32_PnPEntity -Filter "ConfigManagerErrorCode != 0" | Select-Object -First 25 Name, ConfigManagerErrorCode, Present, PNPClass, DeviceID, Manufacturer)
+    $pnpDetails = @()
+    foreach ($pe in $pnpRawAll) {
+      $pnpDetails += @{
+        name = if ($pe.Name) { [string]$pe.Name } else { "Unknown Device" }
+        errorCode = [int]$pe.ConfigManagerErrorCode
+        present = if ($null -eq $pe.Present) { $true } else { [bool]$pe.Present }
+        pnpClass = if ($pe.PNPClass) { [string]$pe.PNPClass } else { "" }
+        deviceId = if ($pe.DeviceID) { [string]$pe.DeviceID } else { "" }
+        manufacturer = if ($pe.Manufacturer) { [string]$pe.Manufacturer } else { "" }
+      }
+    }
+    $pnpErrors = $pnpDetails.Count
+    $pnpNames = ($pnpDetails | Select-Object -First 3 | ForEach-Object { "$($_.name) (Code $($_.errorCode))" }) -join ", "
     $dumpMb = 0
     $dumpCount = 0
     if (Test-Path "$env:WINDIR\\Minidump") {
@@ -2461,6 +2532,7 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
     @{
       pnpErrors = $pnpErrors
       pnpNames = $pnpNames
+      pnpDetails = @($pnpDetails)
       dumpMb = $dumpMb
       dumpCount = $dumpCount
       lkdCount = $lkdCount
@@ -2497,6 +2569,7 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
   const checks: ScanCheckDetail[] = [];
   const bsodEvents: BsodEventRecord[] = [];
   const diagnosticEvents: ExtractedDiagnosticEvent[] = [];
+  const envSuppressedNotes: EnvironmentSuppressedNote[] = [];
 
   if (data) {
     // 1. BSOD Stop Codes
@@ -2646,26 +2719,71 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
       });
     }
 
-    // 3. PnP Hardware Errors
-    const pnpCount = Number(data.pnpErrors || 0);
+    // 3. PnP Hardware Errors (Environment-aware: separates transient USB / disabled devices from persistent hardware faults)
+    const rawPnpDetails: PnpFaultDeviceInput[] = Array.isArray(data.pnpDetails)
+      ? data.pnpDetails.map((d: any) => ({
+          name: String(d?.name || 'Unknown Device'),
+          errorCode: Number(d?.errorCode || 0),
+          present: d?.present !== false,
+          pnpClass: d?.pnpClass ? String(d.pnpClass) : undefined,
+          deviceId: d?.deviceId ? String(d.deviceId) : undefined,
+          manufacturer: d?.manufacturer ? String(d.manufacturer) : undefined
+        }))
+      : [];
+    const pnpClassSummary =
+      rawPnpDetails.length > 0
+        ? classifyPnpFaultDevices(rawPnpDetails)
+        : classifyPnpFaultDevices(
+            Number(data.pnpErrors || 0) > 0
+              ? [
+                  {
+                    name: String(data.pnpNames || `PnP Device`),
+                    errorCode: 28,
+                    present: true
+                  }
+                ]
+              : []
+          );
+
+    if (pnpClassSummary.transientOrDisabled.length > 0) {
+      const sampleNames = pnpClassSummary.transientOrDisabled
+        .slice(0, 3)
+        .map((d) => `${d.name} (${d.reasonKo})`)
+        .join(', ');
+      envSuppressedNotes.push({
+        id: 'env-note-transient-pnp',
+        domain: 'bsod_driver',
+        category: 'transient_usb',
+        titleKo: `임시 USB·사용중지 장치 ${pnpClassSummary.transientOrDisabled.length}건 환경 필터링 완료`,
+        titleEn: `Filtered ${pnpClassSummary.transientOrDisabled.length} transient USB / disabled PnP node(s)`,
+        detailKo: `분리된 임시 USB 장치, 안전 제거 대기 또는 사용자가 직접 사용 안 함(Code 22) 설정한 항목(${sampleNames})을 시스템 드라이버 결함에서 제외했습니다.`,
+        detailEn: `Excluded transient unplugged USB or disabled devices (${sampleNames}) from persistent hardware error alerts.`
+      });
+    }
+
     checks.push({
       id: 'chk_pnp_errors',
       labelKo: '장치 관리자 PnP 드라이버 오류',
       labelEn: 'PnP Device Driver Errors',
-      measuredKo: pnpCount > 0 ? `오류 장치 ${pnpCount}개` : '오류 장치 0개',
-      measuredEn: pnpCount > 0 ? `${pnpCount} error device(s)` : '0 errors',
-      status: pnpCount > 0 ? 'warning' : 'passed'
+      measuredKo: pnpClassSummary.summaryKo,
+      measuredEn: pnpClassSummary.summaryEn,
+      status: pnpClassSummary.hasPersistentHardwareFault ? 'warning' : 'passed'
     });
-    if (pnpCount > 0) {
+    if (pnpClassSummary.hasPersistentHardwareFault) {
+      const persistentCount = pnpClassSummary.persistentErrors.length;
+      const persistentNames = pnpClassSummary.persistentErrors
+        .slice(0, 3)
+        .map((d) => `${d.name} (Code ${d.errorCode})`)
+        .join(', ');
       diagnosticEvents.push({
         id: 'evt-drv-pnp-code',
         kind: 'driver_fault',
         code: 'PnP ConfigError',
-        source: data.pnpNames ? String(data.pnpNames) : `PnP Device (${pnpCount})`,
+        source: persistentNames || `PnP Device (${persistentCount})`,
         timestamp: new Date().toISOString().slice(0, 19).replace('T', ' '),
-        occurrenceCount: pnpCount,
-        detailKo: data.pnpNames ? `장치 관리자 오류 장치: ${data.pnpNames}` : `PnP 오류 장치 ${pnpCount}개 감지`,
-        detailEn: data.pnpNames ? `PnP error devices: ${data.pnpNames}` : `${pnpCount} PnP devices with error flags`,
+        occurrenceCount: persistentCount,
+        detailKo: `시스템 하드웨어 드라이버 오류: ${persistentNames}`,
+        detailEn: `Persistent PnP error devices: ${persistentNames}`,
         recommendedFixKey: 'fixPnP',
         severity: 'warning'
       });
@@ -2673,16 +2791,16 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
         id: 'int_pnp_errors',
         domain: 'bsod_driver',
         severity: 'warning',
-        titleKo: `장치 관리자 드라이버 오류(${pnpCount}개 장치)가 발견되었습니다`,
-        titleEn: `Hardware driver error flags on ${pnpCount} PnP device(s)`,
-        evidenceKo: data.pnpNames
-          ? `감지 장치: ${data.pnpNames}`
-          : `ConfigManagerErrorCode != 0 장치 수: ${pnpCount}개`,
-        evidenceEn: data.pnpNames
-          ? `Devices: ${data.pnpNames}`
-          : `Win32_PnPEntity error devices: ${pnpCount}`,
-        impactKo: 'USB/사운드/네트워크/그래픽 등 주변 장치가 정상 인식되지 않을 수 있습니다.',
-        impactEn: 'Affected hardware peripherals may malfunction or fail to initialize.',
+        titleKo: `장치 관리자 핵심 드라이버 오류(${persistentCount}개 장치)가 발견되었습니다`,
+        titleEn: `Persistent hardware driver error flags on ${persistentCount} PnP device(s)`,
+        evidenceKo: `감지 장치: ${persistentNames}${
+          pnpClassSummary.transientOrDisabled.length > 0
+            ? ` (임시 USB/사용중지 ${pnpClassSummary.transientOrDisabled.length}건 제외)`
+            : ''
+        }`,
+        evidenceEn: `Devices: ${persistentNames}`,
+        impactKo: '내장 그래픽·네트워크·저장소 등 핵심 장치가 정상 초기화되지 않아 성능 저하 또는 충돌이 발생할 수 있습니다.',
+        impactEn: 'Core hardware peripherals may malfunction or fail to initialize.',
         recommendedFixKey: 'fixPnP',
         needsReboot: false,
         safeToBatch: true,
@@ -3086,6 +3204,7 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
     issues,
     bsodEvents,
     diagnosticEvents,
+    envSuppressedNotes: envSuppressedNotes.length > 0 ? envSuppressedNotes : undefined,
     durationMs: Date.now() - startedAt
   };
 };
@@ -4944,7 +5063,7 @@ const scanPeripheralsAndAudioLive = async (depth: ScanDepth): Promise<DomainScan
 const scanSecurityAndShellLive = async (depth: ScanDepth): Promise<DomainScanResult> => {
   const startedAt = Date.now();
   const script = `
-    $ErrorActionPreference = "SilentlyContinue"
+  $ErrorActionPreference = "SilentlyContinue"
     $def = Get-Service -Name "WinDefend"
     $wsc = Get-Service -Name "wscsvc"
     $fw = Get-Service -Name "mpssvc"
@@ -4952,6 +5071,25 @@ const scanSecurityAndShellLive = async (depth: ScanDepth): Promise<DomainScanRes
     $taskMgrPolicy = (Get-ItemProperty "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System" -Name "DisableTaskMgr").DisableTaskMgr
     $uacLua = (Get-ItemProperty "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System" -Name "EnableLUA").EnableLUA
     $smb1Feature = (Get-WindowsOptionalFeature -Online -FeatureName "SMB1Protocol").State
+    $avProducts = @()
+    $fwProducts = @()
+    $runningSecSvcs = @()
+    try {
+      $avObjs = @(Get-CimInstance -Namespace "root\\SecurityCenter2" -ClassName AntiVirusProduct -ErrorAction SilentlyContinue)
+      foreach ($a in $avObjs) {
+        if ($a.displayName) { $avProducts += [string]$a.displayName }
+      }
+      $fwObjs = @(Get-CimInstance -Namespace "root\\SecurityCenter2" -ClassName FirewallProduct -ErrorAction SilentlyContinue)
+      foreach ($f in $fwObjs) {
+        if ($f.displayName) { $fwProducts += [string]$f.displayName }
+      }
+      $secSvcCandidates = @(Get-Service -ErrorAction SilentlyContinue | Where-Object {
+        $_.Status -eq "Running" -and ($_.Name -match "v3|asdsvc|ayrt|ayup|avp|bdagent|vsserv|ekrn|norton|avast|avg|mfefire|masvc|mbam|glasswire|simplewall|comodo|sophos|csfalcon|sentinel|ntrtscan" -or $_.DisplayName -match "AhnLab|ALYac|Kaspersky|Bitdefender|ESET|Norton|Avast|McAfee|Malwarebytes|GlassWire|Sophos|Trend Micro|CrowdStrike")
+      })
+      foreach ($s in $secSvcCandidates) {
+        $runningSecSvcs += "$($s.Name) ($($s.DisplayName))"
+      }
+    } catch {}
     $iconCacheMb = 0
     if (Test-Path "$env:localappdata\\IconCache.db") {
       $iconCacheMb = [math]::Round(((Get-Item "$env:localappdata\\IconCache.db").Length) / 1MB, 1)
@@ -5021,6 +5159,9 @@ const scanSecurityAndShellLive = async (depth: ScanDepth): Promise<DomainScanRes
       wscsvc = if ($wsc) { [string]$wsc.Status } else { "Missing" }
       firewall = if ($fw) { [string]$fw.Status } else { "Missing" }
       wsearch = if ($wsearch) { [string]$wsearch.Status } else { "Missing" }
+      avProducts = @($avProducts)
+      fwProducts = @($fwProducts)
+      runningSecSvcs = @($runningSecSvcs)
       disableTaskMgr = if ($null -eq $taskMgrPolicy) { 0 } else { [int]$taskMgrPolicy }
       uacEnabled = if ($null -eq $uacLua) { 1 } else { [int]$uacLua }
       smb1Enabled = ($smb1Feature -eq "Enabled")
@@ -5041,26 +5182,54 @@ const scanSecurityAndShellLive = async (depth: ScanDepth): Promise<DomainScanRes
   const data = extractJson(res.output);
   const issues: ScanIssue[] = [];
   const checks: ScanCheckDetail[] = [];
+  let envSuppressedNotes: EnvironmentSuppressedNote[] = [];
 
   if (data) {
+    const rawAvProducts = Array.isArray(data.avProducts) ? data.avProducts : [];
+    const rawFwProducts = Array.isArray(data.fwProducts) ? data.fwProducts : [];
+    const rawSecSvcs = Array.isArray(data.runningSecSvcs) ? data.runningSecSvcs : [];
+    const thirdPartyAvNames = detectKnownThirdPartyAvFromList(rawAvProducts, rawSecSvcs);
+    const thirdPartyFwNames = detectKnownThirdPartyFwFromList(rawFwProducts, rawSecSvcs, thirdPartyAvNames);
+    const disabledFwArr: string[] = Array.isArray(data.disabledFwProfiles)
+      ? data.disabledFwProfiles.map((v: unknown) => String(v))
+      : data.disabledFwProfiles
+      ? [String(data.disabledFwProfiles)]
+      : [];
+
+    const secEval = evaluateSecurityEnvironment({
+      winDefendStatus: String(data.winDefend || 'Unknown'),
+      defRealtimeOk: data.defRealtimeOk,
+      sigAgeDays: Number(data.sigAgeDays || 0),
+      firewallStatus: String(data.firewall || 'Unknown'),
+      disabledFwProfiles: disabledFwArr,
+      thirdPartyAvNames,
+      thirdPartyFwNames
+    });
+    envSuppressedNotes = secEval.notes;
+
     // 1. WinDefend
+    const defIsStopped = data.winDefend === 'Stopped';
     checks.push({
       id: 'chk_windefend',
       labelKo: 'Windows Defender 백신 서비스',
       labelEn: 'Windows Defender Antivirus',
-      measuredKo: data.winDefend || 'Unknown',
-      measuredEn: data.winDefend || 'Unknown',
-      status: data.winDefend === 'Stopped' ? 'failed' : 'passed'
+      measuredKo: secEval.defenderStopSuppressed
+        ? `${data.winDefend} (타사 백신 ${thirdPartyAvNames.join(', ')} 활성 · 정상 대기)`
+        : data.winDefend || 'Unknown',
+      measuredEn: secEval.defenderStopSuppressed
+        ? `${data.winDefend} (${thirdPartyAvNames.join(', ')} active · Expected standby)`
+        : data.winDefend || 'Unknown',
+      status: defIsStopped && !secEval.defenderStopSuppressed ? 'failed' : 'passed'
     });
-    if (data.winDefend === 'Stopped') {
+    if (defIsStopped && !secEval.defenderStopSuppressed) {
       issues.push({
         id: 'sec_defender_stopped',
         domain: 'security_shell',
         severity: 'critical',
         titleKo: 'Windows Defender 보안 서비스가 중지되어 있습니다',
         titleEn: 'Windows Defender service is stopped',
-        evidenceKo: `WinDefend 서비스 상태: ${data.winDefend}`,
-        evidenceEn: `WinDefend status: ${data.winDefend}`,
+        evidenceKo: `WinDefend 서비스 상태: ${data.winDefend} (등록된 타사 백신 미감지)`,
+        evidenceEn: `WinDefend status: ${data.winDefend} (No third-party AV detected)`,
         impactKo: '실시간 악성코드 보호가 비활성화되어 보안 위협에 노출될 수 있습니다.',
         impactEn: 'Leaves the system without active real-time malware protection.',
         recommendedFixKey: 'fixDefender',
@@ -5098,15 +5267,20 @@ const scanSecurityAndShellLive = async (depth: ScanDepth): Promise<DomainScanRes
     }
 
     // 3. Firewall (mpssvc)
+    const fwIsStopped = data.firewall === 'Stopped';
     checks.push({
       id: 'chk_firewall',
       labelKo: 'Windows Defender 방화벽 (mpssvc)',
       labelEn: 'Windows Defender Firewall (mpssvc)',
-      measuredKo: data.firewall || 'Unknown',
-      measuredEn: data.firewall || 'Unknown',
-      status: data.firewall === 'Stopped' ? 'failed' : 'passed'
+      measuredKo: secEval.firewallStopSuppressed
+        ? `${data.firewall} (타사 방화벽 ${thirdPartyFwNames.join(', ')} 제어 중)`
+        : data.firewall || 'Unknown',
+      measuredEn: secEval.firewallStopSuppressed
+        ? `${data.firewall} (Managed by ${thirdPartyFwNames.join(', ')})`
+        : data.firewall || 'Unknown',
+      status: fwIsStopped && !secEval.firewallStopSuppressed ? 'failed' : 'passed'
     });
-    if (data.firewall === 'Stopped') {
+    if (fwIsStopped && !secEval.firewallStopSuppressed) {
       issues.push({
         id: 'sec_firewall_stopped',
         domain: 'security_shell',
@@ -5264,15 +5438,47 @@ const scanSecurityAndShellLive = async (depth: ScanDepth): Promise<DomainScanRes
     }
 
     if (depth === 'deep') {
+      const thirdPartyAvNames = detectKnownThirdPartyAvFromList(
+        Array.isArray(data.avProducts) ? data.avProducts : [],
+        Array.isArray(data.runningSecSvcs) ? data.runningSecSvcs : []
+      );
+      const thirdPartyFwNames = detectKnownThirdPartyFwFromList(
+        Array.isArray(data.fwProducts) ? data.fwProducts : [],
+        Array.isArray(data.runningSecSvcs) ? data.runningSecSvcs : [],
+        thirdPartyAvNames
+      );
+      const disabledFwForDeep: string[] = Array.isArray(data.disabledFwProfiles)
+        ? data.disabledFwProfiles.map((v: unknown) => String(v))
+        : data.disabledFwProfiles
+        ? [String(data.disabledFwProfiles)]
+        : [];
+      const deepSecEval = evaluateSecurityEnvironment({
+        winDefendStatus: String(data.winDefend || 'Unknown'),
+        defRealtimeOk: data.defRealtimeOk,
+        sigAgeDays: Number(data.sigAgeDays || 0),
+        firewallStatus: String(data.firewall || 'Unknown'),
+        disabledFwProfiles: disabledFwForDeep,
+        thirdPartyAvNames,
+        thirdPartyFwNames
+      });
+
       // 9. Defender RealTime & Signature Age
       const sigAge = Number(data.sigAgeDays || 0);
-      const defIssue = data.defRealtimeOk === false || sigAge > 7;
+      const defIssue = (data.defRealtimeOk === false || sigAge > 7) && !deepSecEval.defenderStaleSuppressed;
       checks.push({
         id: 'chk_defender_sigs',
         labelKo: 'Defender 실시간 보호 및 정의 최신성 (심층)',
         labelEn: 'Defender Real-Time & Signature Age (Deep)',
-        measuredKo: data.defRealtimeOk === false ? '실시간 보호 꺼짐' : `실시간 활성 · 정의 ${sigAge}일 경과`,
-        measuredEn: data.defRealtimeOk === false ? 'Real-Time Off' : `Active · Sig age ${sigAge}d`,
+        measuredKo: deepSecEval.defenderStaleSuppressed
+          ? `타사 백신(${thirdPartyAvNames.join(', ')}) 보호 중 · Defender 대기`
+          : data.defRealtimeOk === false
+          ? '실시간 보호 꺼짐'
+          : `실시간 활성 · 정의 ${sigAge}일 경과`,
+        measuredEn: deepSecEval.defenderStaleSuppressed
+          ? `Protected by ${thirdPartyAvNames.join(', ')} · Defender standby`
+          : data.defRealtimeOk === false
+          ? 'Real-Time Off'
+          : `Active · Sig age ${sigAge}d`,
         status: defIssue ? 'warning' : 'passed',
         deepOnly: true
       });
@@ -5376,12 +5582,8 @@ const scanSecurityAndShellLive = async (depth: ScanDepth): Promise<DomainScanRes
         : data.riskyExclusions
         ? [String(data.riskyExclusions)]
         : [];
-      const disabledFw: string[] = Array.isArray(data.disabledFwProfiles)
-        ? data.disabledFwProfiles.map((v: unknown) => String(v))
-        : data.disabledFwProfiles
-        ? [String(data.disabledFwProfiles)]
-        : [];
-      const exclOrFwIssue = riskyExcl.length > 0 || disabledFw.length > 0;
+      const effectiveDisabledFw = deepSecEval.firewallProfileSuppressed ? [] : disabledFwForDeep;
+      const exclOrFwIssue = riskyExcl.length > 0 || effectiveDisabledFw.length > 0;
       checks.push({
         id: 'chk_defender_exclusions_firewall',
         labelKo: 'Defender 위험 예외 경로 · 방화벽 프로필 상태 (심층)',
@@ -5389,18 +5591,22 @@ const scanSecurityAndShellLive = async (depth: ScanDepth): Promise<DomainScanRes
         measuredKo: exclOrFwIssue
           ? [
               riskyExcl.length > 0 ? `위험 예외 ${riskyExcl.length}건` : '',
-              disabledFw.length > 0 ? `방화벽 꺼짐(${disabledFw.join('/')})` : ''
+              effectiveDisabledFw.length > 0 ? `방화벽 꺼짐(${effectiveDisabledFw.join('/')})` : ''
             ]
               .filter(Boolean)
               .join(' · ')
+          : deepSecEval.firewallProfileSuppressed
+          ? `위험 예외 없음 · 타사 방화벽(${thirdPartyFwNames.join(', ')}) 제어`
           : '위험 예외 없음 · 방화벽 전 프로필 활성',
         measuredEn: exclOrFwIssue
           ? [
               riskyExcl.length > 0 ? `${riskyExcl.length} broad exclusion(s)` : '',
-              disabledFw.length > 0 ? `FW off (${disabledFw.join('/')})` : ''
+              effectiveDisabledFw.length > 0 ? `FW off (${effectiveDisabledFw.join('/')})` : ''
             ]
               .filter(Boolean)
               .join(' · ')
+          : deepSecEval.firewallProfileSuppressed
+          ? `No broad exclusions · Managed by ${thirdPartyFwNames.join(', ')}`
           : 'No broad exclusions · Firewall active',
         status: exclOrFwIssue ? 'warning' : 'passed',
         deepOnly: true
@@ -5422,15 +5628,15 @@ const scanSecurityAndShellLive = async (depth: ScanDepth): Promise<DomainScanRes
           estimatedSec: 25
         });
       }
-      if (disabledFw.length > 0) {
+      if (effectiveDisabledFw.length > 0) {
         issues.push({
           id: 'sec_firewall_profile_disabled',
           domain: 'security_shell',
           severity: 'warning',
-          titleKo: `Windows 방화벽 프로필(${disabledFw.join(', ')})이 꺼져 있습니다`,
-          titleEn: `Windows Firewall profile(s) disabled: ${disabledFw.join(', ')}`,
-          evidenceKo: `Get-NetFirewallProfile Enabled=False -> ${disabledFw.join(', ')}`,
-          evidenceEn: `Disabled firewall profiles: ${disabledFw.join(', ')}`,
+          titleKo: `Windows 방화벽 프로필(${effectiveDisabledFw.join(', ')})이 꺼져 있습니다`,
+          titleEn: `Windows Firewall profile(s) disabled: ${effectiveDisabledFw.join(', ')}`,
+          evidenceKo: `Get-NetFirewallProfile Enabled=False -> ${effectiveDisabledFw.join(', ')}`,
+          evidenceEn: `Disabled firewall profiles: ${effectiveDisabledFw.join(', ')}`,
           impactKo: '공용/개인 네트워크에서 인바운드 포트 보호가 작동하지 않습니다.',
           impactEn: 'Leaves inbound network traffic unprotected on disabled profiles.',
           recommendedFixKey: 'fixFirewall',
@@ -5458,6 +5664,7 @@ const scanSecurityAndShellLive = async (depth: ScanDepth): Promise<DomainScanRes
     healthPercent: computeDomainHealthPercent(checks),
     checks,
     issues,
+    envSuppressedNotes: envSuppressedNotes.length > 0 ? envSuppressedNotes : undefined,
     durationMs: Date.now() - startedAt
   };
 };
@@ -6670,6 +6877,10 @@ const scanDomainPreview = async (
     });
   }
 
+  const previewEnvNotes = buildPreviewEnvironmentContext().suppressedNotes.filter(
+    (n) => n.domain === domain
+  );
+
   return {
     domain,
     totalChecks: checks.length,
@@ -6679,6 +6890,7 @@ const scanDomainPreview = async (
     issues,
     bsodEvents,
     diagnosticEvents,
+    envSuppressedNotes: previewEnvNotes.length > 0 ? previewEnvNotes : undefined,
     durationMs: Date.now() - startedAt
   };
 };
@@ -9437,6 +9649,34 @@ export const buildFullScanReport = (
       ? Math.round(domainSummaries.reduce((acc, d) => acc + d.healthPercent, 0) / domainSummaries.length)
       : 100;
 
+  const suppressedNotes = domainSummaries.flatMap((d) => d.envSuppressedNotes || []);
+  const previewEnv = !isLive ? buildPreviewEnvironmentContext() : null;
+  const boardLower = String(telemetry.boardModel || '').toLowerCase();
+  const isVmBoard = /vmware|virtualbox|qemu|hyper-v|kvm|xen/i.test(boardLower);
+  const environmentContext: EnvironmentContextSummary = previewEnv
+    ? {
+        ...previewEnv,
+        suppressedNotes: suppressedNotes.length > 0 ? suppressedNotes : previewEnv.suppressedNotes
+      }
+    : {
+        deviceFormFactor: isVmBoard
+          ? 'vm'
+          : telemetry.hasBattery || telemetry.batteryHealthPct !== null
+          ? 'laptop'
+          : telemetry.boardModel
+          ? 'desktop'
+          : 'unknown',
+        hasBattery: Boolean(telemetry.hasBattery || telemetry.batteryHealthPct !== null),
+        isDomainOrMdmManaged: Boolean(telemetry.isDomainJoined),
+        domainOrTenantName: telemetry.domainName,
+        thirdPartyAvNames: telemetry.thirdPartyAvNames || [],
+        thirdPartyFwNames: telemetry.thirdPartyFwNames || [],
+        virtualOrVpnAdapters: telemetry.virtualAdapters || [],
+        transientPnpCount: suppressedNotes.filter((n) => n.category === 'transient_usb').length,
+        disabledPnpCount: 0,
+        suppressedNotes
+      };
+
   return {
     id: `scan-${Date.now()}`,
     timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
@@ -9447,6 +9687,7 @@ export const buildFullScanReport = (
     targetDrive,
     selectedDomains,
     telemetry,
+    environmentContext,
     overallHealthScore,
     totalChecks,
     totalHealthy,
@@ -9640,6 +9881,13 @@ export const formatDiagnosticReportMarkdown = (
     lines.push(`- ${isKo ? '재부팅 대기' : 'Pending Reboot'}: YES`);
   }
   lines.push(`- ${isKo ? '종합 건강 점수' : 'Overall Health Score'}: ${report.overallHealthScore}/100 (${report.totalHealthy}/${report.totalChecks} ${isKo ? '정상' : 'healthy'})`);
+  if (report.environmentContext && report.environmentContext.suppressedNotes.length > 0) {
+    lines.push(
+      `- ${isKo ? '환경 맞춤 오진 방지' : 'Environment Context Filters'}: ${report.environmentContext.suppressedNotes
+        .map((n) => (isKo ? n.titleKo : n.titleEn))
+        .join(' · ')}`
+    );
+  }
   if (comparisonDiff) {
     const scoreSign = comparisonDiff.scoreDelta >= 0 ? `+${comparisonDiff.scoreDelta}` : `${comparisonDiff.scoreDelta}`;
     lines.push(
@@ -9930,6 +10178,21 @@ export const formatDiagnosticReportHtml = (
             .filter(Boolean)
             .join(' · ')
         )}</div>`
+      : ''
+  }
+
+  ${
+    report.environmentContext && report.environmentContext.suppressedNotes.length > 0
+      ? `<div class="card"><strong>${escapeHtml(
+          isKo ? 'PC 환경 맞춤 진단 필터 (오진 방지)' : 'Environment-Aware Diagnostic Filters'
+        )}</strong><ul class="step-list">${report.environmentContext.suppressedNotes
+          .map(
+            (n) =>
+              `<li><strong>${escapeHtml(isKo ? n.titleKo : n.titleEn)}</strong> — ${escapeHtml(
+                isKo ? n.detailKo : n.detailEn
+              )}</li>`
+          )
+          .join('')}</ul></div>`
       : ''
   }
 

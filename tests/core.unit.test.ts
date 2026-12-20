@@ -46,7 +46,11 @@ import {
   getContextualFixCommandSpec,
   isFixSupportedOffline
 } from '@/services/fixCommandCatalog';
-import { bootstrapSystemEnv, refreshDetectedWindowsDrives } from '@/services/systemBootstrapper';
+import {
+  bootstrapSystemEnv,
+  clearCachedBootstrapData,
+  refreshDetectedWindowsDrives
+} from '@/services/systemBootstrapper';
 import {
   REBOOT_RESUME_STORAGE_KEY,
   createFallbackPostRebootResumeSession,
@@ -56,6 +60,41 @@ import {
 } from '@/services/rebootResumeService';
 import { useAppStore } from '@/store/useAppStore';
 import { useModalStore } from '@/store/useModalStore';
+import {
+  classifyPnpFaultDevices,
+  detectKnownThirdPartyAvFromList,
+  detectKnownThirdPartyFwFromList,
+  evaluateSecurityEnvironment,
+  filterVirtualVpnAdapterNames
+} from '@/services/environmentContextService';
+import {
+  ROLLBACK_STORAGE_KEY,
+  buildPreBatchBackupScript,
+  buildRollbackRestoreScript,
+  capturePreBatchRollbackSnapshot,
+  clearRollbackSnapshots,
+  collectRegKeysForIssues,
+  deleteRollbackSnapshot,
+  executeOneClickRollback,
+  getServiceNamesForFixKeys,
+  listRollbackSnapshots,
+  sanitizeRegFilePath,
+  sanitizeRegKeyPath,
+  sanitizeServiceName
+} from '@/services/rollbackService';
+import {
+  buildDriverEnumScript,
+  buildEfiBcdAuditScript,
+  buildEfiBcdRebuildScript,
+  buildRemoveDriverScript,
+  enumerateThirdPartyDrivers,
+  parseDismDriversOutput,
+  parsePnpUtilDriversOutput,
+  removeThirdPartyDriver,
+  resetPreviewDriverState,
+  sanitizeDriveLetter,
+  sanitizeDriverInfName
+} from '@/services/winpeBootRecoveryService';
 
 const ROOT_DIR = process.cwd();
 
@@ -1042,6 +1081,411 @@ describe('TS-11: Advanced Post-Reboot Collection & Background Resilience', () =>
     const current = useAppStore.getState().postRebootCollection;
     assert.equal(current?.stage, 'error');
     assert.equal(current?.errorMessage, 'PowerShell execution failed in WinPE');
+  });
+});
+
+describe('TS-12: Environment-Aware Diagnostics (Third-Party AV/FW & Transient USB PnP)', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+  });
+
+  it('TS-12-1: detects third-party AV/FW (AhnLab V3, ALYac, Kaspersky, Bitdefender, etc.) and excludes Windows built-ins', () => {
+    const avs = detectKnownThirdPartyAvFromList(
+      ['Windows Defender', 'AhnLab V3 Lite', '알약(ALYac)'],
+      ['avpsvc', 'WSearch']
+    );
+    assert.deepEqual(avs, ['AhnLab V3', 'ALYac (알약)', 'Kaspersky']);
+
+    const fws = detectKnownThirdPartyFwFromList(
+      ['Windows Firewall', 'Bitdefender Firewall'],
+      ['glasswire'],
+      ['Kaspersky']
+    );
+    assert.ok(fws.includes('Bitdefender'));
+    assert.ok(fws.includes('glasswire'));
+    assert.ok(fws.includes('Kaspersky'));
+
+    const vpns = filterVirtualVpnAdapterNames([
+      'Realtek Gaming 2.5GbE Family Controller',
+      'WireGuard Tunnel',
+      'Tailscale Tunnel',
+      'vEthernet (Default Switch)'
+    ]);
+    assert.deepEqual(vpns, ['WireGuard Tunnel', 'Tailscale Tunnel', 'vEthernet (Default Switch)']);
+  });
+
+  it('TS-12-2: suppresses Defender/Firewall false positives when third-party security suite is active', () => {
+    const evalActive = evaluateSecurityEnvironment({
+      winDefendStatus: 'Stopped',
+      defRealtimeOk: false,
+      sigAgeDays: 45,
+      firewallStatus: 'Stopped',
+      disabledFwProfiles: ['Private', 'Public'],
+      thirdPartyAvNames: ['AhnLab V3'],
+      thirdPartyFwNames: ['AhnLab V3 Firewall']
+    });
+    assert.equal(evalActive.defenderStopSuppressed, true);
+    assert.equal(evalActive.defenderStaleSuppressed, true);
+    assert.equal(evalActive.firewallStopSuppressed, true);
+    assert.equal(evalActive.firewallProfileSuppressed, true);
+    assert.equal(evalActive.notes.length, 2);
+
+    const evalNone = evaluateSecurityEnvironment({
+      winDefendStatus: 'Stopped',
+      defRealtimeOk: false,
+      firewallStatus: 'Stopped',
+      disabledFwProfiles: ['Public'],
+      thirdPartyAvNames: [],
+      thirdPartyFwNames: []
+    });
+    assert.equal(evalNone.defenderStopSuppressed, false);
+    assert.equal(evalNone.firewallStopSuppressed, false);
+    assert.equal(evalNone.notes.length, 0);
+  });
+
+  it('TS-12-3: classifies disconnected USB (Code 45), disabled devices (Code 22), and virtual adapters separately from persistent hardware errors', () => {
+    const onlyTransient = classifyPnpFaultDevices([
+      {
+        name: 'USB Mass Storage Device',
+        errorCode: 45,
+        present: false,
+        pnpClass: 'USB',
+        deviceId: 'USB\\VID_0781&PID_5583\\1234'
+      },
+      {
+        name: 'Built-in Camera',
+        errorCode: 22,
+        present: true,
+        pnpClass: 'Camera',
+        deviceId: 'ACPI\\CAM001\\0'
+      },
+      {
+        name: 'OpenVPN TAP-Windows Adapter',
+        errorCode: 31,
+        present: true,
+        pnpClass: 'Net',
+        deviceId: 'ROOT\\NET\\0001'
+      }
+    ]);
+    assert.equal(onlyTransient.hasPersistentHardwareFault, false);
+    assert.equal(onlyTransient.persistentErrors.length, 0);
+    assert.equal(onlyTransient.transientOrDisabled.length, 3);
+
+    const mixed = classifyPnpFaultDevices([
+      {
+        name: 'USB Receiver',
+        errorCode: 45,
+        present: false,
+        deviceId: 'USB\\VID_046D&PID_C52B\\5&123'
+      },
+      {
+        name: 'Realtek PCIe GbE Controller',
+        errorCode: 43,
+        present: true,
+        pnpClass: 'Net',
+        deviceId: 'PCI\\VEN_10EC&DEV_8168\\4&222'
+      }
+    ]);
+    assert.equal(mixed.hasPersistentHardwareFault, true);
+    assert.equal(mixed.persistentErrors.length, 1);
+    assert.equal(mixed.persistentErrors[0].name, 'Realtek PCIe GbE Controller');
+    assert.equal(mixed.transientOrDisabled.length, 1);
+  });
+
+  it('TS-12-4: live Windows auto scan suppresses WinDefend/PnP alerts in report.environmentContext when third-party AV and USB Code 45 exist', async () => {
+    clearCachedBootstrapData();
+    useAppStore.setState({
+      isWinPE: false,
+      hasPowerShell: true,
+      bootDrive: 'C',
+      targetDrive: 'C',
+      isBootstrapReady: true
+    });
+    (globalThis as any).window.electron = {
+      checkIsAdmin: async () => true,
+      runPowerShell: async (script: string) => {
+        if (script.includes('scAvNames') || script.includes('osCaption')) {
+          return {
+            success: true,
+            output: JSON.stringify({
+              osCaption: 'Microsoft Windows 11 Pro',
+              osBuild: '26100',
+              uptimeHours: 3.5,
+              ramTotalGb: 32,
+              ramUsedPercent: 40,
+              cFreeGb: 200,
+              cTotalGb: 500,
+              cFreePercent: 40,
+              pendingReboot: false,
+              scAvNames: ['AhnLab V3 Lite'],
+              scFwNames: ['AhnLab V3 Firewall'],
+              avSvcNames: ['V3Svc'],
+              virtAdps: ['WireGuard Tunnel']
+            })
+          };
+        }
+        if (script.includes('pnpDetails')) {
+          return {
+            success: true,
+            output: JSON.stringify({
+              bsodCount: 0,
+              bsodCodes: [],
+              bsodEvents: [],
+              kp41Count: 0,
+              dmpCount: 0,
+              dmpEvents: [],
+              liveKernelDmpCount: 0,
+              crashDumpEnabled: 3,
+              crashLogEvent: 1,
+              pnpErrors: 1,
+              pnpNames: ['SanDisk USB 3.2 (Code 45)'],
+              pnpDetails: [
+                {
+                  name: 'SanDisk USB 3.2',
+                  errorCode: 45,
+                  present: false,
+                  pnpClass: 'USB',
+                  deviceId: 'USBSTOR\\DISK&VEN_SANDISK\\123'
+                }
+              ],
+              minifilterCount: 6,
+              unrecognizedMinifilters: [],
+              gpuFaultCount: 0,
+              gpuFaultNames: [],
+              setupApiErrorCount: 0,
+              wheaCount: 0
+            })
+          };
+        }
+        if (script.includes('avProducts') || script.includes('runningSecSvcs')) {
+          return {
+            success: true,
+            output: JSON.stringify({
+              winDefend: 'Stopped',
+              wscsvc: 'Running',
+              defRealtimeOk: false,
+              sigAgeDays: 30,
+              riskyExclusionPaths: [],
+              firewall: 'Stopped',
+              disabledFwProfiles: ['Private'],
+              avProducts: ['AhnLab V3 Lite'],
+              fwProducts: ['AhnLab V3 Firewall'],
+              runningSecSvcs: ['V3Svc'],
+              uacEnabled: 1,
+              disableTaskMgr: 0,
+              smb1Enabled: false,
+              winlogonShellOk: true,
+              iconCacheOk: true,
+              secureBootState: 'On',
+              tpmReady: true,
+              vbsStatus: 'Running',
+              suspiciousTasks: []
+            })
+          };
+        }
+        return { success: true, output: '{}' };
+      }
+    };
+
+    const report = await runWindowsAutoScan(
+      ['bsod_driver', 'security_shell'],
+      () => {},
+      undefined,
+      undefined,
+      'quick'
+    );
+    assert.equal(report.issues.some((i) => i.id === 'sec_defender_stopped'), false);
+    assert.equal(report.issues.some((i) => i.id === 'sec_firewall_stopped'), false);
+    assert.equal(report.issues.some((i) => i.id === 'int_pnp_errors'), false);
+    assert.ok(report.environmentContext);
+    assert.deepEqual(report.environmentContext?.thirdPartyAvNames, ['AhnLab V3']);
+    assert.equal(report.environmentContext?.transientPnpCount, 1);
+    assert.ok((report.environmentContext?.suppressedNotes.length || 0) >= 2);
+  });
+});
+
+describe('TS-13: Pre-Batch Automatic Backup & 1-Click Rollback Engine', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+    clearRollbackSnapshots();
+  });
+
+  it('TS-13-1: rejects malicious reg paths, key paths, and service names while extracting safe targets', () => {
+    assert.equal(sanitizeRegFilePath('C:\\AhBiYout\\bak.reg'), 'C:\\AhBiYout\\bak.reg');
+    assert.equal(sanitizeRegFilePath('C:\\AhBiYout\\..\\evil.reg'), null);
+    assert.equal(sanitizeRegFilePath('C:\\AhBiYout\\script.ps1'), null);
+
+    assert.equal(sanitizeRegKeyPath('HKLM\\SYSTEM\\CurrentControlSet\\Services\\wuauserv'), 'HKLM\\SYSTEM\\CurrentControlSet\\Services\\wuauserv');
+    assert.equal(sanitizeRegKeyPath('HKLM\\Test" & whoami'), null);
+
+    assert.equal(sanitizeServiceName('wuauserv'), 'wuauserv');
+    assert.equal(sanitizeServiceName('bad;calc.exe'), null);
+
+    const sampleIssues: ScanIssue[] = [
+      {
+        id: 'wu_stopped',
+        domain: 'update_store',
+        severity: 'critical',
+        titleKo: '업데이트 서비스 중지',
+        titleEn: 'WU Stopped',
+        evidenceKo: '',
+        evidenceEn: '',
+        impactKo: '',
+        impactEn: '',
+        recommendedFixKey: 'fixWindowsUpdate',
+        needsReboot: false,
+        safeToBatch: true,
+        estimatedSec: 5
+      },
+      {
+        id: 'bsod_dump_disabled',
+        domain: 'bsod_driver',
+        severity: 'warning',
+        titleKo: '덤프 꺼짐',
+        titleEn: 'Minidump off',
+        evidenceKo: '',
+        evidenceEn: '',
+        impactKo: '',
+        impactEn: '',
+        recommendedFixKey: 'enableMinidump',
+        needsReboot: false,
+        safeToBatch: true,
+        estimatedSec: 2
+      }
+    ];
+    const svcs = getServiceNamesForFixKeys(sampleIssues, { isOfflineTarget: false, targetDrive: 'C:' });
+    assert.ok(svcs.includes('wuauserv'));
+    assert.ok(svcs.includes('bits'));
+
+    const regs = collectRegKeysForIssues(sampleIssues, { isOfflineTarget: false, targetDrive: 'C:' });
+    assert.ok(regs.some((k) => k.toUpperCase().includes('CRASHCONTROL')));
+
+    const backupPs = buildPreBatchBackupScript('snap_1', regs, svcs, 'C:\\AhBiYout_Helper\\Backups\\Registry');
+    assert.ok(backupPs.includes('reg.exe export'));
+    assert.ok(backupPs.includes('Win32_Service'));
+  });
+
+  it('TS-13-2: captures pre-batch snapshot, builds reg import/Set-Service rollback script, and executes 1-click rollback cleanly', async () => {
+    const issue: ScanIssue = {
+      id: 'sec_dump',
+      domain: 'bsod_driver',
+      severity: 'warning',
+      titleKo: 'CrashControl',
+      titleEn: 'CrashControl',
+      evidenceKo: '',
+      evidenceEn: '',
+      impactKo: '',
+      impactEn: '',
+      recommendedFixKey: 'enableMinidump',
+      needsReboot: false,
+      safeToBatch: true,
+      estimatedSec: 2
+    };
+
+    const snap = await capturePreBatchRollbackSnapshot({
+      label: 'Test Batch',
+      issues: [issue],
+      ctx: { isOfflineTarget: false, targetDrive: 'C:' }
+    });
+    assert.equal(listRollbackSnapshots().length, 1);
+    assert.ok(snap.regBackups.length >= 1);
+
+    const restoreScript = buildRollbackRestoreScript({
+      ...snap,
+      serviceSnapshots: [{ serviceName: 'wuauserv', startMode: 'Manual', status: 'Running' }]
+    });
+    assert.ok(restoreScript.includes('reg.exe import'));
+    assert.ok(restoreScript.includes('Set-Service -Name "wuauserv" -StartupType Manual'));
+
+    const rbRes = await executeOneClickRollback(snap.id, true);
+    assert.equal(rbRes.success, true);
+    assert.ok(listRollbackSnapshots()[0].rolledBackAt);
+
+    const afterDelete = deleteRollbackSnapshot(snap.id);
+    assert.equal(afterDelete.length, 0);
+    assert.equal(window.localStorage.getItem(ROLLBACK_STORAGE_KEY), '[]');
+  });
+});
+
+describe('TS-14: WinPE EFI/BCD Bootloader Rebuild, Third-Party Driver Removal & Modular Summary-First UI', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+    resetPreviewDriverState();
+  });
+
+  it('TS-14-1: strictly validates drive letters and oem*.inf names while blocking injection inputs', () => {
+    assert.equal(sanitizeDriveLetter('d:'), 'D');
+    assert.equal(sanitizeDriveLetter('invalid123'), 'I');
+    assert.equal(sanitizeDriverInfName('OEM14.INF'), 'oem14.inf');
+    assert.equal(sanitizeDriverInfName('acpi.inf'), null);
+    assert.equal(sanitizeDriverInfName('oem1.inf & whoami'), null);
+    assert.equal(buildRemoveDriverScript('malicious.inf;calc', 'D', true), null);
+
+    const auditPs = buildEfiBcdAuditScript('D:');
+    assert.ok(auditPs.includes('{c12a7328-f81f-11d2-ba4b-00a0c93bc93b}'));
+    assert.ok(auditPs.includes('Remove-PartitionAccessPath'));
+
+    const rebuildPs = buildEfiBcdRebuildScript('D:', 'ALL');
+    assert.ok(rebuildPs.includes('bcdedit.exe /export'));
+    assert.ok(rebuildPs.includes('bcdboot.exe'));
+    assert.ok(rebuildPs.includes('bootsect.exe /nt60'));
+    assert.ok(rebuildPs.includes('finally {'));
+
+    assert.ok(buildDriverEnumScript('D:', true).includes('dism.exe /Image:D:\\ /Get-Drivers'));
+    assert.ok(buildDriverEnumScript('C:', false).includes('pnputil.exe /enum-drivers'));
+  });
+
+  it('TS-14-2: parses English/Korean DISM and pnputil driver outputs and removes preview drivers cleanly', async () => {
+    const dismOut = [
+      '게시된 이름 : oem12.inf',
+      '원래 파일 이름 : nv_dispi.inf',
+      '공급자 이름 : NVIDIA',
+      '클래스 이름 : Display',
+      '버전 : 32.0.15.6590',
+      '',
+      'Published Name : acpi.inf',
+      'Original File Name : acpi.inf'
+    ].join('\n');
+    const dismParsed = parseDismDriversOutput(dismOut);
+    assert.equal(dismParsed.length, 1);
+    assert.equal(dismParsed[0].publishedName, 'oem12.inf');
+    assert.equal(dismParsed[0].provider, 'NVIDIA');
+
+    const pnpOut = [
+      'Published Name:     oem27.inf',
+      'Original Name:      vgkbootstatus.inf',
+      'Provider Name:      Riot Games',
+      'Class Name:         System',
+      'Driver Version:     02/01/2026 1.14.0.2'
+    ].join('\n');
+    const pnpParsed = parsePnpUtilDriversOutput(pnpOut);
+    assert.equal(pnpParsed.length, 1);
+    assert.equal(pnpParsed[0].publishedName, 'oem27.inf');
+    assert.equal(pnpParsed[0].version, '1.14.0.2');
+
+    const beforeList = await enumerateThirdPartyDrivers('D:', true);
+    assert.ok(beforeList.some((d) => d.publishedName === 'oem27.inf'));
+
+    const badRemoval = await removeThirdPartyDriver('bad.inf', 'D:', true, true);
+    assert.equal(badRemoval.success, false);
+
+    const okRemoval = await removeThirdPartyDriver('oem27.inf', 'D:', true, true);
+    assert.equal(okRemoval.success, true);
+
+    const afterList = await enumerateThirdPartyDrivers('D:', true);
+    assert.equal(afterList.some((d) => d.publishedName === 'oem27.inf'), false);
+  });
+
+  it('TS-14-3: AutoDiagnosticsPanel composes extracted modules and defaults scan results to summary view', () => {
+    const panelCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'),
+      'utf8'
+    );
+    assert.ok(panelCode.includes("useState<'summary' | 'details' | 'recovery'>('summary')"));
+    assert.ok(panelCode.includes("import { DiagnosticResultsSummaryView } from '@/components/diagnostics/DiagnosticResultsSummaryView'"));
+    assert.ok(panelCode.includes("import { DiagnosticIssuesAuditView } from '@/components/diagnostics/DiagnosticIssuesAuditView'"));
+    assert.ok(panelCode.includes("import { RollbackManagerDrawer } from '@/components/diagnostics/RollbackManagerDrawer'"));
+    assert.ok(panelCode.includes("import { WinpeBootDriverDrawer } from '@/components/diagnostics/WinpeBootDriverDrawer'"));
   });
 });
 

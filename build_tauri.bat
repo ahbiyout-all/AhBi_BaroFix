@@ -8,15 +8,15 @@ set "AUTO_MODE=0"
 if /i "%~1"=="/AUTO" set "AUTO_MODE=1"
 if /i "%BUILD_CALLER%"=="MASTER" set "AUTO_MODE=1"
 
-title AhBi_BaroFix - Tauri v2 Builder (v0.12.5)
+title AhBi_BaroFix - Tauri v2 Builder (v0.14.0)
 color 0B
 
 echo =======================================================================
 echo         AhBi_BaroFix - TAURI v2 DESKTOP & NSIS BUILDER
 echo =======================================================================
 
-for /f "tokens=*" %%V in ('node -e "try { const fs=require('fs'); const txt=fs.readFileSync('docs/PATCH_NOTES.md','utf8'); const m=txt.match(/v\d+\.\d+\.\d+/i); console.log(m ? m[0] : 'v0.12.5'); } catch(e) { console.log('v0.12.5'); }"') do set "PATCH_VERSION=%%V"
-if not defined PATCH_VERSION set "PATCH_VERSION=v0.12.5"
+for /f "tokens=*" %%V in ('node -e "try { const fs=require('fs'); const txt=fs.readFileSync('docs/PATCH_NOTES.md','utf8'); const m=txt.match(/v\d+\.\d+\.\d+/i); console.log(m ? m[0] : 'v0.14.0'); } catch(e) { console.log('v0.14.0'); }"') do set "PATCH_VERSION=%%V"
+if not defined PATCH_VERSION set "PATCH_VERSION=v0.14.0"
 echo [*] Target Version: !PATCH_VERSION!
 
 :: Ensure Cargo is on PATH

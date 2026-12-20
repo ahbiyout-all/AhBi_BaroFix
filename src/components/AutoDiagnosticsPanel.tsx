@@ -47,6 +47,17 @@ import {
   OfflineHiveAuditDrawer,
   HiveRepairRuntimeState
 } from '@/components/diagnostics/OfflineHiveAuditDrawer';
+import { ScanHistoryDrawer } from '@/components/diagnostics/ScanHistoryDrawer';
+import { BsodLookupDrawer } from '@/components/diagnostics/BsodLookupDrawer';
+import { DiagnosticResultsSummaryView } from '@/components/diagnostics/DiagnosticResultsSummaryView';
+import { DiagnosticIssuesAuditView } from '@/components/diagnostics/DiagnosticIssuesAuditView';
+import { RollbackManagerDrawer } from '@/components/diagnostics/RollbackManagerDrawer';
+import { WinpeBootDriverDrawer } from '@/components/diagnostics/WinpeBootDriverDrawer';
+import {
+  RollbackSnapshotEntry,
+  capturePreBatchRollbackSnapshot,
+  listRollbackSnapshots
+} from '@/services/rollbackService';
 import {
   getContextualFixCommandSpec,
   extractRegistryKeysFromCommand,
@@ -65,11 +76,6 @@ import { HELP_DATA, HELP_DATA_EN, HelpItem } from '@/constants/helpData';
 import { useAppStore } from '@/store/useAppStore';
 import { useKnowledgeStore } from '@/store/useKnowledgeStore';
 import { useModalStore } from '@/store/useModalStore';
-import {
-  matchWizardIssuesForBsod,
-  matchWizardIssuesForDiagnosticEvent,
-  matchWizardIssuesForScanIssue
-} from '@/services/wizardKnowledgeService';
 import {
   CompletedRebootFixItem,
   RebootResumeSession,
@@ -98,10 +104,8 @@ import {
   CheckCircle2,
   AlertTriangle,
   AlertCircle,
-  Info,
   Loader2,
   ShieldCheck,
-  HelpCircle,
   RefreshCw,
   ChevronDown,
   Download,
@@ -109,23 +113,19 @@ import {
   Check,
   Zap,
   Microscope,
-  EyeOff,
   RotateCcw,
   Terminal,
   History,
-  Search,
-  Trash2,
   X,
-  BookOpen,
   BookmarkPlus,
-  GitCompare,
   Layers,
   HardDrive,
   Clock,
   Cpu,
   ShieldAlert,
   Database,
-  XCircle
+  ListChecks,
+  Wrench
 } from 'lucide-react';
 
 interface AutoDiagnosticsPanelProps {
@@ -358,6 +358,12 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
   const [severityFilter, setSeverityFilter] = useState<SeverityFilter>('all');
   const [domainFilter, setDomainFilter] = useState<DomainFilter>('all');
   const [issueSearch, setIssueSearch] = useState<string>('');
+  const [resultsViewTab, setResultsViewTab] = useState<'summary' | 'details' | 'recovery'>('summary');
+  const [showRollbackDrawer, setShowRollbackDrawer] = useState<boolean>(false);
+  const [showWinpeBootDrawer, setShowWinpeBootDrawer] = useState<boolean>(false);
+  const [rollbackSnapshots, setRollbackSnapshots] = useState<RollbackSnapshotEntry[]>(() =>
+    listRollbackSnapshots()
+  );
 
   const [selectedIssueIds, setSelectedIssueIds] = useState<string[]>([]);
   const [createRestoreBeforeApply, setCreateRestoreBeforeApply] = useState<boolean>(true);
@@ -954,6 +960,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     setSeverityFilter('all');
     setDomainFilter('all');
     setIssueSearch('');
+    setResultsViewTab('summary');
 
     const initStates: Record<string, 'pending'> = {};
     for (const d of effectiveDomains) {
@@ -1778,7 +1785,15 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
       return next;
     });
 
-    await runRegistryBackupIfRequested([issue], shouldBackupRegistry);
+    if (shouldBackupRegistry) {
+      await runRegistryBackupIfRequested([issue], true);
+      await capturePreBatchRollbackSnapshot({
+        label: isKo ? `단독 복구 전 백업: ${issue.titleKo}` : `Pre-Fix Snapshot: ${issue.titleEn}`,
+        issues: [issue],
+        ctx: activeSpecCtx
+      });
+      setRollbackSnapshots(listRollbackSnapshots());
+    }
     const ok = await onExecuteFixRef.current(issue.recommendedFixKey, {
       skipAutoRebootPrompt: true,
       sourceOverride: 'auto_scan'
@@ -1879,6 +1894,14 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     setIssueStates(initialStates);
 
     await runRegistryBackupIfRequested(orderedIssues, shouldBackupRegistry);
+    await capturePreBatchRollbackSnapshot({
+      label: isKo
+        ? `일괄 복구 사전 스냅샷 (${orderedIssues.length}건 · ${report.timestamp})`
+        : `Pre-Batch Rollback Snapshot (${orderedIssues.length} fixes · ${report.timestamp})`,
+      issues: orderedIssues,
+      ctx: activeSpecCtx
+    });
+    setRollbackSnapshots(listRollbackSnapshots());
 
     if (createRestoreBeforeApply && onCreateRestorePoint && !report.isOfflineTarget && !report.isWinPE) {
       setRestorePointState('creating');
@@ -2371,6 +2394,36 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
               <Database className="w-3.5 h-3.5" />
               <span>{isKo ? '오프라인 하이브 마운트 진단' : 'Offline Hive Audit'}</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => setShowRollbackDrawer(true)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-xl border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                isLight
+                  ? 'bg-slate-50 border-slate-300 text-slate-800 hover:bg-slate-100'
+                  : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
+              }`}
+            >
+              <RotateCcw className="w-3.5 h-3.5 text-emerald-500" />
+              <span>
+                {isKo
+                  ? `백업 롤백${rollbackSnapshots.length > 0 ? ` (${rollbackSnapshots.length})` : ''}`
+                  : `Rollback${rollbackSnapshots.length > 0 ? ` (${rollbackSnapshots.length})` : ''}`}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowWinpeBootDrawer(true)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-xl border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                isLight
+                  ? 'bg-amber-50/70 border-amber-300 text-amber-900 hover:bg-amber-100'
+                  : 'bg-amber-950/30 border-amber-500/35 text-amber-200 hover:bg-amber-900/40'
+              }`}
+            >
+              <Wrench className="w-3.5 h-3.5" />
+              <span>{isKo ? 'WinPE 부트 · 드라이버 제거' : 'WinPE EFI/BCD & Drivers'}</span>
+            </button>
           </div>
 
           {report && phase !== 'scanning' && (
@@ -2795,224 +2848,40 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
         )}
 
         {/* Collapsible Scan History Timeline */}
-        {showHistory && scanHistory.length > 0 && (
-          <div
-            className={`p-4 rounded-xl border space-y-3 ${
-              isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-white/10'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-xs font-bold">
-                {isKo ? '최근 윈도우 자동 스캔 이력' : 'Recent Auto-Scan History'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => {
-                  setScanHistory(clearScanHistory());
-                  setShowHistory(false);
-                }}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer ${
-                  isLight
-                    ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
-                    : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
-                }`}
-              >
-                <Trash2 className="w-3 h-3" />
-                <span>{isKo ? '기록 비우기' : 'Clear History'}</span>
-              </button>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className={`border-b ${isLight ? 'border-slate-200 text-slate-500' : 'border-white/10 text-slate-400'}`}>
-                    <th className="py-1.5 pr-4 font-semibold">{isKo ? '시각' : 'Timestamp'}</th>
-                    <th className="py-1.5 pr-4 font-semibold">{isKo ? '모드' : 'Depth'}</th>
-                    <th className="py-1.5 pr-4 font-semibold">{isKo ? '건강도' : 'Health'}</th>
-                    <th className="py-1.5 pr-4 font-semibold">{isKo ? '점검 수' : 'Probes'}</th>
-                    <th className="py-1.5 pr-4 font-semibold">{isKo ? '발견(심각)' : 'Issues (Crit)'}</th>
-                    <th className="py-1.5 pr-3 text-right font-semibold">{isKo ? '소요' : 'Duration'}</th>
-                    {report && <th className="py-1.5 text-right font-semibold">{isKo ? '비교' : 'Compare'}</th>}
-                  </tr>
-                </thead>
-                <tbody className="font-mono tabular-nums">
-                  {scanHistory.map((h) => {
-                    const isCurrent = report?.id === h.id;
-                    const isSelectedBaseline = activeBaselineEntry?.id === h.id;
-                    return (
-                      <tr
-                        key={h.id}
-                        className={`border-b last:border-b-0 ${isLight ? 'border-slate-200/70' : 'border-white/5'}`}
-                      >
-                        <td className="py-1.5 pr-4">{h.timestamp}</td>
-                        <td className="py-1.5 pr-4">{h.scanDepth === 'deep' ? (isKo ? '심층' : 'Deep') : (isKo ? '빠름' : 'Quick')}</td>
-                        <td
-                          className={`py-1.5 pr-4 font-bold ${
-                            h.overallHealthScore >= 90
-                              ? (isLight ? 'text-emerald-700' : 'text-emerald-400')
-                              : h.overallHealthScore >= 70
-                              ? (isLight ? 'text-amber-700' : 'text-amber-400')
-                              : (isLight ? 'text-rose-700' : 'text-rose-400')
-                          }`}
-                        >
-                          {h.overallHealthScore}/100
-                        </td>
-                        <td className="py-1.5 pr-4">{h.totalChecks}</td>
-                        <td className="py-1.5 pr-4">
-                          {h.issueCount} ({h.criticalCount})
-                        </td>
-                        <td className="py-1.5 pr-3 text-right">{(h.durationMs / 1000).toFixed(1)}s</td>
-                        {report && (
-                          <td className="py-1.5 text-right">
-                            {isCurrent ? (
-                              <span className={`font-sans text-[11px] font-semibold ${mutedText}`}>
-                                {isKo ? '현재' : 'Current'}
-                              </span>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => setComparisonBaselineId(h.id)}
-                                className={`font-sans px-2 py-0.5 rounded border text-[11px] font-semibold cursor-pointer ${
-                                  isSelectedBaseline
-                                    ? 'bg-indigo-600 border-indigo-500 text-white'
-                                    : isLight
-                                    ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
-                                    : 'bg-white/5 border-white/15 text-slate-300 hover:bg-white/10'
-                                }`}
-                              >
-                                {isSelectedBaseline ? (isKo ? '비교 중' : 'Comparing') : (isKo ? '대조' : 'Diff')}
-                              </button>
-                            )}
-                          </td>
-                        )}
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
+        {showHistory && (
+          <ScanHistoryDrawer
+            isLight={isLight}
+            isKo={isKo}
+            mutedText={mutedText}
+            scanHistory={scanHistory}
+            currentReportId={report?.id || null}
+            activeBaselineId={activeBaselineEntry?.id || null}
+            hasReport={Boolean(report)}
+            onSelectBaseline={setComparisonBaselineId}
+            onClearHistory={() => {
+              setScanHistory(clearScanHistory());
+              setShowHistory(false);
+            }}
+          />
         )}
 
         {/* Collapsible BSOD Stop Code Lookup Drawer */}
         {showBsodLookup && (
-          <div
-            aria-label={isKo ? '블루스크린 스톱 코드 직접 조회' : 'BSOD Stop Code Lookup'}
-            className={`p-4 rounded-xl border space-y-3 ${
-              isLight ? 'bg-rose-50/40 border-rose-200' : 'bg-slate-950/65 border-rose-500/30'
-            }`}
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <ShieldAlert className={`w-4 h-4 shrink-0 ${isLight ? 'text-rose-700' : 'text-rose-400'}`} />
-                <h3 className="text-xs font-bold">
-                  {isKo
-                    ? `블루스크린(BSOD) 스톱 코드 직접 조회 · 원인 & 복구 매핑 (${bsodCatalogCount}종 수록)`
-                    : `BSOD Stop Code Lookup & Quick Fix Mapper (${bsodCatalogCount} codes)`}
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowBsodLookup(false)}
-                className={`p-1 rounded-lg border text-xs cursor-pointer ${
-                  isLight ? 'bg-white border-slate-300 text-slate-600 hover:bg-slate-100' : 'bg-white/5 border-white/15 text-slate-300 hover:bg-white/10'
-                }`}
-                aria-label={isKo ? '블루스크린 코드 조회 닫기' : 'Close BSOD lookup'}
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={bsodLookupQuery}
-                onChange={(e) => setBsodLookupQuery(e.target.value)}
-                placeholder={
-                  isKo
-                    ? '스톱 코드 또는 심볼 검색 (예: 0x00000116, 124, CRITICAL_PROCESS_DIED, MEMORY, 0xC000021A)...'
-                    : 'Search BSOD hex code or symbol (e.g. 0x00000116, 124, CRITICAL_PROCESS_DIED)...'
-                }
-                aria-label={isKo ? '블루스크린 스톱 코드 검색어' : 'BSOD Stop Code search query'}
-                className={`w-full pl-8 pr-8 py-2 min-h-[36px] rounded-lg border text-xs outline-none ${
-                  isLight
-                    ? 'bg-white border-rose-200 text-slate-900 placeholder:text-slate-400 focus:border-rose-400'
-                    : 'bg-slate-900 border-white/15 text-slate-100 placeholder:text-slate-500 focus:border-rose-400'
-                }`}
-              />
-              {bsodLookupQuery && (
-                <button
-                  type="button"
-                  onClick={() => setBsodLookupQuery('')}
-                  aria-label={isKo ? '검색어 지우기' : 'Clear query'}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-200 cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-
-            <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
-              {bsodLookupResults.length === 0 ? (
-                <div className={`text-xs py-4 text-center ${mutedText}`}>
-                  {isKo ? '일치하는 블루스크린 스톱 코드가 없습니다.' : 'No matching BSOD stop code found.'}
-                </div>
-              ) : (
-                bsodLookupResults.slice(0, bsodLookupQuery.trim() ? 20 : 8).map((entry) => {
-                  const mappedFix = helpMap[entry.recommendedFixKey];
-                  return (
-                    <div
-                      key={entry.code}
-                      className={`p-3 rounded-lg border flex flex-col md:flex-row md:items-center justify-between gap-2.5 ${
-                        isLight ? 'bg-white border-slate-200' : 'bg-slate-900/80 border-white/10'
-                      }`}
-                    >
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-                          <span className={`font-mono font-bold tabular-nums ${isLight ? 'text-rose-700' : 'text-rose-300'}`}>
-                            {entry.code}
-                          </span>
-                          <span className="font-mono font-semibold">{entry.symbol}</span>
-                        </div>
-                        <p className={`text-xs ${mutedText}`}>
-                          {isKo ? `${entry.causeKo} — ${entry.actionKo}` : `${entry.causeEn} — ${entry.actionEn}`}
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                        {onShowHelp && mappedFix && (
-                          <button
-                            type="button"
-                            onClick={() => onShowHelp(entry.recommendedFixKey, mappedFix.title, mappedFix.description)}
-                            aria-label={isKo ? `${mappedFix.title} 가이드 보기` : `Guide for ${mappedFix.title}`}
-                            className={`p-1.5 min-w-[32px] min-h-[32px] rounded-lg border flex items-center justify-center cursor-pointer ${
-                              isLight
-                                ? 'bg-slate-50 border-slate-300 text-slate-600 hover:text-indigo-700'
-                                : 'bg-white/5 border-white/15 text-slate-300 hover:text-indigo-300'
-                            }`}
-                          >
-                            <HelpCircle className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          disabled={isBusy || isExecuting}
-                          onClick={() => void onExecuteFixRef.current(entry.recommendedFixKey)}
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[32px] rounded-lg border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50 ${
-                            isLight
-                              ? 'bg-rose-50 border-rose-300 text-rose-800 hover:bg-rose-100'
-                              : 'bg-rose-500/20 border-rose-500/40 text-rose-200 hover:bg-rose-500/30'
-                          }`}
-                        >
-                          <Play className="w-3 h-3" />
-                          <span>{mappedFix ? mappedFix.title : entry.recommendedFixKey}</span>
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </div>
+          <BsodLookupDrawer
+            isLight={isLight}
+            isKo={isKo}
+            mutedText={mutedText}
+            isBusy={isBusy}
+            isExecuting={isExecuting}
+            bsodCatalogCount={bsodCatalogCount}
+            bsodLookupQuery={bsodLookupQuery}
+            bsodLookupResults={bsodLookupResults}
+            helpMap={helpMap}
+            onQueryChange={setBsodLookupQuery}
+            onClose={() => setShowBsodLookup(false)}
+            onShowHelp={onShowHelp}
+            onExecuteFix={onExecuteFixRef.current}
+          />
         )}
 
         {/* Scan Profiles Bar (Built-in Presets & Custom User Profiles) */}
@@ -3709,1578 +3578,281 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
           </div>
         )}
 
-        {/* Diagnosed Report Section */}
+        {/* Diagnosed Report Section (Summary-First Segmented Views) */}
         {report && phase !== 'scanning' && (
           <div className="space-y-4">
-            {/* Telemetry Unboxed Line */}
-            <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-mono tabular-nums ${mutedText}`}>
-              <span>
-                {report.telemetry.osCaption}
-                {report.telemetry.osDisplayVersion ? ` ${report.telemetry.osDisplayVersion}` : ''} (Build {report.telemetry.osBuild}
-                {report.telemetry.osUbr ? `.${report.telemetry.osUbr}` : ''})
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>{isKo ? `가동 ${report.telemetry.uptimeHours}시간` : `Uptime ${report.telemetry.uptimeHours}h`}</span>
-              <span aria-hidden="true">·</span>
-              <span>{`RAM ${report.telemetry.ramUsedPercent}% (${report.telemetry.ramTotalGb}GB)`}</span>
-              <span aria-hidden="true">·</span>
-              <span>
-                {isKo
-                  ? `${report.isWinPE ? `WinPE 대상 ${report.targetDrive || 'C:'}` : report.isOfflineTarget ? `오프라인 ${report.targetDrive || 'C:'}` : (report.targetDrive || 'C:')} 여유 ${report.telemetry.cFreeGb}GB (${report.telemetry.cFreePercent}%)`
-                  : `${report.isWinPE ? `WinPE ${report.targetDrive || 'C:'}` : report.isOfflineTarget ? `Offline ${report.targetDrive || 'C:'}` : (report.targetDrive || 'C:')} Free ${report.telemetry.cFreeGb}GB (${report.telemetry.cFreePercent}%)`}
-              </span>
-              {report.telemetry.pendingReboot && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className={isLight ? 'text-amber-700 font-semibold' : 'text-amber-400 font-semibold'}>
-                    {isKo ? '재부팅 대기 감지됨' : 'Pending reboot detected'}
-                  </span>
-                </>
-              )}
-              <span aria-hidden="true">·</span>
-              <span>{(report.durationMs / 1000).toFixed(1)}s</span>
-              {issueDeltaFromPrevious !== null && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className={issueDeltaFromPrevious <= 0 ? (isLight ? 'text-emerald-700 font-semibold' : 'text-emerald-400 font-semibold') : ''}>
-                    {issueDeltaFromPrevious === 0
-                      ? (isKo ? '직전 스캔과 동일' : 'Same as previous scan')
-                      : issueDeltaFromPrevious < 0
-                      ? (isKo ? `직전 대비 ${Math.abs(issueDeltaFromPrevious)}건 감소` : `${Math.abs(issueDeltaFromPrevious)} fewer vs last`)
-                      : (isKo ? `직전 대비 +${issueDeltaFromPrevious}건 증가` : `+${issueDeltaFromPrevious} vs last`)}
-                  </span>
-                </>
-              )}
-            </div>
-            {(() => {
-              const t = report.telemetry;
-              const items: Array<{ text: string; toneClass?: string }> = [];
-              if (t.cpuModel) items.push({ text: t.cpuModel });
-              if (t.gpuSummary) items.push({ text: t.gpuSummary });
-              if (t.boardModel) items.push({ text: t.boardModel });
-              if (t.biosVersion) {
-                items.push({
-                  text: `BIOS ${t.biosVersion}${t.biosDate ? ` (${t.biosDate})` : ''}`
-                });
-              }
-              if (t.ramSummary) items.push({ text: t.ramSummary });
-              if (t.recentHotfixes && t.recentHotfixes.length > 0) {
-                items.push({ text: `KB ${t.recentHotfixes[0]}` });
-              }
-              if (t.shadowCopyCount !== null && t.shadowCopyCount !== undefined) {
-                items.push({
-                  text: isKo ? `복원 지점 ${t.shadowCopyCount}개` : `Restore ${t.shadowCopyCount}`,
-                  toneClass:
-                    t.shadowCopyCount === 0
-                      ? isLight
-                        ? 'text-amber-700 font-semibold'
-                        : 'text-amber-400 font-semibold'
-                      : undefined
-                });
-              }
-              if (t.secureBoot && t.secureBoot !== 'Unknown') {
-                items.push({
-                  text: `SecureBoot ${t.secureBoot}`,
-                  toneClass:
-                    t.secureBoot === 'Disabled'
-                      ? isLight
-                        ? 'text-amber-700 font-semibold'
-                        : 'text-amber-400 font-semibold'
-                      : undefined
-                });
-              }
-              if (t.tpmSummary) items.push({ text: t.tpmSummary });
-              if (t.bitLockerStatus && t.bitLockerStatus !== 'Unknown') {
-                items.push({
-                  text: `BitLocker ${t.bitLockerStatus}`,
-                  toneClass: t.bitLockerStatus.toLowerCase().includes('locked')
-                    ? isLight
-                      ? 'text-rose-700 font-semibold'
-                      : 'text-rose-400 font-semibold'
-                    : undefined
-                });
-              }
-              if (t.vbsStatus) items.push({ text: `VBS ${t.vbsStatus}` });
-              if (t.reliabilityScore !== null && t.reliabilityScore !== undefined) {
-                items.push({
-                  text: isKo ? `안정성 ${t.reliabilityScore}/10` : `Reliability ${t.reliabilityScore}/10`,
-                  toneClass:
-                    t.reliabilityScore < 5
-                      ? isLight
-                        ? 'text-amber-700 font-semibold'
-                        : 'text-amber-400 font-semibold'
-                      : undefined
-                });
-              }
-              if (t.batteryHealthPct !== null && t.batteryHealthPct !== undefined) {
-                items.push({
-                  text: isKo ? `배터리 수명 ${t.batteryHealthPct}%` : `Battery ${t.batteryHealthPct}%`,
-                  toneClass:
-                    t.batteryHealthPct < 60
-                      ? isLight
-                        ? 'text-amber-700 font-semibold'
-                        : 'text-amber-400 font-semibold'
-                      : undefined
-                });
-              }
-              if (items.length === 0) return null;
-              return (
-                <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-mono tabular-nums ${mutedText}`}>
-                  {items.map((item, idx) => (
-                    <React.Fragment key={item.text}>
-                      {idx > 0 && <span aria-hidden="true">·</span>}
-                      <span className={item.toneClass}>{item.text}</span>
-                    </React.Fragment>
-                  ))}
-                </div>
-              );
-            })()}
-
-            {/* 5-Metric Tabular Strip */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-              <div className={`p-3 rounded-xl border ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/50 border-white/10'}`}>
-                <div className={`text-[11px] ${mutedText}`}>{isKo ? '시스템 건강도' : 'Health Score'}</div>
-                <div
-                  className={`text-lg font-bold font-mono tabular-nums mt-0.5 ${
-                    report.overallHealthScore >= 90
-                      ? (isLight ? 'text-emerald-700' : 'text-emerald-400')
-                      : report.overallHealthScore >= 70
-                      ? (isLight ? 'text-amber-700' : 'text-amber-400')
-                      : (isLight ? 'text-rose-700' : 'text-rose-400')
-                  }`}
-                >
-                  {report.overallHealthScore}/100
-                </div>
-              </div>
-              <div className={`p-3 rounded-xl border ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/50 border-white/10'}`}>
-                <div className={`text-[11px] ${mutedText}`}>{isKo ? '총 점검 항목' : 'Total Probes'}</div>
-                <div className="text-lg font-bold font-mono tabular-nums mt-0.5">{report.totalChecks}</div>
-              </div>
-              <div className={`p-3 rounded-xl border ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/50 border-white/10'}`}>
-                <div className={`text-[11px] ${mutedText}`}>{isKo ? '정상 통과' : 'Passed'}</div>
-                <div className={`text-lg font-bold font-mono tabular-nums mt-0.5 ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>
-                  {report.totalHealthy}
-                </div>
-              </div>
-              <div className={`p-3 rounded-xl border ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/50 border-white/10'}`}>
-                <div className={`text-[11px] ${mutedText}`}>{isKo ? '발견된 오류' : 'Active Issues'}</div>
-                <div
-                  className={`text-lg font-bold font-mono tabular-nums mt-0.5 ${
-                    activeReportIssues.length === 0
-                      ? (isLight ? 'text-emerald-700' : 'text-emerald-400')
-                      : (isLight ? 'text-rose-700' : 'text-rose-400')
-                  }`}
-                >
-                  {activeReportIssues.length}
-                </div>
-              </div>
-              <div className={`p-3 rounded-xl border col-span-2 sm:col-span-1 ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/50 border-white/10'}`}>
-                <div className={`text-[11px] ${mutedText}`}>{isKo ? '적용 선택됨' : 'Selected'}</div>
-                <div className={`text-lg font-bold font-mono tabular-nums mt-0.5 ${isLight ? 'text-indigo-700' : 'text-indigo-400'}`}>
-                  {selectedIssues.length}
-                </div>
-              </div>
-            </div>
-
-            {/* Before/After Scan Comparison Diff Strip */}
-            {activeComparisonDiff && (
-              <div
-                className={`p-3.5 rounded-xl border space-y-2.5 ${
-                  isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/55 border-white/10'
-                }`}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
-                    <GitCompare className={`w-4 h-4 shrink-0 ${isLight ? 'text-indigo-700' : 'text-indigo-400'}`} />
-                    <span className="font-bold">
-                      {isKo ? '이전 스캔 대비 상태 변화' : 'Scan Comparison Diff'}
-                    </span>
-                    <span aria-hidden="true" className={mutedText}>·</span>
-                    <span
-                      className={`font-mono font-bold tabular-nums ${
-                        activeComparisonDiff.scoreDelta > 0
-                          ? (isLight ? 'text-emerald-700' : 'text-emerald-400')
-                          : activeComparisonDiff.scoreDelta < 0
-                          ? (isLight ? 'text-rose-700' : 'text-rose-400')
-                          : mutedText
-                      }`}
-                    >
-                      {isKo ? '건강도 ' : 'Score '}
-                      {activeComparisonDiff.scoreDelta >= 0
-                        ? `+${activeComparisonDiff.scoreDelta}`
-                        : activeComparisonDiff.scoreDelta}
-                      {isKo ? '점' : 'pt'}
-                    </span>
-                    {activeComparisonDiff.hasDetailedBaseline && (
-                      <>
-                        <span aria-hidden="true" className={mutedText}>·</span>
-                        <span className={`font-mono tabular-nums font-semibold ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>
-                          {isKo
-                            ? `해소 ${activeComparisonDiff.resolvedIssues.length}건`
-                            : `${activeComparisonDiff.resolvedIssues.length} resolved`}
-                        </span>
-                        <span aria-hidden="true" className={mutedText}>·</span>
-                        <span className={`font-mono tabular-nums font-semibold ${isLight ? 'text-amber-700' : 'text-amber-400'}`}>
-                          {isKo
-                            ? `신규 ${activeComparisonDiff.newIssueIds.length}건`
-                            : `${activeComparisonDiff.newIssueIds.length} new`}
-                        </span>
-                        <span aria-hidden="true" className={mutedText}>·</span>
-                        <span className={`font-mono tabular-nums ${mutedText}`}>
-                          {isKo
-                            ? `지속/재발 ${activeComparisonDiff.recurringIssueIds.length}건`
-                            : `${activeComparisonDiff.recurringIssueIds.length} recurring`}
-                        </span>
-                      </>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    {baselineCandidates.length > 0 && (
-                      <label className="inline-flex items-center gap-1.5 text-xs">
-                        <span className={mutedText}>{isKo ? '비교 기준:' : 'Baseline:'}</span>
-                        <select
-                          value={activeBaselineEntry?.id || ''}
-                          onChange={(e) => setComparisonBaselineId(e.target.value)}
-                          className={`px-2 py-1 rounded-lg border text-xs font-mono tabular-nums outline-none cursor-pointer ${
-                            isLight
-                              ? 'bg-white border-slate-300 text-slate-800'
-                              : 'bg-slate-900 border-white/15 text-slate-200'
-                          }`}
-                        >
-                          {baselineCandidates.map((cand) => (
-                            <option key={cand.id} value={cand.id}>
-                              {cand.timestamp} ({cand.overallHealthScore}/100 · {cand.issueCount}건)
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    )}
-
-                    {activeComparisonDiff.resolvedIssues.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setShowResolvedDiff((prev) => !prev)}
-                        aria-expanded={showResolvedDiff}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer ${
-                          isLight
-                            ? 'bg-white border-emerald-300 text-emerald-700 hover:bg-emerald-50'
-                            : 'bg-white/5 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/15'
-                        }`}
-                      >
-                        <span>
-                          {showResolvedDiff
-                            ? (isKo ? '해소 목록 닫기' : 'Hide Resolved')
-                            : (isKo ? `해소됨 ${activeComparisonDiff.resolvedIssues.length}건 보기` : `View ${activeComparisonDiff.resolvedIssues.length} Resolved`)}
-                        </span>
-                        <ChevronDown className={`w-3 h-3 transition-transform duration-150 ${showResolvedDiff ? 'rotate-180' : ''}`} />
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {showResolvedDiff && activeComparisonDiff.resolvedIssues.length > 0 && (
-                  <div className={`pt-2 border-t space-y-1 text-xs ${isLight ? 'border-slate-200' : 'border-white/10'}`}>
-                    {activeComparisonDiff.resolvedIssues.map((resIss) => (
-                      <div key={resIss.id} className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 min-w-0">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                          <span className="truncate">{isKo ? resIss.titleKo : resIss.titleEn}</span>
-                        </span>
-                        <span className={`font-mono text-[11px] shrink-0 ${mutedText}`}>{resIss.recommendedFixKey}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* BSOD BugCheck Stop Codes & Extracted Event Error Codes Panel */}
-            {(report.selectedDomains.includes('bsod_driver') ||
-              report.selectedDomains.includes('update_store') ||
-              report.selectedDomains.includes('network_dns') ||
-              report.selectedDomains.includes('apps_runtime') ||
-              report.bsodEvents.length > 0 ||
-              report.diagnosticEvents.length > 0) && (
-              <div
-                className={`p-3.5 rounded-xl border space-y-3 ${
-                  report.bsodEvents.length > 0
-                    ? isLight
-                      ? 'bg-rose-50/70 border-rose-200'
-                      : 'bg-rose-950/20 border-rose-500/30'
-                    : isLight
-                    ? 'bg-slate-50/70 border-slate-200'
-                    : 'bg-slate-950/45 border-white/10'
-                }`}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    {report.bsodEvents.length > 0 ? (
-                      <AlertTriangle className={`w-4 h-4 shrink-0 ${isLight ? 'text-rose-700' : 'text-rose-400'}`} />
-                    ) : (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
-                    )}
-                    <span className="text-xs font-bold">
-                      {isKo
-                        ? '블루스크린(BSOD) 스톱 코드 · 업데이트 · 앱 · 드라이버 오류 코드 분석'
-                        : 'BSOD Stop Codes & Extracted Event Fault Analysis'}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className={`text-[11px] font-mono tabular-nums ${mutedText}`}>
-                      {report.bsodEvents.length > 0 || report.diagnosticEvents.length > 0
-                        ? (isKo
-                            ? `BSOD 코드 ${report.bsodEvents.length}건 · 이벤트 코드 ${report.diagnosticEvents.length}건`
-                            : `${report.bsodEvents.length} BSOD · ${report.diagnosticEvents.length} event code(s)`)
-                        : (isKo
-                            ? 'BugCheck·Kernel-Power 41·.dmp 헤더·WHEA 점검 완료 (이상 없음)'
-                            : 'BugCheck, KP41, .dmp header & WHEA clean')}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setShowBsodLookup(true)}
-                      className={`px-2 py-0.5 rounded border text-[11px] font-semibold cursor-pointer transition-colors ${
-                        isLight
-                          ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
-                          : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
-                      }`}
-                    >
-                      {isKo ? '코드 직접 조회' : 'Lookup Code'}
-                    </button>
-                  </div>
-                </div>
-
-                {report.bsodEvents.length > 0 && (
-                  <div className="space-y-2">
-                    {report.bsodEvents.map((ev, idx) => {
-                      const bsodFix = helpMap[ev.recommendedFixKey];
-                      const matchedBsodGuides = matchWizardIssuesForBsod(wizardIssues, ev, 3);
-                      return (
-                        <div
-                          key={`${ev.code}-${ev.timestamp}-${idx}`}
-                          className={`p-3 rounded-lg border flex flex-col md:flex-row md:items-center justify-between gap-2.5 ${
-                            isLight ? 'bg-white border-rose-200/80' : 'bg-slate-900/80 border-white/10'
-                          }`}
-                        >
-                          <div className="min-w-0 flex-1 space-y-1">
-                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-                              <span className={`font-mono font-bold tabular-nums ${isLight ? 'text-rose-700' : 'text-rose-300'}`}>
-                                {ev.code}
-                              </span>
-                              <span className="font-mono font-semibold">{ev.symbol}</span>
-                              <span aria-hidden="true" className={mutedText}>·</span>
-                              <span className={`font-mono tabular-nums ${mutedText}`}>{ev.source}</span>
-                              {ev.timestamp && (
-                                <>
-                                  <span aria-hidden="true" className={mutedText}>·</span>
-                                  <span className={`font-mono tabular-nums ${mutedText}`}>{ev.timestamp}</span>
-                                </>
-                              )}
-                            </div>
-                            <p className={`text-xs ${mutedText}`}>
-                              {isKo ? `원인: ${ev.causeKo} — ${ev.actionKo}` : `Cause: ${ev.causeEn} — ${ev.actionEn}`}
-                            </p>
-                            {(ev.parameters || ev.dumpFile) && (
-                              <p className={`text-[11px] font-mono tabular-nums truncate ${mutedText}`}>
-                                {ev.parameters ? `${isKo ? '인수' : 'Params'}: ${ev.parameters}` : ''}
-                                {ev.parameters && ev.dumpFile ? ' · ' : ''}
-                                {ev.dumpFile ? `${isKo ? '덤프' : 'Dump'}: ${ev.dumpFile}` : ''}
-                              </p>
-                            )}
-                          </div>
-                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                            {matchedBsodGuides.length > 0 && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  openModal('WIZARD_GUIDE', {
-                                    issue: matchedBsodGuides[0],
-                                    relatedIssues: matchedBsodGuides,
-                                    onExecuteBuiltinFix: onExecuteFixRef.current
-                                  })
-                                }
-                                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[36px] rounded-lg border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-                                  isLight
-                                    ? 'bg-slate-50 border-slate-300 text-indigo-700 hover:bg-indigo-50'
-                                    : 'bg-white/5 border-white/15 text-indigo-300 hover:bg-white/10'
-                                }`}
-                              >
-                                <BookOpen className="w-3.5 h-3.5" />
-                                <span>
-                                  {isKo
-                                    ? `수집 가이드 (${matchedBsodGuides.length})`
-                                    : `Guides (${matchedBsodGuides.length})`}
-                                </span>
-                              </button>
-                            )}
-                            {onShowHelp && bsodFix && (
-                              <button
-                                type="button"
-                                onClick={() => onShowHelp(ev.recommendedFixKey, bsodFix.title, bsodFix.description)}
-                                aria-label={isKo ? `${bsodFix.title} 가이드 보기` : `Guide for ${bsodFix.title}`}
-                                className={`p-2 min-w-[36px] min-h-[36px] rounded-lg border flex items-center justify-center cursor-pointer transition-colors ${
-                                  isLight
-                                    ? 'bg-slate-50 border-slate-300 text-slate-600 hover:text-indigo-700'
-                                    : 'bg-white/5 border-white/15 text-slate-300 hover:text-indigo-300'
-                                }`}
-                              >
-                                <HelpCircle className="w-4 h-4" />
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              disabled={isBusy || isExecuting}
-                              onClick={async () => {
-                                const matchingIssue = activeReportIssues.find(
-                                  (i) => i.recommendedFixKey === ev.recommendedFixKey
-                                );
-                                if (matchingIssue) {
-                                  await applySingleIssue(matchingIssue);
-                                } else {
-                                  const ok = await onExecuteFixRef.current(ev.recommendedFixKey);
-                                  if (ok) {
-                                    resolvedPreviewKeysRef.current.add(ev.recommendedFixKey);
-                                  }
-                                }
-                              }}
-                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-lg border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50 ${
-                                isLight
-                                  ? 'bg-rose-600 border-rose-600 text-white hover:bg-rose-500'
-                                  : 'bg-rose-600/80 border-rose-500 text-white hover:bg-rose-500'
-                              }`}
-                            >
-                              <Play className="w-3 h-3" />
-                              <span>{bsodFix ? bsodFix.title : (isKo ? '원인 해결 적용' : 'Apply Fix')}</span>
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {/* Extracted Update / App Crash / Driver Fault Events */}
-                {report.diagnosticEvents.length > 0 && (
-                  <div className={`pt-2.5 border-t space-y-2 ${isLight ? 'border-slate-200/90' : 'border-white/10'}`}>
-                    <div className={`text-[11px] font-semibold ${mutedText}`}>
-                      {isKo ? '이벤트 로그에서 추출된 세부 오류 코드 (업데이트 · 앱 충돌 · 드라이버)' : 'Extracted Event Log Codes (Update, App Crash & Drivers)'}
-                    </div>
-                    <div className={`divide-y ${isLight ? 'divide-slate-200' : 'divide-white/10'}`}>
-                      {report.diagnosticEvents.map((ev) => {
-                        const evtFix = helpMap[ev.recommendedFixKey];
-                        const matchedEvtGuides = matchWizardIssuesForDiagnosticEvent(wizardIssues, ev, 3);
-                        const kindLabel =
-                          ev.kind === 'update_error'
-                            ? (isKo ? '업데이트 오류' : 'Update Fault')
-                            : ev.kind === 'app_crash'
-                            ? (isKo ? '앱 충돌' : 'App Crash')
-                            : (isKo ? '드라이버 오류' : 'Driver Fault');
-                        return (
-                          <div
-                            key={ev.id}
-                            className={`py-2.5 first:pt-0 last:pb-0 flex flex-col md:flex-row md:items-center justify-between gap-2 ${
-                              isLight ? 'border-slate-200' : 'border-white/10'
-                            }`}
-                          >
-                            <div className="min-w-0 flex-1 space-y-0.5">
-                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-                                <span
-                                  className={`font-semibold ${
-                                    ev.kind === 'update_error'
-                                      ? (isLight ? 'text-amber-700' : 'text-amber-300')
-                                      : ev.kind === 'driver_fault'
-                                      ? (isLight ? 'text-rose-700' : 'text-rose-300')
-                                      : (isLight ? 'text-sky-700' : 'text-sky-300')
-                                  }`}
-                                >
-                                  {kindLabel}
-                                </span>
-                                <span aria-hidden="true" className={mutedText}>·</span>
-                                <span className="font-mono font-bold tabular-nums">{ev.code}</span>
-                                <span aria-hidden="true" className={mutedText}>·</span>
-                                <span className="font-mono text-[11px]">{ev.source}</span>
-                                <span aria-hidden="true" className={mutedText}>·</span>
-                                <span className={`font-mono tabular-nums text-[11px] ${mutedText}`}>
-                                  {ev.occurrenceCount}x · {ev.timestamp}
-                                </span>
-                              </div>
-                              <p className={`text-xs ${mutedText}`}>{isKo ? ev.detailKo : ev.detailEn}</p>
-                            </div>
-
-                            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                              {matchedEvtGuides.length > 0 && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    openModal('WIZARD_GUIDE', {
-                                      issue: matchedEvtGuides[0],
-                                      relatedIssues: matchedEvtGuides,
-                                      onExecuteBuiltinFix: onExecuteFixRef.current
-                                    })
-                                  }
-                                  className={`inline-flex items-center gap-1 px-2.5 py-1 min-h-[34px] rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
-                                    isLight
-                                      ? 'bg-white border-slate-300 text-indigo-700 hover:bg-indigo-50'
-                                      : 'bg-white/5 border-white/15 text-indigo-300 hover:bg-white/10'
-                                  }`}
-                                >
-                                  <BookOpen className="w-3.5 h-3.5" />
-                                  <span>{isKo ? `수집 가이드 (${matchedEvtGuides.length})` : `Guides (${matchedEvtGuides.length})`}</span>
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                disabled={isBusy || isExecuting}
-                                onClick={async () => {
-                                  const ok = await onExecuteFixRef.current(ev.recommendedFixKey);
-                                  if (ok) {
-                                    resolvedPreviewKeysRef.current.add(ev.recommendedFixKey);
-                                  }
-                                }}
-                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 min-h-[34px] rounded-lg border text-xs font-semibold cursor-pointer transition-colors disabled:opacity-50 ${
-                                  isLight
-                                    ? 'bg-white border-slate-300 text-slate-800 hover:bg-indigo-50 hover:border-indigo-400'
-                                    : 'bg-white/5 border-white/15 text-slate-100 hover:bg-indigo-600/30 hover:border-indigo-400'
-                                }`}
-                              >
-                                <Play className="w-3 h-3" />
-                                <span>{evtFix ? evtFix.title : ev.recommendedFixKey}</span>
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Root-Cause Correlation & Prioritized Repair Roadmap */}
-            {report.rootCauseClusters.length > 0 && (
-              <div
-                className={`p-4 rounded-xl border space-y-3 ${
-                  isLight ? 'bg-indigo-50/40 border-indigo-200' : 'bg-indigo-950/20 border-indigo-500/25'
-                }`}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-start gap-2 min-w-0 flex-1">
-                    <Layers className={`w-4 h-4 shrink-0 mt-0.5 ${isLight ? 'text-indigo-700' : 'text-indigo-400'}`} />
-                    <div className="min-w-0 flex-1">
-                      <h3 className="text-xs font-bold">
-                        {isKo
-                          ? `근본 원인 묶음 분석 & 권장 복구 순서 (${report.rootCauseClusters.length}개 그룹)`
-                          : `Root-Cause Correlation & Prioritized Repair Order (${report.rootCauseClusters.length})`}
-                      </h3>
-                      <p className={`text-[11px] ${mutedText}`}>
-                        {isKo
-                          ? '함께 발생한 연관 오류들을 원인별로 묶어 1단계 안전 조치 → 2단계 심층 복구 순서로 실행할 수 있습니다.'
-                          : 'Co-occurring errors grouped by root cause with safe staged remediation order.'}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="space-y-2.5">
-                  {report.rootCauseClusters.map((cluster) => {
-                    const clusterBatchIssues = activeReportIssues
-                      .filter((iss) => cluster.safeBatchIssueIds.includes(iss.id))
-                      .sort((a, b) => {
-                        const idxA = cluster.safeBatchIssueIds.indexOf(a.id);
-                        const idxB = cluster.safeBatchIssueIds.indexOf(b.id);
-                        return idxA - idxB;
-                      });
-
-                    return (
-                      <div
-                        key={cluster.id}
-                        className={`p-3.5 rounded-xl border space-y-2.5 ${
-                          isLight ? 'bg-white border-slate-200' : 'bg-slate-900/80 border-white/10'
-                        }`}
-                      >
-                        <div className="flex flex-col md:flex-row md:items-start justify-between gap-2.5">
-                          <div className="min-w-0 space-y-1">
-                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-                              <span
-                                className={`font-bold ${
-                                  cluster.severity === 'critical'
-                                    ? (isLight ? 'text-rose-700' : 'text-rose-400')
-                                    : cluster.severity === 'warning'
-                                    ? (isLight ? 'text-amber-700' : 'text-amber-400')
-                                    : (isLight ? 'text-sky-700' : 'text-sky-400')
-                                }`}
-                              >
-                                {cluster.severity === 'critical'
-                                  ? (isKo ? '즉시 조치 그룹' : 'Critical Cluster')
-                                  : cluster.severity === 'warning'
-                                  ? (isKo ? '권장 복구 그룹' : 'Warning Cluster')
-                                  : (isKo ? '최적화 그룹' : 'Optimization Cluster')}
-                              </span>
-                              <span aria-hidden="true" className={mutedText}>·</span>
-                              <span className={`font-mono tabular-nums text-[11px] ${mutedText}`}>
-                                {isKo ? `연관 항목 ${cluster.issueIds.length}건` : `${cluster.issueIds.length} linked issue(s)`}
-                              </span>
-                              <span aria-hidden="true" className={mutedText}>·</span>
-                              <span className={`font-mono tabular-nums text-[11px] ${mutedText}`}>
-                                {`~${cluster.totalEstimatedSec}s`}
-                              </span>
-                            </div>
-                            <h4 className="text-sm font-bold">{isKo ? cluster.titleKo : cluster.titleEn}</h4>
-                            <p className={`text-xs leading-relaxed ${mutedText}`}>
-                              {isKo ? cluster.reasonKo : cluster.reasonEn}
-                            </p>
-                          </div>
-
-                          {clusterBatchIssues.length > 0 && (
-                            <button
-                              type="button"
-                              disabled={isBusy || isExecuting}
-                              onClick={() => handleApplyAndVerify(clusterBatchIssues)}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-50"
-                            >
-                              <RefreshCw className="w-3.5 h-3.5" />
-                              <span>
-                                {isKo
-                                  ? `이 원인 순서대로 안전 복구 (${clusterBatchIssues.length}건)`
-                                  : `Safe Fix Cluster (${clusterBatchIssues.length})`}
-                              </span>
-                            </button>
-                          )}
-                        </div>
-
-                        {cluster.orderedFixSteps.length > 0 && (
-                          <div className={`pt-2 border-t space-y-1 text-xs ${isLight ? 'border-slate-200/80' : 'border-white/10'}`}>
-                            {cluster.orderedFixSteps.map((step) => {
-                              const stepHelp = helpMap[step.fixKey];
-                              return (
-                                <div key={`${cluster.id}-${step.order}-${step.fixKey}`} className="flex flex-wrap items-center justify-between gap-2">
-                                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
-                                    <span className="font-mono font-bold tabular-nums text-indigo-500">
-                                      {step.order}.
-                                    </span>
-                                    <span className={`text-[11px] font-semibold ${mutedText}`}>
-                                      {step.stage === 1
-                                        ? (isKo ? '1단계 안전 즉시' : 'Stage 1 Safe')
-                                        : step.stage === 2
-                                        ? (isKo ? '2단계 심층·드라이버' : 'Stage 2 Deep')
-                                        : (isKo ? '3단계 수동·재부팅' : 'Stage 3 Manual/Reboot')}
-                                    </span>
-                                    <span aria-hidden="true" className={mutedText}>·</span>
-                                    <span className="font-medium truncate">
-                                      {stepHelp ? stepHelp.title : (isKo ? step.labelKo : step.labelEn)}
-                                    </span>
-                                  </div>
-                                  <span className={`font-mono text-[11px] tabular-nums ${mutedText}`}>
-                                    {step.fixKey} · ~{step.estimatedSec}s
-                                    {step.needsReboot ? (isKo ? ' · 재부팅 권장' : ' · Reboot') : ''}
-                                  </span>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* Audit Header Actions */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <span className={`text-xs font-semibold ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
-                {isKo ? '영역별 진단 결과 및 세부 점검 내역' : 'Per-Domain Health & Probe Audit'}
-              </span>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <label className="inline-flex items-center gap-1.5 text-xs cursor-pointer mr-2">
-                  <input
-                    type="checkbox"
-                    checked={auditAbnormalOnly}
-                    onChange={(e) => setAuditAbnormalOnly(e.target.checked)}
-                    className="w-3.5 h-3.5 accent-indigo-600 rounded cursor-pointer"
-                  />
-                  <span className={mutedText}>{isKo ? '이상 항목만 보기' : 'Abnormal checks only'}</span>
-                </label>
+            {/* Segmented Summary-First View Switcher */}
+            <div
+              role="tablist"
+              aria-label={isKo ? '진단 결과 보기 전환' : 'Diagnostic Results View'}
+              className={`flex flex-wrap items-center justify-between gap-2 p-1 rounded-xl border ${
+                isLight ? 'bg-slate-100/80 border-slate-200' : 'bg-slate-950/70 border-white/10'
+              }`}
+            >
+              <div className="flex flex-wrap items-center gap-1">
                 <button
                   type="button"
-                  onClick={() => setAllAuditsExpanded(true)}
-                  className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer ${
-                    isLight ? 'bg-slate-50 border-slate-300 text-slate-700 hover:bg-slate-100' : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
+                  role="tab"
+                  aria-selected={resultsViewTab === 'summary'}
+                  onClick={() => setResultsViewTab('summary')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                    resultsViewTab === 'summary'
+                      ? isLight
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'bg-indigo-600 text-white'
+                      : isLight
+                      ? 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                      : 'text-slate-400 hover:text-slate-200 hover:bg-white/5'
                   }`}
                 >
-                  {isKo ? '모두 펼치기' : 'Expand All'}
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>{isKo ? '요약 (기본)' : 'Summary'}</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => setAllAuditsExpanded(false)}
-                  className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer ${
-                    isLight ? 'bg-slate-50 border-slate-300 text-slate-700 hover:bg-slate-100' : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
+                  role="tab"
+                  aria-selected={resultsViewTab === 'details'}
+                  onClick={() => setResultsViewTab('details')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                    resultsViewTab === 'details'
+                      ? isLight
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'bg-indigo-600 text-white'
+                      : isLight
+                      ? 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                      : 'text-slate-400 hover:text-slate-200 hover:bg-white/5'
                   }`}
                 >
-                  {isKo ? '모두 접기' : 'Collapse All'}
+                  <ListChecks className="w-3.5 h-3.5" />
+                  <span>
+                    {isKo
+                      ? `상세 문제 · 8대 영역 (${activeReportIssues.length})`
+                      : `Details & Audit (${activeReportIssues.length})`}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={resultsViewTab === 'recovery'}
+                  onClick={() => setResultsViewTab('recovery')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                    resultsViewTab === 'recovery'
+                      ? isLight
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'bg-indigo-600 text-white'
+                      : isLight
+                      ? 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                      : 'text-slate-400 hover:text-slate-200 hover:bg-white/5'
+                  }`}
+                >
+                  <Wrench className="w-3.5 h-3.5" />
+                  <span>{isKo ? '백업 롤백 · WinPE 복구' : 'Rollback & WinPE Boot'}</span>
                 </button>
               </div>
+              <span className={`px-2 text-[11px] font-mono tabular-nums ${mutedText}`}>
+                {report.overallHealthScore}/100 · {report.totalHealthy}/{report.totalChecks}
+              </span>
             </div>
 
-            {/* Domain Breakdown & Expandable Probe Audit Logs */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {report.domainSummaries.map((domSum) => {
-                const domMeta = SCAN_DOMAINS_META.find((d) => d.id === domSum.domain);
-                const isAuditExpanded = Boolean(expandedAuditDomains[domSum.domain]);
-                const visibleChecks = auditAbnormalOnly
-                  ? domSum.checks.filter((c) => c.status !== 'passed')
-                  : domSum.checks;
-                const domainActiveIssueCount = domSum.issues.filter((i) => !ignoredIssueIds.includes(i.id)).length;
-                const isRescanningThis = rescanningDomainId === domSum.domain;
+            {resultsViewTab === 'summary' && (
+              <DiagnosticResultsSummaryView
+                isLight={isLight}
+                isKo={isKo}
+                mutedText={mutedText}
+                isBusy={isBusy}
+                isExecuting={isExecuting}
+                report={report}
+                activeReportIssues={activeReportIssues}
+                ignoredReportIssues={ignoredReportIssues}
+                selectedIssues={selectedIssues}
+                helpMap={helpMap}
+                issueDeltaFromPrevious={issueDeltaFromPrevious}
+                activeComparisonDiff={activeComparisonDiff}
+                baselineCandidates={baselineCandidates}
+                activeBaselineEntry={activeBaselineEntry}
+                showResolvedDiff={showResolvedDiff}
+                reportProbeSummary={reportProbeSummary}
+                rollbackCount={rollbackSnapshots.length}
+                onSelectBaseline={setComparisonBaselineId}
+                onToggleResolvedDiff={() => setShowResolvedDiff((prev) => !prev)}
+                onApplyAndVerify={handleApplyAndVerify}
+                onSwitchToDetails={() => setResultsViewTab('details')}
+                onSwitchToIgnored={() => {
+                  setShowIgnored(true);
+                  setResultsViewTab('details');
+                }}
+                onOpenRollbackModal={() => setShowRollbackDrawer(true)}
+              />
+            )}
 
-                return (
-                  <div
-                    key={domSum.domain}
-                    className={`p-3.5 rounded-xl border space-y-2.5 ${
-                      isLight ? 'bg-slate-50/70 border-slate-200' : 'bg-slate-950/45 border-white/10'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-xs font-bold truncate">
-                          {domMeta ? (isKo ? domMeta.titleKo : domMeta.titleEn) : domSum.domain}
-                        </div>
-                        <div className={`text-[11px] font-mono tabular-nums mt-0.5 ${mutedText}`}>
-                          {domSum.healthyCount}/{domSum.totalChecks} {isKo ? '통과' : 'passed'} · {domSum.durationMs}ms
-                          {domainActiveIssueCount > 0 && (
-                            <span className={`ml-1.5 font-semibold ${isLight ? 'text-amber-700' : 'text-amber-400'}`}>
-                              · {isKo ? `문제 ${domainActiveIssueCount}건` : `${domainActiveIssueCount} issue`}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <span
-                          className={`text-xs font-mono font-bold tabular-nums mr-1 ${
-                            domSum.healthPercent >= 90
-                              ? (isLight ? 'text-emerald-700' : 'text-emerald-400')
-                              : domSum.healthPercent >= 70
-                              ? (isLight ? 'text-amber-700' : 'text-amber-400')
-                              : (isLight ? 'text-rose-700' : 'text-rose-400')
-                          }`}
-                        >
-                          {domSum.healthPercent}%
-                        </span>
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => handleRescanSingleDomain(domSum.domain)}
-                          aria-label={isKo ? `${domMeta?.titleKo || domSum.domain} 단독 재스캔` : `Re-scan ${domSum.domain}`}
-                          title={isKo ? '이 영역만 재스캔' : 'Re-scan this domain'}
-                          className={`p-1.5 rounded-lg border cursor-pointer transition-colors disabled:opacity-50 ${
-                            isLight
-                              ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
-                              : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
-                          }`}
-                        >
-                          <RefreshCw className={`w-3.5 h-3.5 ${isRescanningThis ? 'animate-spin text-emerald-500' : ''}`} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => toggleAuditDomain(domSum.domain)}
-                          aria-expanded={isAuditExpanded}
-                          className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-                            isLight
-                              ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
-                              : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
-                          }`}
-                        >
-                          <span>{isKo ? '세부 점검' : 'Audit'}</span>
-                          <ChevronDown className={`w-3 h-3 transition-transform duration-150 ${isAuditExpanded ? 'rotate-180' : ''}`} />
-                        </button>
-                      </div>
-                    </div>
+            {resultsViewTab === 'details' && (
+              <DiagnosticIssuesAuditView
+                isLight={isLight}
+                isKo={isKo}
+                mutedText={mutedText}
+                phase={phase}
+                isBusy={isBusy}
+                isExecuting={isExecuting}
+                report={report}
+                activeSpecCtx={activeSpecCtx}
+                activeReportIssues={activeReportIssues}
+                ignoredReportIssues={ignoredReportIssues}
+                ignoredIssueIds={ignoredIssueIds}
+                selectedIssueIds={selectedIssueIds}
+                selectedIssues={selectedIssues}
+                visiblePool={visiblePool}
+                filteredIssues={filteredIssues}
+                issueSearch={issueSearch}
+                severityFilter={severityFilter}
+                domainFilter={domainFilter}
+                showIgnored={showIgnored}
+                auditAbnormalOnly={auditAbnormalOnly}
+                expandedAuditDomains={expandedAuditDomains}
+                expandedTechIds={expandedTechIds}
+                rescanningDomainId={rescanningDomainId}
+                issueStates={issueStates}
+                failedReasons={failedReasons}
+                copiedCmdKey={copiedCmdKey}
+                createRestoreBeforeApply={createRestoreBeforeApply}
+                restorePointState={restorePointState}
+                totalEstimatedSec={totalEstimatedSec}
+                activeComparisonDiff={activeComparisonDiff}
+                issueClusterTitleMap={issueClusterTitleMap}
+                wizardIssues={wizardIssues}
+                helpMap={helpMap}
+                isIssueRebootRequired={isIssueRebootRequired}
+                getFailureGuidanceReason={getFailureGuidanceReason}
+                onOpenBsodLookup={() => setShowBsodLookup(true)}
+                onOpenWizardModal={(payload) =>
+                  openModal('WIZARD_GUIDE', {
+                    issue: payload.issue,
+                    relatedIssues: payload.relatedIssues,
+                    onExecuteBuiltinFix: onExecuteFixRef.current
+                  })
+                }
+                onShowHelp={onShowHelp}
+                onExecuteBuiltinFix={onExecuteFixRef.current}
+                onMarkResolvedPreviewKey={(fixKey) => resolvedPreviewKeysRef.current.add(fixKey)}
+                onApplySingleIssue={applySingleIssue}
+                onApplyAndVerify={handleApplyAndVerify}
+                onCreateRestoreChange={setCreateRestoreBeforeApply}
+                onSelectAllIssues={selectAllIssues}
+                onSelectSafeIssues={selectSafeIssues}
+                onClearIssueSelection={clearIssueSelection}
+                onIssueSearchChange={setIssueSearch}
+                onSeverityFilterChange={setSeverityFilter}
+                onDomainFilterChange={setDomainFilter}
+                onToggleShowIgnored={() => setShowIgnored((prev) => !prev)}
+                onClearIgnored={handleClearIgnored}
+                onToggleIssueSelection={toggleIssueSelection}
+                onToggleTechDetail={toggleTechDetail}
+                onToggleIgnore={handleToggleIgnore}
+                onCopyCommand={handleCopyCommand}
+                onOpenPreviewModal={(issues) =>
+                  setPreviewCommandModal({
+                    mode: 'inspect',
+                    issues,
+                    autoBackupRegistry: true
+                  })
+                }
+                onAuditAbnormalOnlyChange={setAuditAbnormalOnly}
+                onSetAllAuditsExpanded={setAllAuditsExpanded}
+                onToggleAuditDomain={toggleAuditDomain}
+                onRescanSingleDomain={handleRescanSingleDomain}
+              />
+            )}
 
-                    {isAuditExpanded && (
-                      <div className={`pt-2 border-t space-y-1.5 ${isLight ? 'border-slate-200' : 'border-white/10'}`}>
-                        {visibleChecks.length === 0 ? (
-                          <div className={`text-[11px] py-1 ${mutedText}`}>
-                            {isKo ? '이 영역에서 감지된 이상 점검 항목이 없습니다.' : 'No abnormal checks in this domain.'}
-                          </div>
-                        ) : (
-                          visibleChecks.map((chk) => (
-                            <div key={chk.id} className="flex items-start justify-between gap-2 text-[11px]">
-                              <div className="flex items-center gap-1.5 min-w-0">
-                                {chk.status === 'passed' ? (
-                                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                                ) : chk.status === 'warning' ? (
-                                  <AlertCircle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                                ) : (
-                                  <AlertTriangle className="w-3.5 h-3.5 text-rose-500 shrink-0" />
-                                )}
-                                <span className="truncate">{isKo ? chk.labelKo : chk.labelEn}</span>
-                              </div>
-                              <span className={`font-mono tabular-nums text-right shrink-0 ${mutedText}`}>
-                                {isKo ? chk.measuredKo : chk.measuredEn}
-                              </span>
-                            </div>
-                          ))
-                        )}
-                      </div>
-                    )}
+            {resultsViewTab === 'recovery' && (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div
+                  className={`p-4 rounded-xl border space-y-2.5 ${
+                    isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-white/10'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 text-xs font-bold">
+                    <RotateCcw className="w-4 h-4 text-emerald-500 shrink-0" />
+                    <span>{isKo ? '자동 백업 · 원클릭 롤백' : 'Pre-Batch Rollback'}</span>
                   </div>
-                );
-              })}
-            </div>
-
-            {activeReportIssues.length === 0 && !showIgnored ? (
-              <div
-                className={`p-6 rounded-xl border flex flex-wrap items-center justify-between gap-3 ${
-                  reportProbeSummary?.allProbesFailed
-                    ? isLight
-                      ? 'bg-rose-50/80 border-rose-200 text-rose-900'
-                      : 'bg-rose-950/30 border-rose-500/35 text-rose-100'
-                    : reportProbeSummary?.anyProbeFailed
-                    ? isLight
-                      ? 'bg-amber-50/80 border-amber-200 text-amber-900'
-                      : 'bg-amber-950/30 border-amber-500/35 text-amber-100'
-                    : isLight
-                    ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
-                    : 'bg-emerald-950/25 border-emerald-500/30 text-emerald-100'
-                }`}
-              >
-                <div className="flex items-center gap-3">
-                  {reportProbeSummary?.allProbesFailed ? (
-                    <XCircle className="w-6 h-6 text-rose-500 shrink-0" />
-                  ) : reportProbeSummary?.anyProbeFailed ? (
-                    <AlertTriangle className="w-6 h-6 text-amber-500 shrink-0" />
-                  ) : (
-                    <CheckCircle2 className="w-6 h-6 text-emerald-500 shrink-0" />
-                  )}
-                  <div>
-                    <div className="text-sm font-bold">
-                      {reportProbeSummary?.allProbesFailed
-                        ? isKo
-                          ? '진단 프로브 실행에 실패하여 Windows 상태를 판정할 수 없습니다'
-                          : 'Diagnostic probes failed — unable to verify Windows health'
-                        : reportProbeSummary?.anyProbeFailed
-                        ? isKo
-                          ? `${reportProbeSummary.failedDomainCount}개 영역의 프로브 실행이 제한되어 일부만 점검되었습니다`
-                          : `${reportProbeSummary.failedDomainCount} domain probe(s) were restricted — partial scan only`
-                        : isKo
-                        ? '선택한 모든 Windows 영역이 정상 상태입니다'
-                        : 'All checked Windows areas look healthy'}
-                    </div>
-                    <p
-                      className={`text-xs mt-0.5 ${
-                        reportProbeSummary?.allProbesFailed
-                          ? isLight
-                            ? 'text-rose-800'
-                            : 'text-rose-200/85'
-                          : reportProbeSummary?.anyProbeFailed
-                          ? isLight
-                            ? 'text-amber-800'
-                            : 'text-amber-200/85'
-                          : isLight
-                          ? 'text-emerald-800'
-                          : 'text-emerald-200/80'
-                      }`}
-                    >
-                      {reportProbeSummary?.allProbesFailed || reportProbeSummary?.anyProbeFailed
-                        ? isKo
-                          ? `원인: ${reportProbeSummary.firstErrorKo} · 상단에서 올바른 대상 Windows 드라이브(${report.targetDrive}) 선택, CMD/PowerShell 실행 환경 및 관리자 권한을 확인하세요.`
-                          : `Reason: ${reportProbeSummary.firstErrorEn} — verify target OS drive (${report.targetDrive}), CMD/PowerShell access, and Admin privileges.`
-                        : isKo
-                        ? `${report.totalChecks}개 세부 점검(${report.timestamp})에서 즉시 수리가 필요한 이상이 발견되지 않았습니다.`
-                        : `${report.totalChecks} probes (${report.timestamp}) completed with zero active errors detected.`}
-                    </p>
-                  </div>
-                </div>
-                {ignoredReportIssues.length > 0 && (
+                  <p className={`text-xs leading-relaxed ${mutedText}`}>
+                    {isKo
+                      ? `보관된 스냅샷 ${rollbackSnapshots.length}건 · 일괄 복구 직전 레지스트리(.reg)와 서비스 시작유형을 안전하게 되돌릴 수 있습니다.`
+                      : `${rollbackSnapshots.length} snapshot(s) stored · Revert .reg keys & service states in one click.`}
+                  </p>
                   <button
                     type="button"
-                    onClick={() => setShowIgnored(true)}
-                    className={`px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
-                      isLight ? 'bg-white border-emerald-300 text-emerald-900' : 'bg-white/10 border-white/15 text-white'
-                    }`}
+                    onClick={() => setShowRollbackDrawer(true)}
+                    className="w-full px-3 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer transition-colors"
                   >
-                    {isKo ? `무시한 항목 ${ignoredReportIssues.length}건 보기` : `View ${ignoredReportIssues.length} ignored`}
+                    {isKo ? '롤백 관리자 열기' : 'Open Rollback Manager'}
                   </button>
-                )}
-              </div>
-            ) : (
-              <>
-                {/* Batch Action & Pre-Fix Safety Bar */}
-                {!showIgnored && activeReportIssues.length > 0 && (
-                  <div
-                    className={`p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-3 ${
-                      isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-white/10'
-                    }`}
+                </div>
+
+                <div
+                  className={`p-4 rounded-xl border space-y-2.5 ${
+                    isLight ? 'bg-amber-50/50 border-amber-200' : 'bg-amber-950/20 border-amber-500/30'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 text-xs font-bold">
+                    <HardDrive className="w-4 h-4 text-amber-500 shrink-0" />
+                    <span>{isKo ? 'WinPE EFI/BCD · 드라이버 제거' : 'WinPE EFI/BCD & Drivers'}</span>
+                  </div>
+                  <p className={`text-xs leading-relaxed ${mutedText}`}>
+                    {isKo
+                      ? `대상 ${report.targetDrive || 'C:'} 기준 GPT EFI 파티션 마운트·BCD 재구축 및 문제 oem*.inf 드라이버 제거를 수행합니다.`
+                      : `Rebuild UEFI/BIOS BCD bootloader on ${report.targetDrive || 'C:'} and remove problematic oem*.inf drivers.`}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setShowWinpeBootDrawer(true)}
+                    className="w-full px-3 py-2 rounded-lg text-xs font-semibold bg-amber-600 hover:bg-amber-500 text-white cursor-pointer transition-colors"
                   >
-                    <div className="flex flex-wrap items-center gap-3">
-                      <label
-                        className={`inline-flex items-center gap-2 text-xs font-semibold ${
-                          activeSpecCtx.isOfflineTarget ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'
-                        }`}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={createRestoreBeforeApply && !activeSpecCtx.isOfflineTarget}
-                          disabled={isBusy || activeSpecCtx.isOfflineTarget}
-                          onChange={(e) => setCreateRestoreBeforeApply(e.target.checked)}
-                          className="w-4 h-4 accent-indigo-600 rounded cursor-pointer disabled:cursor-not-allowed"
-                        />
-                        <ShieldCheck className={`w-4 h-4 ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`} />
-                        <span>
-                          {activeSpecCtx.isOfflineTarget
-                            ? (isKo
-                                ? `오프라인 대상(${activeSpecCtx.targetDrive}) 복원 지점 자동 생략`
-                                : `Restore point skipped for offline target (${activeSpecCtx.targetDrive})`)
-                            : (isKo
-                                ? '적용 전 시스템 복원 지점 자동 생성 (권장)'
-                                : 'Create system restore point before applying')}
-                        </span>
-                      </label>
-                      {restorePointState === 'creating' && (
-                        <span className="text-xs text-indigo-400 inline-flex items-center gap-1">
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          <span>{isKo ? '복원 지점 생성 중...' : 'Creating restore point...'}</span>
-                        </span>
-                      )}
-                      {restorePointState === 'created' && (
-                        <span className="text-xs text-emerald-400 font-semibold">
-                          {isKo ? '복원 지점 생성 완료' : 'Restore point saved'}
-                        </span>
-                      )}
-                      {restorePointState === 'failed' && (
-                        <span className="text-xs text-amber-400 font-semibold">
-                          {isKo ? '복원 지점 건너뜀 (시스템 보호 미활성)' : 'Restore point skipped (Protection disabled)'}
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={selectAllIssues}
-                        className={`px-2.5 py-1.5 min-h-[36px] rounded-lg border text-xs font-semibold whitespace-nowrap cursor-pointer ${
-                          isLight ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100' : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
-                        }`}
-                      >
-                        {isKo ? '전체 선택' : 'Select All'}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={selectSafeIssues}
-                        className={`px-2.5 py-1.5 min-h-[36px] rounded-lg border text-xs font-semibold whitespace-nowrap cursor-pointer ${
-                          isLight ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100' : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
-                        }`}
-                      >
-                        {isKo ? '안전 항목만' : 'Safe Only'}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={clearIssueSelection}
-                        className={`px-2.5 py-1.5 min-h-[36px] rounded-lg border text-xs font-semibold whitespace-nowrap cursor-pointer ${
-                          isLight ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100' : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
-                        }`}
-                      >
-                        {isKo ? '선택 해제' : 'Clear'}
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={selectedIssues.length === 0 || isBusy || isExecuting}
-                        onClick={() => handleApplyAndVerify(selectedIssues)}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[38px] rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                      >
-                        {phase === 'applying' ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
-                          <RefreshCw className="w-3.5 h-3.5" />
-                        )}
-                        <span>
-                          {phase === 'applying'
-                            ? (isKo ? '선택 해결 적용 중...' : 'Applying fixes...')
-                            : (isKo
-                                ? `선택 ${selectedIssues.length}개 적용 + 자동 재스캔 (~${totalEstimatedSec}s)`
-                                : `Apply ${selectedIssues.length} & Verify (~${totalEstimatedSec}s)`)}
-                        </span>
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {/* Search + Domain Filter + Severity Filter + Ignored Toggle */}
-                <div className="space-y-2.5">
-                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
-                    <div className="relative flex-1 max-w-md">
-                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <input
-                        type="text"
-                        value={issueSearch}
-                        onChange={(e) => setIssueSearch(e.target.value)}
-                        placeholder={isKo ? '감지된 오류 제목 · 근거 · 키 검색...' : 'Filter issues by keyword, evidence or key...'}
-                        aria-label={isKo ? '감지된 오류 검색' : 'Filter detected issues'}
-                        className={`w-full pl-8 pr-8 py-1.5 min-h-[36px] rounded-lg border text-xs outline-none transition-colors ${
-                          isLight
-                            ? 'bg-slate-50 border-slate-300 text-slate-900 placeholder:text-slate-500 focus:bg-white focus:border-indigo-500'
-                            : 'bg-slate-950/60 border-white/15 text-slate-100 placeholder:text-slate-400 focus:border-indigo-400'
-                        }`}
-                      />
-                      {issueSearch && (
-                        <button
-                          type="button"
-                          onClick={() => setIssueSearch('')}
-                          aria-label={isKo ? '검색어 지우기' : 'Clear search'}
-                          className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-200 cursor-pointer"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-
-                    {ignoredReportIssues.length > 0 && (
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          aria-pressed={showIgnored}
-                          onClick={() => setShowIgnored((prev) => !prev)}
-                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-lg border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-                            showIgnored
-                              ? 'bg-amber-600 border-amber-500 text-white'
-                              : isLight
-                              ? 'bg-slate-50 border-slate-300 text-slate-700 hover:bg-slate-100'
-                              : 'bg-white/5 border-white/15 text-slate-300 hover:bg-white/10'
-                          }`}
-                        >
-                          <EyeOff className="w-3.5 h-3.5" />
-                          <span>
-                            {showIgnored
-                              ? (isKo ? '활성 문제 목록으로 돌아가기' : 'Back to Active Issues')
-                              : (isKo ? `무시됨 (${ignoredReportIssues.length})` : `Ignored (${ignoredReportIssues.length})`)}
-                          </span>
-                        </button>
-                        {showIgnored && (
-                          <button
-                            type="button"
-                            onClick={handleClearIgnored}
-                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[36px] rounded-lg border text-xs font-semibold whitespace-nowrap cursor-pointer ${
-                              isLight ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100' : 'bg-white/5 border-white/15 text-slate-300 hover:bg-white/10'
-                            }`}
-                          >
-                            <RotateCcw className="w-3.5 h-3.5" />
-                            <span>{isKo ? '전체 복원' : 'Restore All'}</span>
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Domain & Severity Filter Rows */}
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={isKo ? '심각도 필터' : 'Severity Filter'}>
-                      {(
-                        [
-                          { id: 'all', labelKo: '전체', labelEn: 'All', count: visiblePool.length },
-                          {
-                            id: 'critical',
-                            labelKo: '즉시 조치',
-                            labelEn: 'Critical',
-                            count: visiblePool.filter((i) => i.severity === 'critical').length
-                          },
-                          {
-                            id: 'warning',
-                            labelKo: '권장 조치',
-                            labelEn: 'Warning',
-                            count: visiblePool.filter((i) => i.severity === 'warning').length
-                          },
-                          {
-                            id: 'info',
-                            labelKo: '최적화',
-                            labelEn: 'Recommended',
-                            count: visiblePool.filter((i) => i.severity === 'info').length
-                          }
-                        ] as const
-                      ).map((f) => {
-                        if (f.id !== 'all' && f.count === 0) return null;
-                        const active = severityFilter === f.id;
-                        return (
-                          <button
-                            key={f.id}
-                            type="button"
-                            aria-pressed={active}
-                            onClick={() => setSeverityFilter(f.id)}
-                            className={`px-3 py-1.5 min-h-[34px] rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-                              active
-                                ? 'bg-indigo-600 text-white'
-                                : isLight
-                                ? 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                                : 'bg-white/5 text-slate-300 hover:bg-white/10'
-                            }`}
-                          >
-                            <span>{isKo ? f.labelKo : f.labelEn}</span>
-                            <span className="ml-1.5 text-[11px] opacity-75 font-mono tabular-nums">{f.count}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={isKo ? '영역 필터' : 'Domain Filter'}>
-                      <button
-                        type="button"
-                        aria-pressed={domainFilter === 'all'}
-                        onClick={() => setDomainFilter('all')}
-                        className={`px-2.5 py-1.5 min-h-[34px] rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-                          domainFilter === 'all'
-                            ? 'bg-emerald-600 text-white'
-                            : isLight
-                            ? 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                            : 'bg-white/5 text-slate-300 hover:bg-white/10'
-                        }`}
-                      >
-                        {isKo ? '모든 영역' : 'All Domains'}
-                      </button>
-                      {SCAN_DOMAINS_META.map((dom) => {
-                        const cnt = visiblePool.filter((i) => i.domain === dom.id).length;
-                        if (cnt === 0) return null;
-                        const active = domainFilter === dom.id;
-                        return (
-                          <button
-                            key={dom.id}
-                            type="button"
-                            aria-pressed={active}
-                            onClick={() => setDomainFilter(dom.id)}
-                            className={`px-2.5 py-1.5 min-h-[34px] rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-                              active
-                                ? 'bg-emerald-600 text-white'
-                                : isLight
-                                ? 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                                : 'bg-white/5 text-slate-300 hover:bg-white/10'
-                            }`}
-                          >
-                            <span>{isKo ? dom.titleKo.split('·')[0].trim() : dom.titleEn.split(',')[0]}</span>
-                            <span className="ml-1 text-[11px] opacity-75 font-mono tabular-nums">{cnt}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
+                    {isKo ? '부트 · 드라이버 복구 열기' : 'Open Boot & Driver Tools'}
+                  </button>
                 </div>
 
-                {/* Detected Issues List */}
-                <div className="space-y-2.5">
-                  {filteredIssues.length === 0 ? (
-                    <div className={`p-6 rounded-xl border text-center text-xs ${isLight ? 'bg-slate-50 border-slate-200 text-slate-600' : 'bg-slate-950/40 border-white/10 text-slate-400'}`}>
-                      {isKo ? '현재 필터 조건에 해당하는 항목이 없습니다.' : 'No issues match the current filters.'}
-                    </div>
-                  ) : (
-                    filteredIssues.map((issue) => {
-                      const isIgnored = ignoredIssueIds.includes(issue.id);
-                      const isChecked = !isIgnored && selectedIssueIds.includes(issue.id);
-                      const fixInfo = helpMap[issue.recommendedFixKey];
-                      const domainMeta = SCAN_DOMAINS_META.find((d) => d.id === issue.domain);
-                      const itemState = issueStates[issue.id] || 'pending';
-                      const isTechExpanded = Boolean(expandedTechIds[issue.id]);
-                      const matchedGuides = matchWizardIssuesForScanIssue(wizardIssues, issue, 3);
-                      const isNewVsBaseline = Boolean(activeComparisonDiff?.hasDetailedBaseline && activeComparisonDiff.newIssueIds.includes(issue.id));
-                      const isRecurringVsBaseline = Boolean(activeComparisonDiff?.hasDetailedBaseline && activeComparisonDiff.recurringIssueIds.includes(issue.id));
-                      const clusterTitle = issueClusterTitleMap.get(issue.id);
-
-                      const severityNode =
-                        issue.severity === 'critical' ? (
-                          <span className={`inline-flex items-center gap-1 text-xs font-bold ${isLight ? 'text-rose-700' : 'text-rose-400'}`}>
-                            <AlertTriangle className="w-3.5 h-3.5" />
-                            <span>{isKo ? '즉시 조치 필요' : 'Critical'}</span>
-                          </span>
-                        ) : issue.severity === 'warning' ? (
-                          <span className={`inline-flex items-center gap-1 text-xs font-bold ${isLight ? 'text-amber-700' : 'text-amber-400'}`}>
-                            <AlertCircle className="w-3.5 h-3.5" />
-                            <span>{isKo ? '권장 조치' : 'Warning'}</span>
-                          </span>
-                        ) : (
-                          <span className={`inline-flex items-center gap-1 text-xs font-bold ${isLight ? 'text-sky-700' : 'text-sky-400'}`}>
-                            <Info className="w-3.5 h-3.5" />
-                            <span>{isKo ? '최적화 권장' : 'Recommended'}</span>
-                          </span>
-                        );
-
-                      return (
-                        <div
-                          key={issue.id}
-                          className={`p-4 rounded-xl border flex flex-col gap-3 transition-colors ${
-                            isChecked
-                              ? isLight
-                                ? 'bg-indigo-50/40 border-indigo-300'
-                                : 'bg-indigo-950/20 border-indigo-500/35'
-                              : isLight
-                              ? 'bg-slate-50/60 border-slate-200'
-                              : 'bg-slate-950/55 border-white/10'
-                          }`}
-                        >
-                          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-                            <div className="flex items-start gap-3 min-w-0 flex-1">
-                              {!isIgnored && (
-                                <input
-                                  type="checkbox"
-                                  checked={isChecked}
-                                  disabled={isBusy}
-                                  onChange={() => toggleIssueSelection(issue.id)}
-                                  aria-label={isKo ? issue.titleKo : issue.titleEn}
-                                  className="mt-1 w-4 h-4 accent-indigo-600 rounded cursor-pointer shrink-0"
-                                />
-                              )}
-                              <div className="min-w-0 flex-1 space-y-1">
-                                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-                                  {severityNode}
-                                  {isNewVsBaseline && (
-                                    <>
-                                      <span aria-hidden="true" className={mutedText}>·</span>
-                                      <span className={`font-bold ${isLight ? 'text-amber-700' : 'text-amber-300'}`}>
-                                        {isKo ? '신규 발생' : 'New'}
-                                      </span>
-                                    </>
-                                  )}
-                                  {isRecurringVsBaseline && (
-                                    <>
-                                      <span aria-hidden="true" className={mutedText}>·</span>
-                                      <span className={`font-semibold ${isLight ? 'text-indigo-700' : 'text-indigo-300'}`}>
-                                        {isKo ? '지속/재발' : 'Recurring'}
-                                      </span>
-                                    </>
-                                  )}
-                                  <span aria-hidden="true" className={mutedText}>·</span>
-                                  <span className={mutedText}>
-                                    {domainMeta ? (isKo ? domainMeta.titleKo : domainMeta.titleEn) : issue.domain}
-                                  </span>
-                                  {clusterTitle && (
-                                    <>
-                                      <span aria-hidden="true" className={mutedText}>·</span>
-                                      <span className={`truncate max-w-[260px] ${mutedText}`}>{clusterTitle}</span>
-                                    </>
-                                  )}
-                                  <span aria-hidden="true" className={mutedText}>·</span>
-                                  <span className={mutedText}>
-                                    {isIssueRebootRequired(issue)
-                                      ? (isKo ? '재부팅 권장' : 'Reboot recommended')
-                                      : (isKo ? '재부팅 없이 즉시 적용' : 'No reboot needed')}
-                                  </span>
-                                  {issue.estimatedSec && (
-                                    <>
-                                      <span aria-hidden="true" className={mutedText}>·</span>
-                                      <span className={`font-mono tabular-nums ${mutedText}`}>
-                                        {`~${issue.estimatedSec}s`}
-                                      </span>
-                                    </>
-                                  )}
-                                </div>
-
-                                <h4 className={`text-sm font-bold leading-snug ${isLight ? 'text-slate-900' : 'text-white'}`}>
-                                  {isKo ? issue.titleKo : issue.titleEn}
-                                </h4>
-
-                                <p className={`text-xs leading-relaxed ${mutedText}`}>
-                                  {isKo ? `감지 근거: ${issue.evidenceKo}` : `Evidence: ${issue.evidenceEn}`}
-                                </p>
-
-                                <p className={`text-xs leading-relaxed ${mutedText}`}>
-                                  {isKo ? `영향 분석: ${issue.impactKo}` : `Impact: ${issue.impactEn}`}
-                                </p>
-
-                                {fixInfo && (
-                                  <p className={`text-xs font-medium ${isLight ? 'text-indigo-700' : 'text-indigo-300'}`}>
-                                    {isKo ? `연결된 해결 방법: ${fixInfo.title}` : `Matched fix: ${fixInfo.title}`}
-                                  </p>
-                                )}
-
-                                {matchedGuides.length > 0 && (
-                                  <p className={`text-xs ${isLight ? 'text-emerald-700' : 'text-emerald-300'}`}>
-                                    {isKo
-                                      ? `수집 가이드 매칭: ${matchedGuides[0].title}${matchedGuides.length > 1 ? ` 외 ${matchedGuides.length - 1}건` : ''}`
-                                      : `Knowledge guide: ${matchedGuides[0].titleEn}${matchedGuides.length > 1 ? ` (+${matchedGuides.length - 1})` : ''}`}
-                                  </p>
-                                )}
-                              </div>
-                            </div>
-
-                            <div className="flex flex-wrap items-center gap-1.5 shrink-0 pl-7 md:pl-0">
-                              {itemState === 'applying' && (
-                                <span className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-400 mr-1">
-                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                  <span>{isKo ? '적용 중' : 'Applying'}</span>
-                                </span>
-                              )}
-                              {itemState === 'applied' && (
-                                <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-400 mr-1">
-                                  <CheckCircle2 className="w-3.5 h-3.5" />
-                                  <span>{isKo ? '적용 완료' : 'Applied'}</span>
-                                </span>
-                              )}
-                              {itemState === 'failed' && (
-                                <span className="inline-flex items-center gap-1 text-xs font-semibold text-rose-400 mr-1">
-                                  <AlertTriangle className="w-3.5 h-3.5" />
-                                  <span>{isKo ? '실패' : 'Failed'}</span>
-                                </span>
-                              )}
-
-                              {matchedGuides.length > 0 && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    openModal('WIZARD_GUIDE', {
-                                      issue: matchedGuides[0],
-                                      relatedIssues: matchedGuides,
-                                      onExecuteBuiltinFix: onExecuteFixRef.current
-                                    })
-                                  }
-                                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[36px] rounded-lg border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-                                    isLight
-                                      ? 'bg-white border-emerald-300 text-emerald-700 hover:bg-emerald-50'
-                                      : 'bg-white/5 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/15'
-                                  }`}
-                                >
-                                  <BookOpen className="w-3.5 h-3.5" />
-                                  <span>
-                                    {isKo
-                                      ? `수집 가이드 (${matchedGuides.length})`
-                                      : `Guides (${matchedGuides.length})`}
-                                  </span>
-                                </button>
-                              )}
-
-                              {fixInfo && (
-                                <button
-                                  type="button"
-                                  onClick={() => toggleTechDetail(issue.id)}
-                                  aria-expanded={isTechExpanded}
-                                  title={isKo ? '기술 세부 및 실행 명령 확인' : 'View technical details'}
-                                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[36px] rounded-lg border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-                                    isTechExpanded
-                                      ? 'bg-indigo-600 border-indigo-500 text-white'
-                                      : isLight
-                                      ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
-                                      : 'bg-white/5 border-white/15 text-slate-300 hover:bg-white/10'
-                                  }`}
-                                >
-                                  <Terminal className="w-3.5 h-3.5" />
-                                  <span>{isKo ? '명령·세부' : 'Cmd / Spec'}</span>
-                                </button>
-                              )}
-
-                              <button
-                                type="button"
-                                onClick={() => handleToggleIgnore(issue.id)}
-                                title={isIgnored ? (isKo ? '이 문제 다시 포함' : 'Restore issue') : (isKo ? '이 문제 무시하기' : 'Ignore this issue')}
-                                className={`inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[36px] rounded-lg border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-                                  isLight
-                                    ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
-                                    : 'bg-white/5 border-white/15 text-slate-300 hover:bg-white/10'
-                                }`}
-                              >
-                                {isIgnored ? <RotateCcw className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-                                <span>{isIgnored ? (isKo ? '복원' : 'Restore') : (isKo ? '무시' : 'Ignore')}</span>
-                              </button>
-
-                              {onShowHelp && fixInfo && (
-                                <button
-                                  type="button"
-                                  onClick={() => onShowHelp(issue.recommendedFixKey, fixInfo.title, fixInfo.description)}
-                                  aria-label={isKo ? `${fixInfo.title} 가이드 보기` : `Guide for ${fixInfo.title}`}
-                                  className={`p-2 min-w-[36px] min-h-[36px] rounded-lg border flex items-center justify-center cursor-pointer transition-colors ${
-                                    isLight
-                                      ? 'bg-white border-slate-300 text-slate-600 hover:text-indigo-700'
-                                      : 'bg-white/5 border-white/15 text-slate-300 hover:text-indigo-300'
-                                  }`}
-                                >
-                                  <HelpCircle className="w-4 h-4" />
-                                </button>
-                              )}
-
-                              {!isIgnored && (
-                                <button
-                                  type="button"
-                                  disabled={isBusy || isExecuting || itemState === 'applying'}
-                                  onClick={() => applySingleIssue(issue)}
-                                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-lg border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50 ${
-                                    isLight
-                                      ? 'bg-white border-slate-300 text-slate-800 hover:bg-indigo-50 hover:border-indigo-400'
-                                      : 'bg-white/5 border-white/15 text-slate-100 hover:bg-indigo-600/30 hover:border-indigo-400'
-                                  }`}
-                                >
-                                  <Play className="w-3 h-3" />
-                                  <span>{isKo ? '단독 적용' : 'Apply One'}</span>
-                                </button>
-                              )}
-                            </div>
-                          </div>
-
-                          {/* Failure Action Guidance + Wizard Fallback */}
-                          {itemState === 'failed' && (() => {
-                            const cmdSpec = getContextualFixCommandSpec(issue.recommendedFixKey, activeSpecCtx);
-                            return (
-                              <div
-                                role="alert"
-                                className={`p-3 rounded-lg border text-xs space-y-2 ${
-                                  isLight
-                                    ? 'bg-rose-50/80 border-rose-200 text-rose-950'
-                                    : 'bg-rose-950/30 border-rose-500/35 text-rose-100'
-                                }`}
-                              >
-                                <div className="flex items-start gap-2">
-                                  <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
-                                  <div className="space-y-1 flex-1 min-w-0">
-                                    <div className="font-bold">
-                                      {isKo ? '자동 복구 실패 안내 및 수동 대처 방법' : 'Remediation Failed — Recommended Next Steps'}
-                                    </div>
-                                    <p className={isLight ? 'text-rose-900' : 'text-rose-200/90'}>
-                                      {failedReasons[issue.id] || getFailureGuidanceReason(activeSpecCtx)}
-                                    </p>
-                                  </div>
-                                </div>
-                                <div className="flex flex-wrap items-center gap-1.5 pl-6">
-                                  {matchedGuides.length > 0 && (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        openModal('WIZARD_GUIDE', {
-                                          issue: matchedGuides[0],
-                                          relatedIssues: matchedGuides,
-                                          onExecuteBuiltinFix: onExecuteFixRef.current
-                                        })
-                                      }
-                                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 min-h-[32px] rounded-lg border text-xs font-semibold cursor-pointer ${
-                                        isLight
-                                          ? 'bg-white border-rose-300 text-indigo-700 hover:bg-indigo-50'
-                                          : 'bg-white/10 border-white/15 text-indigo-300 hover:bg-white/15'
-                                      }`}
-                                    >
-                                      <BookOpen className="w-3.5 h-3.5" />
-                                      <span>{isKo ? '관련 가이드 마법사 열기' : 'Open Troubleshooting Guide'}</span>
-                                    </button>
-                                  )}
-                                  {cmdSpec?.cmd && (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleCopyCommand(`fail-${issue.id}`, cmdSpec.cmd)}
-                                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 min-h-[32px] rounded-lg border text-xs font-semibold cursor-pointer ${
-                                        isLight
-                                          ? 'bg-white border-rose-300 text-slate-800 hover:bg-slate-50'
-                                          : 'bg-white/10 border-white/15 text-slate-100 hover:bg-white/15'
-                                      }`}
-                                    >
-                                      {copiedCmdKey === `fail-${issue.id}` ? (
-                                        <Check className="w-3.5 h-3.5 text-emerald-500" />
-                                      ) : (
-                                        <Copy className="w-3.5 h-3.5" />
-                                      )}
-                                      <span>
-                                        {copiedCmdKey === `fail-${issue.id}`
-                                          ? (isKo ? 'PowerShell 명령 복사됨' : 'Script Copied')
-                                          : (isKo ? 'PowerShell 명령 복사' : 'Copy PowerShell Script')}
-                                      </span>
-                                    </button>
-                                  )}
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setPreviewCommandModal({
-                                        mode: 'inspect',
-                                        issues: [issue],
-                                        autoBackupRegistry: true
-                                      })
-                                    }
-                                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 min-h-[32px] rounded-lg border text-xs font-semibold cursor-pointer ${
-                                      isLight
-                                        ? 'bg-white border-rose-300 text-slate-800 hover:bg-slate-50'
-                                        : 'bg-white/10 border-white/15 text-slate-100 hover:bg-white/15'
-                                    }`}
-                                  >
-                                    <Terminal className="w-3.5 h-3.5" />
-                                    <span>{isKo ? '명령어 자세히 보기' : 'Inspect Script'}</span>
-                                  </button>
-                                </div>
-                              </div>
-                            );
-                          })()}
-
-                          {/* Technical Specification & Live PowerShell Preview Drawer */}
-                          {isTechExpanded && fixInfo && (() => {
-                            const cmdSpec = getContextualFixCommandSpec(issue.recommendedFixKey, activeSpecCtx);
-                            const regKeys = cmdSpec?.cmd && !activeSpecCtx.isOfflineTarget
-                              ? extractRegistryKeysFromCommand(cmdSpec.cmd)
-                              : [];
-                            return (
-                              <div
-                                className={`p-3 rounded-lg border text-xs space-y-2 ${
-                                  isLight ? 'bg-white border-slate-200 text-slate-700' : 'bg-slate-900/90 border-white/10 text-slate-300'
-                                }`}
-                              >
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] tabular-nums">
-                                    <span>{isKo ? `해결 키: ${issue.recommendedFixKey}` : `Handler: ${issue.recommendedFixKey}`}</span>
-                                    <span aria-hidden="true">·</span>
-                                    <span>{isKo ? `위험 등급: ${fixInfo.riskLevel}` : `Risk: ${fixInfo.riskLevel}`}</span>
-                                    <span aria-hidden="true">·</span>
-                                    <span>{isKo ? `배치 안전성: ${issue.safeToBatch ? '안전' : '수동/주의 권장'}` : `Batch Safe: ${issue.safeToBatch ? 'Yes' : 'Caution'}`}</span>
-                                  </div>
-                                  {cmdSpec?.cmd && (
-                                    <div className="flex items-center gap-1.5">
-                                      <button
-                                        type="button"
-                                        onClick={() => handleCopyCommand(`spec-${issue.id}`, cmdSpec.cmd)}
-                                        className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-semibold cursor-pointer ${
-                                          isLight ? 'bg-slate-50 border-slate-300 text-slate-700 hover:bg-slate-100' : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
-                                        }`}
-                                      >
-                                        {copiedCmdKey === `spec-${issue.id}` ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
-                                        <span>{copiedCmdKey === `spec-${issue.id}` ? (isKo ? '복사됨' : 'Copied') : (isKo ? '명령 복사' : 'Copy Cmd')}</span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setPreviewCommandModal({
-                                            mode: 'inspect',
-                                            issues: [issue],
-                                            autoBackupRegistry: true
-                                          })
-                                        }
-                                        className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-semibold cursor-pointer ${
-                                          isLight ? 'bg-slate-50 border-slate-300 text-indigo-700 hover:bg-indigo-50' : 'bg-white/5 border-white/15 text-indigo-300 hover:bg-white/10'
-                                        }`}
-                                      >
-                                        <Terminal className="w-3 h-3" />
-                                        <span>{isKo ? '실행 전 미리보기' : 'Preview Modal'}</span>
-                                      </button>
-                                    </div>
-                                  )}
-                                </div>
-                                <p className={`leading-relaxed ${mutedText}`}>{fixInfo.technicalDetail}</p>
-                                {regKeys.length > 0 && (
-                                  <div className={`text-[11px] font-mono ${isLight ? 'text-amber-700' : 'text-amber-300'}`}>
-                                    {isKo ? `관련 레지스트리 백업 대상 (${regKeys.length}개): ` : `Registry backup targets (${regKeys.length}): `}
-                                    {regKeys.join(' | ')}
-                                  </div>
-                                )}
-                                {cmdSpec?.cmd && (
-                                  <pre
-                                    className={`p-2.5 rounded-lg border font-mono text-[11px] overflow-x-auto leading-relaxed ${
-                                      isLight ? 'bg-slate-50 border-slate-200 text-slate-800' : 'bg-slate-950 border-white/10 text-emerald-300'
-                                    }`}
-                                  >
-                                    {cmdSpec.cmd}
-                                  </pre>
-                                )}
-                              </div>
-                            );
-                          })()}
-                        </div>
-                      );
-                    })
-                  )}
+                <div
+                  className={`p-4 rounded-xl border space-y-2.5 ${
+                    isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-white/10'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 text-xs font-bold">
+                    <Database className="w-4 h-4 text-indigo-500 shrink-0" />
+                    <span>{isKo ? '오프라인 하이브 마운트 점검' : 'Offline Hive Mount Audit'}</span>
+                  </div>
+                  <p className={`text-xs leading-relaxed ${mutedText}`}>
+                    {isKo
+                      ? 'SYSTEM·SOFTWARE 오프라인 하이브를 마운트해 잠긴 부팅 설정과 손상 키를 직접 복구합니다.'
+                      : 'Mount offline SYSTEM/SOFTWARE registry hives to audit and repair unbootable OS keys.'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void handleRunHiveAudit()}
+                    className="w-full px-3 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer transition-colors"
+                  >
+                    {isKo ? '하이브 마운트 점검 실행' : 'Run Offline Hive Audit'}
+                  </button>
                 </div>
-              </>
+              </div>
             )}
           </div>
         )}
       </div>
+
+      <RollbackManagerDrawer
+        isOpen={showRollbackDrawer}
+        isKo={isKo}
+        snapshots={rollbackSnapshots}
+        onSnapshotsChange={setRollbackSnapshots}
+        onClose={() => setShowRollbackDrawer(false)}
+      />
+
+      <WinpeBootDriverDrawer
+        isOpen={showWinpeBootDrawer}
+        isKo={isKo}
+        targetDrive={(report?.targetDrive || targetDrive || 'C').replace(/[^A-Za-z]/g, '') || 'C'}
+        isOfflineTarget={Boolean(report?.isOfflineTarget ?? runtimeCtx.isOfflineTarget)}
+        onClose={() => setShowWinpeBootDrawer(false)}
+      />
 
       {/* Pre-Execution Command Preview & Registry Backup Confirmation Modal */}
       {previewCommandModal && (() => {
