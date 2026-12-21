@@ -352,11 +352,45 @@ export const DiagnosticResultsSummaryView: React.FC<DiagnosticResultsSummaryView
             </div>
           )}
 
-          {activeReportIssues.some((i) => i.policyLocked) && (
-            <div className={`pt-1.5 border-t text-xs font-semibold ${isLight ? 'border-emerald-200/70 text-amber-800' : 'border-emerald-500/20 text-amber-300'}`}>
-              {isKo
-                ? `조직 정책(GPO/MDM)으로 잠긴 ${activeReportIssues.filter((i) => i.policyLocked).length}건은 기본 일괄 복구에서 자동 제외되었습니다.`
-                : `${activeReportIssues.filter((i) => i.policyLocked).length} issue(s) locked by GPO/MDM policy were automatically excluded from batch repair.`}
+          {(env.isDomainOrMdmManaged || activeReportIssues.some((i) => i.policyLocked)) && (
+            <div
+              data-testid="managed-policy-summary-badge"
+              className={`pt-2 border-t flex flex-wrap items-center justify-between gap-2 text-xs ${
+                isLight ? 'border-emerald-200/70' : 'border-emerald-500/20'
+              }`}
+            >
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-bold text-[11px] border ${
+                    isLight
+                      ? 'bg-sky-50 border-sky-200 text-sky-900'
+                      : 'bg-sky-950/45 border-sky-500/35 text-sky-200'
+                  }`}
+                >
+                  {isKo
+                    ? `조직 정책 관리 (${env.domainOrTenantName || 'Intune / MDM · GPO'})`
+                    : `Managed Policy (${env.domainOrTenantName || 'Intune / MDM · GPO'})`}
+                </span>
+                <span
+                  className={`font-semibold ${
+                    activeReportIssues.some((i) => i.policyLocked)
+                      ? isLight
+                        ? 'text-amber-800'
+                        : 'text-amber-300'
+                      : isLight
+                      ? 'text-sky-900'
+                      : 'text-sky-200'
+                  }`}
+                >
+                  {activeReportIssues.some((i) => i.policyLocked)
+                    ? isKo
+                      ? `정책 잠금 ${activeReportIssues.filter((i) => i.policyLocked).length}건 일괄 복구 자동 제외됨`
+                      : `${activeReportIssues.filter((i) => i.policyLocked).length} policy-locked issue(s) auto-excluded from batch repair`
+                    : isKo
+                    ? '관리 환경 정책이 감지되었습니다 (현재 잠금 충돌 없음).'
+                    : 'Managed environment detected (no policy-lock conflicts).'}
+                </span>
+              </div>
             </div>
           )}
         </div>

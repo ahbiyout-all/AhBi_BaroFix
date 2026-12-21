@@ -1,5 +1,6 @@
 import type { FullScanReport, ScanDepth, ScanDomainId, ScanHistoryEntry } from '@/services/windowsAutoScanner';
 import type { ScanComparisonDiff } from '@/services/scanIntelligence';
+import type { PolicyLockOverrideEntry } from '@/services/environmentContextService';
 
 export const DIAGNOSTIC_BUNDLE_SCHEMA = 'ahbi_barofix_report_v1';
 const MAX_BUNDLE_BYTES = 10 * 1024 * 1024; // 10 MB safety cap
@@ -10,6 +11,7 @@ export interface PortableDiagnosticBundle {
   exportedAt: string;
   report: FullScanReport;
   comparisonDiff?: ScanComparisonDiff | null;
+  policyOverrides?: PolicyLockOverrideEntry[];
 }
 
 export type ParsedReportBundleResult =
@@ -19,6 +21,7 @@ export type ParsedReportBundleResult =
       exportedAt?: string;
       appVersion?: string;
       isLegacyFormat: boolean;
+      policyOverrides?: PolicyLockOverrideEntry[];
     }
   | {
       ok: false;
@@ -49,14 +52,16 @@ export const sanitizeReportFileName = (name: string): string => {
 export const buildPortableReportBundle = (
   report: FullScanReport,
   appVersion: string,
-  comparisonDiff?: ScanComparisonDiff | null
+  comparisonDiff?: ScanComparisonDiff | null,
+  policyOverrides?: PolicyLockOverrideEntry[]
 ): string => {
   const bundle: PortableDiagnosticBundle = {
     schema: DIAGNOSTIC_BUNDLE_SCHEMA,
-    appVersion: String(appVersion || '0.16.0'),
+    appVersion: String(appVersion || '0.21.0'),
     exportedAt: new Date().toISOString(),
     report,
-    ...(comparisonDiff ? { comparisonDiff } : {})
+    ...(comparisonDiff ? { comparisonDiff } : {}),
+    ...(policyOverrides && policyOverrides.length > 0 ? { policyOverrides } : {})
   };
   return JSON.stringify(bundle, null, 2);
 };
@@ -229,11 +234,23 @@ export const parsePortableReportBundle = (rawJson: string): ParsedReportBundleRe
     durationMs: Math.max(0, Number(candidate.durationMs || 0))
   };
 
+  const rawOverrides = Array.isArray(parsed.policyOverrides)
+    ? parsed.policyOverrides
+    : [];
+  const normalizedOverrides: PolicyLockOverrideEntry[] = rawOverrides.filter(
+    (entry): entry is PolicyLockOverrideEntry =>
+      isPlainObject(entry) &&
+      typeof entry.issueId === 'string' &&
+      typeof entry.unlockedAt === 'string' &&
+      (entry.action === 'unlocked' || entry.action === 'relocked')
+  );
+
   return {
     ok: true,
     report: normalizedReport,
     exportedAt,
     appVersion,
-    isLegacyFormat
+    isLegacyFormat,
+    ...(normalizedOverrides.length > 0 ? { policyOverrides: normalizedOverrides } : {})
   };
 };

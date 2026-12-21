@@ -1,11 +1,34 @@
 import type { FullScanReport } from '@/services/windowsAutoScanner';
 import { SCAN_DOMAINS_META } from '@/services/windowsAutoScanner';
 import type { ScanComparisonDiff } from '@/services/scanIntelligence';
+import type { PolicyLockOverrideEntry } from '@/services/environmentContextService';
+
+const formatOverrideTime = (iso: string): string => {
+  try {
+    return iso.replace('T', ' ').slice(0, 19);
+  } catch {
+    return iso;
+  }
+};
+
+const getActiveOverrideMap = (
+  overrides?: PolicyLockOverrideEntry[]
+): Map<string, PolicyLockOverrideEntry> => {
+  const map = new Map<string, PolicyLockOverrideEntry>();
+  if (!overrides || overrides.length === 0) return map;
+  for (const entry of overrides) {
+    if (!map.has(entry.issueId)) {
+      map.set(entry.issueId, entry);
+    }
+  }
+  return map;
+};
 
 export const formatDiagnosticReportMarkdown = (
   report: FullScanReport,
   isKo: boolean,
-  comparisonDiff?: ScanComparisonDiff | null
+  comparisonDiff?: ScanComparisonDiff | null,
+  policyOverrides?: PolicyLockOverrideEntry[]
 ): string => {
   const lines: string[] = [];
   lines.push(`# ${isKo ? 'AhBi_BaroFix Windows 자동 진단 리포트' : 'AhBi_BaroFix Windows Diagnostic Report'}`);
@@ -54,9 +77,19 @@ export const formatDiagnosticReportMarkdown = (
     );
   }
   const policyLockedIssues = report.issues.filter((i) => i.policyLocked);
+  const overrideMap = getActiveOverrideMap(policyOverrides);
+  const activeUnlockedOverrides = Array.from(overrideMap.values()).filter(
+    (o) => o.action === 'unlocked'
+  );
   if (policyLockedIssues.length > 0) {
     lines.push(
-      `- ${isKo ? '정책 잠금(일괄 복구 자동 제외)' : 'Policy-Locked (Auto-Excluded)'}: ${policyLockedIssues.length}${isKo ? '건' : ''}`
+      `- ${isKo ? '정책 잠금(일괄 복구 자동 제외)' : 'Policy-Locked (Auto-Excluded)'}: ${policyLockedIssues.length}${isKo ? '건' : ''}${
+        activeUnlockedOverrides.length > 0
+          ? isKo
+            ? ` (수동 해제 기록 ${activeUnlockedOverrides.length}건)`
+            : ` (${activeUnlockedOverrides.length} manually overridden)`
+          : ''
+      }`
     );
   }
   if (comparisonDiff) {
@@ -103,16 +136,45 @@ export const formatDiagnosticReportMarkdown = (
     lines.push(isKo ? '- 발견된 오류가 없습니다.' : '- No issues detected.');
   } else {
     report.issues.forEach((issue, idx) => {
-      const lockTag = issue.policyLocked ? ` [POLICY LOCKED]` : '';
+      const latestOverride = overrideMap.get(issue.id);
+      const isOverridden = Boolean(issue.policyLocked && latestOverride?.action === 'unlocked');
+      const lockTag = isOverridden
+        ? ` [POLICY OVERRIDDEN]`
+        : issue.policyLocked
+        ? ` [POLICY LOCKED]`
+        : '';
       lines.push(`### ${idx + 1}. [${issue.severity.toUpperCase()}]${lockTag} ${isKo ? issue.titleKo : issue.titleEn}`);
       lines.push(`- ${isKo ? '감지 근거' : 'Evidence'}: ${isKo ? issue.evidenceKo : issue.evidenceEn}`);
       lines.push(`- ${isKo ? '영향' : 'Impact'}: ${isKo ? issue.impactKo : issue.impactEn}`);
       if (issue.policyLocked && (issue.policyLockReasonKo || issue.policyLockReasonEn)) {
         lines.push(`- ${isKo ? '정책 제외 사유' : 'Policy Lock'}: ${isKo ? issue.policyLockReasonKo : issue.policyLockReasonEn}`);
       }
+      if (isOverridden && latestOverride) {
+        lines.push(
+          `- ${isKo ? '수동 해제 일시' : 'Manual Override At'}: ${formatOverrideTime(latestOverride.unlockedAt)}`
+        );
+      }
       lines.push(`- ${isKo ? '연결 해결 키' : 'Recommended Fix Key'}: \`${issue.recommendedFixKey}\``);
       lines.push('');
     });
+  }
+
+  if (policyOverrides && policyOverrides.length > 0) {
+    lines.push(`## ${isKo ? '정책 잠금 수동 해제 감사 이력' : 'Policy Lock Override Audit Log'} (${policyOverrides.length})`);
+    policyOverrides.forEach((ov, idx) => {
+      const actionLabel =
+        ov.action === 'unlocked'
+          ? isKo
+            ? '수동 해제'
+            : 'UNLOCKED'
+          : isKo
+          ? '다시 잠금'
+          : 'RELOCKED';
+      lines.push(
+        `- ${idx + 1}. [${actionLabel}] ${isKo ? ov.titleKo : ov.titleEn} (\`${ov.issueId}\`) · ${formatOverrideTime(ov.unlockedAt)}`
+      );
+    });
+    lines.push('');
   }
 
   lines.push(`## ${isKo ? '4. BSOD 블루스크린 스톱 코드 분석' : '4. BSOD BugCheck Stop Codes'} (${report.bsodEvents.length})`);
@@ -154,8 +216,10 @@ export const formatDiagnosticReportHtml = (
   report: FullScanReport,
   isKo: boolean,
   comparisonDiff?: ScanComparisonDiff | null,
-  remediationSummary?: Array<{ title: string; fixKey: string; state: string }>
+  remediationSummary?: Array<{ title: string; fixKey: string; state: string }>,
+  policyOverrides?: PolicyLockOverrideEntry[]
 ): string => {
+  const overrideMap = getActiveOverrideMap(policyOverrides);
   const modeLabel = report.isWinPE
     ? `WinPE Offline (${report.targetDrive || 'C:'})`
     : report.isOfflineTarget
@@ -200,22 +264,28 @@ export const formatDiagnosticReportHtml = (
       ? `<tr><td colspan="5" class="muted">${escapeHtml(isKo ? '발견된 오류가 없습니다.' : 'No issues detected.')}</td></tr>`
       : report.issues
           .map(
-            (i, idx) => `
+            (i, idx) => {
+              const latestOverride = overrideMap.get(i.id);
+              const isOverridden = Boolean(i.policyLocked && latestOverride?.action === 'unlocked');
+              return `
           <tr>
             <td>${idx + 1}</td>
             <td><span class="tag tag-${escapeHtml(i.severity)}">${escapeHtml(i.severity.toUpperCase())}</span>${
-              i.policyLocked
-                ? `<div class="sub"><strong>${escapeHtml(isKo ? '정책 잠금 제외' : 'POLICY LOCKED')}</strong></div>`
-                : ''
-            }</td>
+                isOverridden
+                  ? `<div class="sub"><strong>${escapeHtml(isKo ? '정책 수동 해제됨' : 'POLICY OVERRIDDEN')}</strong> (${escapeHtml(formatOverrideTime(latestOverride!.unlockedAt))})</div>`
+                  : i.policyLocked
+                  ? `<div class="sub"><strong>${escapeHtml(isKo ? '정책 잠금 제외' : 'POLICY LOCKED')}</strong></div>`
+                  : ''
+              }</td>
             <td><strong>${escapeHtml(isKo ? i.titleKo : i.titleEn)}</strong><div class="sub">${escapeHtml(isKo ? i.impactKo : i.impactEn)}</div>${
-              i.policyLocked && (i.policyLockReasonKo || i.policyLockReasonEn)
-                ? `<div class="sub">${escapeHtml(isKo ? i.policyLockReasonKo : i.policyLockReasonEn)}</div>`
-                : ''
-            }</td>
+                i.policyLocked && (i.policyLockReasonKo || i.policyLockReasonEn)
+                  ? `<div class="sub">${escapeHtml(isKo ? i.policyLockReasonKo : i.policyLockReasonEn)}</div>`
+                  : ''
+              }</td>
             <td>${escapeHtml(isKo ? i.evidenceKo : i.evidenceEn)}</td>
             <td><code>${escapeHtml(i.recommendedFixKey)}</code></td>
-          </tr>`
+          </tr>`;
+            }
           )
           .join('');
 
@@ -416,3 +486,88 @@ export const formatDiagnosticReportJson = (
     2
   );
 };
+
+const csvEscapeCell = (value: unknown): string => {
+  let str = String(value ?? '').replace(/\r?\n/g, ' ');
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
+  return `"${str.replace(/"/g, '""')}"`;
+};
+
+export const formatDiagnosticReportCsv = (
+  report: FullScanReport,
+  isKo: boolean,
+  policyOverrides?: PolicyLockOverrideEntry[]
+): string => {
+  const overrideMap = getActiveOverrideMap(policyOverrides);
+  const headers = isKo
+    ? ['유형', '영역', '심각도/상태', '제목/항목', '근거/측정값', '권장 조치 키', '정책 잠금', '일괄 복구 안전']
+    : ['Type', 'Domain', 'Severity/Status', 'Title/Check', 'Evidence/Measured', 'Fix Key', 'Policy Locked', 'Safe To Batch'];
+
+  const rows: string[][] = [headers];
+
+  report.issues.forEach((issue) => {
+    const latestOverride = overrideMap.get(issue.id);
+    const policyCell =
+      issue.policyLocked && latestOverride?.action === 'unlocked'
+        ? `OVERRIDDEN (${formatOverrideTime(latestOverride.unlockedAt)})`
+        : issue.policyLocked
+        ? 'YES'
+        : 'NO';
+    rows.push([
+      'ISSUE',
+      issue.domain,
+      issue.severity.toUpperCase(),
+      isKo ? issue.titleKo : issue.titleEn,
+      isKo ? issue.evidenceKo : issue.evidenceEn,
+      issue.recommendedFixKey || '',
+      policyCell,
+      issue.safeToBatch ? 'YES' : 'NO'
+    ]);
+  });
+
+  report.bsodEvents.forEach((ev) => {
+    rows.push([
+      'BSOD',
+      'bsod_driver',
+      'CRITICAL',
+      `${ev.code} (${ev.symbol})`,
+      `${ev.source} · ${ev.timestamp}${ev.dumpFile ? ` · ${ev.dumpFile}` : ''}`,
+      ev.recommendedFixKey || '',
+      'NO',
+      'NO'
+    ]);
+  });
+
+  report.diagnosticEvents.forEach((ev) => {
+    rows.push([
+      `EVENT:${ev.kind.toUpperCase()}`,
+      'apps_runtime',
+      'WARNING',
+      `${ev.code} · ${ev.source}`,
+      `${ev.occurrenceCount}x · ${isKo ? ev.detailKo : ev.detailEn}`,
+      ev.recommendedFixKey || '',
+      'NO',
+      'NO'
+    ]);
+  });
+
+  report.domainSummaries.forEach((dom) => {
+    dom.checks.forEach((chk) => {
+      rows.push([
+        'CHECK',
+        dom.domain,
+        chk.status.toUpperCase(),
+        isKo ? chk.labelKo : chk.labelEn,
+        isKo ? chk.measuredKo : chk.measuredEn,
+        '',
+        'NO',
+        ''
+      ]);
+    });
+  });
+
+  return '\uFEFF' + rows.map((r) => r.map(csvEscapeCell).join(',')).join('\r\n');
+};
+

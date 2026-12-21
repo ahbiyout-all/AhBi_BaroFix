@@ -18,6 +18,7 @@ import {
   Search,
   ShieldCheck,
   Terminal,
+  Unlock,
   X
 } from 'lucide-react';
 import {
@@ -40,6 +41,7 @@ import {
   WizardIssueRecord
 } from '@/services/wizardKnowledgeService';
 import type { HelpItem } from '@/constants/helpData';
+import type { PolicyLockOverrideEntry } from '@/services/environmentContextService';
 
 export type IssueApplyState = 'pending' | 'applying' | 'applied' | 'failed';
 export type WizardIssueMatch = WizardIssueRecord;
@@ -105,6 +107,10 @@ interface DiagnosticIssuesAuditViewProps {
   onSetAllAuditsExpanded: (expanded: boolean) => void;
   onToggleAuditDomain: (dom: ScanDomainId) => void;
   onRescanSingleDomain: (dom: ScanDomainId) => void;
+  unlockedPolicyIssueIds?: string[];
+  policyOverrides?: PolicyLockOverrideEntry[];
+  onUnlockPolicyIssue?: (id: string) => void;
+  onRelockPolicyIssue?: (id: string) => void;
 }
 
 export const DiagnosticIssuesAuditView: React.FC<DiagnosticIssuesAuditViewProps> = ({
@@ -167,8 +173,13 @@ export const DiagnosticIssuesAuditView: React.FC<DiagnosticIssuesAuditViewProps>
   onAuditAbnormalOnlyChange,
   onSetAllAuditsExpanded,
   onToggleAuditDomain,
-  onRescanSingleDomain
+  onRescanSingleDomain,
+  unlockedPolicyIssueIds = [],
+  policyOverrides = [],
+  onUnlockPolicyIssue,
+  onRelockPolicyIssue
 }) => {
+  const [confirmUnlockIssueId, setConfirmUnlockIssueId] = React.useState<string | null>(null);
   return (
     <div className="space-y-4">
       {/* BSOD BugCheck Stop Codes & Extracted Event Error Codes Panel */}
@@ -723,6 +734,14 @@ export const DiagnosticIssuesAuditView: React.FC<DiagnosticIssuesAuditViewProps>
               filteredIssues.map((issue) => {
                 const isIgnored = ignoredIssueIds.includes(issue.id);
                 const isChecked = !isIgnored && selectedIssueIds.includes(issue.id);
+                const isPolicyUnlocked = Boolean(
+                  issue.policyLocked && unlockedPolicyIssueIds.includes(issue.id)
+                );
+                const latestPolicyOverride = policyOverrides.find(
+                  (o) => o.issueId === issue.id && o.action === 'unlocked'
+                );
+                const isEffectivelyLocked = Boolean(issue.policyLocked && !isPolicyUnlocked);
+                const isConfirmingUnlock = confirmUnlockIssueId === issue.id;
                 const fixInfo = helpMap[issue.recommendedFixKey];
                 const domainMeta = SCAN_DOMAINS_META.find((d) => d.id === issue.domain);
                 const itemState = issueStates[issue.id] || 'pending';
@@ -772,11 +791,11 @@ export const DiagnosticIssuesAuditView: React.FC<DiagnosticIssuesAuditViewProps>
                         {!isIgnored && (
                           <input
                             type="checkbox"
-                            checked={isChecked && !issue.policyLocked}
-                            disabled={isBusy || Boolean(issue.policyLocked)}
+                            checked={isChecked && !isEffectivelyLocked}
+                            disabled={isBusy || isEffectivelyLocked}
                             onChange={() => onToggleIssueSelection(issue.id)}
                             title={
-                              issue.policyLocked
+                              isEffectivelyLocked
                                 ? isKo
                                   ? issue.policyLockReasonKo || '조직 정책으로 잠겨 일괄 복구에서 제외됩니다.'
                                   : issue.policyLockReasonEn || 'Locked by organization policy and excluded from batch repair.'
@@ -805,12 +824,38 @@ export const DiagnosticIssuesAuditView: React.FC<DiagnosticIssuesAuditViewProps>
                                 </span>
                               </>
                             )}
-                            {issue.policyLocked && (
+                            {issue.policyLocked && !isPolicyUnlocked && (
                               <>
                                 <span aria-hidden="true" className={mutedText}>·</span>
                                 <span className={`inline-flex items-center gap-1 font-bold ${isLight ? 'text-amber-700' : 'text-amber-300'}`}>
                                   <Lock className="w-3 h-3" />
                                   <span>{isKo ? '정책 잠금 (자동 제외)' : 'Policy Locked (Auto-Excluded)'}</span>
+                                </span>
+                                {latestPolicyOverride && (
+                                  <>
+                                    <span aria-hidden="true" className={mutedText}>·</span>
+                                    <span className={`inline-flex items-center gap-1 font-semibold ${isLight ? 'text-indigo-700' : 'text-indigo-300'}`}>
+                                      <Unlock className="w-3 h-3" />
+                                      <span>
+                                        {isKo ? '이전/리포트 해제 이력' : 'Override Logged'}{' '}
+                                        ({latestPolicyOverride.unlockedAt.slice(11, 16)})
+                                      </span>
+                                    </span>
+                                  </>
+                                )}
+                              </>
+                            )}
+                            {issue.policyLocked && isPolicyUnlocked && (
+                              <>
+                                <span aria-hidden="true" className={mutedText}>·</span>
+                                <span className={`inline-flex items-center gap-1 font-bold ${isLight ? 'text-sky-700' : 'text-sky-300'}`}>
+                                  <Unlock className="w-3 h-3" />
+                                  <span>
+                                    {isKo ? '정책 수동 해제됨' : 'Policy Unlocked'}
+                                    {latestPolicyOverride
+                                      ? ` (${latestPolicyOverride.unlockedAt.slice(11, 16)})`
+                                      : ''}
+                                  </span>
                                 </span>
                               </>
                             )}
@@ -860,10 +905,70 @@ export const DiagnosticIssuesAuditView: React.FC<DiagnosticIssuesAuditViewProps>
                             </p>
                           )}
 
-                          {issue.policyLocked && (issue.policyLockReasonKo || issue.policyLockReasonEn) && (
-                            <p className={`text-xs font-medium ${isLight ? 'text-amber-800' : 'text-amber-300'}`}>
-                              {isKo ? issue.policyLockReasonKo : issue.policyLockReasonEn}
-                            </p>
+                          {issue.policyLocked && (issue.policyLockReasonKo || issue.policyLockReasonEn || onUnlockPolicyIssue || onRelockPolicyIssue) && (
+                            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                              {(issue.policyLockReasonKo || issue.policyLockReasonEn) && (
+                                <p className={`text-xs font-medium ${isPolicyUnlocked ? (isLight ? 'text-sky-800' : 'text-sky-300') : (isLight ? 'text-amber-800' : 'text-amber-300')}`}>
+                                  {isKo ? issue.policyLockReasonKo : issue.policyLockReasonEn}
+                                </p>
+                              )}
+                              {!isIgnored && !isPolicyUnlocked && onUnlockPolicyIssue && (
+                                !isConfirmingUnlock ? (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => setConfirmUnlockIssueId(issue.id)}
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 min-h-[24px] rounded-md border text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-50 ${
+                                      isLight
+                                        ? 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
+                                        : 'bg-amber-950/40 border-amber-500/40 text-amber-200 hover:bg-amber-900/40'
+                                    }`}
+                                  >
+                                    <Unlock className="w-3 h-3" />
+                                    <span>{isKo ? '잠금 해제' : 'Unlock'}</span>
+                                  </button>
+                                ) : (
+                                  <div className="inline-flex flex-wrap items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => {
+                                        onUnlockPolicyIssue(issue.id);
+                                        setConfirmUnlockIssueId(null);
+                                      }}
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 min-h-[24px] rounded-md bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                                    >
+                                      <Unlock className="w-3 h-3" />
+                                      <span>{isKo ? '현장 수동 해제 확인' : 'Confirm Override'}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmUnlockIssueId(null)}
+                                      className={`px-2 py-0.5 min-h-[24px] rounded-md border text-[11px] font-semibold cursor-pointer ${
+                                        isLight ? 'bg-white border-slate-300 text-slate-600' : 'bg-white/5 border-white/15 text-slate-300'
+                                      }`}
+                                    >
+                                      {isKo ? '취소' : 'Cancel'}
+                                    </button>
+                                  </div>
+                                )
+                              )}
+                              {!isIgnored && isPolicyUnlocked && onRelockPolicyIssue && (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => onRelockPolicyIssue(issue.id)}
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 min-h-[24px] rounded-md border text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-50 ${
+                                    isLight
+                                      ? 'bg-sky-50 border-sky-300 text-sky-800 hover:bg-sky-100'
+                                      : 'bg-sky-950/40 border-sky-500/40 text-sky-200 hover:bg-sky-900/40'
+                                  }`}
+                                >
+                                  <Lock className="w-3 h-3" />
+                                  <span>{isKo ? '다시 잠금' : 'Re-lock'}</span>
+                                </button>
+                              )}
+                            </div>
                           )}
 
                           {matchedGuides.length > 0 && (

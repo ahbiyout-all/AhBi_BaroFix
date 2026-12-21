@@ -1,3 +1,125 @@
+# 🛠 AhBi_BaroFix v0.21.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.21.0 (Diagnostic Panel Decomposition, Policy Override Audit Drawer & Imported Report Link, Offline Hive CSV/HTML Export & History Controls)
+- **배포일**: 2026년 12월 21일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. `AutoDiagnosticsPanel` 대형 패널 추가 분리 (`DiagnosticPreFlightBar.tsx`, `DiagnosticVerificationSummary.tsx`)
+- 사전 점검 준비 상태 및 대상 OS 드라이브 선택 바를 `DiagnosticPreFlightBar.tsx`로, 적용 후 자동 재검증 결과 요약 카드를 `DiagnosticVerificationSummary.tsx`로 무손실 분리해 `AutoDiagnosticsPanel.tsx`를 대폭 경량화했습니다. *(참고: BSOD 코드 조회 드로어 `BsodLookupDrawer.tsx`는 선행 분리 상태 유지)*
+
+### 2. 정책 잠금 수동 해제 감사 이력 패널 및 불러온 리포트 연동 (`DiagnosticPolicyOverrideDrawer.tsx`, `reportBundleService.ts`, `DiagnosticIssuesAuditView.tsx`)
+- **조회·필터·비우기 패널 신설**: 로컬 PC와 불러온 JSON 리포트의 정책 잠금 수동 해제·재잠금 기록을 통합 조회하고 작업/출처 필터, 검색, CSV 내보내기, 2단계 확인 비우기를 지원합니다.
+- **불러온 리포트 연동**: `parsePortableReportBundle`이 `policyOverrides`를 보존·검증하도록 확장하고, 감사 뷰 항목 배지에서도 이전/리포트 해제 이력을 표시합니다.
+
+### 3. 오프라인 하이브 CSV·HTML 내보내기 및 이력 개별 삭제·2단계 비우기 (`offlineHiveDiagnostics.ts`, `OfflineHiveAuditDrawer.tsx`)
+- **CSV / HTML 내보내기 추가**: `formatHiveAuditReportCsv`(UTF-8 BOM·수식 인젝션 방어)와 `formatHiveAuditReportHtml`(HTML 이스케이프 인쇄용 리포트)을 추가해 MD/JSON과 함께 4종 포맷을 모두 지원합니다.
+- **저장된 이력 관리 강화**: `deleteHiveAuditHistoryEntry`를 추가해 선택한 기준선 이력 개별 삭제와 전체 비우기 2단계 확인 절차를 제공합니다.
+
+### 4. 단위 테스트 확장 (`tests/core.unit.test.ts`, `docs/TEST_SCENARIOS.md`)
+- **`TS-27`, `TS-28` (4종 추가, 총 79종)**: 정책 해제 감사 이력 패널·불러온 번들 연동(`TS-27`), 오프라인 하이브 CSV/HTML 보안 내보내기·이력 개별 삭제·패널 분리 경량화(`TS-28`)를 추가하고 전체 버전을 `v0.21.0`으로 동기화했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.20.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.20.0 (Offline Hive JSON Import & Comparison, Policy Override Audit Log in Reports & RecoveryTab/PreviewModal Extractions)
+- **배포일**: 2026년 12월 21일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 오프라인 하이브 JSON 리포트 불러오기 및 기준선 비교 연동 (`offlineHiveDiagnostics.ts`, `OfflineHiveAuditDrawer.tsx`)
+- **안전 파싱 및 기준선 변환 (`parseHiveAuditReportJson`, `hiveReportToHistoryEntry`)**: `ahbi-offline-hive-audit-v1` 래퍼와 레거시 원본 하이브 JSON을 모두 검증(10MB 크기 제한·스키마 검증)해 불러오고, 손상/타 스키마 파일을 차단합니다.
+- **불러오기 · 비교 전환 UI**: `OfflineHiveAuditDrawer` 헤더에 **`JSON 불러오기`** 버튼을 추가해 기존 점검 결과가 있으면 즉시 기준선으로 비교(해결·신규·지속)하고 **`불러온 원본 보기` / `현재 결과와 비교` / `불러오기 해제`** 전환 배너를 제공합니다.
+
+### 2. 정책 잠금 수동 해제 감사 이력 기록 및 리포트 전 포맷 표기 (`environmentContextService.ts`, `diagnosticReportFormatter.ts`, `reportBundleService.ts`, `DiagnosticIssuesAuditView.tsx`, `AutoDiagnosticsPanel.tsx`)
+- **감사 이력 저장 (`ahbi_policy_override_log_v1`)**: `recordPolicyLockOverride`, `listPolicyLockOverrides`, `clearPolicyLockOverrides`를 추가해 정책 잠금 수동 해제 및 재잠금 시각을 자동 기록합니다.
+- **UI · 리포트 전 포맷 연동**: 감사 뷰 배지에 해제 시각(`HH:mm`)을 표시하고, Markdown(`[POLICY OVERRIDDEN]` 및 감사 이력 섹션), HTML(`정책 수동 해제됨`), CSV(`OVERRIDDEN (timestamp)`), JSON 번들(`policyOverrides`)에 수동 해제 기록을 일괄 반영했습니다.
+
+### 3. `AutoDiagnosticsPanel` 복구 도구 탭 · 명령 미리보기 모달 안전 분리 (`DiagnosticRecoveryTab.tsx`, `DiagnosticCommandPreviewModal.tsx`)
+- 복구 도구 탭(롤백 관리자·WinPE 부트/드라이버 복구·오프라인 하이브 점검 카드 3종)을 `DiagnosticRecoveryTab.tsx`로, 명령 미리보기 및 레지스트리 `.reg` 자동 백업 확인 모달을 `DiagnosticCommandPreviewModal.tsx`로 무손실 분리했습니다.
+
+### 4. 단위 테스트 확장 (`tests/core.unit.test.ts`, `docs/TEST_SCENARIOS.md`)
+- **`TS-25`, `TS-26` (4종 추가, 총 75종)**: 오프라인 하이브 JSON 불러오기·스키마 검증·비교 연동(`TS-25`), 정책 수동 해제 감사 이력 전 포맷 표기 및 복구 탭·미리보기 모달 분리(`TS-26`)를 추가하고 전체 버전을 `v0.20.0`으로 동기화했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.19.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.19.0 (Offline Hive History/Diff & MD/JSON Export, Confirmed Policy Lock Override & DiagnosticScopeConfigSection Extraction)
+- **배포일**: 2026년 12월 21일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 오프라인 하이브 진단 이력·이전 점검 비교 Diff 및 Markdown/JSON 내보내기 (`offlineHiveDiagnostics.ts`, `OfflineHiveAuditDrawer.tsx`)
+- **하이브 점검 이력 저장 (`ahbi_offline_hive_history_v1`)**: `recordHiveAuditHistory`, `listHiveAuditHistory`, `clearHiveAuditHistory`를 통해 드라이브별 점검 결과를 중복 제거 후 최대 20건 보관합니다.
+- **이전 점검 대비 변화 자동 비교 (`computeHiveAuditDiff`)**: 같은 볼륨의 직전 점검 결과를 기준선으로 자동 선택해 이상 항목 증감·해결·신규·지속 건수를 표시하고 기준선 전환 및 이력 삭제를 지원합니다.
+- **Markdown / JSON 리포트 내보내기 (`formatHiveAuditReportMarkdown`, `formatHiveAuditReportJson`)**: OS 정보, `ControlSet`, `reg unload` 검증 결과, `policyContext`, 하이브 파일 상태, 점검 결과, 감지된 이상 키 및 비교 Diff를 `.md`·`.json`으로 즉시 내려받습니다.
+
+### 2. 조직 정책 잠금 항목 2단계 확인 기반 개별 수동 해제 (`DiagnosticIssuesAuditView.tsx`, `AutoDiagnosticsPanel.tsx`)
+- **기본 안전 제외 유지**: 자동 선택, 전체 선택, 안전 선택은 계속 `policyLocked` 항목을 제외합니다.
+- **현장 수동 해제 (`잠금 해제` → `현장 수동 해제 확인` / `다시 잠금`)**: 관리 환경에서도 현장 엔지니어가 2단계 확인을 거친 개별 항목만 선택·복구할 수 있으며, 새 스캔이나 리포트 전환/해제 시 수동 해제 목록을 자동 초기화합니다.
+
+### 3. `AutoDiagnosticsPanel` 스캔 프로필·영역 선택 영역 안전 분리 (`DiagnosticScopeConfigSection.tsx`)
+- 스캔 프로필 바 및 8대 점검 영역 체크박스·세부 항목 펼치기 UI(약 266줄)를 `src/components/diagnostics/DiagnosticScopeConfigSection.tsx`로 무손실 분리했습니다.
+
+### 4. 단위 테스트 확장 (`tests/core.unit.test.ts`, `docs/TEST_SCENARIOS.md`)
+- **`TS-23`, `TS-24` (4종 추가, 총 71종)**: 오프라인 하이브 이력·Diff·MD/JSON 내보내기(`TS-23`), 2단계 정책 잠금 개별 해제 및 `DiagnosticScopeConfigSection` 분리(`TS-24`)를 추가하고 전체 버전을 `v0.19.0`으로 동기화했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.18.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.18.0 (Driver Backup History & 1-Click Restore, Managed-Policy Summary Badge, CSV Export & DiagnosticPresetsBar Extraction)
+- **배포일**: 2026년 12월 21일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 백업된 타사 드라이버(`oem*.inf`) 이력 저장 및 원클릭 복원 (`winpeBootRecoveryService.ts`, `WinpeBootDriverDrawer.tsx`)
+- **백업 이력 자동 기록 (`ahbi_driver_backups_v1`)**: 삭제 전 자동 백업이 성공하면 패키지 메타데이터(`originalFileName`, `provider`, `className`, `version`, `backupPath`, `targetDrive`)를 안전 저장소에 자동 보관합니다. (최대 50건)
+- **원클릭 재설치 (`buildRestoreDriverScript`, `restoreDriverBackup`)**: 경로 탈출·명령 인젝션 검증(`sanitizeBackupDirPath`) 후 Live 환경은 `pnputil.exe /add-driver "<dir>\*.inf" /subdirs /install`, 오프라인 WinPE는 `dism.exe /Image:<drv>:\ /Add-Driver /Driver:"<dir>" /Recurse`로 즉시 재설치합니다.
+- **복원 UI 섹션**: `WinpeBootDriverDrawer`에 **백업된 타사 드라이버 목록 · 원클릭 복원 (N건)** 섹션과 2단계 복원 확인, 이력 삭제, 복원 상태 표시(`복원 완료됨` / `최근 복원 실패`)를 추가했습니다.
+
+### 2. 요약 뷰 조직 정책 배지 & CSV 진단 리포트 내보내기 (`DiagnosticResultsSummaryView.tsx`, `diagnosticReportFormatter.ts`, `windowsAutoScanner.ts`, `AutoDiagnosticsPanel.tsx`)
+- **조직 정책 관리 배지 (`managed-policy-summary-badge`)**: AD/Intune/Entra ID 관리 환경이 감지되거나 정책 잠금 이슈가 있을 때 테넌트/도메인 라벨과 일괄 복구 자동 제외 건수를 요약 뷰에 명확히 표시합니다.
+- **CSV 내보내기 (`formatDiagnosticReportCsv`)**: UTF-8 BOM(`\uFEFF`), RFC-4180 이스케이프, 엑셀 수식 인젝션 방지(`=`, `+`, `-`, `@` 접두 이스케이프)를 적용한 스프레드시트 호환 CSV 리포트 내보내기 버튼을 추가했습니다.
+
+### 3. `AutoDiagnosticsPanel` 프리셋 영역 안전 분리 (`DiagnosticPresetsBar.tsx`)
+- 원클릭 즉시 시작 프리셋 4종 및 동적 예상 소요 시간 표시 스트립을 `src/components/diagnostics/DiagnosticPresetsBar.tsx`로 무손실 분리했습니다.
+
+### 4. 단위 테스트 확장 (`tests/core.unit.test.ts`, `docs/TEST_SCENARIOS.md`)
+- **`TS-21`, `TS-22` (4종 추가, 총 67종)**: 드라이버 백업 경로 검증·이력 영속성·원클릭 복원 라이프사이클(`TS-21`), UTF-8 BOM CSV 이스케이프·수식 인젝션 차단·요약 뷰 정책 배지·프리셋 바 분리(`TS-22`)를 추가하고 전체 버전을 `v0.18.0`으로 동기화했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.17.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.17.0 (Driver Pre-Removal Backup & Batch Cleanup, Intune/Entra ID & Offline Hive Policy Linkage, Catalog Extractions)
+- **배포일**: 2026년 12월 21일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 타사 드라이버(`oem*.inf`) 삭제 전 자동 백업 및 의심 드라이버 일괄 제거 (`winpeBootRecoveryService.ts`, `WinpeBootDriverDrawer.tsx`)
+- **삭제 전 안전 백업 (`buildBackupDriverScript`, `backupThirdPartyDriver`)**: 활성 OS는 `pnputil.exe /export-driver`, 오프라인 WinPE는 `Windows\INF\<inf>` 및 `FileRepository\<origBase>.inf_*`를 지정 로그 백업 디렉터리에 복사하며, 백업 옵션이 켜진 상태에서 백업이 실패하면 삭제를 자동 중단합니다.
+- **일괄 선택 · 의심 전체 선택 · 진행률 UI**: 서랍 툴바에 **`삭제 전 자동 백업`**(기본 ON), **`의심 전체 선택 (N)`**, 테이블 체크박스 및 2단계 확인 **`선택 제거 (N)`** 일괄 실행(`removeThirdPartyDriversBatch`)과 진행률/백업 건수 요약을 추가했습니다.
+
+### 2. Intune/MDM · Azure AD(Entra ID) 감지 및 오프라인 레지스트리 하이브 정책 연동 (`environmentContextService.ts`, `windowsAutoScanner.ts`, `offlineHiveDiagnostics.ts`, `OfflineHiveAuditDrawer.tsx`)
+- **기업·학교 관리 PC 확장 감지 (`detectMdmOrEntraManagement`)**: 기존 AD 도메인 조인 외에 `HKLM\SOFTWARE\Microsoft\Enrollments\*`(Intune/MDM) 및 `HKLM\SYSTEM\CurrentControlSet\Control\CloudDomainJoin\JoinInfo\*`(Entra ID / Azure AD)를 실측 감지합니다.
+- **오프라인 하이브 `policyContext` 연동**: 오프라인 `SOFTWARE` 하이브 감사에서 `WUServer`, `AllowTelemetry`, `Enrollments`를 함께 판독하여 관리 환경으로 판단되면 Windows Update/Defender 정책 잠금을 `info` 수준으로 완화하고 `OfflineHiveAuditDrawer`에 안내 배너를 표시합니다.
+
+### 3. 대형 스캐너 카탈로그 추가 분리 (`bsodStopCodeCatalog.ts`, `previewProbeCatalog.ts`)
+- **`windowsAutoScanner.ts` 약 1,406줄 경량화**: `BSOD_STOP_CODE_CATALOG` 및 조회 헬퍼를 `bsodStopCodeCatalog.ts`로, `PREVIEW_PROBE_SPECS` 및 프로브 메타 헬퍼를 `previewProbeCatalog.ts`로 무손실 분리하고 기존 경로에서 재내보내 호환성을 100% 유지했습니다.
+
+### 4. 단위 테스트 확장 (`tests/core.unit.test.ts`, `docs/TEST_SCENARIOS.md`)
+- **`TS-19`, `TS-20` (5종 추가, 총 63종)**: 드라이버 사전 백업·실패 시 삭제 중단·일괄 제거 UI(`TS-19`), Intune/MDM·Entra ID 판별·오프라인 하이브 정책 연동·카탈로그 분리 및 `49/92` 정합성(`TS-20`)을 추가하고 전체 버전을 `v0.17.0`으로 동기화했습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.16.0 (MINOR) 노트 (Patch Notes)
 
 ## 📅 패치 개요

@@ -1,0 +1,182 @@
+import React from 'react';
+import { AlertCircle, AlertTriangle, CheckCircle2 } from 'lucide-react';
+import type { ScanDomainId } from '@/services/windowsAutoScanner';
+
+export interface VerificationFixAuditItem {
+  id: string;
+  fixKey: string;
+  titleKo: string;
+  titleEn: string;
+  domain: ScanDomainId;
+  outcome: 'resolved' | 'still_detected' | 'failed';
+  historicalExcludedCount: number;
+  detailKo: string;
+  detailEn: string;
+}
+
+export interface DiagnosticVerifySummaryData {
+  beforeCount: number;
+  afterCount: number;
+  beforeScore: number;
+  afterScore: number;
+  appliedCount: number;
+  failedCount: number;
+  resolvedCount: number;
+  historicalExcludedCount: number;
+  baselineCutoffIso?: string;
+  isPostReboot?: boolean;
+  itemAudits: VerificationFixAuditItem[];
+}
+
+interface DiagnosticVerificationSummaryProps {
+  isLight: boolean;
+  isKo: boolean;
+  verifySummary: DiagnosticVerifySummaryData;
+}
+
+export const DiagnosticVerificationSummary: React.FC<DiagnosticVerificationSummaryProps> = ({
+  isLight,
+  isKo,
+  verifySummary
+}) => {
+  const allClean =
+    verifySummary.afterCount === 0 &&
+    verifySummary.itemAudits.every((a) => a.outcome === 'resolved');
+  const scoreDelta = verifySummary.afterScore - verifySummary.beforeScore;
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className={`p-4 rounded-xl border space-y-3 ${
+        allClean
+          ? isLight
+            ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+            : 'bg-emerald-950/40 border-emerald-500/40 text-emerald-100'
+          : isLight
+          ? 'bg-amber-50 border-amber-300 text-amber-950'
+          : 'bg-amber-950/40 border-amber-500/40 text-amber-100'
+      }`}
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex items-start gap-2.5 min-w-0 flex-1">
+          {allClean ? (
+            <CheckCircle2 className="w-5 h-5 text-emerald-500 shrink-0 mt-0.5" />
+          ) : (
+            <AlertCircle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
+          )}
+          <div className="space-y-1 min-w-0">
+            <div className="text-sm font-bold">
+              {verifySummary.isPostReboot
+                ? isKo
+                  ? '재부팅 후 작업 결과 및 해결 여부 확인 리포트'
+                  : 'Post-Reboot Verification & Resolution Audit'
+                : isKo
+                ? '적용 및 자동 재검증 결과 리포트'
+                : 'Auto-Fix & Verification Rescan Summary'}
+            </div>
+            <p className="text-xs font-mono tabular-nums">
+              {isKo
+                ? `오류: ${verifySummary.beforeCount}건 → ${verifySummary.afterCount}건 (${verifySummary.resolvedCount}건 해소) · 건강도: ${verifySummary.beforeScore}/100 → ${verifySummary.afterScore}/100 (${scoreDelta >= 0 ? `+${scoreDelta}` : scoreDelta}점) · 성공 ${verifySummary.appliedCount}건${verifySummary.failedCount > 0 ? `, 실패 ${verifySummary.failedCount}건` : ''}`
+                : `Issues: ${verifySummary.beforeCount} → ${verifySummary.afterCount} (${verifySummary.resolvedCount} resolved) · Health: ${verifySummary.beforeScore} → ${verifySummary.afterScore} · Applied ${verifySummary.appliedCount}${verifySummary.failedCount > 0 ? `, Failed ${verifySummary.failedCount}` : ''}`}
+            </p>
+            {(verifySummary.historicalExcludedCount > 0 || verifySummary.baselineCutoffIso) && (
+              <p className={`text-[11px] font-medium ${isLight ? 'text-sky-800' : 'text-sky-300'}`}>
+                {verifySummary.historicalExcludedCount > 0
+                  ? isKo
+                    ? `과거 이벤트 오진 방지 적용: 수정 적용 시각 이전의 기존 오류 로그 ${verifySummary.historicalExcludedCount}건을 제외하고 재부팅 이후 상태만 판정했습니다.`
+                    : `False-positive protection: excluded ${verifySummary.historicalExcludedCount} pre-fix historical event(s); evaluated post-fix/post-reboot state only.`
+                  : isKo
+                  ? `과거 이벤트 오진 방지 기준선 적용됨 (${new Date(verifySummary.baselineCutoffIso!).toLocaleString()} 이후 발생분만 점검)`
+                  : `Baseline cutoff applied (evaluating events after ${new Date(verifySummary.baselineCutoffIso!).toLocaleString()})`}
+              </p>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {verifySummary.itemAudits.length > 0 && (
+        <div
+          className={`pt-2.5 border-t space-y-1.5 ${
+            isLight ? 'border-black/10' : 'border-white/10'
+          }`}
+        >
+          <div className="text-[11px] font-bold opacity-80">
+            {isKo
+              ? `항목별 해결 검증 내역 (${verifySummary.itemAudits.filter((a) => a.outcome === 'resolved').length}/${verifySummary.itemAudits.length}건 해결 확인)`
+              : `Per-Item Resolution Audit (${verifySummary.itemAudits.filter((a) => a.outcome === 'resolved').length}/${verifySummary.itemAudits.length} Confirmed Resolved)`}
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+            {verifySummary.itemAudits.map((audit) => {
+              const isResolved = audit.outcome === 'resolved';
+              const isFailed = audit.outcome === 'failed';
+              return (
+                <div
+                  key={`${audit.id}-${audit.fixKey}`}
+                  className={`p-2.5 rounded-lg border text-xs flex items-start justify-between gap-2 ${
+                    isResolved
+                      ? isLight
+                        ? 'bg-white/85 border-emerald-200 text-slate-900'
+                        : 'bg-slate-950/60 border-emerald-500/30 text-slate-100'
+                      : isFailed
+                      ? isLight
+                        ? 'bg-rose-50 border-rose-200 text-rose-950'
+                        : 'bg-rose-950/35 border-rose-500/35 text-rose-100'
+                      : isLight
+                      ? 'bg-white/85 border-amber-200 text-amber-950'
+                      : 'bg-slate-950/60 border-amber-500/30 text-amber-100'
+                  }`}
+                >
+                  <div className="flex items-start gap-2 min-w-0">
+                    {isResolved ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                    ) : isFailed ? (
+                      <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                    ) : (
+                      <AlertCircle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                    )}
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="font-bold truncate">
+                        {isKo ? audit.titleKo : audit.titleEn}
+                      </div>
+                      <div className={`text-[11px] leading-snug ${isLight ? 'text-slate-600' : 'text-slate-300'}`}>
+                        {isKo ? audit.detailKo : audit.detailEn}
+                      </div>
+                    </div>
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded text-[10px] font-bold whitespace-nowrap shrink-0 ${
+                      isResolved
+                        ? isLight
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-emerald-500/20 text-emerald-300'
+                        : isFailed
+                        ? isLight
+                          ? 'bg-rose-100 text-rose-800'
+                          : 'bg-rose-500/20 text-rose-300'
+                        : isLight
+                        ? 'bg-amber-100 text-amber-800'
+                        : 'bg-amber-500/20 text-amber-300'
+                    }`}
+                  >
+                    {isResolved
+                      ? isKo
+                        ? '해결 확인'
+                        : 'Resolved'
+                      : isFailed
+                      ? isKo
+                        ? '적용 실패'
+                        : 'Failed'
+                      : isKo
+                      ? '추가 점검 필요'
+                      : 'Still Detected'}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

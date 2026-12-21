@@ -1,7 +1,7 @@
 # 🧪 AhBi_BaroFix 단위 테스트 시나리오 (Unit Test Scenarios)
 
-**문서 식별자**: `DOC-AHBI-TEST-SCENARIOS-v0.16.0`  
-**기준 버전**: AhBi_BaroFix v0.16.0  
+**문서 식별자**: `DOC-AHBI-TEST-SCENARIOS-v0.21.0`  
+**기준 버전**: AhBi_BaroFix v0.21.0  
 **테스트 러너**: `npm test` (`scripts/run_unit_tests.mjs` ➔ `esbuild` TS 번들 + Node.js `node:test` / `node:assert/strict`)  
 **테스트 스위트 경로**: `tests/core.unit.test.ts`
 
@@ -29,6 +29,16 @@
 | **TS-16** | `reportBundleService.ts`, `environmentContextService.ts` | 이동식 진단 리포트 JSON 번들(`ahbi_barofix_report_v1`) 내보내기/불러오기 검증·레거시 호환·오류 차단 및 도메인/GPO/MDM 관리 정책 판정 검증 | 2 |
 | **TS-17** | `environmentContextService.ts`, `windowsAutoScanner.ts`, `diagnosticReportFormatter.ts`, `DiagnosticIssuesAuditView.tsx` | 도메인/GPO/MDM 정책 플래그 연동, 정책 잠금 이슈 자동 일괄 복구 제외, 클러스터 제외 및 Markdown/UI `[POLICY LOCKED]` 표기 검증 | 2 |
 | **TS-18** | `reportBundleService.ts`, `ImportedReportBanner.tsx`, `AutoDiagnosticsPanel.tsx` | 불러온 JSON 리포트 기준선 변환(`reportToBaselineEntry`) 및 현재 상태 자동 비교 Diff, 리포트 포매터·배너 모듈 분리 검증 | 2 |
+| **TS-19** | `winpeBootRecoveryService.ts`, `WinpeBootDriverDrawer.tsx` | `oem*.inf` 삭제 전 자동 백업(Live/WinPE PS 5.1 안전 구문), 백업 실패 시 삭제 중단, 의심 전체 선택 및 일괄 제거 UI 검증 | 2 |
+| **TS-20** | `environmentContextService.ts`, `windowsAutoScanner.ts`, `offlineHiveDiagnostics.ts`, `bsodStopCodeCatalog.ts`, `previewProbeCatalog.ts` | AD/Intune/MDM/Entra ID 감지, 오프라인 하이브 `policyContext` 연동·안내 배너, BSOD/프리뷰 카탈로그 분리 및 `49/92` 정합성 검증 | 3 |
+| **TS-21** | `winpeBootRecoveryService.ts`, `WinpeBootDriverDrawer.tsx` | 백업 경로 보안 검증, 백업 이력 저장(`ahbi_driver_backups_v1`), Live/WinPE 원클릭 재설치·복원 UI 검증 | 2 |
+| **TS-22** | `diagnosticReportFormatter.ts`, `DiagnosticResultsSummaryView.tsx`, `DiagnosticPresetsBar.tsx`, `AutoDiagnosticsPanel.tsx` | UTF-8 BOM CSV 내보내기·수식 인젝션 방어, 요약 뷰 조직 정책 배지, 프리셋 바 안전 분리 검증 | 2 |
+| **TS-23** | `offlineHiveDiagnostics.ts`, `OfflineHiveAuditDrawer.tsx` | 오프라인 하이브 진단 이력 저장(`ahbi_offline_hive_history_v1`), 비교 Diff 계산, Markdown/JSON 리포트 내보내기 및 UI 연동 검증 | 2 |
+| **TS-24** | `DiagnosticIssuesAuditView.tsx`, `DiagnosticScopeConfigSection.tsx`, `AutoDiagnosticsPanel.tsx` | 2단계 확인 기반 정책 잠금 개별 해제(기본 제외 유지) 및 스캔 프로필·영역 선택 모듈 분리 검증 | 2 |
+| **TS-25** | `offlineHiveDiagnostics.ts`, `OfflineHiveAuditDrawer.tsx` | 오프라인 하이브 JSON 불러오기 검증(래퍼/레거시/차단), 기준선 변환 및 비교/원본 전환 UI 연동 검증 | 2 |
+| **TS-26** | `environmentContextService.ts`, `diagnosticReportFormatter.ts`, `reportBundleService.ts`, `DiagnosticRecoveryTab.tsx`, `DiagnosticCommandPreviewModal.tsx` | 정책 수동 해제 감사 이력 저장·MD/HTML/CSV/JSON 리포트 표기 및 복구 탭·미리보기 모달 분리 검증 | 2 |
+| **TS-27** | `reportBundleService.ts`, `DiagnosticPolicyOverrideDrawer.tsx`, `DiagnosticIssuesAuditView.tsx`, `AutoDiagnosticsPanel.tsx` | 불러온 JSON 리포트 `policyOverrides` 보존·검증, 정책 해제 감사 이력 조회·필터·CSV·비우기 패널 및 UI 배지 연동 검증 | 2 |
+| **TS-28** | `offlineHiveDiagnostics.ts`, `OfflineHiveAuditDrawer.tsx`, `DiagnosticPreFlightBar.tsx`, `DiagnosticVerificationSummary.tsx`, `AutoDiagnosticsPanel.tsx` | 오프라인 하이브 CSV/HTML 보안 내보내기, 기준선 이력 개별 삭제·2단계 비우기 및 사전 준비 바·재검증 요약 분리 경량화 검증 | 2 |
 
 ---
 
@@ -132,3 +142,46 @@
 ### TS-18. 불러온 리포트 ↔ 현재 상태 자동 비교 및 모듈 분리 (`reportBundleService.ts`, `ImportedReportBanner.tsx`, `diagnosticReportFormatter.ts`)
 - **TS-18-1 (자동 비교 Diff 정합성)**: `reportToBaselineEntry`가 불러온 JSON 리포트를 상세 기준선으로 변환하고 `computeScanComparisonDiff`가 건강도 변화량·해소·신규·지속/재발 이슈를 정확히 계산하는지 검증한다.
 - **TS-18-2 (안전 분리 모듈 정적 검증)**: `diagnosticReportFormatter.ts` 및 `ImportedReportBanner.tsx` 파일 존재, `windowsAutoScanner.ts` 재내보내기, `AutoDiagnosticsPanel.tsx` 배너 연동 및 `!i.policyLocked` 선택 가드를 검증한다.
+
+### TS-19. 타사 드라이버 삭제 전 자동 백업 및 일괄 제거 (`winpeBootRecoveryService.ts`, `WinpeBootDriverDrawer.tsx`)
+- **TS-19-1 (백업 스크립트 안전성 · 백업 실패 시 중단 · 일괄 제거)**: `buildBackupDriverScript`가 비정상 INF를 차단하고 PS 5.1 안전 구문(`$($drv):\`)을 사용하는지, 프리뷰 일괄 제거(`removeThirdPartyDriversBatch`)가 진행률·백업 건수를 정확히 반환하는지, 그리고 Live 환경에서 백업 실패 시 드라이버 삭제를 중단하는지 검증한다.
+- **TS-19-2 (드라이버 서랍 UI 연동)**: `WinpeBootDriverDrawer.tsx`가 `backupBeforeRemove`, `removeThirdPartyDriversBatch`, `handleSelectAllSuspects`, `selectedInfs`, 체크박스 열을 제공하는지 검증한다.
+
+### TS-20. Intune/MDM · Entra ID 감지, 오프라인 하이브 정책 연동 및 카탈로그 분리 (`environmentContextService.ts`, `offlineHiveDiagnostics.ts`, `bsodStopCodeCatalog.ts`, `previewProbeCatalog.ts`)
+- **TS-20-1 (관리 환경 판별)**: `detectMdmOrEntraManagement`가 `WORKGROUP`을 비관리로, AD 도메인·Intune/MDM·Entra ID(Azure AD)를 각각의 소스와 라벨로 정확히 식별하는지 검증한다.
+- **TS-20-2 (Live/오프라인 하이브 연동)**: `windowsAutoScanner.ts`와 `offlineHiveDiagnostics.ts`가 `Enrollments`/`CloudDomainJoin`/`WUServer`/`AllowTelemetry`를 검사하고 `OfflineHiveAuditDrawer.tsx`가 `policyContext` 안내 배너를 렌더링하는지 검증한다.
+- **TS-20-3 (카탈로그 분리 및 재내보내기)**: `bsodStopCodeCatalog.ts`와 `previewProbeCatalog.ts` 파일 존재, `windowsAutoScanner.ts` 재내보내기, 빠른 49 / 심층 92 프로브 정합성을 검증한다.
+
+### TS-21. 백업된 타사 드라이버 이력 및 원클릭 복원 (`winpeBootRecoveryService.ts`, `WinpeBootDriverDrawer.tsx`)
+- **TS-21-1 (백업 경로 보안 · 이력 영속성 · 복원 라이프사이클)**: `sanitizeBackupDirPath`와 `buildRestoreDriverScript`가 비정상 경로를 차단하고 Live(`pnputil /add-driver`)/WinPE(`dism /Add-Driver`) 안전 스크립트를 생성하며, `removeThirdPartyDriver` → `listDriverBackups` → `restoreDriverBackup` → `deleteDriverBackup` 전체 흐름이 정상 동작하는지 검증한다.
+- **TS-21-2 (복원 서랍 UI 연동)**: `WinpeBootDriverDrawer.tsx`가 백업 목록 조회·원클릭 복원·이력 삭제 컨트롤을 연동하는지 검증한다.
+
+### TS-22. CSV 리포트 내보내기 · 요약 뷰 정책 배지 · 프리셋 바 분리 (`diagnosticReportFormatter.ts`, `DiagnosticResultsSummaryView.tsx`, `DiagnosticPresetsBar.tsx`)
+- **TS-22-1 (UTF-8 BOM CSV 및 수식 인젝션 차단)**: `formatDiagnosticReportCsv`가 UTF-8 BOM으로 시작하고 `=`/`+`/`-`/`@` 시작 셀을 안전하게 이스케이프하며 `policyLocked` 열과 `CHECK`/`ISSUE` 행을 정확히 출력하는지 검증한다.
+- **TS-22-2 (정책 배지 및 프리셋 바 분리)**: `DiagnosticResultsSummaryView.tsx`의 `managed-policy-summary-badge`, `DiagnosticPresetsBar.tsx` 존재 여부 및 `AutoDiagnosticsPanel.tsx`의 `handleExportCsv` 연동을 검증한다.
+
+### TS-23. 오프라인 하이브 진단 이력 · 비교 Diff · Markdown/JSON 내보내기 (`offlineHiveDiagnostics.ts`, `OfflineHiveAuditDrawer.tsx`)
+- **TS-23-1 (이력 중복 제거 · Diff · 내보내기 포매터)**: `recordHiveAuditHistory`가 동일 `targetDrive`+`timestamp`를 중복 저장하지 않고 이력을 보관하며, `computeHiveAuditDiff`가 증감·해결·신규·지속 ID를 정확히 계산하고, `formatHiveAuditReportMarkdown`과 `formatHiveAuditReportJson`이 OS·`policyContext`·비교 Diff를 포함해 출력하는지 검증한다.
+- **TS-23-2 (하이브 서랍 UI 연동)**: `OfflineHiveAuditDrawer.tsx`가 이력 기록, Diff 비교, Markdown/JSON 내보내기 버튼 핸들러를 연동하는지 검증한다.
+
+### TS-24. 정책 잠금 2단계 개별 해제 및 `DiagnosticScopeConfigSection` 분리 (`DiagnosticIssuesAuditView.tsx`, `DiagnosticScopeConfigSection.tsx`, `AutoDiagnosticsPanel.tsx`)
+- **TS-24-1 (2단계 개별 해제 및 기본 제외 유지)**: `DiagnosticIssuesAuditView.tsx`의 `confirmUnlockIssueId`/`isEffectivelyLocked`/`현장 수동 해제 확인` 흐름과 `AutoDiagnosticsPanel.tsx`의 기본 일괄 선택(`!i.policyLocked`) 유지를 검증한다.
+- **TS-24-2 (스캔 프로필·영역 선택 분리)**: `DiagnosticScopeConfigSection.tsx` 존재 및 `AutoDiagnosticsPanel.tsx` 경량화·렌더링 연동을 검증한다.
+
+### TS-25. 오프라인 하이브 JSON 불러오기 및 기준선 비교 (`offlineHiveDiagnostics.ts`, `OfflineHiveAuditDrawer.tsx`)
+- **TS-25-1 (파싱·스키마 검증·기준선 변환)**: `parseHiveAuditReportJson`이 래퍼/레거시 형식을 허용하고 손상·타 스키마 파일을 거부하며, `hiveReportToHistoryEntry`와 `computeHiveAuditDiff`가 비교 변화를 정확히 산출하는지 검증한다.
+- **TS-25-2 (하이브 서랍 불러오기 UI 연동)**: `OfflineHiveAuditDrawer.tsx`의 `JSON 불러오기`, `handleImportHiveJsonFile`, `displayedReport` 전환 배너 연동을 검증한다.
+
+### TS-26. 정책 수동 해제 감사 이력 리포트 표기 및 복구 탭/미리보기 모달 분리 (`environmentContextService.ts`, `diagnosticReportFormatter.ts`, `reportBundleService.ts`, `DiagnosticRecoveryTab.tsx`, `DiagnosticCommandPreviewModal.tsx`)
+- **TS-26-1 (감사 이력 저장 및 전 포맷 표기)**: `recordPolicyLockOverride` 기록이 Markdown(`[POLICY OVERRIDDEN]`), HTML(`정책 수동 해제됨`), CSV(`OVERRIDDEN`), JSON 번들(`policyOverrides`)에 정확히 반영되는지 검증한다.
+- **TS-26-2 (복구 탭·미리보기 모달 분리)**: `DiagnosticRecoveryTab.tsx`, `DiagnosticCommandPreviewModal.tsx` 파일 존재 및 `AutoDiagnosticsPanel.tsx` 경량화·연동을 검증한다.
+
+### TS-27. 정책 잠금 수동 해제 감사 이력 패널 및 불러온 리포트 연동 (`reportBundleService.ts`, `DiagnosticPolicyOverrideDrawer.tsx`, `DiagnosticIssuesAuditView.tsx`, `AutoDiagnosticsPanel.tsx`)
+- **TS-27-1 (번들 `policyOverrides` 보존·필터링)**: `parsePortableReportBundle`이 유효한 `policyOverrides` 항목을 보존하고 비정상 항목을 필터링하는지 검증한다.
+- **TS-27-2 (감사 이력 패널 및 UI 연동)**: `DiagnosticPolicyOverrideDrawer.tsx` 필터·검색·CSV 내보내기·2단계 비우기 및 감사 뷰의 `이전/리포트 해제 이력` 배지 연동을 검증한다.
+
+### TS-28. 오프라인 하이브 CSV·HTML 내보내기, 이력 관리 및 대형 패널 분리 (`offlineHiveDiagnostics.ts`, `OfflineHiveAuditDrawer.tsx`, `DiagnosticPreFlightBar.tsx`, `DiagnosticVerificationSummary.tsx`)
+- **TS-28-1 (CSV/HTML 보안 내보내기 및 개별 이력 삭제)**: `formatHiveAuditReportCsv`(UTF-8 BOM·수식 인젝션 방어), `formatHiveAuditReportHtml`(XSS 이스케이프), `deleteHiveAuditHistoryEntry` 동작을 검증한다.
+- **TS-28-2 (UI 연동 및 패널 경량화)**: `OfflineHiveAuditDrawer.tsx` 내 CSV/HTML 버튼·선택 삭제·2단계 비우기와 `DiagnosticPreFlightBar.tsx`/`DiagnosticVerificationSummary.tsx` 분리 후 `AutoDiagnosticsPanel.tsx` 경량화를 검증한다.
+
+

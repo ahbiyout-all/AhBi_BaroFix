@@ -18,9 +18,12 @@ import {
   ALL_SCAN_DOMAIN_IDS,
   buildFullScanReport,
   estimateScanDurationRange,
+  formatDiagnosticReportCsv,
   formatDiagnosticReportMarkdown,
   getDomainProbeSpecs,
   getProbeCountSummary,
+  BSOD_STOP_CODE_CATALOG,
+  PREVIEW_PROBE_SPECS,
   normalizeScanDomainList,
   runWindowsAutoScan,
   summarizeProbeFailures,
@@ -65,11 +68,15 @@ import { useModalStore } from '@/store/useModalStore';
 import {
   applyPolicyLocksToIssues,
   classifyPnpFaultDevices,
+  clearPolicyLockOverrides,
   detectKnownThirdPartyAvFromList,
   detectKnownThirdPartyFwFromList,
+  detectMdmOrEntraManagement,
   evaluatePolicyEnvironment,
   evaluateSecurityEnvironment,
-  filterVirtualVpnAdapterNames
+  filterVirtualVpnAdapterNames,
+  listPolicyLockOverrides,
+  recordPolicyLockOverride
 } from '@/services/environmentContextService';
 import {
   ROLLBACK_STORAGE_KEY,
@@ -87,17 +94,26 @@ import {
   sanitizeServiceName
 } from '@/services/rollbackService';
 import {
+  backupThirdPartyDriver,
+  buildBackupDriverScript,
   buildDriverEnumScript,
   buildEfiBcdAuditScript,
   buildEfiBcdRebuildScript,
   buildRemoveDriverScript,
+  buildRestoreDriverScript,
+  clearDriverBackups,
+  deleteDriverBackup,
   enumerateThirdPartyDrivers,
   extractBsodSuspectKeywords,
+  listDriverBackups,
   matchSuspectDrivers,
   parseDismDriversOutput,
   parsePnpUtilDriversOutput,
   removeThirdPartyDriver,
+  removeThirdPartyDriversBatch,
   resetPreviewDriverState,
+  restoreDriverBackup,
+  sanitizeBackupDirPath,
   sanitizeDriveLetter,
   sanitizeDriverInfName
 } from '@/services/winpeBootRecoveryService';
@@ -108,6 +124,22 @@ import {
   reportToBaselineEntry,
   sanitizeReportFileName
 } from '@/services/reportBundleService';
+import {
+  HIVE_AUDIT_SCHEMA,
+  clearHiveAuditHistory,
+  computeHiveAuditDiff,
+  deleteHiveAuditHistoryEntry,
+  formatHiveAuditReportCsv,
+  formatHiveAuditReportHtml,
+  formatHiveAuditReportJson,
+  formatHiveAuditReportMarkdown,
+  hiveReportToHistoryEntry,
+  listHiveAuditHistory,
+  parseHiveAuditReportJson,
+  recordHiveAuditHistory,
+  type OfflineHiveAuditReport
+} from '@/services/offlineHiveDiagnostics';
+import { formatDiagnosticReportHtml } from '@/services/diagnosticReportFormatter';
 
 const ROOT_DIR = process.cwd();
 
@@ -2056,7 +2088,958 @@ describe('TS-18: Imported Report Auto-Comparison & Extracted Formatter/Banner Mo
   });
 });
 
+describe('TS-19: Pre-removal driver backup and batch suspect removal', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+    resetPreviewDriverState();
+  });
 
+  it('TS-19-1: builds safe backup scripts, backs up & batch removes in preview, and aborts live removal on backup failure', async () => {
+    assert.equal(buildBackupDriverScript('oem1.inf; whoami', 'C', false), null);
+    assert.equal(buildBackupDriverScript('acpi.inf', 'C', false), null);
+
+    const liveScript = buildBackupDriverScript('oem14.inf', 'C', false);
+    assert.ok(liveScript && liveScript.includes('pnputil.exe'));
+    assert.ok(liveScript && liveScript.includes('/export-driver'));
+    assert.ok(liveScript && !liveScript.includes('$drv:\\'));
+
+    const offlineScript = buildBackupDriverScript('oem14.inf', 'D', true);
+    assert.ok(offlineScript && offlineScript.includes('$($drv):\\Windows\\INF'));
+    assert.ok(offlineScript && offlineScript.includes('FileRepository'));
+    assert.ok(offlineScript && !offlineScript.includes('$drv:\\'));
+
+    const backupRes = await backupThirdPartyDriver('oem14.inf', 'C', false, true);
+    assert.equal(backupRes.success, true);
+    assert.ok(backupRes.backupPath && backupRes.backupPath.includes('oem14'));
+
+    const initial = await enumerateThirdPartyDrivers('C', false);
+    assert.ok(initial.length >= 2);
+    const firstTwo = initial.slice(0, 2).map((d) => d.publishedName);
+    const progressEvents: number[] = [];
+    const batch = await removeThirdPartyDriversBatch(firstTwo, 'C', false, true, {
+      backupBeforeRemove: true,
+      onProgress: (cur) => progressEvents.push(cur)
+    });
+    assert.equal(batch.total, 2);
+    assert.equal(batch.removed, 2);
+    assert.equal(batch.failed, 0);
+    assert.deepEqual(
+      batch.results.filter((r) => r.success).map((r) => r.publishedName),
+      firstTwo
+    );
+    assert.equal(batch.backupCount, 2);
+    assert.deepEqual(progressEvents, [1, 2]);
+
+    const remaining = await enumerateThirdPartyDrivers('C', false);
+    assert.equal(remaining.some((d) => firstTwo.includes(d.publishedName)), false);
+
+    // Live backup failure must abort driver deletion
+    let deleteInvoked = false;
+    (globalThis as any).window.electron = {
+      isAdmin: async () => true,
+      runPowerShell: async (script: string) => {
+        if (script.includes('/export-driver')) {
+          return { success: false, output: 'Export failed' };
+        }
+        if (script.includes('/delete-driver')) {
+          deleteInvoked = true;
+          return { success: true, output: 'Deleted' };
+        }
+        return { success: true, output: '' };
+      }
+    };
+    const abortRes = await removeThirdPartyDriver('oem14.inf', 'C', false, true, {
+      backupBeforeRemove: true
+    });
+    assert.equal(abortRes.success, false);
+    assert.equal(abortRes.backupSuccess, false);
+    assert.equal(deleteInvoked, false);
+  });
+
+  it('TS-19-2: wires backup toggle, select-all-suspects, and batch removal into WinpeBootDriverDrawer', () => {
+    const drawerCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'WinpeBootDriverDrawer.tsx'),
+      'utf8'
+    );
+    assert.ok(drawerCode.includes('backupBeforeRemove'));
+    assert.ok(drawerCode.includes('removeThirdPartyDriversBatch'));
+    assert.ok(drawerCode.includes('handleSelectAllSuspects'));
+    assert.ok(drawerCode.includes('selectedInfs'));
+    assert.ok(drawerCode.includes('type="checkbox"'));
+  });
+});
+
+describe('TS-20: Intune/MDM & Entra ID detection, offline hive policy linkage, and catalog extractions', () => {
+  it('TS-20-1: accurately detects AD domain, Intune/MDM, Entra ID / Azure AD, and ignores WORKGROUP', () => {
+    const wg = detectMdmOrEntraManagement({ partOfDomain: false, domainName: 'WORKGROUP' });
+    assert.equal(wg.isManaged, false);
+    assert.equal(wg.source, 'none');
+
+    const ad = detectMdmOrEntraManagement({ partOfDomain: true, domainName: 'corp.contoso.com' });
+    assert.equal(ad.isManaged, true);
+    assert.equal(ad.source, 'domain');
+    assert.equal(ad.label, 'corp.contoso.com');
+
+    const mdm = detectMdmOrEntraManagement({
+      partOfDomain: false,
+      domainName: 'WORKGROUP',
+      mdmEnrolled: true,
+      mdmProvider: 'MS DM Server'
+    });
+    assert.equal(mdm.isManaged, true);
+    assert.equal(mdm.source, 'mdm');
+    assert.equal(mdm.label, 'Intune/MDM');
+
+    const entra = detectMdmOrEntraManagement({
+      partOfDomain: false,
+      entraJoined: true,
+      entraTenantHint: 'Entra ID (school.edu)'
+    });
+    assert.equal(entra.isManaged, true);
+    assert.equal(entra.source, 'entra');
+    assert.equal(entra.label, 'Entra ID (school.edu)');
+  });
+
+  it('TS-20-2: wires MDM/Entra registry checks in live scanner & offline hive diagnostics and renders policyContext banner', () => {
+    const scannerCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'services', 'windowsAutoScanner.ts'),
+      'utf8'
+    );
+    assert.ok(scannerCode.includes('detectMdmOrEntraManagement'));
+    assert.ok(scannerCode.includes('CloudDomainJoin'));
+    assert.ok(scannerCode.includes('Microsoft\\\\Enrollments'));
+
+    const hiveCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'services', 'offlineHiveDiagnostics.ts'),
+      'utf8'
+    );
+    assert.ok(hiveCode.includes('Enrollments'));
+    assert.ok(hiveCode.includes('WUServer'));
+    assert.ok(hiveCode.includes('AllowTelemetry'));
+    assert.ok(hiveCode.includes('policyContext'));
+
+    const hiveDrawerCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'OfflineHiveAuditDrawer.tsx'),
+      'utf8'
+    );
+    assert.ok(hiveDrawerCode.includes('displayedReport.policyContext?.isMdmOrPolicyManaged'));
+  });
+
+  it('TS-20-3: confirms bsodStopCodeCatalog and previewProbeCatalog extractions preserve re-exports and 49/92 counts', () => {
+    assert.ok(
+      fs.existsSync(path.join(ROOT_DIR, 'src', 'services', 'bsodStopCodeCatalog.ts'))
+    );
+    assert.ok(
+      fs.existsSync(path.join(ROOT_DIR, 'src', 'services', 'previewProbeCatalog.ts'))
+    );
+    assert.ok(Object.keys(BSOD_STOP_CODE_CATALOG).length >= 30);
+    assert.equal(PREVIEW_PROBE_SPECS.filter((s) => !s.deepOnly).length, 49);
+    assert.equal(PREVIEW_PROBE_SPECS.length, 92);
+    assert.deepEqual(getProbeCountSummary(false), { quick: 49, deep: 92 });
+
+    const scannerCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'services', 'windowsAutoScanner.ts'),
+      'utf8'
+    );
+    assert.ok(scannerCode.includes("from '@/services/bsodStopCodeCatalog'"));
+    assert.ok(scannerCode.includes("from '@/services/previewProbeCatalog'"));
+  });
+});
+
+describe('TS-21: Driver backup history persistence and 1-click restore', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+    resetPreviewDriverState();
+    clearDriverBackups();
+  });
+
+  it('TS-21-1: sanitizes backup paths, builds live/offline restore scripts, and persists full backup->remove->restore lifecycle', async () => {
+    assert.equal(sanitizeBackupDirPath('..\\evil'), null);
+    assert.equal(sanitizeBackupDirPath('C:\\Backups;whoami'), null);
+    assert.equal(sanitizeBackupDirPath('/unix/path'), null);
+    assert.equal(
+      sanitizeBackupDirPath('C:\\AhBiYout_Helper\\Backups\\Drivers\\oem12_preview'),
+      'C:\\AhBiYout_Helper\\Backups\\Drivers\\oem12_preview'
+    );
+
+    assert.equal(buildRestoreDriverScript('C:\\bad;dir', 'C', false), null);
+    const liveRestore = buildRestoreDriverScript(
+      'C:\\AhBiYout_Helper\\Backups\\Drivers\\oem12',
+      'C',
+      false
+    );
+    assert.ok(liveRestore && liveRestore.includes('pnputil.exe'));
+    assert.ok(liveRestore && liveRestore.includes('/add-driver'));
+
+    const offlineRestore = buildRestoreDriverScript(
+      'D:\\AhBiYout_Helper\\Backups\\Drivers\\oem12',
+      'D',
+      true
+    );
+    assert.ok(offlineRestore && offlineRestore.includes('dism.exe'));
+    assert.ok(offlineRestore && offlineRestore.includes('/Add-Driver'));
+    assert.ok(offlineRestore && !offlineRestore.includes('$drv:\\'));
+
+    const initial = await enumerateThirdPartyDrivers('C', false);
+    const target = initial[0];
+    const remRes = await removeThirdPartyDriver(target.publishedName, 'C', false, true, {
+      backupBeforeRemove: true,
+      meta: {
+        originalFileName: target.originalFileName,
+        provider: target.provider,
+        className: target.className,
+        version: target.version
+      }
+    });
+    assert.equal(remRes.success, true);
+    assert.equal(remRes.backupSuccess, true);
+
+    const saved = listDriverBackups();
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].publishedName, target.publishedName);
+    assert.equal(saved[0].provider, target.provider);
+
+    const restoreRes = await restoreDriverBackup(saved[0].id, 'C', false, true);
+    assert.equal(restoreRes.success, true);
+    const afterRestoreList = listDriverBackups();
+    assert.ok(afterRestoreList[0].restoredAt);
+
+    const afterDrivers = await enumerateThirdPartyDrivers('C', false);
+    assert.equal(afterDrivers.some((d) => d.publishedName === target.publishedName), true);
+
+    const remainingBackups = deleteDriverBackup(saved[0].id);
+    assert.equal(remainingBackups.length, 0);
+  });
+
+  it('TS-21-2: wires backup list and 1-click restore controls into WinpeBootDriverDrawer', () => {
+    const drawerCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'WinpeBootDriverDrawer.tsx'),
+      'utf8'
+    );
+    assert.ok(drawerCode.includes('listDriverBackups'));
+    assert.ok(drawerCode.includes('restoreDriverBackup'));
+    assert.ok(drawerCode.includes('deleteDriverBackup'));
+    assert.ok(drawerCode.includes('driverBackups.map'));
+  });
+});
+
+describe('TS-22: CSV report export, summary policy badge, and DiagnosticPresetsBar extraction', () => {
+  it('TS-22-1: exports Excel-safe UTF-8 BOM CSV with formula-injection neutralization and policyLocked column', () => {
+    const report: FullScanReport = {
+      id: 'rpt_csv',
+      timestamp: '2026-12-21T00:00:00.000Z',
+      scanDepth: 'quick',
+      selectedDomains: ['update_store'],
+      isLiveRuntime: false,
+      overallHealthScore: 80,
+      totalChecks: 1,
+      totalHealthy: 0,
+      durationMs: 120,
+      telemetry: {
+        osCaption: 'Windows 11',
+        osBuild: '26100',
+        uptimeHours: 1,
+        ramTotalGb: 16,
+        ramUsedPercent: 40,
+        cFreeGb: 100,
+        cTotalGb: 500,
+        cFreePercent: 20,
+        pendingReboot: false
+      },
+      domainSummaries: [
+        {
+          domain: 'update_store',
+          healthPercent: 50,
+          totalChecks: 1,
+          healthyCount: 0,
+          issues: [],
+          checks: [
+            {
+              id: 'chk_wu',
+              labelKo: 'Windows Update',
+              labelEn: 'Windows Update',
+              status: 'warning',
+              measuredKo: '=CMD|"calc"',
+              measuredEn: '=CMD|"calc"'
+            }
+          ],
+          durationMs: 100
+        }
+      ],
+      bsodEvents: [],
+      diagnosticEvents: [],
+      rootCauseClusters: [],
+      issues: [
+        {
+          id: 'svc_wu_policy_blocked',
+          domain: 'update_store',
+          severity: 'info',
+          titleKo: 'WSUS 정책 잠금',
+          titleEn: 'WSUS Policy Locked',
+          evidenceKo: '=SUM(A1:A2)',
+          evidenceEn: '=SUM(A1:A2)',
+          impactKo: '',
+          impactEn: '',
+          recommendedFixKey: 'fixWuReset',
+          needsReboot: false,
+          safeToBatch: false,
+          policyLocked: true
+        }
+      ]
+    };
+
+    const csv = formatDiagnosticReportCsv(report, true);
+    assert.ok(csv.startsWith('\uFEFF'));
+    assert.ok(csv.includes('"\'=SUM(A1:A2)"'));
+    assert.ok(csv.includes('"\'=CMD|""calc"""'));
+    assert.ok(csv.includes('"ISSUE"'));
+    assert.ok(csv.includes('"YES"'));
+    assert.ok(csv.includes('"CHECK"'));
+  });
+
+  it('TS-22-2: renders managed-policy badge in DiagnosticResultsSummaryView and extracts DiagnosticPresetsBar', () => {
+    const summaryCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticResultsSummaryView.tsx'),
+      'utf8'
+    );
+    assert.ok(summaryCode.includes('managed-policy-summary-badge'));
+    assert.ok(summaryCode.includes('env.isDomainOrMdmManaged'));
+
+    assert.ok(
+      fs.existsSync(
+        path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticPresetsBar.tsx')
+      )
+    );
+    const panelCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'),
+      'utf8'
+    );
+    assert.ok(panelCode.includes('DiagnosticPresetsBar'));
+    assert.ok(panelCode.includes('handleExportCsv'));
+    assert.ok(panelCode.includes('formatDiagnosticReportCsv'));
+  });
+});
+
+describe('TS-23: Offline hive audit history, comparison diff & Markdown/JSON export', () => {
+  it('TS-23-1: persists hive audit history, computes diffs, and exports Markdown & JSON reports', () => {
+    clearHiveAuditHistory();
+
+    const baselineReport: OfflineHiveAuditReport = {
+      targetDrive: 'D:',
+      bootDrive: 'X:',
+      mode: 'offline_mount',
+      isWinPE: true,
+      timestamp: '2026-12-20 10:00:00',
+      durationMs: 1450,
+      osInfo: {
+        productName: 'Windows 11 Pro',
+        displayVersion: '24H2',
+        currentBuild: '26100',
+        ubr: '2605',
+        editionId: 'Professional',
+        activeControlSet: 'ControlSet001'
+      },
+      mountSummary: {
+        systemMounted: true,
+        softwareMounted: true,
+        samProbed: true,
+        unloadVerified: true
+      },
+      hiveFiles: [
+        {
+          name: 'SYSTEM',
+          exists: true,
+          sizeMb: 18.4,
+          hasDirtyLogs: false,
+          regBackExists: true,
+          mountStatus: 'mounted_ok'
+        }
+      ],
+      checks: [
+        {
+          id: 'chk_boot',
+          hive: 'SYSTEM',
+          labelKo: '저장소 드라이버',
+          labelEn: 'Boot Storage Drivers',
+          keyPath: 'SYSTEM\\CurrentControlSet\\Services\\storahci',
+          measuredKo: '정상',
+          measuredEn: 'OK',
+          status: 'passed'
+        }
+      ],
+      findings: [
+        {
+          id: 'hive_safeboot_lock',
+          hive: 'SYSTEM',
+          severity: 'critical',
+          titleKo: 'SafeBoot 잠금',
+          titleEn: 'SafeBoot Lock',
+          evidenceKo: 'Minimal',
+          evidenceEn: 'Minimal',
+          impactKo: '부팅 제한',
+          impactEn: 'Boot restricted',
+          repairActionId: 'fixSafeBootLock',
+          repairLabelKo: '잠금 해제',
+          repairLabelEn: 'Clear lock',
+          offlineRepairable: true
+        },
+        {
+          id: 'hive_wu_policy',
+          hive: 'SOFTWARE',
+          severity: 'info',
+          titleKo: 'WU 정책 잠금',
+          titleEn: 'WU Policy Lock',
+          evidenceKo: 'WUServer set',
+          evidenceEn: 'WUServer set',
+          impactKo: '정책 관리',
+          impactEn: 'Managed policy',
+          repairActionId: 'fixWUPolicies',
+          repairLabelKo: '정책 제거',
+          repairLabelEn: 'Clear policy',
+          offlineRepairable: true
+        }
+      ],
+      policyContext: {
+        isMdmOrPolicyManaged: true,
+        managementLabel: 'Intune / MDM',
+        wuManaged: true,
+        defenderManaged: false,
+        telemetryRestricted: true
+      }
+    };
+
+    const firstSaved = recordHiveAuditHistory(baselineReport);
+    // Deduplicating exact same drive+timestamp should keep length at 1
+    recordHiveAuditHistory(baselineReport);
+    assert.equal(listHiveAuditHistory().length, 1);
+
+    const followupReport: OfflineHiveAuditReport = {
+      ...baselineReport,
+      timestamp: '2026-12-21 11:30:00',
+      findings: [
+        baselineReport.findings[1],
+        {
+          id: 'hive_pending_xml',
+          hive: 'SOFTWARE',
+          severity: 'warning',
+          titleKo: 'pending.xml 잠금',
+          titleEn: 'pending.xml Lock',
+          evidenceKo: 'Exists',
+          evidenceEn: 'Exists',
+          impactKo: '업데이트 지연',
+          impactEn: 'Update stalled',
+          repairActionId: 'deletePendingXml',
+          repairLabelKo: '잠금 제거',
+          repairLabelEn: 'Remove lock',
+          offlineRepairable: true
+        }
+      ]
+    };
+
+    recordHiveAuditHistory(followupReport);
+    const history = listHiveAuditHistory();
+    assert.equal(history.length, 2);
+    assert.equal(history[0].timestamp, '2026-12-21 11:30:00');
+
+    const diff = computeHiveAuditDiff(followupReport, firstSaved);
+    assert.equal(diff.findingsDelta, 0);
+    assert.deepEqual(diff.resolvedIds, ['hive_safeboot_lock']);
+    assert.deepEqual(diff.newIds, ['hive_pending_xml']);
+    assert.deepEqual(diff.recurringIds, ['hive_wu_policy']);
+
+    const md = formatHiveAuditReportMarkdown(followupReport, true, diff);
+    assert.ok(md.includes('Windows 11 Pro 24H2'));
+    assert.ok(md.includes('Intune / MDM'));
+    assert.ok(md.includes('해결 1 · 신규 1 · 지속 1'));
+    assert.ok(md.includes('pending.xml 잠금'));
+
+    const jsonText = formatHiveAuditReportJson(followupReport, diff);
+    const parsed = JSON.parse(jsonText);
+    assert.equal(parsed.schema, 'ahbi-offline-hive-audit-v1');
+    assert.equal(parsed.report.targetDrive, 'D:');
+    assert.equal(parsed.comparisonDiff.resolvedIds[0], 'hive_safeboot_lock');
+
+    clearHiveAuditHistory();
+    assert.equal(listHiveAuditHistory().length, 0);
+  });
+
+  it('TS-23-2: wires history/diff strip and Markdown/JSON export buttons into OfflineHiveAuditDrawer', () => {
+    const drawerCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'OfflineHiveAuditDrawer.tsx'),
+      'utf8'
+    );
+    assert.ok(drawerCode.includes('recordHiveAuditHistory'));
+    assert.ok(drawerCode.includes('computeHiveAuditDiff'));
+    assert.ok(drawerCode.includes('formatHiveAuditReportMarkdown'));
+    assert.ok(drawerCode.includes('formatHiveAuditReportJson'));
+    assert.ok(drawerCode.includes('handleExportHiveMarkdown'));
+    assert.ok(drawerCode.includes('handleExportHiveJson'));
+  });
+});
+
+describe('TS-24: Confirmed policy lock override & DiagnosticScopeConfigSection extraction', () => {
+  it('TS-24-1: supports 2-step confirmed per-issue policy lock override while keeping default batch exclusion', () => {
+    const auditCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticIssuesAuditView.tsx'),
+      'utf8'
+    );
+    assert.ok(auditCode.includes('confirmUnlockIssueId'));
+    assert.ok(auditCode.includes('isEffectivelyLocked'));
+    assert.ok(auditCode.includes('onUnlockPolicyIssue'));
+    assert.ok(auditCode.includes('onRelockPolicyIssue'));
+    assert.ok(auditCode.includes('현장 수동 해제 확인'));
+
+    const panelCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'),
+      'utf8'
+    );
+    assert.ok(panelCode.includes('unlockedPolicyIssueIds'));
+    assert.ok(panelCode.includes('handleUnlockPolicyIssue'));
+    assert.ok(panelCode.includes('handleRelockPolicyIssue'));
+    // Default auto-selection and Select All / Safe must still exclude policyLocked items
+    assert.ok(panelCode.includes('activeReportIssues.filter((i) => !i.policyLocked)'));
+    assert.ok(panelCode.includes('activeReportIssues.filter((i) => i.safeToBatch && !i.policyLocked)'));
+  });
+
+  it('TS-24-2: extracts Scan Profiles & 8-Domain Scope Selector into DiagnosticScopeConfigSection', () => {
+    const scopePath = path.join(
+      ROOT_DIR,
+      'src',
+      'components',
+      'diagnostics',
+      'DiagnosticScopeConfigSection.tsx'
+    );
+    assert.ok(fs.existsSync(scopePath));
+    const scopeCode = fs.readFileSync(scopePath, 'utf8');
+    assert.ok(scopeCode.includes('SCAN_DOMAINS_META'));
+    assert.ok(scopeCode.includes('getDomainProbeSpecs'));
+    assert.ok(scopeCode.includes('BookmarkPlus'));
+
+    const panelCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'),
+      'utf8'
+    );
+    assert.ok(panelCode.includes('<DiagnosticScopeConfigSection'));
+    assert.ok(!panelCode.includes('getDomainProbeSpecs('));
+    assert.ok(panelCode.split('\n').length < 4050);
+  });
+});
+
+describe('TS-25: Offline hive JSON import & baseline comparison', () => {
+  it('TS-25-1: validates wrapped/legacy hive JSON bundles, rejects bad inputs, and converts to baseline entry', () => {
+    const sampleReport: OfflineHiveAuditReport = {
+      targetDrive: 'D:',
+      bootDrive: 'X:',
+      mode: 'offline_mount',
+      isWinPE: true,
+      timestamp: '2026-12-20 09:00:00',
+      durationMs: 980,
+      osInfo: {
+        productName: 'Windows 11 Enterprise',
+        displayVersion: '24H2',
+        currentBuild: '26100',
+        ubr: '2605',
+        editionId: 'Enterprise',
+        activeControlSet: 'ControlSet001'
+      },
+      mountSummary: {
+        systemMounted: true,
+        softwareMounted: true,
+        samProbed: true,
+        unloadVerified: true
+      },
+      hiveFiles: [],
+      checks: [
+        {
+          id: 'chk_wu',
+          hive: 'SOFTWARE',
+          labelKo: 'WU 정책',
+          labelEn: 'WU Policy',
+          keyPath: 'SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate',
+          measuredKo: '잠금',
+          measuredEn: 'Locked',
+          status: 'warning'
+        }
+      ],
+      findings: [
+        {
+          id: 'hive_safeboot_lock',
+          hive: 'SYSTEM',
+          severity: 'critical',
+          titleKo: 'SafeBoot 잠금',
+          titleEn: 'SafeBoot Lock',
+          evidenceKo: 'Minimal',
+          evidenceEn: 'Minimal',
+          impactKo: '부팅 제한',
+          impactEn: 'Restricted boot',
+          repairActionId: 'fixSafeBootLock',
+          repairLabelKo: '잠금 해제',
+          repairLabelEn: 'Clear lock',
+          offlineRepairable: true
+        }
+      ]
+    };
+
+    const wrappedJson = formatHiveAuditReportJson(sampleReport);
+    const wrappedParsed = parseHiveAuditReportJson(wrappedJson);
+    assert.equal(wrappedParsed.ok, true);
+    assert.equal(wrappedParsed.isLegacyFormat, false);
+    assert.equal(wrappedParsed.report?.targetDrive, 'D:');
+
+    const legacyParsed = parseHiveAuditReportJson(JSON.stringify(sampleReport));
+    assert.equal(legacyParsed.ok, true);
+    assert.equal(legacyParsed.isLegacyFormat, true);
+
+    assert.equal(parseHiveAuditReportJson('').ok, false);
+    assert.equal(parseHiveAuditReportJson('{bad json').ok, false);
+    assert.equal(
+      parseHiveAuditReportJson(JSON.stringify({ schema: 'wrong-schema-v9', report: sampleReport })).ok,
+      false
+    );
+    assert.equal(
+      parseHiveAuditReportJson(JSON.stringify({ schema: HIVE_AUDIT_SCHEMA, report: {} })).ok,
+      false
+    );
+
+    const baselineEntry = hiveReportToHistoryEntry(wrappedParsed.report!, 'Imported: D.json');
+    assert.ok(baselineEntry.id.startsWith('imported-D-'));
+    assert.ok(baselineEntry.timestamp.includes('Imported: D.json'));
+    assert.deepEqual(baselineEntry.findingIds, ['hive_safeboot_lock']);
+
+    const followup: OfflineHiveAuditReport = {
+      ...sampleReport,
+      timestamp: '2026-12-21 12:00:00',
+      findings: []
+    };
+    const diff = computeHiveAuditDiff(followup, baselineEntry);
+    assert.equal(diff.findingsDelta, -1);
+    assert.deepEqual(diff.resolvedIds, ['hive_safeboot_lock']);
+  });
+
+  it('TS-25-2: wires JSON import controls and view/compare toggle into OfflineHiveAuditDrawer', () => {
+    const drawerCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'OfflineHiveAuditDrawer.tsx'),
+      'utf8'
+    );
+    assert.ok(drawerCode.includes('parseHiveAuditReportJson'));
+    assert.ok(drawerCode.includes('hiveReportToHistoryEntry'));
+    assert.ok(drawerCode.includes('handleImportHiveJsonFile'));
+    assert.ok(drawerCode.includes('JSON 불러오기'));
+    assert.ok(drawerCode.includes('displayedReport'));
+  });
+});
+
+describe('TS-26: Policy override audit trail in reports & RecoveryTab/PreviewModal extractions', () => {
+  it('TS-26-1: persists policy override entries and annotates Markdown, HTML, CSV, and JSON exports', () => {
+    clearPolicyLockOverrides();
+
+    const unlocked = recordPolicyLockOverride({
+      issueId: 'svc_wu_policy_blocked',
+      titleKo: 'WSUS 정책 잠금',
+      titleEn: 'WSUS Policy Locked',
+      reportId: 'rpt_ov',
+      action: 'unlocked',
+      unlockedAt: '2026-12-21T09:15:30.000Z'
+    });
+    assert.equal(listPolicyLockOverrides().length, 1);
+
+    const report: FullScanReport = {
+      id: 'rpt_ov',
+      timestamp: '2026-12-21T09:10:00.000Z',
+      scanDepth: 'quick',
+      selectedDomains: ['update_store'],
+      isLiveRuntime: false,
+      overallHealthScore: 85,
+      totalChecks: 1,
+      totalHealthy: 0,
+      durationMs: 100,
+      telemetry: {
+        osCaption: 'Windows 11 Pro',
+        osBuild: '26100',
+        uptimeHours: 2,
+        ramTotalGb: 16,
+        ramUsedPercent: 35,
+        cFreeGb: 120,
+        cTotalGb: 500,
+        cFreePercent: 24,
+        pendingReboot: false
+      },
+      domainSummaries: [],
+      bsodEvents: [],
+      diagnosticEvents: [],
+      rootCauseClusters: [],
+      issues: [
+        {
+          id: 'svc_wu_policy_blocked',
+          domain: 'update_store',
+          severity: 'info',
+          titleKo: 'WSUS 정책 잠금',
+          titleEn: 'WSUS Policy Locked',
+          evidenceKo: 'WUServer set',
+          evidenceEn: 'WUServer set',
+          impactKo: '관리 정책',
+          impactEn: 'Managed policy',
+          recommendedFixKey: 'fixWuReset',
+          needsReboot: false,
+          safeToBatch: false,
+          policyLocked: true,
+          policyLockReasonKo: '조직 GPO 관리 중',
+          policyLockReasonEn: 'Managed by org GPO'
+        }
+      ]
+    };
+
+    const overrides = [unlocked];
+    const md = formatDiagnosticReportMarkdown(report, true, null, overrides);
+    assert.ok(md.includes('[POLICY OVERRIDDEN]'));
+    assert.ok(md.includes('정책 잠금 수동 해제 감사 이력'));
+    assert.ok(md.includes('2026-12-21 09:15:30'));
+
+    const html = formatDiagnosticReportHtml(report, true, null, undefined, overrides);
+    assert.ok(html.includes('정책 수동 해제됨'));
+    assert.ok(html.includes('2026-12-21 09:15:30'));
+
+    const csv = formatDiagnosticReportCsv(report, true, overrides);
+    assert.ok(csv.includes('OVERRIDDEN (2026-12-21 09:15:30)'));
+
+    const bundle = JSON.parse(buildPortableReportBundle(report, '0.20.0', null, overrides));
+    assert.equal(bundle.policyOverrides.length, 1);
+    assert.equal(bundle.policyOverrides[0].issueId, 'svc_wu_policy_blocked');
+
+    clearPolicyLockOverrides();
+    assert.equal(listPolicyLockOverrides().length, 0);
+  });
+
+  it('TS-26-2: extracts DiagnosticRecoveryTab and DiagnosticCommandPreviewModal from AutoDiagnosticsPanel', () => {
+    const recoveryPath = path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticRecoveryTab.tsx');
+    const modalPath = path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticCommandPreviewModal.tsx');
+    assert.ok(fs.existsSync(recoveryPath));
+    assert.ok(fs.existsSync(modalPath));
+
+    const panelCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'),
+      'utf8'
+    );
+    assert.ok(panelCode.includes('<DiagnosticRecoveryTab'));
+    assert.ok(panelCode.includes('<DiagnosticCommandPreviewModal'));
+    assert.ok(panelCode.includes('recordPolicyLockOverride'));
+    assert.ok(panelCode.split('\n').length < 3850);
+  });
+});
+
+describe('TS-27: Policy override audit log drawer & imported bundle override linkage', () => {
+  it('TS-27-1: preserves policyOverrides when parsing wrapped JSON report bundles and filters invalid entries', () => {
+    const sampleReport: FullScanReport = {
+      id: 'rep-override-import',
+      timestamp: '2026-12-21 10:00:00',
+      scanDepth: 'quick',
+      isLiveRuntime: false,
+      selectedDomains: ['update_store'],
+      overallHealthScore: 88,
+      totalChecks: 5,
+      totalHealthy: 4,
+      durationMs: 900,
+      telemetry: {
+        osCaption: 'Windows 11 Pro',
+        osBuild: '26100',
+        uptimeHours: 2,
+        ramTotalGb: 16,
+        ramUsedPercent: 35,
+        cFreeGb: 100,
+        cTotalGb: 500,
+        cFreePercent: 20,
+        pendingReboot: false
+      },
+      domainSummaries: [],
+      bsodEvents: [],
+      diagnosticEvents: [],
+      rootCauseClusters: [],
+      issues: [
+        {
+          id: 'svc_wu_policy_blocked',
+          domain: 'update_store',
+          severity: 'info',
+          titleKo: 'WSUS 정책 잠금',
+          titleEn: 'WSUS Policy Locked',
+          evidenceKo: 'WUServer set',
+          evidenceEn: 'WUServer set',
+          impactKo: '관리 정책',
+          impactEn: 'Managed policy',
+          recommendedFixKey: 'fixWuReset',
+          needsReboot: false,
+          safeToBatch: false,
+          policyLocked: true,
+          policyLockReasonKo: '조직 GPO 관리 중',
+          policyLockReasonEn: 'Managed by org GPO'
+        }
+      ]
+    };
+
+    const validOverride = {
+      issueId: 'svc_wu_policy_blocked',
+      titleKo: 'WSUS 정책 잠금',
+      titleEn: 'WSUS Policy Locked',
+      unlockedAt: '2026-12-21 09:50:00',
+      reportId: 'rep-override-import',
+      action: 'unlocked' as const,
+      policyReasonKo: '조직 GPO 관리 중',
+      policyReasonEn: 'Managed by org GPO'
+    };
+
+    const raw = buildPortableReportBundle(sampleReport, '0.21.0', null, [validOverride]);
+    const parsedObj = JSON.parse(raw);
+    parsedObj.policyOverrides.push({ invalid: true });
+    const parsed = parsePortableReportBundle(JSON.stringify(parsedObj));
+
+    assert.equal(parsed.ok, true);
+    if (parsed.ok) {
+      assert.equal(parsed.policyOverrides?.length, 1);
+      assert.equal(parsed.policyOverrides?.[0].issueId, 'svc_wu_policy_blocked');
+      assert.equal(parsed.policyOverrides?.[0].action, 'unlocked');
+    }
+  });
+
+  it('TS-27-2: wires DiagnosticPolicyOverrideDrawer and imported override badge into UI', () => {
+    const drawerPath = path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticPolicyOverrideDrawer.tsx');
+    assert.ok(fs.existsSync(drawerPath));
+
+    const drawerCode = fs.readFileSync(drawerPath, 'utf8');
+    assert.ok(drawerCode.includes('actionFilter'));
+    assert.ok(drawerCode.includes('sourceFilter'));
+    assert.ok(drawerCode.includes('confirmClear'));
+    assert.ok(drawerCode.includes('downloadOverrideCsv'));
+
+    const panelCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'),
+      'utf8'
+    );
+    assert.ok(panelCode.includes('<DiagnosticPolicyOverrideDrawer'));
+    assert.ok(panelCode.includes('clearPolicyLockOverrides'));
+    assert.ok(panelCode.includes('parsed.policyOverrides'));
+
+    const auditViewCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticIssuesAuditView.tsx'),
+      'utf8'
+    );
+    assert.ok(auditViewCode.includes('이전/리포트 해제 이력'));
+  });
+});
+
+describe('TS-28: Offline hive CSV/HTML exports, history deletion & panel extractions', () => {
+  it('TS-28-1: exports formula-safe UTF-8 BOM CSV and escaped HTML and deletes individual hive history entries', () => {
+    clearHiveAuditHistory();
+    const baseReport: OfflineHiveAuditReport = {
+      targetDrive: 'D:',
+      bootDrive: 'C:',
+      mode: 'preview',
+      isWinPE: false,
+      timestamp: '2026-12-21 10:00:00',
+      durationMs: 1200,
+      osInfo: {
+        productName: 'Windows 11 Pro',
+        displayVersion: '24H2',
+        currentBuild: '26100',
+        ubr: '2033',
+        editionId: 'Professional',
+        activeControlSet: 'ControlSet001'
+      },
+      mountSummary: {
+        systemMounted: true,
+        softwareMounted: true,
+        samProbed: true,
+        unloadVerified: true
+      },
+      hiveFiles: [
+        {
+          name: 'SYSTEM',
+          exists: true,
+          sizeMb: 18.4,
+          mountStatus: 'mounted_ok',
+          hasDirtyLogs: false,
+          regBackExists: true
+        }
+      ],
+      checks: [
+        {
+          id: 'chk-1',
+          hive: 'SYSTEM',
+          labelKo: '=1+1 테스트',
+          labelEn: '=1+1 Check',
+          status: 'failed',
+          measuredKo: '<script>alert(1)</script>',
+          measuredEn: '<script>alert(1)</script>',
+          keyPath: 'HKLM\\SYSTEM\\Test'
+        }
+      ],
+      findings: [
+        {
+          id: 'f-hive-1',
+          hive: 'SYSTEM',
+          severity: 'critical',
+          titleKo: '부팅 스토리지 비활성',
+          titleEn: 'Boot storage disabled',
+          evidenceKo: 'Start=4',
+          evidenceEn: 'Start=4',
+          impactKo: 'BSOD 0x7B 위험',
+          impactEn: 'BSOD 0x7B risk',
+          offlineRepairable: true,
+          repairActionId: 'fixSafeBootLock',
+          repairLabelKo: 'Start=0 복구',
+          repairLabelEn: 'Restore Start=0'
+        }
+      ]
+    };
+
+    const e1 = recordHiveAuditHistory(baseReport);
+    const e2 = recordHiveAuditHistory({ ...baseReport, timestamp: '2026-12-21 11:00:00', findings: [] });
+    assert.equal(listHiveAuditHistory().length, 2);
+
+    const diff = computeHiveAuditDiff({ ...baseReport, timestamp: '2026-12-21 11:00:00', findings: [] }, e1);
+    const csvKo = formatHiveAuditReportCsv(baseReport, true, diff);
+    assert.ok(csvKo.startsWith('\uFEFF'));
+    assert.ok(csvKo.includes("'=1+1 테스트"));
+    assert.ok(csvKo.includes('해결'));
+
+    const csvEn = formatHiveAuditReportCsv(baseReport, false, diff);
+    assert.ok(csvEn.includes('RESOLVED'));
+
+    const html = formatHiveAuditReportHtml(baseReport, true, diff);
+    assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+    assert.ok(!html.includes('<script>alert(1)</script>'));
+    assert.ok(html.includes('이전 점검 대비 변화'));
+
+    const remaining = deleteHiveAuditHistoryEntry(e1.id);
+    assert.equal(remaining.length, 1);
+    assert.equal(remaining[0].id, e2.id);
+
+    clearHiveAuditHistory();
+    assert.equal(listHiveAuditHistory().length, 0);
+  });
+
+  it('TS-28-2: wires CSV/HTML exports, history delete/clear confirm, and PreFlightBar/VerificationSummary extractions', () => {
+    const hiveDrawerCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'OfflineHiveAuditDrawer.tsx'),
+      'utf8'
+    );
+    assert.ok(hiveDrawerCode.includes('handleExportHiveCsv'));
+    assert.ok(hiveDrawerCode.includes('handleExportHiveHtml'));
+    assert.ok(hiveDrawerCode.includes('handleDeleteSelectedHiveBaseline'));
+    assert.ok(hiveDrawerCode.includes('confirmClearHistory'));
+
+    const preFlightPath = path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticPreFlightBar.tsx');
+    const verifyPath = path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticVerificationSummary.tsx');
+    assert.ok(fs.existsSync(preFlightPath));
+    assert.ok(fs.existsSync(verifyPath));
+
+    const panelCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'),
+      'utf8'
+    );
+    assert.ok(panelCode.includes('<DiagnosticPreFlightBar'));
+    assert.ok(panelCode.includes('<DiagnosticVerificationSummary'));
+    assert.ok(panelCode.split('\n').length < 3650);
+  });
+});
 
 
 

@@ -1,4 +1,5 @@
 import type { ScanDomainId } from '@/services/windowsAutoScanner';
+import { safeStorage } from '@/utils/safeStorage';
 
 export interface PnpFaultDeviceInput {
   name: string;
@@ -511,6 +512,39 @@ export const applyPolicyLocksToIssues = <T extends PolicyLockableIssue>(
   return { issues: updated, lockedCount };
 };
 
+export interface EnterpriseManagementDetection {
+  isManaged: boolean;
+  label?: string;
+  source: 'domain' | 'entra' | 'mdm' | 'none';
+}
+
+export const detectMdmOrEntraManagement = (input: {
+  partOfDomain?: boolean;
+  domainName?: string;
+  mdmEnrolled?: boolean;
+  mdmProvider?: string;
+  entraJoined?: boolean;
+  entraTenantHint?: string;
+}): EnterpriseManagementDetection => {
+  const dom = String(input.domainName || '').trim();
+  if (input.partOfDomain && dom && !/^workgroup$/i.test(dom)) {
+    return { isManaged: true, label: dom, source: 'domain' };
+  }
+  if (input.partOfDomain) {
+    return { isManaged: true, label: dom || 'AD Domain', source: 'domain' };
+  }
+  if (input.mdmEnrolled) {
+    const prov = String(input.mdmProvider || '').trim();
+    const label =
+      prov && !/^ms dm server$/i.test(prov) ? prov : 'Intune/MDM';
+    return { isManaged: true, label, source: 'mdm' };
+  }
+  if (input.entraJoined) {
+    const hint = String(input.entraTenantHint || '').trim();
+    return { isManaged: true, label: hint || 'Entra ID / Azure AD', source: 'entra' };
+  }
+  return { isManaged: false, source: 'none' };
+};
 
 export const buildPreviewEnvironmentContext = (): EnvironmentContextSummary => ({
   deviceFormFactor: 'desktop',
@@ -542,3 +576,58 @@ export const buildPreviewEnvironmentContext = (): EnvironmentContextSummary => (
     }
   ]
 });
+
+// ---------------------------------------------------------------------------
+// Policy Lock Manual Override Audit Log (v0.20.0)
+// ---------------------------------------------------------------------------
+
+export const POLICY_OVERRIDE_STORAGE_KEY = 'ahbi_policy_override_log_v1';
+const MAX_POLICY_OVERRIDE_ENTRIES = 100;
+
+export interface PolicyLockOverrideEntry {
+  issueId: string;
+  titleKo: string;
+  titleEn: string;
+  unlockedAt: string;
+  reportId?: string;
+  action: 'unlocked' | 'relocked';
+  policyReasonKo?: string;
+  policyReasonEn?: string;
+}
+
+export const listPolicyLockOverrides = (): PolicyLockOverrideEntry[] => {
+  try {
+    const raw = safeStorage.getItem(POLICY_OVERRIDE_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is PolicyLockOverrideEntry =>
+        Boolean(
+          item &&
+            typeof item.issueId === 'string' &&
+            typeof item.unlockedAt === 'string' &&
+            (item.action === 'unlocked' || item.action === 'relocked')
+        )
+    );
+  } catch {
+    return [];
+  }
+};
+
+export const recordPolicyLockOverride = (
+  entry: Omit<PolicyLockOverrideEntry, 'unlockedAt'> & { unlockedAt?: string }
+): PolicyLockOverrideEntry => {
+  const fullEntry: PolicyLockOverrideEntry = {
+    ...entry,
+    unlockedAt: entry.unlockedAt || new Date().toISOString()
+  };
+  const existing = listPolicyLockOverrides();
+  const next = [fullEntry, ...existing].slice(0, MAX_POLICY_OVERRIDE_ENTRIES);
+  safeStorage.setItem(POLICY_OVERRIDE_STORAGE_KEY, JSON.stringify(next));
+  return fullEntry;
+};
+
+export const clearPolicyLockOverrides = (): void => {
+  safeStorage.removeItem(POLICY_OVERRIDE_STORAGE_KEY);
+};

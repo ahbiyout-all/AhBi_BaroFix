@@ -1,4 +1,4 @@
-# 📝 AhBi_BaroFix - 구글 블로거(Blogger) 공식 배포 문서 (`v0.16.0`)
+# 📝 AhBi_BaroFix - 구글 블로거(Blogger) 공식 배포 문서 (`v0.21.0`)
 
 > 이 문서는 구글 블로그([https://ahbiyoutvibe.blogspot.com/](https://ahbiyoutvibe.blogspot.com/)) 게시 시 그대로 복사하여 사용할 수 있도록 **[작성 모드 (서식 있는 텍스트)]**와 **[HTML 편집 모드]** 두 가지 형식으로 구성되어 있습니다.  
 > 구성 순서: **제목 → 본문 → 업데이트 → 앱 그림 → 다운로드 → 버전정보 → 시스템 요구 사항 → 제작자 및 공식 채널 안내 → 전체 업데이트 → 추천 태그**
@@ -8,7 +8,7 @@
 ## 1️⃣ [작성 모드 (서식 있는 텍스트)]
 
 ### 1. 제목
-`[공식 배포] AhBi_BaroFix v0.16.0 - Windows 자동 오류 진단 및 182개 원클릭 시스템 복구 스위트 (WinPE · 멀티부팅 지원)`
+`[공식 배포] AhBi_BaroFix v0.21.0 - Windows 자동 오류 진단 및 182개 원클릭 시스템 복구 스위트 (WinPE · 멀티부팅 지원)`
 
 ---
 
@@ -21,7 +21,12 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 
 ---
 
-### 3. 업데이트 (`v0.16.0` 최신 주요 변경 사항)
+### 3. 업데이트 (`v0.21.0` 최신 주요 변경 사항)
+- **대형 진단 패널 추가 분리 · 정책 해제 감사 이력 패널 · 오프라인 하이브 CSV/HTML & 이력 관리 (`v0.21.0`)**: `DiagnosticPreFlightBar`와 `DiagnosticVerificationSummary`를 분리해 자동 진단 패널을 경량화하고, 로컬·불러온 리포트의 정책 잠금 수동 해제 이력을 조회·필터·검색·CSV 내보내기·2단계 비우기할 수 있는 `DiagnosticPolicyOverrideDrawer`를 추가했습니다. 또한 오프라인 하이브 진단 리포트에 CSV(수식 인젝션 방어)·HTML 내보내기와 이력 개별 삭제·2단계 비우기를 지원하고 `TS-27`~`TS-28`(총 79종) 단위 테스트를 추가했습니다.
+- **오프라인 하이브 JSON 불러오기 · 비교 연동 · 정책 해제 감사 이력 & 복구 탭/모달 분리 (`v0.20.0`)**: 저장된 오프라인 하이브 진단 JSON 리포트를 불러와 현재 점검 결과와 자동 비교하거나 원본 조회할 수 있으며, 정책 잠금 수동 해제·재잠금 감사 이력(`ahbi_policy_override_log_v1`)을 Markdown·HTML·CSV·JSON 리포트 전 포맷에 표기합니다. 또한 복구 도구 탭(`DiagnosticRecoveryTab`)과 명령 미리보기 모달(`DiagnosticCommandPreviewModal`)을 분리하고 `TS-25`~`TS-26`(총 75종) 단위 테스트를 추가했습니다.
+- **오프라인 하이브 진단 이력 · 비교 Diff · MD/JSON 내보내기 · 정책 잠금 개별 해제 & 영역 선택 분리 (`v0.19.0`)**: 오프라인 `SYSTEM`/`SOFTWARE`/`SAM` 하이브 점검 이력을 자동 보관(`ahbi_offline_hive_history_v1`)하고 이전 점검 대비 변화(증감·해결·신규·지속) 비교 및 Markdown/JSON 내보내기를 지원하며, 기업·학교 정책 잠금 항목의 2단계 확인 기반 개별 수동 해제(기본 제외 유지), `DiagnosticScopeConfigSection` 분리 및 `TS-23`~`TS-24`(총 71종) 단위 테스트를 추가했습니다.
+- **백업 드라이버 이력 · 원클릭 복원 · 정책 요약 배지 · CSV 내보내기 & 프리셋 바 분리 (`v0.18.0`)**: 제거 전 자동 백업된 타사 `oem*.inf` 드라이버 이력을 앱 내 저장(`ahbi_driver_backups_v1`)하고 Live(`pnputil /add-driver`)·오프라인 WinPE(`DISM /Add-Driver`) 원클릭 재설치를 지원하며, 요약 뷰 조직 정책 배지, 엑셀 호환 UTF-8 BOM CSV 리포트 내보내기(수식 인젝션 방어), `DiagnosticPresetsBar` 분리 및 `TS-21`~`TS-22`(총 67종) 단위 테스트를 추가했습니다.
+- **드라이버 삭제 전 자동 백업 · 의심 일괄 제거 · Intune/Entra ID 감지 & 카탈로그 분리 (`v0.17.0`)**: 타사 `oem*.inf` 드라이버 삭제 전 자동 백업(Live `pnputil /export-driver` · WinPE `FileRepository` 복사, 실패 시 삭제 중단), 의심 전체 선택 및 일괄 제거 UI, AD 외 Intune/MDM·Entra ID(Azure AD) 감지와 오프라인 하이브 `policyContext` 연동 안내, `bsodStopCodeCatalog.ts`/`previewProbeCatalog.ts` 분리 및 `TS-19`~`TS-20`(총 63종) 단위 테스트를 추가했습니다.
 - **GPO/MDM 정책 잠금 자동 제외 · 불러온 리포트 자동 비교 & 모듈 분리 (`v0.16.0`)**: 도메인/MDM 관리 PC의 업데이트·Defender·텔레메트리 정책 잠금을 실측 스캔에 연동해 기본 일괄 복구에서 자동 제외하고 배지로 안내하며, 다른 PC·이전 세션의 JSON 리포트를 불러올 때 현재 진단 결과와 자동 비교하는 전환 배너(`ImportedReportBanner`), 리포트 포매터 분리(`diagnosticReportFormatter.ts`) 및 `TS-17`~`TS-18`(총 58종) 단위 테스트를 추가했습니다.
 - **BSOD ↔ 타사 드라이버 자동 매칭 · 이동식 JSON 리포트 불러오기 & GPO/MDM 정책 판정 (`v0.15.0`)**: 블루스크린/크래시 로그(`.sys`/Stop 코드)와 설치된 `oem*.inf` 드라이버를 자동 대조해 의심 드라이버를 최상단에 강조 표시하고 **`BSOD 의심만`** 필터를 제공하며, 다른 PC·WinPE에서 내보낸 진단 리포트 JSON 번들(`ahbi_barofix_report_v1`)을 앱에 바로 불러와 분석하는 기능, 도메인/MDM 관리 정책 설명기(`evaluatePolicyEnvironment`) 및 `TS-15`~`TS-16`(총 54종) 단위 테스트를 추가했습니다.
 - **다중 디스크 WinPE ESP 보호 · 롤백 무결성 검증 · 서랍 안전성 & 다국어 보강 (`v0.14.2`)**: 다중 GPT 디스크/WinPE USB 환경에서 OS 디스크와 동일한 ESP를 우선 선택하고 UEFI ESP 누락 및 DISM/pnputil 실패 로그를 정확히 전달하며, `.reg` 백업 크기/종료코드 검증·서비스 복원 `try/catch` 추적·오프라인 빈 롤백 차단·전체 삭제 2단계 확인·요약 뷰 영문 현지화 및 `TS-13-3`/`TS-14-5`(총 50종) 단위 테스트를 추가했습니다.
@@ -71,18 +76,18 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 - **공식 GitHub Releases 최신 설치 · 포터블 파일 다운로드**:  
   [https://github.com/AhBiYout-all/AhBi_BaroFix/releases/latest](https://github.com/AhBiYout-all/AhBi_BaroFix/releases/latest)
 - **배포 파일명 (설치판 & 포터블)**:
-  - Electron 설치판: `AhBi_BaroFix-Setup-v0.16.0.exe` *(Windows NSIS Unpacked Multi-File 인스톨러)*
-  - Electron 포터블: `AhBi_BaroFix-Portable-v0.16.0.exe` *(무설치 단일 실행 파일)*
-  - Tauri v2 설치판: `AhBi_BaroFix-Tauri-Setup-v0.16.0.exe` *(WebView2 기반 초경량 NSIS 인스톨러)*
-  - Tauri v2 포터블: `AhBi_BaroFix-Tauri-Portable-v0.16.0.exe` *(WebView2 기반 초경량 단일 실행 파일)*
+  - Electron 설치판: `AhBi_BaroFix-Setup-v0.21.0.exe` *(Windows NSIS Unpacked Multi-File 인스톨러)*
+  - Electron 포터블: `AhBi_BaroFix-Portable-v0.21.0.exe` *(무설치 단일 실행 파일)*
+  - Tauri v2 설치판: `AhBi_BaroFix-Tauri-Setup-v0.21.0.exe` *(WebView2 기반 초경량 NSIS 인스톨러)*
+  - Tauri v2 포터블: `AhBi_BaroFix-Tauri-Portable-v0.21.0.exe` *(WebView2 기반 초경량 단일 실행 파일)*
 - **무인(자동) 설치 명령 옵션**:  
-  `AhBi_BaroFix-Setup-v0.16.0.exe /S` 또는 `AhBi_BaroFix-Tauri-Setup-v0.16.0.exe /S`
+  `AhBi_BaroFix-Setup-v0.21.0.exe /S` 또는 `AhBi_BaroFix-Tauri-Setup-v0.21.0.exe /S`
 
 ---
 
 ### 6. 버전정보
 - **앱 이름**: AhBi_BaroFix
-- **최신 버전**: `v0.16.0` (Semantic Versioning 2.0.0)
+- **최신 버전**: `v0.21.0` (Semantic Versioning 2.0.0)
 - **배포 형태**: Windows NSIS Setup 2종 + Single-File Portable 2종 (Electron / Tauri v2)
 - **자동 업데이트**: GitHub Releases API 실시간 SemVer 비교, 환경별(Setup/Portable) 자동 추천 및 데스크톱 인앱 PE 검증 자동 다운로드·설치 지원
 
@@ -108,6 +113,11 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 ---
 
 ### 9. 전체 업데이트 (이전 기록 포함 · 기능 개선 내역)
+- **v0.21.0**: `DiagnosticPreFlightBar`·`DiagnosticVerificationSummary` 분리 경량화, `DiagnosticPolicyOverrideDrawer`(필터·검색·CSV·2단계 비우기) 및 불러온 JSON 리포트 `policyOverrides` 연동, 오프라인 하이브 CSV/HTML 내보내기·이력 개별 삭제/2단계 비우기 및 `TS-27`~`TS-28`(총 79종) 단위 테스트 확장
+- **v0.20.0**: 오프라인 하이브 진단 JSON 불러오기·기준선 비교/원본 전환, 정책 잠금 수동 해제 감사 이력 저장 및 MD/HTML/CSV/JSON 리포트 표기, `DiagnosticRecoveryTab`·`DiagnosticCommandPreviewModal` 안전 분리 및 `TS-25`~`TS-26`(총 75종) 단위 테스트 확장
+- **v0.19.0**: 오프라인 하이브 진단 이력 저장·이전 점검 비교 Diff·Markdown/JSON 내보내기, 2단계 확인 기반 정책 잠금 개별 수동 해제(기본 제외 유지), `DiagnosticScopeConfigSection` 안전 분리 및 `TS-23`~`TS-24`(총 71종) 단위 테스트 확장
+- **v0.18.0**: 백업된 타사 `oem*.inf` 드라이버 앱 내 이력 저장 및 원클릭 복원(Live/WinPE), 요약 뷰 조직 정책 배지, 엑셀 호환 CSV 리포트 내보내기(수식 인젝션 차단), `DiagnosticPresetsBar` 안전 분리 및 `TS-21`~`TS-22`(총 67종) 단위 테스트 확장
+- **v0.17.0**: 타사 `oem*.inf` 삭제 전 자동 백업(실패 시 삭제 중단)·의심 전체 선택·일괄 제거 UI, Intune/MDM·Entra ID(Azure AD) 감지 및 오프라인 하이브 정책 연동 안내, `bsodStopCodeCatalog.ts`/`previewProbeCatalog.ts` 안전 분리 및 `TS-19`~`TS-20`(총 63종) 단위 테스트 확장
 - **v0.16.0**: 도메인/GPO/MDM 정책 잠금 실측 연동 및 일괄 복구 자동 제외, 불러온 JSON 리포트 ↔ 현재 상태 자동 비교 배너(`ImportedReportBanner`), 리포트 포매터 안전 분리(`diagnosticReportFormatter.ts`) 및 `TS-17`~`TS-18`(총 58종) 단위 테스트 확장
 - **v0.15.0**: BSOD/크래시 로그 ↔ 타사 `oem*.inf` 드라이버 자동 매칭·상단 강조·`BSOD 의심만` 필터, 이동식 JSON 진단 번들(`ahbi_barofix_report_v1`) 내보내기/불러오기, 도메인/GPO/MDM 관리 정책 판정기 및 `TS-15`~`TS-16`(총 54종) 단위 테스트 확장
 - **v0.14.2**: 다중 디스크 WinPE OS-ESP 우선 매칭 및 UEFI/드라이버 실제 오류 로그 전달, `.reg` 백업 크기/종료코드 검증·서비스 복원 `try/catch` 추적·실패/오프라인 빈 롤백 차단·전체 삭제 2단계 확인, `Promise.allSettled`/영문 현지화 보강 및 `TS-13-3`/`TS-14-5`(총 50종) 단위 테스트 추가
@@ -168,7 +178,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 ## 2️⃣ [HTML 편집 모드]
 
 > 구글 블로거 글쓰기 화면 상단 좌측의 **연필 아이콘 ➔ HTML 보기**로 전환한 뒤 아래 코드를 전체 복사하여 붙여넣기 하세요.  
-> **제목 입력란**에는 `[공식 배포] AhBi_BaroFix v0.16.0 - Windows 자동 오류 진단 및 182개 원클릭 복구 스위트` 를 입력하세요.
+> **제목 입력란**에는 `[공식 배포] AhBi_BaroFix v0.21.0 - Windows 자동 오류 진단 및 182개 원클릭 복구 스위트` 를 입력하세요.
 
 ```html
 <div style="font-family:'Pretendard','Malgun Gothic',-apple-system,BlinkMacSystemFont,sans-serif;max-width:860px;margin:0 auto;color:#1e293b;line-height:1.75;font-size:15px;">
@@ -176,10 +186,10 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   <!-- 1. 제목 배너 -->
   <div style="background:linear-gradient(135deg,#0f172a 0%,#1e1b4b 55%,#312e81 100%);color:#f8fafc;padding:28px 26px;border-radius:16px;margin-bottom:24px;box-shadow:0 12px 30px rgba(15,23,42,0.18);">
     <div style="display:inline-block;background:rgba(99,102,241,0.28);border:1px solid rgba(129,140,248,0.45);color:#c7d2fe;font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;letter-spacing:0.6px;margin-bottom:10px;">
-      OFFICIAL RELEASE · v0.16.0
+      OFFICIAL RELEASE · v0.21.0
     </div>
     <h1 style="margin:0 0 8px 0;font-size:24px;line-height:1.35;color:#ffffff;font-weight:800;">
-      AhBi_BaroFix v0.16.0 — Windows 자동 오류 진단 &amp; 182개 원클릭 복구 스위트
+      AhBi_BaroFix v0.21.0 — Windows 자동 오류 진단 &amp; 182개 원클릭 복구 스위트
     </h1>
     <p style="margin:0;color:#cbd5e1;font-size:14px;">
       Windows 10/11 실시간 환경과 WinPE · 멀티부팅 오프라인 환경까지 완벽 지원하는 통합 진단 및 자동 복구 도구
@@ -199,10 +209,15 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 
   <!-- 3. 업데이트 (최신 v0.10.0 하이라이트) -->
   <h2 style="font-size:19px;color:#0f172a;border-left:4px solid #4f46e5;padding-left:12px;margin:26px 0 12px 0;">
-    2. 최신 업데이트 핵심 요약 (v0.16.0)
+    2. 최신 업데이트 핵심 요약 (v0.21.0)
   </h2>
   <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:18px 20px;margin-bottom:20px;">
     <ul style="margin:0;padding-left:20px;">
+      <li style="margin-bottom:8px;"><strong>대형 진단 패널 추가 분리 · 정책 해제 감사 이력 패널 · 오프라인 하이브 CSV/HTML &amp; 이력 관리 (v0.21.0)</strong>: <code>DiagnosticPreFlightBar</code>·<code>DiagnosticVerificationSummary</code>를 분리하고, 로컬/불러온 리포트의 정책 수동 해제 이력을 조회·필터·CSV 내보내기·비우기할 수 있는 <code>DiagnosticPolicyOverrideDrawer</code>, 오프라인 하이브 CSV/HTML 내보내기·개별 이력 삭제·2단계 비우기 및 총 79종 단위 테스트를 추가했습니다.</li>
+      <li style="margin-bottom:8px;"><strong>오프라인 하이브 JSON 불러오기 · 비교 연동 · 정책 해제 감사 이력 &amp; 복구 탭/모달 분리 (v0.20.0)</strong>: 저장된 하이브 진단 JSON 리포트를 불러와 현재 결과와 비교하거나 원본 조회할 수 있으며, 정책 잠금 수동 해제 감사 이력을 Markdown/HTML/CSV/JSON 리포트에 모두 표기하고 <code>DiagnosticRecoveryTab</code>·<code>DiagnosticCommandPreviewModal</code> 분리 및 총 75종 단위 테스트를 추가했습니다.</li>
+      <li style="margin-bottom:8px;"><strong>오프라인 하이브 진단 이력 · 비교 Diff · MD/JSON 내보내기 · 정책 잠금 개별 해제 &amp; 영역 선택 분리 (v0.19.0)</strong>: 오프라인 하이브 점검 이력 저장과 이전 점검 대비 변화 비교, Markdown/JSON 내보내기, 2단계 확인 기반 정책 잠금 개별 수동 해제, <code>DiagnosticScopeConfigSection</code> 분리 및 총 71종 단위 테스트를 추가했습니다.</li>
+      <li style="margin-bottom:8px;"><strong>백업 드라이버 이력 · 원클릭 복원 · 정책 요약 배지 · CSV 내보내기 &amp; 프리셋 바 분리 (v0.18.0)</strong>: 백업된 <code>oem*.inf</code> 드라이버 이력 저장과 Live/WinPE 원클릭 재설치, 요약 뷰 조직 정책 배지, 엑셀 호환 UTF-8 BOM CSV 내보내기(수식 인젝션 차단), <code>DiagnosticPresetsBar</code> 분리 및 총 67종 단위 테스트를 추가했습니다.</li>
+      <li style="margin-bottom:8px;"><strong>드라이버 삭제 전 자동 백업 · 의심 일괄 제거 · Intune/Entra ID 감지 &amp; 카탈로그 분리 (v0.17.0)</strong>: 타사 <code>oem*.inf</code> 드라이버 삭제 전 자동 백업(실패 시 중단), 의심 전체 선택 및 일괄 제거 UI, Intune/MDM·Entra ID 감지 및 오프라인 하이브 정책 안내 배너, BSOD/프리뷰 카탈로그 모듈 분리 및 총 63종 단위 테스트를 추가했습니다.</li>
       <li style="margin-bottom:8px;"><strong>GPO/MDM 정책 잠금 자동 제외 · 불러온 리포트 자동 비교 &amp; 모듈 분리 (v0.16.0)</strong>: 도메인/MDM 정책 잠금 항목을 스캔 단계에서 식별해 일괄 복구에서 자동 제외하고 배지로 안내하며, 타 PC·이전 세션의 JSON 리포트를 불러올 때 현재 진단 결과와 자동 비교하는 전환 배너, 리포트 포매터 분리 및 총 58종 단위 테스트를 추가했습니다.</li>
       <li style="margin-bottom:8px;"><strong>BSOD ↔ 타사 드라이버 자동 매칭 · 이동식 JSON 리포트 불러오기 &amp; GPO/MDM 정책 판정 (v0.15.0)</strong>: 크래시 로그(<code>.sys</code>/Stop 코드)와 <code>oem*.inf</code> 드라이버 자동 대조·의심 필터, 타 PC/WinPE JSON 리포트 번들 불러오기(<code>ahbi_barofix_report_v1</code>), 도메인/MDM 정책 판정기 및 총 54종 단위 테스트를 추가했습니다.</li>
       <li style="margin-bottom:8px;"><strong>다중 디스크 WinPE ESP 보호 · 롤백 무결성 검증 · 서랍 안전성 &amp; 다국어 보강 (v0.14.2)</strong>: 다중 GPT 디스크/WinPE USB 환경에서 OS 디스크 ESP 우선 선택, UEFI ESP 누락/드라이버 실패 로그 전달, <code>.reg</code> 백업 크기/종료코드 검증과 서비스 복원 <code>try/catch</code> 추적, 오프라인 빈 롤백 차단 및 전체 삭제 2단계 확인, 요약 뷰 영문 현지화와 총 50종 단위 테스트를 반영했습니다.</li>
@@ -243,7 +258,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   </h2>
   <div style="background:#0f172a;border:1px solid #334155;border-radius:14px;padding:18px;color:#e2e8f0;margin-bottom:20px;">
     <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1e293b;padding-bottom:10px;margin-bottom:14px;font-size:12px;">
-      <span style="font-weight:800;color:#ffffff;">AhBi_BaroFix v0.16.0 — Auto-Diagnostics &amp; One-Click Fix Suite</span>
+      <span style="font-weight:800;color:#ffffff;">AhBi_BaroFix v0.21.0 — Auto-Diagnostics &amp; One-Click Fix Suite</span>
       <span style="background:#10b981;color:#022c22;font-weight:700;padding:2px 8px;border-radius:6px;font-size:11px;">ADMIN READY · WinPE/Live</span>
     </div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;font-size:12px;">
@@ -278,8 +293,8 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
       AhBi_BaroFix Setup &amp; Portable 다운로드 (GitHub Releases)
     </a>
     <p style="margin:12px 0 0 0;font-size:12px;color:#475569;">
-      설치판: <code>AhBi_BaroFix-Setup-v0.16.0.exe</code> · <code>AhBi_BaroFix-Tauri-Setup-v0.16.0.exe</code> (무인 설치 <code>/S</code>)<br/>
-      포터블: <code>AhBi_BaroFix-Portable-v0.16.0.exe</code> · <code>AhBi_BaroFix-Tauri-Portable-v0.16.0.exe</code>
+      설치판: <code>AhBi_BaroFix-Setup-v0.21.0.exe</code> · <code>AhBi_BaroFix-Tauri-Setup-v0.21.0.exe</code> (무인 설치 <code>/S</code>)<br/>
+      포터블: <code>AhBi_BaroFix-Portable-v0.21.0.exe</code> · <code>AhBi_BaroFix-Tauri-Portable-v0.21.0.exe</code>
     </p>
   </div>
 
@@ -295,7 +310,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
       </tr>
       <tr>
         <th style="text-align:left;padding:10px 12px;border:1px solid #e2e8f0;">현재 버전</th>
-        <td style="padding:10px 12px;border:1px solid #e2e8f0;"><strong>v0.16.0</strong> (SemVer 2.0.0)</td>
+        <td style="padding:10px 12px;border:1px solid #e2e8f0;"><strong>v0.21.0</strong> (SemVer 2.0.0)</td>
       </tr>
       <tr style="background:#f8fafc;">
         <th style="text-align:left;padding:10px 12px;border:1px solid #e2e8f0;">패키징 방식</th>

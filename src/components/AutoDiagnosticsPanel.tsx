@@ -21,8 +21,8 @@ import {
   clearIgnoredIssueIds,
   formatDiagnosticReportMarkdown,
   formatDiagnosticReportHtml,
+  formatDiagnosticReportCsv,
   getProbeCountSummary,
-  getDomainProbeSpecs,
   estimateScanDurationRange,
   getRuntimeScanContext,
   RuntimeScanContext,
@@ -51,8 +51,28 @@ import { BsodLookupDrawer } from '@/components/diagnostics/BsodLookupDrawer';
 import { DiagnosticResultsSummaryView } from '@/components/diagnostics/DiagnosticResultsSummaryView';
 import { DiagnosticIssuesAuditView } from '@/components/diagnostics/DiagnosticIssuesAuditView';
 import { ImportedReportBanner } from '@/components/diagnostics/ImportedReportBanner';
+import { DiagnosticPresetsBar } from '@/components/diagnostics/DiagnosticPresetsBar';
+import { DiagnosticScopeConfigSection } from '@/components/diagnostics/DiagnosticScopeConfigSection';
+import { DiagnosticRecoveryTab } from '@/components/diagnostics/DiagnosticRecoveryTab';
+import { DiagnosticPreFlightBar } from '@/components/diagnostics/DiagnosticPreFlightBar';
+import { DiagnosticPolicyOverrideDrawer } from '@/components/diagnostics/DiagnosticPolicyOverrideDrawer';
+import {
+  DiagnosticVerificationSummary,
+  type DiagnosticVerifySummaryData,
+  type VerificationFixAuditItem
+} from '@/components/diagnostics/DiagnosticVerificationSummary';
+import {
+  DiagnosticCommandPreviewModal,
+  type PreviewCommandModalState
+} from '@/components/diagnostics/DiagnosticCommandPreviewModal';
 import { RollbackManagerDrawer } from '@/components/diagnostics/RollbackManagerDrawer';
 import { WinpeBootDriverDrawer } from '@/components/diagnostics/WinpeBootDriverDrawer';
+import {
+  type PolicyLockOverrideEntry,
+  listPolicyLockOverrides,
+  recordPolicyLockOverride,
+  clearPolicyLockOverrides
+} from '@/services/environmentContextService';
 import {
   RollbackSnapshotEntry,
   capturePreBatchRollbackSnapshot,
@@ -125,7 +145,6 @@ import {
   Terminal,
   History,
   X,
-  BookmarkPlus,
   Layers,
   HardDrive,
   Clock,
@@ -160,18 +179,6 @@ interface LaunchScanOverride {
   profileId?: string;
   drive?: string;
   isAutoLaunch?: boolean;
-}
-
-interface VerificationFixAuditItem {
-  id: string;
-  fixKey: string;
-  titleKo: string;
-  titleEn: string;
-  domain: ScanDomainId;
-  outcome: 'resolved' | 'still_detected' | 'failed';
-  historicalExcludedCount: number;
-  detailKo: string;
-  detailEn: string;
 }
 
 const buildVerificationAudit = (
@@ -360,6 +367,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     report: FullScanReport;
     baselineEntry: ScanHistoryEntry;
     mode: 'compare' | 'view';
+    policyOverrides?: PolicyLockOverrideEntry[];
   } | null>(null);
   const [savedLiveReport, setSavedLiveReport] = useState<FullScanReport | null>(null);
 
@@ -375,12 +383,17 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
   const [issueSearch, setIssueSearch] = useState<string>('');
   const [resultsViewTab, setResultsViewTab] = useState<'summary' | 'details' | 'recovery'>('summary');
   const [showRollbackDrawer, setShowRollbackDrawer] = useState<boolean>(false);
+  const [showPolicyOverrideDrawer, setShowPolicyOverrideDrawer] = useState<boolean>(false);
   const [showWinpeBootDrawer, setShowWinpeBootDrawer] = useState<boolean>(false);
   const [rollbackSnapshots, setRollbackSnapshots] = useState<RollbackSnapshotEntry[]>(() =>
     listRollbackSnapshots()
   );
 
   const [selectedIssueIds, setSelectedIssueIds] = useState<string[]>([]);
+  const [unlockedPolicyIssueIds, setUnlockedPolicyIssueIds] = useState<string[]>([]);
+  const [policyOverrides, setPolicyOverrides] = useState<PolicyLockOverrideEntry[]>(() =>
+    listPolicyLockOverrides()
+  );
   const [createRestoreBeforeApply, setCreateRestoreBeforeApply] = useState<boolean>(true);
   const [restorePointState, setRestorePointState] = useState<'idle' | 'creating' | 'created' | 'skipped' | 'failed'>('idle');
   const [issueStates, setIssueStates] = useState<Record<string, IssueApplyState>>({});
@@ -392,11 +405,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
   const [copiedSummary, setCopiedSummary] = useState<boolean>(false);
   const [failedReasons, setFailedReasons] = useState<Record<string, string>>({});
   const [copiedCmdKey, setCopiedCmdKey] = useState<string | null>(null);
-  const [previewCommandModal, setPreviewCommandModal] = useState<{
-    mode: 'single' | 'batch' | 'inspect';
-    issues: ScanIssue[];
-    autoBackupRegistry: boolean;
-  } | null>(null);
+  const [previewCommandModal, setPreviewCommandModal] = useState<PreviewCommandModalState | null>(null);
 
   const probeCounts = useMemo(() => getProbeCountSummary(skipHeavyChecks), [skipHeavyChecks]);
   const runtimeCtx = useMemo(
@@ -443,19 +452,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
   }, [detectedDrives, targetDrive, runtimeCtx.isLive]);
 
   const [baselineState, setBaselineState] = useState<RemediationBaselineState>(() => readRemediationBaseline());
-  const [verifySummary, setVerifySummary] = useState<{
-    beforeCount: number;
-    afterCount: number;
-    beforeScore: number;
-    afterScore: number;
-    appliedCount: number;
-    failedCount: number;
-    resolvedCount: number;
-    historicalExcludedCount: number;
-    baselineCutoffIso?: string;
-    isPostReboot?: boolean;
-    itemAudits: VerificationFixAuditItem[];
-  } | null>(null);
+  const [verifySummary, setVerifySummary] = useState<DiagnosticVerifySummaryData | null>(null);
 
   const resolvedPreviewKeysRef = useRef<Set<string>>(new Set());
   const cancelRequestedRef = useRef<boolean>(false);
@@ -969,6 +966,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     setVerifySummary(null);
     setRestorePointState('idle');
     setIssueStates({});
+    setUnlockedPolicyIssueIds([]);
     setApplyProgress(null);
     setStreamingDomains([]);
     setScanningDomainsOrder([...effectiveDomains]);
@@ -1609,7 +1607,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     if (!report) return;
     const dateStamp = new Date().toISOString().slice(0, 10);
     triggerDownload(
-      formatDiagnosticReportMarkdown(report, isKo, activeComparisonDiff),
+      formatDiagnosticReportMarkdown(report, isKo, activeComparisonDiff, activePolicyOverrides),
       `AhBi_BaroFix_Diagnostic_Report_${dateStamp}.md`,
       'text/markdown;charset=utf-8'
     );
@@ -1630,7 +1628,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     if (!report) return;
     const dateStamp = new Date().toISOString().slice(0, 10);
     triggerDownload(
-      buildPortableReportBundle(report, CURRENT_APP_VERSION, activeComparisonDiff),
+      buildPortableReportBundle(report, CURRENT_APP_VERSION, activeComparisonDiff, activePolicyOverrides),
       `AhBi_BaroFix_Diagnostic_Data_${dateStamp}.json`,
       'application/json;charset=utf-8'
     );
@@ -1676,7 +1674,8 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
           fileName: file.name,
           report: parsed.report,
           baselineEntry,
-          mode: 'compare'
+          mode: 'compare',
+          ...(parsed.policyOverrides ? { policyOverrides: parsed.policyOverrides } : {})
         });
         setComparisonBaselineId(baselineEntry.id);
         setShowResolvedDiff(false);
@@ -1702,13 +1701,15 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
           fileName: file.name,
           report: parsed.report,
           baselineEntry,
-          mode: 'view'
+          mode: 'view',
+          ...(parsed.policyOverrides ? { policyOverrides: parsed.policyOverrides } : {})
         });
         setReport(parsed.report);
         setPhase('diagnosed');
         setResultsViewTab('summary');
         setIssueStates({});
         setFailedReasons({});
+        setUnlockedPolicyIssueIds([]);
         setSelectedIssueIds(parsed.report.issues.filter((i) => i.safeToBatch && !i.policyLocked).map((i) => i.id));
         setStatusBanner({
           id: `autoscan-import-ok-${Date.now()}`,
@@ -1744,7 +1745,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
         state: issueStates[iss.id]
       }));
     triggerDownload(
-      formatDiagnosticReportHtml(report, isKo, activeComparisonDiff, remediationSummary),
+      formatDiagnosticReportHtml(report, isKo, activeComparisonDiff, remediationSummary, activePolicyOverrides),
       `AhBi_BaroFix_Diagnostic_Report_${dateStamp}.html`,
       'text/html;charset=utf-8'
     );
@@ -1759,9 +1760,28 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     });
   };
 
+  const handleExportCsv = () => {
+    if (!report) return;
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    triggerDownload(
+      formatDiagnosticReportCsv(report, isKo, activePolicyOverrides),
+      `AhBi_BaroFix_Diagnostic_Report_${dateStamp}.csv`,
+      'text/csv;charset=utf-8'
+    );
+    setStatusBanner({
+      id: `autoscan-export-csv-${Date.now()}`,
+      title: isKo ? 'CSV 진단 리포트 저장됨' : 'CSV Report Exported',
+      message: isKo
+        ? `엑셀·스프레드시트 호환 CSV 리포트(${report.issues.length}건 이슈 · ${report.totalChecks}개 항목)를 다운로드했습니다.`
+        : `Downloaded Excel-compatible CSV report (${report.issues.length} issues, ${report.totalChecks} checks).`,
+      type: 'success',
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    });
+  };
+
   const handleCopySummary = async () => {
     if (!report) return;
-    const md = formatDiagnosticReportMarkdown(report, isKo, activeComparisonDiff);
+    const md = formatDiagnosticReportMarkdown(report, isKo, activeComparisonDiff, activePolicyOverrides);
     try {
       await navigator.clipboard.writeText(md);
       setCopiedSummary(true);
@@ -1783,10 +1803,67 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
   const toggleIssueSelection = (issueId: string) => {
     if (phase === 'applying' || phase === 'verifying') return;
     const target = report?.issues.find((i) => i.id === issueId);
-    if (target?.policyLocked) return;
+    if (target?.policyLocked && !unlockedPolicyIssueIds.includes(issueId)) return;
     setSelectedIssueIds((prev) =>
       prev.includes(issueId) ? prev.filter((id) => id !== issueId) : [...prev, issueId]
     );
+  };
+
+  const activePolicyOverrides = useMemo(() => {
+    const importedList = importedBundleState?.policyOverrides ?? [];
+    if (!report) return [];
+    const issueIds = new Set(report.issues.map((i) => i.id));
+    const localMatching = policyOverrides.filter(
+      (ov) => issueIds.has(ov.issueId) && (!ov.reportId || ov.reportId === report.id)
+    );
+    const importedMatching = importedList.filter(
+      (ov) => issueIds.has(ov.issueId) && (!ov.reportId || ov.reportId === report.id)
+    );
+    const merged = [...localMatching, ...importedMatching];
+    const seen = new Set<string>();
+    return merged.filter((ov) => {
+      const key = `${ov.issueId}|${ov.unlockedAt}|${ov.action}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [policyOverrides, importedBundleState, report]);
+
+  const handleUnlockPolicyIssue = (issueId: string) => {
+    if (phase === 'applying' || phase === 'verifying') return;
+    setUnlockedPolicyIssueIds((prev) => (prev.includes(issueId) ? prev : [...prev, issueId]));
+    const target = report?.issues.find((i) => i.id === issueId);
+    if (target) {
+      recordPolicyLockOverride({
+        issueId: target.id,
+        titleKo: target.titleKo,
+        titleEn: target.titleEn,
+        reportId: report?.id,
+        action: 'unlocked',
+        policyReasonKo: target.policyLockReasonKo,
+        policyReasonEn: target.policyLockReasonEn
+      });
+      setPolicyOverrides(listPolicyLockOverrides());
+    }
+  };
+
+  const handleRelockPolicyIssue = (issueId: string) => {
+    if (phase === 'applying' || phase === 'verifying') return;
+    setUnlockedPolicyIssueIds((prev) => prev.filter((id) => id !== issueId));
+    setSelectedIssueIds((prev) => prev.filter((id) => id !== issueId));
+    const target = report?.issues.find((i) => i.id === issueId);
+    if (target) {
+      recordPolicyLockOverride({
+        issueId: target.id,
+        titleKo: target.titleKo,
+        titleEn: target.titleEn,
+        reportId: report?.id,
+        action: 'relocked',
+        policyReasonKo: target.policyLockReasonKo,
+        policyReasonEn: target.policyLockReasonEn
+      });
+      setPolicyOverrides(listPolicyLockOverrides());
+    }
   };
 
   const activeReportIssues = report
@@ -2540,6 +2617,26 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
 
             <button
               type="button"
+              onClick={() => setShowPolicyOverrideDrawer((prev) => !prev)}
+              aria-expanded={showPolicyOverrideDrawer}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-xl border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                showPolicyOverrideDrawer
+                  ? 'bg-sky-600 border-sky-500 text-white'
+                  : isLight
+                  ? 'bg-slate-50 border-slate-300 text-slate-800 hover:bg-slate-100'
+                  : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
+              }`}
+            >
+              <ShieldAlert className="w-3.5 h-3.5 text-sky-500" />
+              <span>
+                {isKo
+                  ? `정책 해제 이력${(policyOverrides.length + (importedBundleState?.policyOverrides?.length ?? 0)) > 0 ? ` (${policyOverrides.length + (importedBundleState?.policyOverrides?.length ?? 0)})` : ''}`
+                  : `Override Log${(policyOverrides.length + (importedBundleState?.policyOverrides?.length ?? 0)) > 0 ? ` (${policyOverrides.length + (importedBundleState?.policyOverrides?.length ?? 0)})` : ''}`}
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setShowWinpeBootDrawer(true)}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-xl border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
                 isLight
@@ -2624,292 +2721,96 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
                 <Download className="w-3.5 h-3.5" />
                 <span>HTML</span>
               </button>
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[38px] rounded-xl border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                  isLight
+                    ? 'bg-slate-50 border-slate-300 text-slate-800 hover:bg-slate-100'
+                    : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
+                }`}
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>CSV</span>
+              </button>
             </div>
           )}
         </div>
       </div>
 
       <div className={`px-5 pb-5 pt-4 border-t space-y-5 ${isLight ? 'border-slate-200' : 'border-white/10'}`}>
-        {/* Inline Pre-Flight Readiness & Target Windows Drive Selector */}
-        <div
-          aria-label={isKo ? '사전 점검 및 대상 드라이브 설정' : 'Pre-flight Readiness & Target Drive'}
-          className={`px-3.5 py-2.5 rounded-xl border flex flex-col xl:flex-row xl:items-center justify-between gap-3 text-xs ${
-            isLight ? 'bg-slate-50/90 border-slate-200 text-slate-800' : 'bg-slate-950/60 border-white/10 text-slate-200'
-          }`}
-        >
-          {/* Readiness Status Readout Strip (zero pills, icon + text + · separators) */}
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 min-w-0 flex-1">
-            <span className="inline-flex items-center gap-1.5 font-semibold">
-              {runtimeCtx.isOfflineTarget ? (
-                <HardDrive className={`w-3.5 h-3.5 shrink-0 ${isLight ? 'text-amber-600' : 'text-amber-400'}`} />
-              ) : (
-                <Cpu className={`w-3.5 h-3.5 shrink-0 ${runtimeCtx.isLive ? 'text-emerald-500' : 'text-sky-500'}`} />
-              )}
-              <span>
-                {runtimeCtx.isWinPE
-                  ? (isKo ? `WinPE 오프라인 (${runtimeCtx.targetDrive})` : `WinPE Offline (${runtimeCtx.targetDrive})`)
-                  : runtimeCtx.isOfflineTarget
-                  ? (isKo
-                      ? `보조 OS 오프라인 점검 (${runtimeCtx.targetDrive} · 부팅 ${runtimeCtx.bootDrive})`
-                      : `Multi-Boot Offline (${runtimeCtx.targetDrive} · Boot ${runtimeCtx.bootDrive})`)
-                  : runtimeCtx.isLive
-                  ? (isKo ? `실시간 Windows (${runtimeCtx.bootDrive})` : `Live Windows (${runtimeCtx.bootDrive})`)
-                  : (isKo ? `미리보기 모드 (${runtimeCtx.targetDrive})` : `Preview Mode (${runtimeCtx.targetDrive})`)}
-              </span>
-            </span>
+        <DiagnosticPreFlightBar
+          isLight={isLight}
+          isKo={isKo}
+          mutedText={mutedText}
+          runtimeCtx={runtimeCtx}
+          isAdmin={isAdmin}
+          isBootstrapReady={isBootstrapReady}
+          hasPowerShell={hasPowerShell}
+          isBusy={isBusy}
+          isExecuting={isExecuting}
+          isRefreshingDrives={isRefreshingDrives}
+          isAuditingHive={isAuditingHive}
+          targetDrive={targetDrive}
+          driveOptions={driveOptions}
+          autoScanOnLaunch={autoScanOnLaunch}
+          onSelectTargetDrive={setTargetDrive}
+          onRefreshDrives={() => void handleRefreshDrives()}
+          onRunHiveAudit={() => void handleRunHiveAudit()}
+          onToggleAutoScanOnLaunch={(checked) => {
+            setAutoScanOnLaunch(checked);
+            setStatusBanner({
+              id: `autoscan-opt-${Date.now()}`,
+              title: checked
+                ? isKo
+                  ? '시작 시 자동 빠른 점검 활성화됨'
+                  : 'Startup Auto-Scan Enabled'
+                : isKo
+                ? '시작 시 자동 빠른 점검 해제됨'
+                : 'Startup Auto-Scan Disabled',
+              message: checked
+                ? isKo
+                  ? '다음 앱 실행 시 환경 감지 직후 8개 영역 빠른 점검이 자동으로 시작됩니다.'
+                  : 'Next app launch will automatically start an 8-domain Quick Scan after bootstrap.'
+                : isKo
+                ? '앱 실행 후 사용자가 직접 스캔을 시작할 때까지 대기합니다.'
+                : 'App will wait for manual scan launch on startup.',
+              type: 'info',
+              timestamp: new Date().toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit'
+              })
+            });
+          }}
+        />
 
-            <span aria-hidden="true" className={mutedText}>·</span>
-
-            <span className="inline-flex items-center gap-1.5">
-              {!runtimeCtx.isLive ? (
-                <>
-                  <ShieldCheck className="w-3.5 h-3.5 text-sky-500 shrink-0" />
-                  <span>{isKo ? '시뮬레이션 권한' : 'Preview Context'}</span>
-                </>
-              ) : isAdmin === false ? (
-                <>
-                  <ShieldAlert className={`w-3.5 h-3.5 shrink-0 ${isLight ? 'text-amber-600' : 'text-amber-400'}`} />
-                  <span className={isLight ? 'text-amber-800 font-semibold' : 'text-amber-300 font-semibold'}>
-                    {isKo ? '표준 사용자 (스캔 가능 · 일부 복구 제한)' : 'Standard User (Scan OK · Admin for fixes)'}
-                  </span>
-                </>
-              ) : isAdmin === true ? (
-                <>
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                  <span>{isKo ? '관리자 권한 준비' : 'Admin Elevated'}</span>
-                </>
-              ) : (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 opacity-70" />
-                  <span>{isKo ? '권한 확인 중' : 'Checking Elevation'}</span>
-                </>
-              )}
-            </span>
-
-            <span aria-hidden="true" className={mutedText}>·</span>
-
-            <span className={`inline-flex items-center gap-1.5 font-mono tabular-nums ${mutedText}`}>
-              <span>
-                {!runtimeCtx.isLive
-                  ? (isKo ? '웹 미리보기 프로브' : 'Web Preview Probes')
-                  : !isBootstrapReady
-                  ? (isKo ? '엔진 초기화 중...' : 'Bootstrapping Engine...')
-                  : hasPowerShell === false
-                  ? (isKo ? 'CMD 폴백 엔진' : 'CMD Fallback')
-                  : (isKo ? 'PowerShell + DISM 준비' : 'PowerShell + DISM Ready')}
-              </span>
-            </span>
-          </div>
-
-          {/* Target OS Drive Selector + Re-detect + Startup Auto-Scan Opt-In */}
-          <div className="flex flex-wrap items-center gap-2 xl:justify-end">
-            <div className="inline-flex items-center gap-1.5">
-              <label
-                htmlFor="autoscan-target-drive"
-                className={`text-[11px] font-semibold whitespace-nowrap ${mutedText}`}
-              >
-                {isKo ? '대상 OS:' : 'Target OS:'}
-              </label>
-              <select
-                id="autoscan-target-drive"
-                disabled={isBusy}
-                value={targetDrive.replace(/[^A-Za-z]/g, '').toUpperCase() || 'C'}
-                onChange={(e) => setTargetDrive(e.target.value)}
-                className={`px-2.5 py-1 min-h-[34px] rounded-lg border text-xs font-mono tabular-nums outline-none cursor-pointer disabled:opacity-50 ${
-                  isLight
-                    ? 'bg-white border-slate-300 text-slate-900'
-                    : 'bg-slate-900 border-white/15 text-slate-100'
-                }`}
-              >
-                {driveOptions.map((d) => {
-                  const drv = d.drive.replace(/[^A-Za-z]/g, '').toUpperCase();
-                  const isBootedLive = runtimeCtx.isLive && !runtimeCtx.isWinPE && `${drv}:` === runtimeCtx.bootDrive;
-                  const verTag = d.version && d.version !== 'Active' ? ` ${d.version}` : '';
-                  const roleTag = isBootedLive
-                    ? (isKo ? ' · 부팅됨' : ' · Booted')
-                    : d.hiveReady
-                    ? (isKo ? ' · 하이브 준비' : ' · Hive Ready')
-                    : '';
-                  return (
-                    <option key={drv} value={drv}>
-                      {`${drv}: ${d.name}${verTag}${roleTag}`}
-                    </option>
-                  );
-                })}
-              </select>
-              <button
-                type="button"
-                disabled={isBusy || isRefreshingDrives}
-                onClick={() => void handleRefreshDrives()}
-                title={isKo ? '연결된 Windows 드라이브 볼륨 다시 찾기' : 'Re-scan fixed volumes for Windows installations'}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 min-h-[34px] rounded-lg border text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-50 ${
-                  isLight
-                    ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
-                    : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
-                }`}
-              >
-                <RefreshCw className={`w-3 h-3 ${isRefreshingDrives ? 'animate-spin' : ''}`} />
-                <span>{isKo ? '볼륨 재탐색' : 'Refresh'}</span>
-              </button>
-              <button
-                type="button"
-                disabled={isBusy || isExecuting}
-                onClick={() => void handleRunHiveAudit()}
-                title={isKo ? '선택한 Windows 드라이브의 오프라인 레지스트리 하이브를 마운트해 진단합니다' : 'Mount and audit registry hives on the selected Windows drive'}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 min-h-[34px] rounded-lg border text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-50 ${
-                  isLight
-                    ? 'bg-indigo-50 border-indigo-300 text-indigo-800 hover:bg-indigo-100'
-                    : 'bg-indigo-500/15 border-indigo-400/35 text-indigo-200 hover:bg-indigo-500/25'
-                }`}
-              >
-                {isAuditingHive ? <Loader2 className="w-3 h-3 animate-spin" /> : <Database className="w-3 h-3" />}
-                <span>{isKo ? '하이브 마운트 점검' : 'Hive Audit'}</span>
-              </button>
-            </div>
-
-            <label
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 min-h-[34px] rounded-lg border text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                autoScanOnLaunch
-                  ? isLight
-                    ? 'bg-emerald-50 border-emerald-400 text-emerald-900'
-                    : 'bg-emerald-950/35 border-emerald-500/40 text-emerald-200'
-                  : isLight
-                  ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
-                  : 'bg-white/5 border-white/15 text-slate-300 hover:bg-white/10'
-              }`}
-            >
-              <input
-                type="checkbox"
-                checked={autoScanOnLaunch}
-                onChange={(e) => {
-                  const checked = e.target.checked;
-                  setAutoScanOnLaunch(checked);
-                  setStatusBanner({
-                    id: `autoscan-opt-${Date.now()}`,
-                    title: checked
-                      ? (isKo ? '시작 시 자동 빠른 점검 활성화됨' : 'Startup Auto-Scan Enabled')
-                      : (isKo ? '시작 시 자동 빠른 점검 해제됨' : 'Startup Auto-Scan Disabled'),
-                    message: checked
-                      ? (isKo
-                          ? '다음 앱 실행 시 환경 감지 직후 8개 영역 빠른 점검이 자동으로 시작됩니다.'
-                          : 'Next app launch will automatically start an 8-domain Quick Scan after bootstrap.')
-                      : (isKo
-                          ? '앱 실행 후 사용자가 직접 스캔을 시작할 때까지 대기합니다.'
-                          : 'App will wait for manual scan launch on startup.'),
-                    type: 'info',
-                    timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-                  });
-                }}
-                className="w-3.5 h-3.5 accent-emerald-600 rounded cursor-pointer"
-              />
-              <span>{isKo ? '앱 실행 시 빠른 점검 자동 시작' : 'Auto Quick-Scan on Launch'}</span>
-            </label>
-          </div>
-        </div>
+        <DiagnosticPolicyOverrideDrawer
+          isOpen={showPolicyOverrideDrawer}
+          isLight={isLight}
+          isKo={isKo}
+          localOverrides={policyOverrides}
+          importedOverrides={importedBundleState?.policyOverrides}
+          importedFileName={importedBundleState?.fileName ?? null}
+          onClearLocalOverrides={() => {
+            clearPolicyLockOverrides();
+            setPolicyOverrides([]);
+          }}
+          onClose={() => setShowPolicyOverrideDrawer(false)}
+        />
 
         {/* One-Click Instant Launch Presets + Dynamic Estimated Duration */}
-        <div
-          className={`flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 pb-3 border-b ${
-            isLight ? 'border-slate-200' : 'border-white/10'
-          }`}
-        >
-          <div className="flex items-center gap-2 text-xs font-mono tabular-nums min-w-0 flex-1">
-            <Clock className={`w-3.5 h-3.5 shrink-0 ${isLight ? 'text-indigo-600' : 'text-indigo-400'}`} />
-            {selectedDomains.length === 0 ? (
-              <span className={mutedText}>
-                {isKo ? '점검할 영역을 1개 이상 선택하거나 아래 원클릭 프리셋으로 즉시 시작하세요.' : 'Select at least 1 domain or use an instant launch preset.'}
-              </span>
-            ) : (
-              <span className={isLight ? 'text-slate-700' : 'text-slate-200'}>
-                {isKo
-                  ? `예상 소요: 약 ${durationEstimate.minSec === durationEstimate.maxSec ? `${durationEstimate.minSec}초` : `${durationEstimate.minSec}~${durationEstimate.maxSec}초`} · ${durationEstimate.probeCount}항목 (${selectedDomains.length}개 영역 · ${scanDepth === 'deep' ? '심층' : '빠름'})`
-                  : `Est. Duration: ~${durationEstimate.minSec === durationEstimate.maxSec ? `${durationEstimate.minSec}s` : `${durationEstimate.minSec}–${durationEstimate.maxSec}s`} · ${durationEstimate.probeCount} probes (${selectedDomains.length} areas · ${scanDepth})`}
-              </span>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5 xl:justify-end">
-            <span className={`text-[11px] font-semibold mr-0.5 ${mutedText}`}>
-              {isKo ? '원클릭 즉시 시작:' : 'Instant Launch:'}
-            </span>
-            <button
-              type="button"
-              disabled={isBusy || isExecuting}
-              onClick={() =>
-                void handleStartScan({
-                  depth: 'quick',
-                  domains: [...ALL_SCAN_DOMAIN_IDS],
-                  profileId: 'preset-quick-triage'
-                })
-              }
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[34px] rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
-                isLight
-                  ? 'bg-emerald-50 border-emerald-300 text-emerald-900 hover:bg-emerald-100'
-                  : 'bg-emerald-500/15 border-emerald-500/35 text-emerald-200 hover:bg-emerald-500/25'
-              }`}
-            >
-              <Zap className="w-3.5 h-3.5" />
-              <span>{isKo ? '지금 빠른 점검 시작' : 'Quick Scan Now'}</span>
-            </button>
-            <button
-              type="button"
-              disabled={isBusy || isExecuting}
-              onClick={() =>
-                void handleStartScan({
-                  depth: 'deep',
-                  domains: [...ALL_SCAN_DOMAIN_IDS],
-                  profileId: 'preset-full-deep'
-                })
-              }
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[34px] rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
-                isLight
-                  ? 'bg-indigo-50 border-indigo-300 text-indigo-900 hover:bg-indigo-100'
-                  : 'bg-indigo-500/15 border-indigo-500/35 text-indigo-200 hover:bg-indigo-500/25'
-              }`}
-            >
-              <Microscope className="w-3.5 h-3.5" />
-              <span>{isKo ? '전체 심층 정밀 시작' : 'Full Deep Audit Now'}</span>
-            </button>
-            <button
-              type="button"
-              disabled={isBusy || isExecuting}
-              onClick={() =>
-                void handleStartScan({
-                  depth: 'deep',
-                  domains: ['bsod_driver'],
-                  profileId: 'preset-bsod-code'
-                })
-              }
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[34px] rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
-                isLight
-                  ? 'bg-rose-50 border-rose-300 text-rose-900 hover:bg-rose-100'
-                  : 'bg-rose-500/15 border-rose-500/35 text-rose-200 hover:bg-rose-500/25'
-              }`}
-            >
-              <ShieldAlert className="w-3.5 h-3.5" />
-              <span>{isKo ? '블루스크린 코드 점검' : 'BSOD Code Check'}</span>
-            </button>
-            <button
-              type="button"
-              disabled={isBusy || isExecuting}
-              onClick={() =>
-                void handleStartScan({
-                  depth: 'deep',
-                  domains: ['update_store', 'bsod_driver', 'apps_runtime', 'integrity_disk'],
-                  profileId: 'custom'
-                })
-              }
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[34px] rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
-                isLight
-                  ? 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100'
-                  : 'bg-amber-500/15 border-amber-500/35 text-amber-200 hover:bg-amber-500/25'
-              }`}
-            >
-              <ShieldAlert className="w-3.5 h-3.5" />
-              <span>{isKo ? '블루스크린·업데이트·부팅 긴급' : 'BSOD, Update & Boot Now'}</span>
-            </button>
-          </div>
-        </div>
+        <DiagnosticPresetsBar
+          isLight={isLight}
+          isKo={isKo}
+          mutedText={mutedText}
+          isBusy={isBusy}
+          isExecuting={isExecuting}
+          selectedDomainsCount={selectedDomains.length}
+          scanDepth={scanDepth}
+          durationEstimate={durationEstimate}
+          onLaunchPreset={(params) => void handleStartScan(params)}
+        />
 
         {/* Offline Windows Drive Selection & Registry Hive Mount Diagnostics Drawer */}
         {showHiveAudit && (
@@ -3032,272 +2933,33 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
           />
         )}
 
-        {/* Scan Profiles Bar (Built-in Presets & Custom User Profiles) */}
-        <div className="space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className={`text-xs font-semibold mr-1 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
-                {isKo ? '스캔 프로필:' : 'Scan Profile:'}
-              </span>
-              {scanProfiles.map((prof) => {
-                const isSelected = activeProfileId === prof.id;
-                return (
-                  <div key={prof.id} className="inline-flex items-center">
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      aria-pressed={isSelected}
-                      onClick={() => applyProfile(prof)}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 min-h-[32px] text-xs font-semibold border transition-colors cursor-pointer disabled:opacity-50 ${
-                        !prof.isPreset ? 'rounded-l-lg' : 'rounded-lg'
-                      } ${
-                        isSelected
-                          ? 'bg-indigo-600 border-indigo-500 text-white'
-                          : isLight
-                          ? 'bg-slate-50 border-slate-300 text-slate-700 hover:bg-slate-100'
-                          : 'bg-white/5 border-white/15 text-slate-300 hover:bg-white/10'
-                      }`}
-                    >
-                      <span>{isKo ? prof.nameKo : prof.nameEn}</span>
-                      <span className="font-mono text-[10px] opacity-75">
-                        {prof.depth === 'deep' ? (isKo ? '심층' : 'Deep') : (isKo ? '빠름' : 'Quick')}·{prof.domains.length}
-                      </span>
-                    </button>
-                    {!prof.isPreset && (
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => handleDeleteCustomProfile(prof.id)}
-                        aria-label={isKo ? `${prof.nameKo} 프로필 삭제` : `Delete ${prof.nameEn}`}
-                        className={`px-1.5 py-1 min-h-[32px] border-y border-r rounded-r-lg text-xs cursor-pointer transition-colors ${
-                          isLight
-                            ? 'bg-slate-50 border-slate-300 text-slate-500 hover:text-rose-600 hover:bg-rose-50'
-                            : 'bg-white/5 border-white/15 text-slate-400 hover:text-rose-400 hover:bg-rose-950/30'
-                        }`}
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-
-              {!showProfileForm ? (
-                <button
-                  type="button"
-                  disabled={isBusy || selectedDomains.length === 0}
-                  onClick={() => setShowProfileForm(true)}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 min-h-[32px] rounded-lg border border-dashed text-xs font-semibold cursor-pointer transition-colors disabled:opacity-50 ${
-                    isLight
-                      ? 'border-slate-300 text-slate-700 hover:bg-slate-50'
-                      : 'border-white/20 text-slate-300 hover:bg-white/5'
-                  }`}
-                >
-                  <BookmarkPlus className="w-3.5 h-3.5" />
-                  <span>{isKo ? '현재 설정 저장' : 'Save Profile'}</span>
-                </button>
-              ) : (
-                <form onSubmit={handleSaveCustomProfile} className="inline-flex items-center gap-1.5">
-                  <input
-                    type="text"
-                    value={newProfileName}
-                    onChange={(e) => setNewProfileName(e.target.value)}
-                    placeholder={isKo ? '프로필 이름 (예: 주간 점검)' : 'Profile name'}
-                    maxLength={28}
-                    autoFocus
-                    className={`px-2.5 py-1 min-h-[32px] w-44 rounded-lg border text-xs outline-none ${
-                      isLight
-                        ? 'bg-white border-indigo-400 text-slate-900 placeholder:text-slate-400'
-                        : 'bg-slate-950 border-indigo-400 text-slate-100 placeholder:text-slate-500'
-                    }`}
-                  />
-                  <button
-                    type="submit"
-                    disabled={!newProfileName.trim()}
-                    className="px-2.5 py-1 min-h-[32px] rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
-                  >
-                    {isKo ? '저장' : 'Save'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowProfileForm(false);
-                      setNewProfileName('');
-                    }}
-                    className={`px-2 py-1 min-h-[32px] rounded-lg border text-xs cursor-pointer ${
-                      isLight ? 'border-slate-300 text-slate-600' : 'border-white/15 text-slate-400'
-                    }`}
-                  >
-                    {isKo ? '취소' : 'Cancel'}
-                  </button>
-                </form>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* 8-Domain Scope Checkboxes */}
-        <div className="space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className={`text-xs font-semibold min-w-0 flex-1 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
-              {isKo ? '점검 대상 영역 선택' : 'Select Scan Scope'}
-              <span className={`ml-2 font-normal ${mutedText}`}>
-                · {scanDepth === 'deep'
-                  ? (isKo
-                      ? `심층(${probeCounts.deep}항목${skipHeavyChecks ? ' · DISM/WMI 제외' : ''}): 8개 영역 전체 · 블루스크린(BSOD)·EFI/BCD·드라이버·보안 정밀 점검`
-                      : `Deep (${probeCounts.deep} probes${skipHeavyChecks ? ' · DISM/WMI skipped' : ''}): All 8 areas including BSOD, EFI/BCD, drivers & security`)
-                  : (isKo
-                      ? `빠른 점검(${probeCounts.quick}항목): 업데이트 · 게이트웨이 · 블루스크린(BSOD) · 앱 충돌 · 디스크 · 빠른 시작 · 주변장치 · 보안`
-                      : `Quick (${probeCounts.quick} probes): Update, Gateway, BSOD, App crashes, Disk, Fast Startup, Peripherals & Security`)}
-              </span>
-            </span>
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-              {scanDepth === 'deep' && (
-                <label
-                  title={
-                    isKo
-                      ? '소요 시간이 긴 DISM 저장소 검사 및 WMI 일관성 검증을 건너뛰고 나머지 심층 항목을 빠르게 점검합니다.'
-                      : 'Skip time-consuming DISM store check and WMI verification for a faster deep scan.'
-                  }
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 min-h-[28px] rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
-                    skipHeavyChecks
-                      ? isLight
-                        ? 'bg-amber-50 border-amber-300 text-amber-900'
-                        : 'bg-amber-950/30 border-amber-500/40 text-amber-200'
-                      : isLight
-                      ? 'bg-slate-50 border-slate-300 text-slate-700 hover:bg-slate-100'
-                      : 'bg-white/5 border-white/15 text-slate-300 hover:bg-white/10'
-                  } ${isBusy ? 'opacity-50 cursor-not-allowed' : ''}`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={skipHeavyChecks}
-                    disabled={isBusy}
-                    onChange={(e) => setSkipHeavyChecks(e.target.checked)}
-                    className="w-3.5 h-3.5 accent-amber-600 rounded cursor-pointer"
-                  />
-                  <span>{isKo ? 'DISM·WMI 고속 제외' : 'Skip DISM/WMI'}</span>
-                </label>
-              )}
-              <button
-                type="button"
-                onClick={handleToggleAllScopeProbes}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 min-h-[28px] rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                  isLight
-                    ? 'bg-slate-50 border-slate-300 text-slate-700 hover:bg-slate-100'
-                    : 'bg-white/5 border-white/15 text-slate-300 hover:bg-white/10'
-                }`}
-              >
-                <ChevronDown
-                  className={`w-3.5 h-3.5 transition-transform ${allScopeProbesExpanded ? 'rotate-180' : ''}`}
-                />
-                <span>
-                  {allScopeProbesExpanded
-                    ? (isKo ? '세부 항목 접기' : 'Hide Probes')
-                    : (isKo ? '세부 항목 펼치기' : 'Show Probes')}
-                </span>
-              </button>
-              <span className={`text-xs font-mono tabular-nums ${mutedText}`}>
-                {isKo ? `${selectedDomains.length} / ${SCAN_DOMAINS_META.length} 영역 선택됨` : `${selectedDomains.length} / ${SCAN_DOMAINS_META.length} selected`}
-              </span>
-              <button
-                type="button"
-                disabled={isBusy}
-                onClick={handleToggleAllDomains}
-                className={`px-2.5 py-1 min-h-[28px] rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-50 ${
-                  isLight
-                    ? 'bg-slate-50 border-slate-300 text-slate-700 hover:bg-slate-100'
-                    : 'bg-white/5 border-white/15 text-slate-300 hover:bg-white/10'
-                }`}
-              >
-                {allDomainsSelected
-                  ? (isKo ? '전체 해제' : 'Clear All')
-                  : (isKo ? '전체 선택' : 'Select All')}
-              </button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 items-start">
-            {SCAN_DOMAINS_META.map((dom) => {
-              const checked = selectedDomains.includes(dom.id);
-              const isExpanded = Boolean(expandedScopeDomains[dom.id]);
-              const domProbes = getDomainProbeSpecs(dom.id, scanDepth, skipHeavyChecks);
-              return (
-                <div
-                  key={dom.id}
-                  className={`rounded-xl border transition-colors ${
-                    checked
-                      ? isLight
-                        ? 'bg-emerald-50/70 border-emerald-400 text-slate-900'
-                        : 'bg-emerald-950/30 border-emerald-500/40 text-slate-100'
-                      : isLight
-                      ? 'bg-slate-50 border-slate-200 text-slate-600'
-                      : 'bg-slate-950/50 border-white/10 text-slate-400'
-                  } ${isBusy ? 'opacity-70' : ''}`}
-                >
-                  <label
-                    className={`flex items-start gap-2.5 p-3 pb-2 ${
-                      isBusy ? 'cursor-not-allowed' : 'cursor-pointer'
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      disabled={isBusy}
-                      onChange={() => toggleDomain(dom.id)}
-                      className="mt-0.5 w-4 h-4 accent-emerald-600 rounded cursor-pointer shrink-0"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="text-xs font-bold leading-snug">{isKo ? dom.titleKo : dom.titleEn}</div>
-                      <p className={`text-[11px] mt-0.5 leading-snug ${mutedText}`}>{isKo ? dom.descKo : dom.descEn}</p>
-                    </div>
-                  </label>
-                  <div
-                    className={`px-3 pb-2 flex items-center justify-between text-[11px] ${mutedText}`}
-                  >
-                    <span className="font-mono tabular-nums">
-                      {isKo ? `${domProbes.length}개 항목` : `${domProbes.length} probes`}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleToggleScopeDomainDetails(dom.id)}
-                      className={`inline-flex items-center gap-1 py-0.5 px-1.5 rounded text-[11px] font-medium cursor-pointer transition-colors ${
-                        isLight
-                          ? 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-                          : 'text-slate-300 hover:text-white hover:bg-white/10'
-                      }`}
-                    >
-                      <span>{isExpanded ? (isKo ? '접기' : 'Hide') : (isKo ? '항목 보기' : 'Details')}</span>
-                      <ChevronDown
-                        className={`w-3 h-3 transition-transform ${isExpanded ? 'rotate-180' : ''}`}
-                      />
-                    </button>
-                  </div>
-                  {isExpanded && (
-                    <div
-                      className={`px-3 py-2 border-t text-[11px] space-y-1 max-h-52 overflow-y-auto ${
-                        isLight ? 'border-slate-200/80 bg-white/60' : 'border-white/10 bg-slate-950/40'
-                      }`}
-                    >
-                      {domProbes.map((probe) => (
-                        <div key={probe.checkId} className="flex items-start justify-between gap-2 leading-snug">
-                          <span className="min-w-0 break-words">
-                            · {isKo ? probe.labelKo : probe.labelEn}
-                          </span>
-                        </div>
-                      ))}
-                      {skipHeavyChecks && scanDepth === 'deep' && dom.id === 'integrity_disk' && (
-                        <div className={`pt-1 text-[10.5px] ${isLight ? 'text-amber-700' : 'text-amber-300'}`}>
-                          {isKo ? '· DISM · WMI 정밀 검사 고속 제외됨' : '· DISM & WMI checks skipped for speed'}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
+        <DiagnosticScopeConfigSection
+          isLight={isLight}
+          isKo={isKo}
+          isBusy={isBusy}
+          mutedText={mutedText}
+          scanDepth={scanDepth}
+          skipHeavyChecks={skipHeavyChecks}
+          onSkipHeavyChecksChange={setSkipHeavyChecks}
+          scanProfiles={scanProfiles}
+          activeProfileId={activeProfileId}
+          onApplyProfile={applyProfile}
+          onDeleteCustomProfile={handleDeleteCustomProfile}
+          showProfileForm={showProfileForm}
+          onShowProfileFormChange={setShowProfileForm}
+          newProfileName={newProfileName}
+          onNewProfileNameChange={setNewProfileName}
+          onSaveCustomProfile={handleSaveCustomProfile}
+          selectedDomains={selectedDomains}
+          allDomainsSelected={allDomainsSelected}
+          onToggleDomain={toggleDomain}
+          onToggleAllDomains={handleToggleAllDomains}
+          probeCounts={probeCounts}
+          expandedScopeDomains={expandedScopeDomains}
+          allScopeProbesExpanded={allScopeProbesExpanded}
+          onToggleScopeDomainDetails={handleToggleScopeDomainDetails}
+          onToggleAllScopeProbes={handleToggleAllScopeProbes}
+        />
 
         {/* Post-Reboot OS Stabilization Countdown Card */}
         {stabilizeWait && (() => {
@@ -3534,133 +3196,13 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
           </div>
         )}
 
-        {/* Post-Apply Verification Result Summary (Before → After Count, Historical Cutoff & Per-Item Audit) */}
+        {/* Post-Apply Verification Result Summary */}
         {phase === 'verified' && verifySummary && (
-          <div
-            role="status"
-            aria-live="polite"
-            className={`p-4 rounded-xl border space-y-3 ${
-              verifySummary.afterCount === 0 &&
-              verifySummary.itemAudits.every((a) => a.outcome === 'resolved')
-                ? isLight
-                  ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
-                  : 'bg-emerald-950/40 border-emerald-500/40 text-emerald-100'
-                : isLight
-                ? 'bg-amber-50 border-amber-300 text-amber-950'
-                : 'bg-amber-950/40 border-amber-500/40 text-amber-100'
-            }`}
-          >
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                {verifySummary.afterCount === 0 &&
-                verifySummary.itemAudits.every((a) => a.outcome === 'resolved') ? (
-                  <CheckCircle2 className="w-5 h-5 text-emerald-500 shrink-0 mt-0.5" />
-                ) : (
-                  <AlertCircle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
-                )}
-                <div className="space-y-1 min-w-0">
-                  <div className="text-sm font-bold">
-                    {verifySummary.isPostReboot
-                      ? (isKo ? '재부팅 후 작업 결과 및 해결 여부 확인 리포트' : 'Post-Reboot Verification & Resolution Audit')
-                      : (isKo ? '적용 및 자동 재검증 결과 리포트' : 'Auto-Fix & Verification Rescan Summary')}
-                  </div>
-                  <p className="text-xs font-mono tabular-nums">
-                    {isKo
-                      ? `오류: ${verifySummary.beforeCount}건 → ${verifySummary.afterCount}건 (${verifySummary.resolvedCount}건 해소) · 건강도: ${verifySummary.beforeScore}/100 → ${verifySummary.afterScore}/100 (${verifySummary.afterScore - verifySummary.beforeScore >= 0 ? `+${verifySummary.afterScore - verifySummary.beforeScore}` : verifySummary.afterScore - verifySummary.beforeScore}점) · 성공 ${verifySummary.appliedCount}건${verifySummary.failedCount > 0 ? `, 실패 ${verifySummary.failedCount}건` : ''}`
-                      : `Issues: ${verifySummary.beforeCount} → ${verifySummary.afterCount} (${verifySummary.resolvedCount} resolved) · Health: ${verifySummary.beforeScore} → ${verifySummary.afterScore} · Applied ${verifySummary.appliedCount}${verifySummary.failedCount > 0 ? `, Failed ${verifySummary.failedCount}` : ''}`}
-                  </p>
-                  {(verifySummary.historicalExcludedCount > 0 || verifySummary.baselineCutoffIso) && (
-                    <p className={`text-[11px] font-medium ${isLight ? 'text-sky-800' : 'text-sky-300'}`}>
-                      {verifySummary.historicalExcludedCount > 0
-                        ? (isKo
-                            ? `과거 이벤트 오진 방지 적용: 수정 적용 시각 이전의 기존 오류 로그 ${verifySummary.historicalExcludedCount}건을 제외하고 재부팅 이후 상태만 판정했습니다.`
-                            : `False-positive protection: excluded ${verifySummary.historicalExcludedCount} pre-fix historical event(s); evaluated post-fix/post-reboot state only.`)
-                        : (isKo
-                            ? `과거 이벤트 오진 방지 기준선 적용됨 (${new Date(verifySummary.baselineCutoffIso!).toLocaleString()} 이후 발생분만 점검)`
-                            : `Baseline cutoff applied (evaluating events after ${new Date(verifySummary.baselineCutoffIso!).toLocaleString()})`)}
-                    </p>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {verifySummary.itemAudits.length > 0 && (
-              <div
-                className={`pt-2.5 border-t space-y-1.5 ${
-                  isLight ? 'border-black/10' : 'border-white/10'
-                }`}
-              >
-                <div className="text-[11px] font-bold opacity-80">
-                  {isKo
-                    ? `항목별 해결 검증 내역 (${verifySummary.itemAudits.filter((a) => a.outcome === 'resolved').length}/${verifySummary.itemAudits.length}건 해결 확인)`
-                    : `Per-Item Resolution Audit (${verifySummary.itemAudits.filter((a) => a.outcome === 'resolved').length}/${verifySummary.itemAudits.length} Confirmed Resolved)`}
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                  {verifySummary.itemAudits.map((audit) => {
-                    const isResolved = audit.outcome === 'resolved';
-                    const isFailed = audit.outcome === 'failed';
-                    return (
-                      <div
-                        key={`${audit.id}-${audit.fixKey}`}
-                        className={`p-2.5 rounded-lg border text-xs flex items-start justify-between gap-2 ${
-                          isResolved
-                            ? isLight
-                              ? 'bg-white/85 border-emerald-200 text-slate-900'
-                              : 'bg-slate-950/60 border-emerald-500/30 text-slate-100'
-                            : isFailed
-                            ? isLight
-                              ? 'bg-rose-50 border-rose-200 text-rose-950'
-                              : 'bg-rose-950/35 border-rose-500/35 text-rose-100'
-                            : isLight
-                            ? 'bg-white/85 border-amber-200 text-amber-950'
-                            : 'bg-slate-950/60 border-amber-500/30 text-amber-100'
-                        }`}
-                      >
-                        <div className="flex items-start gap-2 min-w-0">
-                          {isResolved ? (
-                            <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
-                          ) : isFailed ? (
-                            <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
-                          ) : (
-                            <AlertCircle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
-                          )}
-                          <div className="min-w-0 space-y-0.5">
-                            <div className="font-bold truncate">
-                              {isKo ? audit.titleKo : audit.titleEn}
-                            </div>
-                            <div className={`text-[11px] leading-snug ${isLight ? 'text-slate-600' : 'text-slate-300'}`}>
-                              {isKo ? audit.detailKo : audit.detailEn}
-                            </div>
-                          </div>
-                        </div>
-                        <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-bold whitespace-nowrap shrink-0 ${
-                            isResolved
-                              ? isLight
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-emerald-500/20 text-emerald-300'
-                              : isFailed
-                              ? isLight
-                                ? 'bg-rose-100 text-rose-800'
-                                : 'bg-rose-500/20 text-rose-300'
-                              : isLight
-                              ? 'bg-amber-100 text-amber-800'
-                              : 'bg-amber-500/20 text-amber-300'
-                          }`}
-                        >
-                          {isResolved
-                            ? (isKo ? '해결 확인' : 'Resolved')
-                            : isFailed
-                            ? (isKo ? '적용 실패' : 'Failed')
-                            : (isKo ? '추가 점검 필요' : 'Still Detected')}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </div>
+          <DiagnosticVerificationSummary
+            isLight={isLight}
+            isKo={isKo}
+            verifySummary={verifySummary}
+          />
         )}
 
         {/* Persistent Reboot Guidance & Auto-Resume Action Banner */}
@@ -3739,6 +3281,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
                 mode={importedBundleState.mode}
                 hasLiveReport={Boolean(savedLiveReport)}
                 onSwitchMode={(nextMode) => {
+                  setUnlockedPolicyIssueIds([]);
                   if (nextMode === 'compare' && savedLiveReport) {
                     setReport(savedLiveReport);
                     setImportedBundleState((prev) => (prev ? { ...prev, mode: 'compare' } : null));
@@ -3759,6 +3302,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
                   }
                 }}
                 onClear={() => {
+                  setUnlockedPolicyIssueIds([]);
                   const restoreLive =
                     importedBundleState.mode === 'view' ? savedLiveReport : report;
                   setImportedBundleState(null);
@@ -3957,80 +3501,24 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
                 onSetAllAuditsExpanded={setAllAuditsExpanded}
                 onToggleAuditDomain={toggleAuditDomain}
                 onRescanSingleDomain={handleRescanSingleDomain}
+                unlockedPolicyIssueIds={unlockedPolicyIssueIds}
+                policyOverrides={activePolicyOverrides}
+                onUnlockPolicyIssue={handleUnlockPolicyIssue}
+                onRelockPolicyIssue={handleRelockPolicyIssue}
               />
             )}
 
             {resultsViewTab === 'recovery' && (
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                <div
-                  className={`p-4 rounded-xl border space-y-2.5 ${
-                    isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-white/10'
-                  }`}
-                >
-                  <div className="flex items-center gap-2 text-xs font-bold">
-                    <RotateCcw className="w-4 h-4 text-emerald-500 shrink-0" />
-                    <span>{isKo ? '자동 백업 · 원클릭 롤백' : 'Pre-Batch Rollback'}</span>
-                  </div>
-                  <p className={`text-xs leading-relaxed ${mutedText}`}>
-                    {isKo
-                      ? `보관된 스냅샷 ${rollbackSnapshots.length}건 · 일괄 복구 직전 레지스트리(.reg)와 서비스 시작유형을 안전하게 되돌릴 수 있습니다.`
-                      : `${rollbackSnapshots.length} snapshot(s) stored · Revert .reg keys & service states in one click.`}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setShowRollbackDrawer(true)}
-                    className="w-full px-3 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer transition-colors"
-                  >
-                    {isKo ? '롤백 관리자 열기' : 'Open Rollback Manager'}
-                  </button>
-                </div>
-
-                <div
-                  className={`p-4 rounded-xl border space-y-2.5 ${
-                    isLight ? 'bg-amber-50/50 border-amber-200' : 'bg-amber-950/20 border-amber-500/30'
-                  }`}
-                >
-                  <div className="flex items-center gap-2 text-xs font-bold">
-                    <HardDrive className="w-4 h-4 text-amber-500 shrink-0" />
-                    <span>{isKo ? 'WinPE EFI/BCD · 드라이버 제거' : 'WinPE EFI/BCD & Drivers'}</span>
-                  </div>
-                  <p className={`text-xs leading-relaxed ${mutedText}`}>
-                    {isKo
-                      ? `대상 ${report.targetDrive || 'C:'} 기준 GPT EFI 파티션 마운트·BCD 재구축 및 문제 oem*.inf 드라이버 제거를 수행합니다.`
-                      : `Rebuild UEFI/BIOS BCD bootloader on ${report.targetDrive || 'C:'} and remove problematic oem*.inf drivers.`}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setShowWinpeBootDrawer(true)}
-                    className="w-full px-3 py-2 rounded-lg text-xs font-semibold bg-amber-600 hover:bg-amber-500 text-white cursor-pointer transition-colors"
-                  >
-                    {isKo ? '부트 · 드라이버 복구 열기' : 'Open Boot & Driver Tools'}
-                  </button>
-                </div>
-
-                <div
-                  className={`p-4 rounded-xl border space-y-2.5 ${
-                    isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-white/10'
-                  }`}
-                >
-                  <div className="flex items-center gap-2 text-xs font-bold">
-                    <Database className="w-4 h-4 text-indigo-500 shrink-0" />
-                    <span>{isKo ? '오프라인 하이브 마운트 점검' : 'Offline Hive Mount Audit'}</span>
-                  </div>
-                  <p className={`text-xs leading-relaxed ${mutedText}`}>
-                    {isKo
-                      ? 'SYSTEM·SOFTWARE 오프라인 하이브를 마운트해 잠긴 부팅 설정과 손상 키를 직접 복구합니다.'
-                      : 'Mount offline SYSTEM/SOFTWARE registry hives to audit and repair unbootable OS keys.'}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => void handleRunHiveAudit()}
-                    className="w-full px-3 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer transition-colors"
-                  >
-                    {isKo ? '하이브 마운트 점검 실행' : 'Run Offline Hive Audit'}
-                  </button>
-                </div>
-              </div>
+              <DiagnosticRecoveryTab
+                isLight={isLight}
+                isKo={isKo}
+                mutedText={mutedText}
+                rollbackCount={rollbackSnapshots.length}
+                targetDrive={report.targetDrive || 'C:'}
+                onOpenRollbackDrawer={() => setShowRollbackDrawer(true)}
+                onOpenWinpeBootDrawer={() => setShowWinpeBootDrawer(true)}
+                onRunHiveAudit={handleRunHiveAudit}
+              />
             )}
           </div>
         )}
@@ -4058,200 +3546,33 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
       />
 
       {/* Pre-Execution Command Preview & Registry Backup Confirmation Modal */}
-      {previewCommandModal && (() => {
-        const modalIssues = previewCommandModal.issues;
-        const allRegKeys = activeSpecCtx.isOfflineTarget
-          ? []
-          : Array.from(
-              new Set(
-                modalIssues.flatMap((iss) => {
-                  const spec = getContextualFixCommandSpec(iss.recommendedFixKey, activeSpecCtx);
-                  return spec?.cmd ? extractRegistryKeysFromCommand(spec.cmd) : [];
-                })
-              )
-            );
-        const hasCautionItems = modalIssues.some((i) => !i.safeToBatch || isIssueRebootRequired(i));
-        const isInspectOnly = previewCommandModal.mode === 'inspect';
-
-        return (
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={isKo ? '명령어 미리보기 및 안전 확인' : 'Command Preview & Safety Confirmation'}
-            onClick={() => setPreviewCommandModal(null)}
-            className="fixed inset-0 z-[99990] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 cursor-pointer"
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className={`w-full max-w-3xl max-h-[85vh] rounded-2xl border shadow-2xl overflow-hidden flex flex-col cursor-default ${
-                isLight ? 'bg-white border-slate-300 text-slate-900' : 'bg-slate-900 border-white/15 text-slate-100'
-              }`}
-            >
-              <div className={`px-5 py-4 border-b flex items-center justify-between gap-3 ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/70 border-white/10'}`}>
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <Terminal className={`w-5 h-5 shrink-0 ${hasCautionItems ? 'text-amber-500' : 'text-indigo-400'}`} />
-                  <div className="min-w-0">
-                    <h3 className="text-sm font-bold truncate">
-                      {isInspectOnly
-                        ? (isKo ? 'PowerShell 실행 명령 미리보기 및 수동 복사' : 'PowerShell Script Preview & Copy')
-                        : (isKo
-                            ? `주의 필요 항목 포함 실행 확인 (${modalIssues.length}건)`
-                            : `Confirm Fix Execution (${modalIssues.length} item(s))`)}
-                    </h3>
-                    <p className={`text-[11px] font-mono ${mutedText}`}>
-                      {activeSpecCtx.isLive && activeSpecCtx.isWinPE
-                        ? (isKo ? `실행 대상: WinPE 오프라인 (${activeSpecCtx.targetDrive})` : `Target: WinPE Offline (${activeSpecCtx.targetDrive})`)
-                        : activeSpecCtx.isLive && activeSpecCtx.isOfflineTarget
-                        ? (isKo ? `실행 대상: 멀티 부팅 오프라인 (${activeSpecCtx.targetDrive})` : `Target: Multi-Boot Offline (${activeSpecCtx.targetDrive})`)
-                        : activeSpecCtx.isLive
-                        ? (isKo ? `실행 대상: 실시간 Windows OS (${activeSpecCtx.targetDrive})` : `Target: Live Windows OS (${activeSpecCtx.targetDrive})`)
-                        : (isKo ? '실행 환경: 미리보기 시뮬레이션' : 'Target: Preview Simulation')}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setPreviewCommandModal(null)}
-                  aria-label={isKo ? '닫기' : 'Close'}
-                  className={`p-1.5 rounded-lg cursor-pointer ${isLight ? 'text-slate-500 hover:bg-slate-200' : 'text-slate-400 hover:bg-white/10'}`}
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="p-5 overflow-y-auto space-y-4 flex-1">
-                {hasCautionItems && (
-                  <div
-                    className={`p-3 rounded-xl border flex items-start gap-2.5 text-xs ${
-                      isLight ? 'bg-amber-50 border-amber-300 text-amber-950' : 'bg-amber-950/30 border-amber-500/35 text-amber-200'
-                    }`}
-                  >
-                    <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
-                    <span>
-                      {isKo
-                        ? '선택된 복구 항목 중 재부팅이 필요하거나 시스템 설정·서비스·레지스트리를 변경하는 주의 항목이 포함되어 있습니다. 실행 전 명령을 확인하고 계속하세요.'
-                        : 'Selected fixes include items that modify system settings/registry or recommend a reboot. Review the commands below before proceeding.'}
-                    </span>
-                  </div>
-                )}
-
-                {allRegKeys.length > 0 && (
-                  <div className={`p-3 rounded-xl border space-y-1.5 text-xs ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-white/10'}`}>
-                    <label className="inline-flex items-center gap-2 font-semibold cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={previewCommandModal.autoBackupRegistry}
-                        onChange={(e) =>
-                          setPreviewCommandModal((prev) =>
-                            prev ? { ...prev, autoBackupRegistry: e.target.checked } : prev
-                          )
-                        }
-                        className="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
-                      />
-                      <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" />
-                      <span>
-                        {isKo
-                          ? `실행 전 변경 대상 레지스트리 ${allRegKeys.length}개 자동 백업 (.reg 저장)`
-                          : `Auto-backup ${allRegKeys.length} registry key(s) to .reg before executing`}
-                      </span>
-                    </label>
-                    <div className={`text-[11px] font-mono pl-6 break-all ${mutedText}`}>
-                      {allRegKeys.join(' · ')}
-                    </div>
-                  </div>
-                )}
-
-                <div className="space-y-3">
-                  {modalIssues.map((iss, idx) => {
-                    const spec = getContextualFixCommandSpec(iss.recommendedFixKey, activeSpecCtx);
-                    const helpEntry = helpMap[iss.recommendedFixKey];
-                    const offlineBlocked = activeSpecCtx.isOfflineTarget && spec && !spec.offlineSupported;
-                    return (
-                      <div
-                        key={`modal-${iss.id}-${idx}`}
-                        className={`p-3.5 rounded-xl border space-y-2 ${
-                          isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/50 border-white/10'
-                        }`}
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="min-w-0">
-                            <div className="text-xs font-bold">
-                              {idx + 1}. {isKo ? iss.titleKo : iss.titleEn}
-                              {helpEntry ? ` — ${helpEntry.title}` : ''}
-                            </div>
-                            <div className={`text-[11px] font-mono tabular-nums ${mutedText}`}>
-                              {iss.recommendedFixKey}
-                              {!iss.safeToBatch ? (isKo ? ' · 주의 필요' : ' · Caution') : ''}
-                              {isIssueRebootRequired(iss) ? (isKo ? ' · 재부팅 권장' : ' · Reboot recommended') : ''}
-                              {spec?.isOfflineAdapted
-                                ? (isKo ? ` · ${spec.targetDrive} 오프라인 전용 명령` : ` · Offline ${spec.targetDrive}`)
-                                : offlineBlocked
-                                ? (isKo ? ` · 부팅 후 실행 필요` : ` · Requires live OS`)
-                                : ''}
-                            </div>
-                          </div>
-                          {spec?.cmd && (
-                            <button
-                              type="button"
-                              onClick={() => handleCopyCommand(`modal-${iss.id}`, spec.cmd)}
-                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer ${
-                                isLight ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100' : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
-                              }`}
-                            >
-                              {copiedCmdKey === `modal-${iss.id}` ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
-                              <span>{copiedCmdKey === `modal-${iss.id}` ? (isKo ? '복사됨' : 'Copied') : (isKo ? '명령 복사' : 'Copy')}</span>
-                            </button>
-                          )}
-                        </div>
-                        <pre
-                          className={`p-2.5 rounded-lg border font-mono text-[11px] overflow-x-auto leading-relaxed ${
-                            isLight ? 'bg-white border-slate-200 text-slate-800' : 'bg-slate-950 border-white/10 text-emerald-300'
-                          }`}
-                        >
-                          {spec?.cmd || (isKo ? '# 내장 시스템 복구 루틴 (직접 스크립트 없음)' : '# Built-in system handler')}
-                        </pre>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className={`px-5 py-3.5 border-t flex items-center justify-end gap-2 ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/70 border-white/10'}`}>
-                <button
-                  type="button"
-                  onClick={() => setPreviewCommandModal(null)}
-                  className={`px-4 py-2 min-h-[38px] rounded-xl border text-xs font-semibold cursor-pointer ${
-                    isLight ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100' : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
-                  }`}
-                >
-                  {isKo ? '닫기' : 'Cancel'}
-                </button>
-                <button
-                  type="button"
-                  disabled={isBusy || isExecuting}
-                  onClick={async () => {
-                    const pending = previewCommandModal;
-                    setPreviewCommandModal(null);
-                    if (pending.mode === 'batch') {
-                      await executeBatchAndVerify(pending.issues, pending.autoBackupRegistry);
-                    } else if (pending.issues[0]) {
-                      await executeSingleIssueDirect(pending.issues[0], pending.autoBackupRegistry);
-                    }
-                  }}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[38px] rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <Play className="w-3.5 h-3.5" />
-                  <span>
-                    {previewCommandModal.mode === 'batch'
-                      ? (isKo ? `확인 후 ${modalIssues.length}개 적용 및 재스캔` : `Confirm & Apply (${modalIssues.length})`)
-                      : (isKo ? '확인 후 복구 실행' : 'Confirm & Run Fix')}
-                  </span>
-                </button>
-              </div>
-            </div>
-          </div>
-        );
-      })()}
+      {previewCommandModal && (
+        <DiagnosticCommandPreviewModal
+          modal={previewCommandModal}
+          isLight={isLight}
+          isKo={isKo}
+          isBusy={isBusy}
+          isExecuting={isExecuting}
+          mutedText={mutedText}
+          activeSpecCtx={activeSpecCtx}
+          helpMap={helpMap}
+          copiedCmdKey={copiedCmdKey}
+          isIssueRebootRequired={isIssueRebootRequired}
+          onCopyCommand={handleCopyCommand}
+          onAutoBackupChange={(checked) =>
+            setPreviewCommandModal((prev) => (prev ? { ...prev, autoBackupRegistry: checked } : prev))
+          }
+          onClose={() => setPreviewCommandModal(null)}
+          onConfirm={async (pending) => {
+            setPreviewCommandModal(null);
+            if (pending.mode === 'batch') {
+              await executeBatchAndVerify(pending.issues, pending.autoBackupRegistry);
+            } else if (pending.issues[0]) {
+              await executeSingleIssueDirect(pending.issues[0], pending.autoBackupRegistry);
+            }
+          }}
+        />
+      )}
     </section>
   );
 };

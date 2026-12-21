@@ -2,6 +2,7 @@ import { systemApi } from '@/services/systemApi';
 import { isLiveWindowsRuntime } from '@/services/windowsAutoScanner';
 import { PathManager } from '@/utils/pathManager';
 import { escapePsString } from '@/services/powerShellCommands';
+import { safeStorage } from '@/utils/safeStorage';
 
 export type BootFirmwareMode = 'UEFI' | 'BIOS' | 'ALL';
 
@@ -44,7 +45,110 @@ export interface DriverRemovalResult {
   publishedName: string;
   message: string;
   outputLog?: string;
+  backupPath?: string;
+  backupSuccess?: boolean;
 }
+
+export interface DriverBackupResult {
+  success: boolean;
+  publishedName: string;
+  backupPath?: string;
+  message: string;
+  outputLog?: string;
+}
+
+export interface BatchDriverRemovalResult {
+  total: number;
+  removed: number;
+  failed: number;
+  backupCount: number;
+  results: DriverRemovalResult[];
+}
+
+export interface DriverBackupRecord {
+  id: string;
+  publishedName: string;
+  originalFileName?: string;
+  provider?: string;
+  className?: string;
+  version?: string;
+  targetDrive: string;
+  isOfflineTarget: boolean;
+  backupPath: string;
+  createdAt: string;
+  restoredAt?: string;
+  lastRestoreFailed?: boolean;
+}
+
+export interface DriverRestoreResult {
+  success: boolean;
+  backupId: string;
+  publishedName: string;
+  message: string;
+  outputLog?: string;
+}
+
+export const DRIVER_BACKUPS_STORAGE_KEY = 'ahbi_driver_backups_v1';
+const MAX_DRIVER_BACKUP_RECORDS = 50;
+
+export const sanitizeBackupDirPath = (rawPath: string): string | null => {
+  const trimmed = String(rawPath || '').trim();
+  if (!trimmed || trimmed.length > 260) return null;
+  if (!/^[A-Za-z]:\\/.test(trimmed)) return null;
+  if (/(^|[\\/])\.\.([\\/]|$)/.test(trimmed)) return null;
+  if (/["'`;|&$<>!%\r\n]/.test(trimmed)) return null;
+  return trimmed;
+};
+
+export const listDriverBackups = (): DriverBackupRecord[] => {
+  try {
+    const raw = safeStorage.getItem(DRIVER_BACKUPS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is DriverBackupRecord =>
+          Boolean(item) &&
+          typeof item.id === 'string' &&
+          typeof item.publishedName === 'string' &&
+          typeof item.backupPath === 'string'
+      )
+      .slice(0, MAX_DRIVER_BACKUP_RECORDS);
+  } catch {
+    return [];
+  }
+};
+
+const writeDriverBackups = (records: DriverBackupRecord[]): void => {
+  try {
+    safeStorage.setItem(
+      DRIVER_BACKUPS_STORAGE_KEY,
+      JSON.stringify(records.slice(0, MAX_DRIVER_BACKUP_RECORDS))
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+};
+
+const saveDriverBackupRecord = (record: DriverBackupRecord): void => {
+  const current = listDriverBackups();
+  const next = [record, ...current.filter((r) => r.id !== record.id)].slice(
+    0,
+    MAX_DRIVER_BACKUP_RECORDS
+  );
+  writeDriverBackups(next);
+};
+
+export const deleteDriverBackup = (id: string): DriverBackupRecord[] => {
+  const next = listDriverBackups().filter((r) => r.id !== id);
+  writeDriverBackups(next);
+  return next;
+};
+
+export const clearDriverBackups = (): void => {
+  writeDriverBackups([]);
+};
 
 export interface DriverSuspectMatch {
   publishedName: string;
@@ -564,6 +668,101 @@ $ErrorActionPreference = "SilentlyContinue"
   `.trim();
 };
 
+export const buildBackupDriverScript = (
+  infName: string,
+  targetDrive: string,
+  isOfflineTarget: boolean,
+  backupRoot?: string
+): string | null => {
+  const cleanInf = sanitizeDriverInfName(infName);
+  if (!cleanInf) return null;
+  const drv = sanitizeDriveLetter(targetDrive);
+  const safeRoot = escapePsString(
+    (backupRoot && backupRoot.trim()) ||
+      (isOfflineTarget ? `${drv}:\\AhBiYout_Helper\\Backups\\Drivers` : 'C:\\AhBiYout_Helper\\Backups\\Drivers')
+  );
+  const infStem = cleanInf.replace(/\.inf$/i, '');
+
+  if (isOfflineTarget) {
+    return `
+$ErrorActionPreference = "Continue"
+$drv = "${drv}"
+$stamp = Get-Date -Format "yyyyMMdd_HHmmss"
+$dest = Join-Path "${safeRoot}" "${infStem}_$stamp"
+New-Item -ItemType Directory -Path $dest -Force -ErrorAction SilentlyContinue | Out-Null
+$infFile = "$($drv):\\Windows\\INF\\${cleanInf}"
+$copied = 0
+if (Test-Path $infFile) {
+  Copy-Item -Path $infFile -Destination $dest -Force -ErrorAction SilentlyContinue
+  if (Test-Path (Join-Path $dest "${cleanInf}")) { $copied++ }
+}
+$drvInfo = (& dism.exe /Image:$($drv):\\ /Get-DriverInfo /Driver:${cleanInf} 2>&1) -join "\`n"
+if ($drvInfo -match 'Original File Name\\s*:\\s*([^\\r\\n]+)|원래 파일 이름\\s*:\\s*([^\\r\\n]+)') {
+  $orig = if ($Matches[1]) { $Matches[1].Trim() } else { $Matches[2].Trim() }
+  $origBase = [System.IO.Path]::GetFileNameWithoutExtension($orig)
+  if ($origBase) {
+    $repoDir = "$($drv):\\Windows\\System32\\DriverStore\\FileRepository"
+    $pkgDirs = @(Get-ChildItem -Path $repoDir -Directory -Filter "$origBase.inf_*" -ErrorAction SilentlyContinue)
+    foreach ($pd in $pkgDirs) {
+      Copy-Item -Path $pd.FullName -Destination $dest -Recurse -Force -ErrorAction SilentlyContinue
+      $copied++
+    }
+  }
+}
+$ok = ($copied -gt 0)
+[PSCustomObject]@{ success = $ok; backupPath = $dest; copied = $copied; outputLog = "Offline driver backup items=$copied -> $dest" } | ConvertTo-Json -Compress
+    `.trim();
+  }
+
+  return `
+$ErrorActionPreference = "Continue"
+$stamp = Get-Date -Format "yyyyMMdd_HHmmss"
+$dest = Join-Path "${safeRoot}" "${infStem}_$stamp"
+New-Item -ItemType Directory -Path $dest -Force -ErrorAction SilentlyContinue | Out-Null
+$out = (& pnputil.exe /export-driver ${cleanInf} "$dest" 2>&1) -join " "
+$exportedCount = @(Get-ChildItem -Path $dest -Recurse -File -ErrorAction SilentlyContinue).Count
+$ok = ($LASTEXITCODE -eq 0 -and $exportedCount -gt 0)
+[PSCustomObject]@{ success = $ok; backupPath = $dest; outputLog = $out } | ConvertTo-Json -Compress
+  `.trim();
+};
+
+export const buildRestoreDriverScript = (
+  backupPath: string,
+  targetDrive: string,
+  isOfflineTarget: boolean
+): string | null => {
+  const cleanDir = sanitizeBackupDirPath(backupPath);
+  if (!cleanDir) return null;
+  const safeDir = escapePsString(cleanDir);
+  const drv = sanitizeDriveLetter(targetDrive);
+
+  if (isOfflineTarget) {
+    return `
+$ErrorActionPreference = "Continue"
+$drv = "${drv}"
+$src = "${safeDir}"
+if (-not (Test-Path -LiteralPath $src)) {
+  [PSCustomObject]@{ success = $false; outputLog = "Backup folder not found: $src" } | ConvertTo-Json -Compress
+  exit 1
+}
+$out = (& dism.exe /Image:$($drv):\\ /Add-Driver /Driver:"$src" /Recurse 2>&1) -join " "
+[PSCustomObject]@{ success = ($LASTEXITCODE -eq 0); outputLog = $out } | ConvertTo-Json -Compress
+    `.trim();
+  }
+
+  return `
+$ErrorActionPreference = "Continue"
+$src = "${safeDir}"
+if (-not (Test-Path -LiteralPath $src)) {
+  [PSCustomObject]@{ success = $false; outputLog = "Backup folder not found: $src" } | ConvertTo-Json -Compress
+  exit 1
+}
+$infPattern = Join-Path $src "*.inf"
+$out = (& pnputil.exe /add-driver "$infPattern" /subdirs /install 2>&1) -join " "
+[PSCustomObject]@{ success = ($LASTEXITCODE -eq 0); outputLog = $out } | ConvertTo-Json -Compress
+  `.trim();
+};
+
 export const buildRemoveDriverScript = (
   infName: string,
   targetDrive: string,
@@ -746,11 +945,198 @@ export const enumerateThirdPartyDrivers = async (
   return isOfflineTarget ? parseDismDriversOutput(output) : parsePnpUtilDriversOutput(output);
 };
 
+export const backupThirdPartyDriver = async (
+  infName: string,
+  targetDrive: string,
+  isOfflineTarget: boolean,
+  isKo = true,
+  meta?: Pick<ThirdPartyDriverEntry, 'originalFileName' | 'provider' | 'className' | 'version'>
+): Promise<DriverBackupResult> => {
+  const cleanInf = sanitizeDriverInfName(infName);
+  if (!cleanInf) {
+    return {
+      success: false,
+      publishedName: infName,
+      message: isKo
+        ? `보안 검증 거부: 올바른 타사 드라이버 이름(oem*.inf)이 아닙니다 (${infName}).`
+        : `Validation rejected: Invalid oem*.inf driver package name (${infName}).`
+    };
+  }
+
+  const drv = sanitizeDriveLetter(targetDrive);
+  const backupRoot = isOfflineTarget
+    ? `${drv}:\\AhBiYout_Helper\\Backups\\Drivers`
+    : `${PathManager.getConfig().logs.replace(/\\logs?$/i, '')}\\Backups\\Drivers`;
+
+  const makeRecord = (pathStr: string): DriverBackupRecord => ({
+    id: `drvbak_${Date.now()}_${cleanInf.replace(/\W+/g, '')}_${Math.random().toString(36).slice(2, 6)}`,
+    publishedName: cleanInf,
+    originalFileName: meta?.originalFileName,
+    provider: meta?.provider,
+    className: meta?.className,
+    version: meta?.version,
+    targetDrive: drv,
+    isOfflineTarget,
+    backupPath: pathStr,
+    createdAt: new Date().toISOString()
+  });
+
+  if (!isLiveWindowsRuntime()) {
+    const simPath = `${backupRoot}\\${cleanInf.replace(/\.inf$/i, '')}_preview_${Date.now()}`;
+    saveDriverBackupRecord(makeRecord(simPath));
+    return {
+      success: true,
+      publishedName: cleanInf,
+      backupPath: simPath,
+      message: isKo
+        ? `시뮬레이션 백업 완료: ${cleanInf} → ${simPath}`
+        : `Simulated backup for ${cleanInf} → ${simPath}`,
+      outputLog: `export-driver ${cleanInf} -> ${simPath} (Preview)`
+    };
+  }
+
+  const script = buildBackupDriverScript(cleanInf, drv, isOfflineTarget, backupRoot);
+  if (!script) {
+    return {
+      success: false,
+      publishedName: cleanInf,
+      message: isKo ? '유효한 백업 스크립트를 생성할 수 없습니다.' : 'Failed to build backup script.'
+    };
+  }
+
+  const res = await systemApi.runPowerShell(
+    script,
+    isOfflineTarget ? 'WinPE:BackupOfflineDriver' : 'Live:BackupDriver'
+  );
+  const parsed = extractJsonBlock(res.output || '');
+  const success = Boolean(res.success && parsed?.success);
+  const savedPath = parsed?.backupPath ? String(parsed.backupPath) : undefined;
+  if (success && savedPath) {
+    saveDriverBackupRecord(makeRecord(savedPath));
+  }
+  return {
+    success,
+    publishedName: cleanInf,
+    backupPath: savedPath,
+    message: success
+      ? isKo
+        ? `드라이버(${cleanInf}) 백업 완료: ${savedPath || backupRoot}`
+        : `Backed up ${cleanInf} to ${savedPath || backupRoot}`
+      : parsed?.outputLog ||
+        res.error ||
+        (isKo ? `${cleanInf} 백업에 실패했습니다.` : `Failed to back up ${cleanInf}.`),
+    outputLog: parsed?.outputLog || res.output
+  };
+};
+
+export const restoreDriverBackup = async (
+  backupId: string,
+  targetDriveOverride?: string,
+  isOfflineOverride?: boolean,
+  isKo = true
+): Promise<DriverRestoreResult> => {
+  const records = listDriverBackups();
+  const target = records.find((r) => r.id === backupId);
+  if (!target) {
+    return {
+      success: false,
+      backupId,
+      publishedName: '',
+      message: isKo
+        ? '선택한 드라이버 백업 이력을 찾을 수 없습니다.'
+        : 'Selected driver backup record was not found.'
+    };
+  }
+
+  const drv = sanitizeDriveLetter(targetDriveOverride || target.targetDrive);
+  const offline = isOfflineOverride !== undefined ? isOfflineOverride : target.isOfflineTarget;
+  const cleanDir = sanitizeBackupDirPath(target.backupPath);
+  if (!cleanDir) {
+    return {
+      success: false,
+      backupId: target.id,
+      publishedName: target.publishedName,
+      message: isKo
+        ? `보안 검증 거부: 유효하지 않은 백업 폴더 경로입니다 (${target.backupPath}).`
+        : `Validation rejected: Invalid backup folder path (${target.backupPath}).`
+    };
+  }
+
+  if (!isLiveWindowsRuntime()) {
+    previewRemovedInfs.delete(target.publishedName);
+    const updated = records.map((r) =>
+      r.id === target.id
+        ? { ...r, restoredAt: new Date().toISOString(), lastRestoreFailed: false }
+        : r
+    );
+    writeDriverBackups(updated);
+    return {
+      success: true,
+      backupId: target.id,
+      publishedName: target.publishedName,
+      message: isKo
+        ? `시뮬레이션 복원 완료: ${target.originalFileName || target.publishedName} 패키지를 재설치했습니다.`
+        : `Simulated restore of ${target.originalFileName || target.publishedName}.`,
+      outputLog: offline
+        ? `dism /Image:${drv}:\\ /Add-Driver /Driver:"${cleanDir}" /Recurse -> Success (Preview)`
+        : `pnputil /add-driver "${cleanDir}\\*.inf" /subdirs /install -> Success (Preview)`
+    };
+  }
+
+  const script = buildRestoreDriverScript(cleanDir, drv, offline);
+  if (!script) {
+    return {
+      success: false,
+      backupId: target.id,
+      publishedName: target.publishedName,
+      message: isKo ? '복원 스크립트를 생성할 수 없습니다.' : 'Failed to build restore script.'
+    };
+  }
+
+  const res = await systemApi.runPowerShell(
+    script,
+    offline ? 'WinPE:RestoreOfflineDriver' : 'Live:RestoreDriver'
+  );
+  const parsed = extractJsonBlock(res.output || '');
+  const success = Boolean(res.success && parsed?.success);
+
+  const updated = records.map((r) =>
+    r.id === target.id
+      ? {
+          ...r,
+          restoredAt: success ? new Date().toISOString() : r.restoredAt,
+          lastRestoreFailed: !success
+        }
+      : r
+  );
+  writeDriverBackups(updated);
+
+  return {
+    success,
+    backupId: target.id,
+    publishedName: target.publishedName,
+    message: success
+      ? isKo
+        ? `드라이버(${target.originalFileName || target.publishedName}) 복원 완료.`
+        : `Restored driver package ${target.originalFileName || target.publishedName}.`
+      : parsed?.outputLog ||
+        res.error ||
+        (isKo
+          ? `${target.publishedName} 드라이버 복원에 실패했습니다.`
+          : `Failed to restore driver ${target.publishedName}.`),
+    outputLog: parsed?.outputLog || res.output
+  };
+};
+
 export const removeThirdPartyDriver = async (
   infName: string,
   targetDrive: string,
   isOfflineTarget: boolean,
-  isKo = true
+  isKo = true,
+  options?: {
+    backupBeforeRemove?: boolean;
+    meta?: Pick<ThirdPartyDriverEntry, 'originalFileName' | 'provider' | 'className' | 'version'>;
+  }
 ): Promise<DriverRemovalResult> => {
   const cleanInf = sanitizeDriverInfName(infName);
   if (!cleanInf) {
@@ -763,14 +1149,43 @@ export const removeThirdPartyDriver = async (
     };
   }
 
+  let backupPath: string | undefined;
+  let backupSuccess: boolean | undefined;
+
+  if (options?.backupBeforeRemove) {
+    const bak = await backupThirdPartyDriver(
+      cleanInf,
+      targetDrive,
+      isOfflineTarget,
+      isKo,
+      options.meta
+    );
+    backupPath = bak.backupPath;
+    backupSuccess = bak.success;
+    if (!bak.success) {
+      return {
+        success: false,
+        publishedName: cleanInf,
+        backupPath,
+        backupSuccess: false,
+        message: isKo
+          ? `백업 실패로 ${cleanInf} 제거를 중단했습니다 (${bak.message})`
+          : `Aborted removing ${cleanInf} because backup failed (${bak.message})`,
+        outputLog: bak.outputLog
+      };
+    }
+  }
+
   if (!isLiveWindowsRuntime()) {
     previewRemovedInfs.add(cleanInf);
     return {
       success: true,
       publishedName: cleanInf,
+      backupPath,
+      backupSuccess,
       message: isKo
-        ? `시뮬레이션 완료: 문제 드라이버(${cleanInf})가 드라이버 저장소에서 제거되었습니다.`
-        : `Simulated removal of driver package ${cleanInf}.`,
+        ? `시뮬레이션 완료: 문제 드라이버(${cleanInf})가 제거되었습니다${backupPath ? ` (백업: ${backupPath})` : ''}.`
+        : `Simulated removal of driver package ${cleanInf}${backupPath ? ` (backup: ${backupPath})` : ''}.`,
       outputLog: `${isOfflineTarget ? `dism /Image:${sanitizeDriveLetter(targetDrive)}:\\ /Remove-Driver /Driver:${cleanInf}` : `pnputil /delete-driver ${cleanInf} /uninstall /force`} -> Success (Preview)`
     };
   }
@@ -780,6 +1195,8 @@ export const removeThirdPartyDriver = async (
     return {
       success: false,
       publishedName: cleanInf,
+      backupPath,
+      backupSuccess,
       message: isKo ? '유효한 제거 스크립트를 생성할 수 없습니다.' : 'Failed to build removal script.'
     };
   }
@@ -793,15 +1210,61 @@ export const removeThirdPartyDriver = async (
   return {
     success,
     publishedName: cleanInf,
+    backupPath,
+    backupSuccess,
     message: success
       ? isKo
-        ? `타사 드라이버(${cleanInf}) 제거가 완료되었습니다.`
-        : `Removed third-party driver ${cleanInf}.`
+        ? `타사 드라이버(${cleanInf}) 제거 완료${backupPath ? ` (백업: ${backupPath})` : ''}.`
+        : `Removed third-party driver ${cleanInf}${backupPath ? ` (backup: ${backupPath})` : ''}.`
       : parsed?.outputLog ||
         res.error ||
         (isKo
           ? `${cleanInf} 드라이버 제거에 실패했습니다.`
           : `Failed to remove driver ${cleanInf}.`),
     outputLog: parsed?.outputLog || res.output
+  };
+};
+
+export const removeThirdPartyDriversBatch = async (
+  infNames: string[],
+  targetDrive: string,
+  isOfflineTarget: boolean,
+  isKo = true,
+  options?: {
+    backupBeforeRemove?: boolean;
+    metaByInf?: Record<
+      string,
+      Pick<ThirdPartyDriverEntry, 'originalFileName' | 'provider' | 'className' | 'version'>
+    >;
+    onProgress?: (current: number, total: number, inf: string) => void;
+  }
+): Promise<BatchDriverRemovalResult> => {
+  const uniqueInfs = Array.from(
+    new Set(infNames.map((n) => String(n || '').trim().toLowerCase()).filter(Boolean))
+  );
+  const results: DriverRemovalResult[] = [];
+  let removed = 0;
+  let failed = 0;
+  let backupCount = 0;
+
+  for (let i = 0; i < uniqueInfs.length; i++) {
+    const inf = uniqueInfs[i];
+    options?.onProgress?.(i + 1, uniqueInfs.length, inf);
+    const res = await removeThirdPartyDriver(inf, targetDrive, isOfflineTarget, isKo, {
+      backupBeforeRemove: options?.backupBeforeRemove,
+      meta: options?.metaByInf?.[inf]
+    });
+    results.push(res);
+    if (res.backupSuccess) backupCount += 1;
+    if (res.success) removed += 1;
+    else failed += 1;
+  }
+
+  return {
+    total: uniqueInfs.length,
+    removed,
+    failed,
+    backupCount,
+    results
   };
 };
