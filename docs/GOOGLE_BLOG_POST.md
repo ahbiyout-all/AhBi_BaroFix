@@ -1,4 +1,4 @@
-# 📝 AhBi_BaroFix - 구글 블로거(Blogger) 공식 배포 문서 (`v0.14.0`)
+# 📝 AhBi_BaroFix - 구글 블로거(Blogger) 공식 배포 문서 (`v0.16.0`)
 
 > 이 문서는 구글 블로그([https://ahbiyoutvibe.blogspot.com/](https://ahbiyoutvibe.blogspot.com/)) 게시 시 그대로 복사하여 사용할 수 있도록 **[작성 모드 (서식 있는 텍스트)]**와 **[HTML 편집 모드]** 두 가지 형식으로 구성되어 있습니다.  
 > 구성 순서: **제목 → 본문 → 업데이트 → 앱 그림 → 다운로드 → 버전정보 → 시스템 요구 사항 → 제작자 및 공식 채널 안내 → 전체 업데이트 → 추천 태그**
@@ -8,7 +8,7 @@
 ## 1️⃣ [작성 모드 (서식 있는 텍스트)]
 
 ### 1. 제목
-`[공식 배포] AhBi_BaroFix v0.14.0 - Windows 자동 오류 진단 및 182개 원클릭 시스템 복구 스위트 (WinPE · 멀티부팅 지원)`
+`[공식 배포] AhBi_BaroFix v0.16.0 - Windows 자동 오류 진단 및 182개 원클릭 시스템 복구 스위트 (WinPE · 멀티부팅 지원)`
 
 ---
 
@@ -21,7 +21,11 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 
 ---
 
-### 3. 업데이트 (`v0.14.0` 최신 주요 변경 사항)
+### 3. 업데이트 (`v0.16.0` 최신 주요 변경 사항)
+- **GPO/MDM 정책 잠금 자동 제외 · 불러온 리포트 자동 비교 & 모듈 분리 (`v0.16.0`)**: 도메인/MDM 관리 PC의 업데이트·Defender·텔레메트리 정책 잠금을 실측 스캔에 연동해 기본 일괄 복구에서 자동 제외하고 배지로 안내하며, 다른 PC·이전 세션의 JSON 리포트를 불러올 때 현재 진단 결과와 자동 비교하는 전환 배너(`ImportedReportBanner`), 리포트 포매터 분리(`diagnosticReportFormatter.ts`) 및 `TS-17`~`TS-18`(총 58종) 단위 테스트를 추가했습니다.
+- **BSOD ↔ 타사 드라이버 자동 매칭 · 이동식 JSON 리포트 불러오기 & GPO/MDM 정책 판정 (`v0.15.0`)**: 블루스크린/크래시 로그(`.sys`/Stop 코드)와 설치된 `oem*.inf` 드라이버를 자동 대조해 의심 드라이버를 최상단에 강조 표시하고 **`BSOD 의심만`** 필터를 제공하며, 다른 PC·WinPE에서 내보낸 진단 리포트 JSON 번들(`ahbi_barofix_report_v1`)을 앱에 바로 불러와 분석하는 기능, 도메인/MDM 관리 정책 설명기(`evaluatePolicyEnvironment`) 및 `TS-15`~`TS-16`(총 54종) 단위 테스트를 추가했습니다.
+- **다중 디스크 WinPE ESP 보호 · 롤백 무결성 검증 · 서랍 안전성 & 다국어 보강 (`v0.14.2`)**: 다중 GPT 디스크/WinPE USB 환경에서 OS 디스크와 동일한 ESP를 우선 선택하고 UEFI ESP 누락 및 DISM/pnputil 실패 로그를 정확히 전달하며, `.reg` 백업 크기/종료코드 검증·서비스 복원 `try/catch` 추적·오프라인 빈 롤백 차단·전체 삭제 2단계 확인·요약 뷰 영문 현지화 및 `TS-13-3`/`TS-14-5`(총 50종) 단위 테스트를 추가했습니다.
+- **WinPE 부트로더 PS 5.1 구문 오류 수정 · 서랍 안전성/테마/접근성 보강 & PnP 집계 정교화 (`v0.14.1`)**: EFI/BCD 감사·재구축 스크립트의 PowerShell 5.1 변수-콜론(`$drv:\`/`$espLetter:\`) 구문 오류 7개소 교정 및 `bcdboot`/`bootsect` 독립 종료 코드 판별, 롤백/WinPE 서랍의 안전 스냅샷 조회·명시적 라이트/다크 테마·키보드 `Escape`/배경 클릭 닫기·비동기 경합 차단, 임시 분리 USB(`Code 45`)·수동 비활성(`Code 22`) 장치별 정확한 집계 전파와 `TS-14-4`(총 48종) 회귀 단위 테스트를 반영했습니다.
 - **PC 환경 맞춤 오진 방지 · 자동 백업/원클릭 롤백 · WinPE EFI/BCD 재구축/드라이버 제거 & 요약 우선 뷰 (`v0.14.0`)**: 타사 백신/방화벽(`AhnLab V3`, `ALYac`, `Kaspersky` 등) 활성 시 `WinDefend`/`mpssvc` 오진 억제, 임시 분리 USB(`Code 45`)·수동 비활성(`Code 22`)·가상 어댑터 분리 집계, 일괄 복구 전 자동 `.reg`/서비스 스냅샷 백업 및 앱 내 **원클릭 롤백**(`RollbackManagerDrawer`), WinPE 오프라인 **EFI/BCD 부트로더 자동 재구축** 및 타사 `oem*.inf` 드라이버 제거(`WinpeBootDriverDrawer`), 스캔 완료 후 **요약 우선 3단 뷰 전환**과 6개 컴포넌트 모듈 분리, `TS-12`~`TS-14`(총 47종) 단위 테스트 확장을 적용했습니다.
 - **오류 처리 · 자동 재부팅 직후 시작 시 "앱 오류 수집 중" 전용 팝업 창 신설 (`v0.13.0`)**: 오류 해결 후 자동 재부팅으로 컴퓨터가 시작될 때 앱 부팅 즉시 전용 팝업 창(`PostRebootCollectionModal`)을 열어 4단계 진행률(`부팅 복귀 → 안정화·후속 복구 → 앱 오류 수집 → 결과 확정`), 안정화 대기 건너뛰기, 8대 영역별 실시간 수집 상태 및 수집 이슈 건수, 백그라운드 숨기기·다시 열기, 재부팅 전·후 건강 점수/해소 건수 비교 요약과 `TS-10`(총 36종) 단위 테스트를 제공합니다.
 - **재부팅 안내 모달(`REBOOT_GUIDANCE`) 로딩 오류 해결 & 복귀 세션 안전 정규화 (`v0.12.6`)**: `RebootGuidanceModal` 등 핵심 셸 모달 4종을 동적 청크 로드 실패 없는 정적 번들링으로 전환하고, 레거시·부분 저장된 `reboot_resume` 세션 배열 누락 시에도 크래시 없이 복원되도록 `normalizeRebootResumeSession()` 가드 및 `TS-09-7`(총 34종) 단위 테스트를 추가했습니다.
@@ -67,18 +71,18 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 - **공식 GitHub Releases 최신 설치 · 포터블 파일 다운로드**:  
   [https://github.com/AhBiYout-all/AhBi_BaroFix/releases/latest](https://github.com/AhBiYout-all/AhBi_BaroFix/releases/latest)
 - **배포 파일명 (설치판 & 포터블)**:
-  - Electron 설치판: `AhBi_BaroFix-Setup-v0.14.0.exe` *(Windows NSIS Unpacked Multi-File 인스톨러)*
-  - Electron 포터블: `AhBi_BaroFix-Portable-v0.14.0.exe` *(무설치 단일 실행 파일)*
-  - Tauri v2 설치판: `AhBi_BaroFix-Tauri-Setup-v0.14.0.exe` *(WebView2 기반 초경량 NSIS 인스톨러)*
-  - Tauri v2 포터블: `AhBi_BaroFix-Tauri-Portable-v0.14.0.exe` *(WebView2 기반 초경량 단일 실행 파일)*
+  - Electron 설치판: `AhBi_BaroFix-Setup-v0.16.0.exe` *(Windows NSIS Unpacked Multi-File 인스톨러)*
+  - Electron 포터블: `AhBi_BaroFix-Portable-v0.16.0.exe` *(무설치 단일 실행 파일)*
+  - Tauri v2 설치판: `AhBi_BaroFix-Tauri-Setup-v0.16.0.exe` *(WebView2 기반 초경량 NSIS 인스톨러)*
+  - Tauri v2 포터블: `AhBi_BaroFix-Tauri-Portable-v0.16.0.exe` *(WebView2 기반 초경량 단일 실행 파일)*
 - **무인(자동) 설치 명령 옵션**:  
-  `AhBi_BaroFix-Setup-v0.14.0.exe /S` 또는 `AhBi_BaroFix-Tauri-Setup-v0.14.0.exe /S`
+  `AhBi_BaroFix-Setup-v0.16.0.exe /S` 또는 `AhBi_BaroFix-Tauri-Setup-v0.16.0.exe /S`
 
 ---
 
 ### 6. 버전정보
 - **앱 이름**: AhBi_BaroFix
-- **최신 버전**: `v0.14.0` (Semantic Versioning 2.0.0)
+- **최신 버전**: `v0.16.0` (Semantic Versioning 2.0.0)
 - **배포 형태**: Windows NSIS Setup 2종 + Single-File Portable 2종 (Electron / Tauri v2)
 - **자동 업데이트**: GitHub Releases API 실시간 SemVer 비교, 환경별(Setup/Portable) 자동 추천 및 데스크톱 인앱 PE 검증 자동 다운로드·설치 지원
 
@@ -104,6 +108,10 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 ---
 
 ### 9. 전체 업데이트 (이전 기록 포함 · 기능 개선 내역)
+- **v0.16.0**: 도메인/GPO/MDM 정책 잠금 실측 연동 및 일괄 복구 자동 제외, 불러온 JSON 리포트 ↔ 현재 상태 자동 비교 배너(`ImportedReportBanner`), 리포트 포매터 안전 분리(`diagnosticReportFormatter.ts`) 및 `TS-17`~`TS-18`(총 58종) 단위 테스트 확장
+- **v0.15.0**: BSOD/크래시 로그 ↔ 타사 `oem*.inf` 드라이버 자동 매칭·상단 강조·`BSOD 의심만` 필터, 이동식 JSON 진단 번들(`ahbi_barofix_report_v1`) 내보내기/불러오기, 도메인/GPO/MDM 관리 정책 판정기 및 `TS-15`~`TS-16`(총 54종) 단위 테스트 확장
+- **v0.14.2**: 다중 디스크 WinPE OS-ESP 우선 매칭 및 UEFI/드라이버 실제 오류 로그 전달, `.reg` 백업 크기/종료코드 검증·서비스 복원 `try/catch` 추적·실패/오프라인 빈 롤백 차단·전체 삭제 2단계 확인, `Promise.allSettled`/영문 현지화 보강 및 `TS-13-3`/`TS-14-5`(총 50종) 단위 테스트 추가
+- **v0.14.1**: WinPE EFI/BCD PowerShell 5.1 변수-콜론 구문 오류 7개소 및 `bcdboot`/`bootsect` 종료 코드 판별 수정, 롤백/WinPE 서랍 안전 저장소·`isLight` 테마·`role="dialog"`·`Escape`/비동기 가드 보강, 임시 USB/사용중지 PnP 장치별 실제 집계 전파 및 `TS-14-4`(총 48종) 단위 테스트 추가
 - **v0.14.0**: PC 환경 맞춤 오진 방지(타사 백신/방화벽·임시 USB `Code 45`·가상 어댑터 분리), 일괄 복구 전 자동 `.reg`/서비스 백업 및 앱 내 **원클릭 롤백**, WinPE **EFI/BCD 부트로더 자동 재구축** 및 타사 `oem*.inf` 드라이버 제거, **요약 우선 3단 뷰 전환**·진단 패널 모듈 분리 및 `TS-12`~`TS-14`(총 47종) 단위 테스트 확장
 - **v0.13.0**: 오류 처리 후 자동 재부팅 시작 시 **"앱 오류 수집 중" 전용 팝업 창(`POST_REBOOT_COLLECTION`)** 신설(부팅 동기 감지, 실시간 4단계 진행률·8대 영역 수집 현황, 대기 건너뛰기, 백그라운드 숨기기/다시 열기, 전·후 비교 요약 및 `TS-10` 포함 36종 단위 테스트)
 - **v0.12.6**: `모달 모듈 로딩 중 오류 발생: REBOOT_GUIDANCE` 해결(핵심 셸 모달 4종 정적 번들 전환으로 동적 청크 로드 오류 차단, `normalizeRebootResumeSession` 복귀 세션 안전화 및 `TS-09-7` 포함 34종 단위 테스트)
@@ -160,7 +168,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 ## 2️⃣ [HTML 편집 모드]
 
 > 구글 블로거 글쓰기 화면 상단 좌측의 **연필 아이콘 ➔ HTML 보기**로 전환한 뒤 아래 코드를 전체 복사하여 붙여넣기 하세요.  
-> **제목 입력란**에는 `[공식 배포] AhBi_BaroFix v0.14.0 - Windows 자동 오류 진단 및 182개 원클릭 복구 스위트` 를 입력하세요.
+> **제목 입력란**에는 `[공식 배포] AhBi_BaroFix v0.16.0 - Windows 자동 오류 진단 및 182개 원클릭 복구 스위트` 를 입력하세요.
 
 ```html
 <div style="font-family:'Pretendard','Malgun Gothic',-apple-system,BlinkMacSystemFont,sans-serif;max-width:860px;margin:0 auto;color:#1e293b;line-height:1.75;font-size:15px;">
@@ -168,10 +176,10 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   <!-- 1. 제목 배너 -->
   <div style="background:linear-gradient(135deg,#0f172a 0%,#1e1b4b 55%,#312e81 100%);color:#f8fafc;padding:28px 26px;border-radius:16px;margin-bottom:24px;box-shadow:0 12px 30px rgba(15,23,42,0.18);">
     <div style="display:inline-block;background:rgba(99,102,241,0.28);border:1px solid rgba(129,140,248,0.45);color:#c7d2fe;font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;letter-spacing:0.6px;margin-bottom:10px;">
-      OFFICIAL RELEASE · v0.14.0
+      OFFICIAL RELEASE · v0.16.0
     </div>
     <h1 style="margin:0 0 8px 0;font-size:24px;line-height:1.35;color:#ffffff;font-weight:800;">
-      AhBi_BaroFix v0.14.0 — Windows 자동 오류 진단 &amp; 182개 원클릭 복구 스위트
+      AhBi_BaroFix v0.16.0 — Windows 자동 오류 진단 &amp; 182개 원클릭 복구 스위트
     </h1>
     <p style="margin:0;color:#cbd5e1;font-size:14px;">
       Windows 10/11 실시간 환경과 WinPE · 멀티부팅 오프라인 환경까지 완벽 지원하는 통합 진단 및 자동 복구 도구
@@ -191,10 +199,14 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 
   <!-- 3. 업데이트 (최신 v0.10.0 하이라이트) -->
   <h2 style="font-size:19px;color:#0f172a;border-left:4px solid #4f46e5;padding-left:12px;margin:26px 0 12px 0;">
-    2. 최신 업데이트 핵심 요약 (v0.14.0)
+    2. 최신 업데이트 핵심 요약 (v0.16.0)
   </h2>
   <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:18px 20px;margin-bottom:20px;">
     <ul style="margin:0;padding-left:20px;">
+      <li style="margin-bottom:8px;"><strong>GPO/MDM 정책 잠금 자동 제외 · 불러온 리포트 자동 비교 &amp; 모듈 분리 (v0.16.0)</strong>: 도메인/MDM 정책 잠금 항목을 스캔 단계에서 식별해 일괄 복구에서 자동 제외하고 배지로 안내하며, 타 PC·이전 세션의 JSON 리포트를 불러올 때 현재 진단 결과와 자동 비교하는 전환 배너, 리포트 포매터 분리 및 총 58종 단위 테스트를 추가했습니다.</li>
+      <li style="margin-bottom:8px;"><strong>BSOD ↔ 타사 드라이버 자동 매칭 · 이동식 JSON 리포트 불러오기 &amp; GPO/MDM 정책 판정 (v0.15.0)</strong>: 크래시 로그(<code>.sys</code>/Stop 코드)와 <code>oem*.inf</code> 드라이버 자동 대조·의심 필터, 타 PC/WinPE JSON 리포트 번들 불러오기(<code>ahbi_barofix_report_v1</code>), 도메인/MDM 정책 판정기 및 총 54종 단위 테스트를 추가했습니다.</li>
+      <li style="margin-bottom:8px;"><strong>다중 디스크 WinPE ESP 보호 · 롤백 무결성 검증 · 서랍 안전성 &amp; 다국어 보강 (v0.14.2)</strong>: 다중 GPT 디스크/WinPE USB 환경에서 OS 디스크 ESP 우선 선택, UEFI ESP 누락/드라이버 실패 로그 전달, <code>.reg</code> 백업 크기/종료코드 검증과 서비스 복원 <code>try/catch</code> 추적, 오프라인 빈 롤백 차단 및 전체 삭제 2단계 확인, 요약 뷰 영문 현지화와 총 50종 단위 테스트를 반영했습니다.</li>
+      <li style="margin-bottom:8px;"><strong>WinPE 부트로더 PS 5.1 구문 오류 수정 · 서랍 안전성/테마/접근성 보강 &amp; PnP 집계 정교화 (v0.14.1)</strong>: EFI/BCD 스크립트의 변수-콜론(<code>$drv:\</code>/<code>$espLetter:\</code>) 파서 오류 교정과 <code>bcdboot</code>/<code>bootsect</code> 독립 종료 코드 판별, 롤백/WinPE 서랍 안전 조회·<code>isLight</code> 테마·<code>Escape</code>/비동기 가드, 임시 USB/수동 비활성 PnP 실제 개수 집계 및 <code>TS-14-4</code>(총 48종) 단위 테스트를 반영했습니다.</li>
       <li style="margin-bottom:8px;"><strong>PC 환경 맞춤 오진 방지 · 자동 백업/원클릭 롤백 · WinPE EFI/BCD 재구축/드라이버 제거 &amp; 요약 우선 뷰 (v0.14.0)</strong>: 타사 백신/방화벽(AhnLab V3, ALYac 등) 활성 시 Defender/방화벽 오진 억제, 임시 USB(Code 45)·가상 어댑터 분리, 일괄 복구 전 자동 백업 및 앱 내 원클릭 롤백, WinPE EFI/BCD 자동 재구축과 타사 <code>oem*.inf</code> 드라이버 제거, 요약 우선 3단 뷰 전환 및 모듈 분리와 <code>TS-12</code>~<code>TS-14</code>(총 47종) 단위 테스트를 반영했습니다.</li>
       <li style="margin-bottom:8px;"><strong>재부팅 안내 모달(<code>REBOOT_GUIDANCE</code>) 로딩 오류 해결 &amp; 복귀 세션 안전 정규화 (v0.12.6)</strong>: 핵심 셸 모달 4종을 동적 청크 실패 위험 없는 정적 번들로 전환하고, 불완전한 재부팅 복귀 세션도 크래시 없이 복원되도록 <code>normalizeRebootResumeSession</code> 및 34종 단위 테스트를 반영했습니다.</li>
       <li style="margin-bottom:8px;"><strong>WinPE 무-PowerShell CMD 네이티브 자동 스캔 · 다중 드라이브 탐색 &amp; 프로브 실패 가드 (v0.12.5)</strong>: PowerShell 미탑재 WinPE에서 스캔이 즉시 끝나며 "모두 정상"으로 오인되던 문제를 수정하고, 쓰기 가능 Temp 실측·Tauri <code>run_cmd</code> 커맨드·CMD OS 파티션 탐색·8대 영역 CMD 오프라인 진단·프로브 실패 경고 UI 및 <code>TS-09</code> 단위 테스트를 완비했습니다.</li>
@@ -231,7 +243,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   </h2>
   <div style="background:#0f172a;border:1px solid #334155;border-radius:14px;padding:18px;color:#e2e8f0;margin-bottom:20px;">
     <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1e293b;padding-bottom:10px;margin-bottom:14px;font-size:12px;">
-      <span style="font-weight:800;color:#ffffff;">AhBi_BaroFix v0.14.0 — Auto-Diagnostics &amp; One-Click Fix Suite</span>
+      <span style="font-weight:800;color:#ffffff;">AhBi_BaroFix v0.16.0 — Auto-Diagnostics &amp; One-Click Fix Suite</span>
       <span style="background:#10b981;color:#022c22;font-weight:700;padding:2px 8px;border-radius:6px;font-size:11px;">ADMIN READY · WinPE/Live</span>
     </div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;font-size:12px;">
@@ -266,8 +278,8 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
       AhBi_BaroFix Setup &amp; Portable 다운로드 (GitHub Releases)
     </a>
     <p style="margin:12px 0 0 0;font-size:12px;color:#475569;">
-      설치판: <code>AhBi_BaroFix-Setup-v0.14.0.exe</code> · <code>AhBi_BaroFix-Tauri-Setup-v0.14.0.exe</code> (무인 설치 <code>/S</code>)<br/>
-      포터블: <code>AhBi_BaroFix-Portable-v0.14.0.exe</code> · <code>AhBi_BaroFix-Tauri-Portable-v0.14.0.exe</code>
+      설치판: <code>AhBi_BaroFix-Setup-v0.16.0.exe</code> · <code>AhBi_BaroFix-Tauri-Setup-v0.16.0.exe</code> (무인 설치 <code>/S</code>)<br/>
+      포터블: <code>AhBi_BaroFix-Portable-v0.16.0.exe</code> · <code>AhBi_BaroFix-Tauri-Portable-v0.16.0.exe</code>
     </p>
   </div>
 
@@ -283,7 +295,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
       </tr>
       <tr>
         <th style="text-align:left;padding:10px 12px;border:1px solid #e2e8f0;">현재 버전</th>
-        <td style="padding:10px 12px;border:1px solid #e2e8f0;"><strong>v0.14.0</strong> (SemVer 2.0.0)</td>
+        <td style="padding:10px 12px;border:1px solid #e2e8f0;"><strong>v0.16.0</strong> (SemVer 2.0.0)</td>
       </tr>
       <tr style="background:#f8fafc;">
         <th style="text-align:left;padding:10px 12px;border:1px solid #e2e8f0;">패키징 방식</th>

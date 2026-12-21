@@ -20,7 +20,6 @@ import {
   toggleIgnoreIssueId,
   clearIgnoredIssueIds,
   formatDiagnosticReportMarkdown,
-  formatDiagnosticReportJson,
   formatDiagnosticReportHtml,
   getProbeCountSummary,
   getDomainProbeSpecs,
@@ -51,6 +50,7 @@ import { ScanHistoryDrawer } from '@/components/diagnostics/ScanHistoryDrawer';
 import { BsodLookupDrawer } from '@/components/diagnostics/BsodLookupDrawer';
 import { DiagnosticResultsSummaryView } from '@/components/diagnostics/DiagnosticResultsSummaryView';
 import { DiagnosticIssuesAuditView } from '@/components/diagnostics/DiagnosticIssuesAuditView';
+import { ImportedReportBanner } from '@/components/diagnostics/ImportedReportBanner';
 import { RollbackManagerDrawer } from '@/components/diagnostics/RollbackManagerDrawer';
 import { WinpeBootDriverDrawer } from '@/components/diagnostics/WinpeBootDriverDrawer';
 import {
@@ -58,6 +58,13 @@ import {
   capturePreBatchRollbackSnapshot,
   listRollbackSnapshots
 } from '@/services/rollbackService';
+import { extractBsodSuspectKeywords } from '@/services/winpeBootRecoveryService';
+import {
+  buildPortableReportBundle,
+  parsePortableReportBundle,
+  reportToBaselineEntry
+} from '@/services/reportBundleService';
+import { CURRENT_APP_VERSION } from '@/services/gitHubUpdaterService';
 import {
   getContextualFixCommandSpec,
   extractRegistryKeysFromCommand,
@@ -109,6 +116,7 @@ import {
   RefreshCw,
   ChevronDown,
   Download,
+  Upload,
   Copy,
   Check,
   Zap,
@@ -347,6 +355,13 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
 
   const [comparisonBaselineId, setComparisonBaselineId] = useState<string | null>(null);
   const [showResolvedDiff, setShowResolvedDiff] = useState<boolean>(false);
+  const [importedBundleState, setImportedBundleState] = useState<{
+    fileName: string;
+    report: FullScanReport;
+    baselineEntry: ScanHistoryEntry;
+    mode: 'compare' | 'view';
+  } | null>(null);
+  const [savedLiveReport, setSavedLiveReport] = useState<FullScanReport | null>(null);
 
   const [ignoredIssueIds, setIgnoredIssueIds] = useState<string[]>(() => getIgnoredIssueIds());
   const [showIgnored, setShowIgnored] = useState<boolean>(false);
@@ -1025,8 +1040,11 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     const defaultBaseline = nextHistory.find((h) => h.id !== result.id) || null;
     setComparisonBaselineId(defaultBaseline ? defaultBaseline.id : null);
     setShowResolvedDiff(false);
-    const defaultSelected = activeIssues.filter((i) => i.safeToBatch).map((i) => i.id);
-    setSelectedIssueIds(defaultSelected.length > 0 ? defaultSelected : activeIssues.map((i) => i.id));
+    const defaultSelected = activeIssues.filter((i) => i.safeToBatch && !i.policyLocked).map((i) => i.id);
+    const selectableFallback = activeIssues.filter((i) => !i.policyLocked).map((i) => i.id);
+    setImportedBundleState(null);
+    setSavedLiveReport(result);
+    setSelectedIssueIds(defaultSelected.length > 0 ? defaultSelected : selectableFallback);
     setPhase('diagnosed');
 
     const probeSummary = summarizeProbeFailures(result);
@@ -1375,7 +1393,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
           if (prevBaseline) {
             setComparisonBaselineId(prevBaseline.id);
           }
-          setSelectedIssueIds(afterActiveIssues.filter((i) => i.safeToBatch).map((i) => i.id));
+          setSelectedIssueIds(afterActiveIssues.filter((i) => i.safeToBatch && !i.policyLocked).map((i) => i.id));
           setVerifySummary({
             beforeCount: effectiveBeforeCount,
             afterCount,
@@ -1606,23 +1624,113 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     });
   };
 
+  const importInputRef = useRef<HTMLInputElement>(null);
+
   const handleExportJson = () => {
     if (!report) return;
     const dateStamp = new Date().toISOString().slice(0, 10);
     triggerDownload(
-      formatDiagnosticReportJson(report, activeComparisonDiff),
+      buildPortableReportBundle(report, CURRENT_APP_VERSION, activeComparisonDiff),
       `AhBi_BaroFix_Diagnostic_Data_${dateStamp}.json`,
       'application/json;charset=utf-8'
     );
     setStatusBanner({
       id: `autoscan-export-json-${Date.now()}`,
-      title: isKo ? 'JSON 진단 데이터 저장됨' : 'JSON Telemetry Exported',
+      title: isKo ? 'JSON 진단 번들 저장됨' : 'JSON Report Bundle Exported',
       message: isKo
-        ? `구조화된 진단 결과(${report.totalChecks}개 항목)를 .json 파일로 다운로드했습니다.`
-        : `Downloaded structured JSON diagnostic report.`,
+        ? `구조화된 진단 결과(${report.totalChecks}개 항목)를 이동식 .json 파일로 다운로드했습니다.`
+        : `Downloaded portable JSON diagnostic bundle (${report.totalChecks} checks).`,
       type: 'success',
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
     });
+  };
+
+  const handleImportJsonFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = parsePortableReportBundle(text);
+      if (!parsed.ok) {
+        const err = parsed as { errorKo: string; errorEn: string };
+        setStatusBanner({
+          id: `autoscan-import-err-${Date.now()}`,
+          title: isKo ? '진단 리포트 불러오기 실패' : 'Report Import Failed',
+          message: isKo ? err.errorKo : err.errorEn,
+          type: 'error',
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+        });
+        return;
+      }
+      const importedLabel = `${isKo ? '불러온 리포트' : 'Imported'}: ${file.name}`;
+      const baselineEntry = reportToBaselineEntry(parsed.report, importedLabel);
+      const currentLive =
+        importedBundleState?.mode === 'view' ? savedLiveReport : report;
+
+      if (currentLive) {
+        const diffPreview = computeScanComparisonDiff(currentLive, baselineEntry);
+        setSavedLiveReport(currentLive);
+        setReport(currentLive);
+        setImportedBundleState({
+          fileName: file.name,
+          report: parsed.report,
+          baselineEntry,
+          mode: 'compare'
+        });
+        setComparisonBaselineId(baselineEntry.id);
+        setShowResolvedDiff(false);
+        setPhase('diagnosed');
+        setResultsViewTab('summary');
+        const scoreDeltaText = diffPreview
+          ? diffPreview.scoreDelta >= 0
+            ? `+${diffPreview.scoreDelta}`
+            : `${diffPreview.scoreDelta}`
+          : '0';
+        setStatusBanner({
+          id: `autoscan-import-cmp-${Date.now()}`,
+          title: isKo ? '불러온 리포트와 현재 상태 자동 비교 완료' : 'Imported Report Compared',
+          message: isKo
+            ? `${file.name} (${parsed.report.overallHealthScore}/100) 대비 현재 건강도 변화 ${scoreDeltaText}점 · 해소 ${diffPreview?.resolvedIssues.length ?? 0}건 · 신규 ${diffPreview?.newIssueIds.length ?? 0}건`
+            : `Compared against ${file.name} (${parsed.report.overallHealthScore}/100): score ${scoreDeltaText}, ${diffPreview?.resolvedIssues.length ?? 0} resolved, ${diffPreview?.newIssueIds.length ?? 0} new.`,
+          type: 'success',
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+        });
+      } else {
+        setSavedLiveReport(null);
+        setImportedBundleState({
+          fileName: file.name,
+          report: parsed.report,
+          baselineEntry,
+          mode: 'view'
+        });
+        setReport(parsed.report);
+        setPhase('diagnosed');
+        setResultsViewTab('summary');
+        setIssueStates({});
+        setFailedReasons({});
+        setSelectedIssueIds(parsed.report.issues.filter((i) => i.safeToBatch && !i.policyLocked).map((i) => i.id));
+        setStatusBanner({
+          id: `autoscan-import-ok-${Date.now()}`,
+          title: isKo ? '진단 리포트 불러오기 완료' : 'Report Imported',
+          message: isKo
+            ? `${file.name} (${parsed.report.totalChecks}개 점검 · 건강도 ${parsed.report.overallHealthScore}/100)을 요약 뷰에 열었습니다.`
+            : `Loaded ${file.name} (${parsed.report.totalChecks} checks · score ${parsed.report.overallHealthScore}/100).`,
+          type: 'success',
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+        });
+      }
+    } catch {
+      setStatusBanner({
+        id: `autoscan-import-ex-${Date.now()}`,
+        title: isKo ? '파일 읽기 오류' : 'File Read Error',
+        message: isKo
+          ? '선택한 JSON 파일을 읽을 수 없습니다.'
+          : 'Could not read the selected JSON file.',
+        type: 'error',
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      });
+    }
   };
 
   const handleExportHtml = () => {
@@ -1674,6 +1782,8 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
 
   const toggleIssueSelection = (issueId: string) => {
     if (phase === 'applying' || phase === 'verifying') return;
+    const target = report?.issues.find((i) => i.id === issueId);
+    if (target?.policyLocked) return;
     setSelectedIssueIds((prev) =>
       prev.includes(issueId) ? prev.filter((id) => id !== issueId) : [...prev, issueId]
     );
@@ -1690,11 +1800,11 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
   const reportProbeSummary = report ? summarizeProbeFailures(report) : null;
 
   const selectAllIssues = () => {
-    setSelectedIssueIds(activeReportIssues.map((i) => i.id));
+    setSelectedIssueIds(activeReportIssues.filter((i) => !i.policyLocked).map((i) => i.id));
   };
 
   const selectSafeIssues = () => {
-    setSelectedIssueIds(activeReportIssues.filter((i) => i.safeToBatch).map((i) => i.id));
+    setSelectedIssueIds(activeReportIssues.filter((i) => i.safeToBatch && !i.policyLocked).map((i) => i.id));
   };
 
   const clearIssueSelection = () => {
@@ -1786,13 +1896,17 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     });
 
     if (shouldBackupRegistry) {
-      await runRegistryBackupIfRequested([issue], true);
-      await capturePreBatchRollbackSnapshot({
-        label: isKo ? `단독 복구 전 백업: ${issue.titleKo}` : `Pre-Fix Snapshot: ${issue.titleEn}`,
-        issues: [issue],
-        ctx: activeSpecCtx
-      });
-      setRollbackSnapshots(listRollbackSnapshots());
+      try {
+        await runRegistryBackupIfRequested([issue], true);
+        await capturePreBatchRollbackSnapshot({
+          label: isKo ? `단독 복구 전 백업: ${issue.titleKo}` : `Pre-Fix Snapshot: ${issue.titleEn}`,
+          issues: [issue],
+          ctx: activeSpecCtx
+        });
+        setRollbackSnapshots(listRollbackSnapshots());
+      } catch {
+        // Proceed without blocking repair if snapshot capture fails
+      }
     }
     const ok = await onExecuteFixRef.current(issue.recommendedFixKey, {
       skipAutoRebootPrompt: true,
@@ -1893,15 +2007,19 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     });
     setIssueStates(initialStates);
 
-    await runRegistryBackupIfRequested(orderedIssues, shouldBackupRegistry);
-    await capturePreBatchRollbackSnapshot({
-      label: isKo
-        ? `일괄 복구 사전 스냅샷 (${orderedIssues.length}건 · ${report.timestamp})`
-        : `Pre-Batch Rollback Snapshot (${orderedIssues.length} fixes · ${report.timestamp})`,
-      issues: orderedIssues,
-      ctx: activeSpecCtx
-    });
-    setRollbackSnapshots(listRollbackSnapshots());
+    try {
+      await runRegistryBackupIfRequested(orderedIssues, shouldBackupRegistry);
+      await capturePreBatchRollbackSnapshot({
+        label: isKo
+          ? `일괄 복구 사전 스냅샷 (${orderedIssues.length}건 · ${report.timestamp})`
+          : `Pre-Batch Rollback Snapshot (${orderedIssues.length} fixes · ${report.timestamp})`,
+        issues: orderedIssues,
+        ctx: activeSpecCtx
+      });
+      setRollbackSnapshots(listRollbackSnapshots());
+    } catch {
+      // Do not leave applying phase stuck if pre-batch backup encounters an error
+    }
 
     if (createRestoreBeforeApply && onCreateRestorePoint && !report.isOfflineTarget && !report.isWinPE) {
       setRestorePointState('creating');
@@ -2084,7 +2202,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
       if (prevBaseline) {
         setComparisonBaselineId(prevBaseline.id);
       }
-      setSelectedIssueIds(afterActiveIssues.filter((i) => i.safeToBatch).map((i) => i.id));
+      setSelectedIssueIds(afterActiveIssues.filter((i) => i.safeToBatch && !i.policyLocked).map((i) => i.id));
       setVerifySummary({
         beforeCount,
         afterCount,
@@ -2163,10 +2281,18 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     return true;
   });
 
-  const baselineCandidates = useMemo(
-    () => (report ? scanHistory.filter((h) => h.id !== report.id) : []),
-    [report, scanHistory]
-  );
+  const baselineCandidates = useMemo(() => {
+    if (!report) return [];
+    const historyList = scanHistory.filter((h) => h.id !== report.id);
+    if (
+      importedBundleState &&
+      importedBundleState.mode === 'compare' &&
+      importedBundleState.baselineEntry.id !== report.id
+    ) {
+      return [importedBundleState.baselineEntry, ...historyList];
+    }
+    return historyList;
+  }, [report, scanHistory, importedBundleState]);
 
   const activeBaselineEntry = useMemo(() => {
     if (!report || baselineCandidates.length === 0) return null;
@@ -2423,6 +2549,28 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
             >
               <Wrench className="w-3.5 h-3.5" />
               <span>{isKo ? 'WinPE 부트 · 드라이버 제거' : 'WinPE EFI/BCD & Drivers'}</span>
+            </button>
+
+            <input
+              ref={importInputRef}
+              type="file"
+              accept=".json,application/json"
+              onChange={(e) => void handleImportJsonFile(e)}
+              className="hidden"
+              aria-hidden="true"
+            />
+            <button
+              type="button"
+              disabled={isBusy || isExecuting}
+              onClick={() => importInputRef.current?.click()}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-xl border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50 ${
+                isLight
+                  ? 'bg-slate-50 border-slate-300 text-slate-800 hover:bg-slate-100'
+                  : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
+              }`}
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>{isKo ? '리포트 불러오기' : 'Import JSON'}</span>
             </button>
           </div>
 
@@ -3581,6 +3729,56 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
         {/* Diagnosed Report Section (Summary-First Segmented Views) */}
         {report && phase !== 'scanning' && (
           <div className="space-y-4">
+            {importedBundleState && (
+              <ImportedReportBanner
+                isLight={isLight}
+                isKo={isKo}
+                fileName={importedBundleState.fileName}
+                importedTimestamp={importedBundleState.report.timestamp}
+                importedScore={importedBundleState.report.overallHealthScore}
+                mode={importedBundleState.mode}
+                hasLiveReport={Boolean(savedLiveReport)}
+                onSwitchMode={(nextMode) => {
+                  if (nextMode === 'compare' && savedLiveReport) {
+                    setReport(savedLiveReport);
+                    setImportedBundleState((prev) => (prev ? { ...prev, mode: 'compare' } : null));
+                    setComparisonBaselineId(importedBundleState.baselineEntry.id);
+                    setSelectedIssueIds(
+                      savedLiveReport.issues
+                        .filter((i) => i.safeToBatch && !i.policyLocked)
+                        .map((i) => i.id)
+                    );
+                  } else if (nextMode === 'view') {
+                    setReport(importedBundleState.report);
+                    setImportedBundleState((prev) => (prev ? { ...prev, mode: 'view' } : null));
+                    setSelectedIssueIds(
+                      importedBundleState.report.issues
+                        .filter((i) => i.safeToBatch && !i.policyLocked)
+                        .map((i) => i.id)
+                    );
+                  }
+                }}
+                onClear={() => {
+                  const restoreLive =
+                    importedBundleState.mode === 'view' ? savedLiveReport : report;
+                  setImportedBundleState(null);
+                  setComparisonBaselineId(null);
+                  if (restoreLive) {
+                    setReport(restoreLive);
+                    setSelectedIssueIds(
+                      restoreLive.issues
+                        .filter((i) => i.safeToBatch && !i.policyLocked)
+                        .map((i) => i.id)
+                    );
+                  } else {
+                    setReport(null);
+                    setPhase('idle');
+                    setSelectedIssueIds([]);
+                  }
+                }}
+              />
+            )}
+
             {/* Segmented Summary-First View Switcher */}
             <div
               role="tablist"
@@ -3840,6 +4038,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
 
       <RollbackManagerDrawer
         isOpen={showRollbackDrawer}
+        isLight={isLight}
         isKo={isKo}
         snapshots={rollbackSnapshots}
         onSnapshotsChange={setRollbackSnapshots}
@@ -3848,9 +4047,13 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
 
       <WinpeBootDriverDrawer
         isOpen={showWinpeBootDrawer}
+        isLight={isLight}
         isKo={isKo}
         targetDrive={(report?.targetDrive || targetDrive || 'C').replace(/[^A-Za-z]/g, '') || 'C'}
         isOfflineTarget={Boolean(report?.isOfflineTarget ?? runtimeCtx.isOfflineTarget)}
+        suspectHints={
+          report ? extractBsodSuspectKeywords(report.bsodEvents, report.issues) : []
+        }
         onClose={() => setShowWinpeBootDrawer(false)}
       />
 

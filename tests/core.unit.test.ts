@@ -16,7 +16,9 @@ import {
 } from '@/services/remediationBaselineService';
 import {
   ALL_SCAN_DOMAIN_IDS,
+  buildFullScanReport,
   estimateScanDurationRange,
+  formatDiagnosticReportMarkdown,
   getDomainProbeSpecs,
   getProbeCountSummary,
   normalizeScanDomainList,
@@ -61,9 +63,11 @@ import {
 import { useAppStore } from '@/store/useAppStore';
 import { useModalStore } from '@/store/useModalStore';
 import {
+  applyPolicyLocksToIssues,
   classifyPnpFaultDevices,
   detectKnownThirdPartyAvFromList,
   detectKnownThirdPartyFwFromList,
+  evaluatePolicyEnvironment,
   evaluateSecurityEnvironment,
   filterVirtualVpnAdapterNames
 } from '@/services/environmentContextService';
@@ -88,6 +92,8 @@ import {
   buildEfiBcdRebuildScript,
   buildRemoveDriverScript,
   enumerateThirdPartyDrivers,
+  extractBsodSuspectKeywords,
+  matchSuspectDrivers,
   parseDismDriversOutput,
   parsePnpUtilDriversOutput,
   removeThirdPartyDriver,
@@ -95,6 +101,13 @@ import {
   sanitizeDriveLetter,
   sanitizeDriverInfName
 } from '@/services/winpeBootRecoveryService';
+import {
+  DIAGNOSTIC_BUNDLE_SCHEMA,
+  buildPortableReportBundle,
+  parsePortableReportBundle,
+  reportToBaselineEntry,
+  sanitizeReportFileName
+} from '@/services/reportBundleService';
 
 const ROOT_DIR = process.cwd();
 
@@ -1237,8 +1250,8 @@ describe('TS-12: Environment-Aware Diagnostics (Third-Party AV/FW & Transient US
               liveKernelDmpCount: 0,
               crashDumpEnabled: 3,
               crashLogEvent: 1,
-              pnpErrors: 1,
-              pnpNames: ['SanDisk USB 3.2 (Code 45)'],
+              pnpErrors: 2,
+              pnpNames: ['SanDisk USB 3.2 (Code 45)', 'Integrated Camera (Code 22)'],
               pnpDetails: [
                 {
                   name: 'SanDisk USB 3.2',
@@ -1246,6 +1259,13 @@ describe('TS-12: Environment-Aware Diagnostics (Third-Party AV/FW & Transient US
                   present: false,
                   pnpClass: 'USB',
                   deviceId: 'USBSTOR\\DISK&VEN_SANDISK\\123'
+                },
+                {
+                  name: 'Integrated Camera',
+                  errorCode: 22,
+                  present: true,
+                  pnpClass: 'Camera',
+                  deviceId: 'ACPI\\CAM001\\0'
                 }
               ],
               minifilterCount: 6,
@@ -1300,6 +1320,7 @@ describe('TS-12: Environment-Aware Diagnostics (Third-Party AV/FW & Transient US
     assert.ok(report.environmentContext);
     assert.deepEqual(report.environmentContext?.thirdPartyAvNames, ['AhnLab V3']);
     assert.equal(report.environmentContext?.transientPnpCount, 1);
+    assert.equal(report.environmentContext?.disabledPnpCount, 1);
     assert.ok((report.environmentContext?.suppressedNotes.length || 0) >= 2);
   });
 });
@@ -1405,6 +1426,49 @@ describe('TS-13: Pre-Batch Automatic Backup & 1-Click Rollback Engine', () => {
     assert.equal(afterDelete.length, 0);
     assert.equal(window.localStorage.getItem(ROLLBACK_STORAGE_KEY), '[]');
   });
+
+  it('TS-13-3: verifies .reg export exit/size, tracks service restore errors, rejects empty offline rollbacks, and enforces Clear All confirm UI', async () => {
+    const backupPs = buildPreBatchBackupScript('snap_chk', ['HKLM\\SYSTEM\\CurrentControlSet\\Control\\CrashControl'], ['wuauserv'], 'C:\\Backups');
+    assert.ok(backupPs.includes('$LASTEXITCODE -eq 0'));
+    assert.ok(backupPs.includes('.Length -gt 0'));
+
+    const restorePs = buildRollbackRestoreScript({
+      id: 'snap_svc',
+      createdAt: new Date().toISOString(),
+      label: 'Service Check',
+      issueCount: 1,
+      fixKeys: ['fixWindowsUpdate'],
+      regBackups: [],
+      serviceSnapshots: [{ serviceName: 'wuauserv', startMode: 'Manual', status: 'Running' }]
+    });
+    assert.ok(restorePs.includes('-ErrorAction Stop'));
+    assert.ok(restorePs.includes('catch { $svcOk = $false }'));
+
+    const offlineOnlySnap = {
+      id: 'snap_offline_meta',
+      createdAt: new Date().toISOString(),
+      label: 'Offline Metadata',
+      issueCount: 1,
+      fixKeys: ['fixWindowsUpdate'],
+      regBackups: [{ regKey: 'HKLM\\SOFTWARE\\Test', filePath: 'C:\\Backups\\00_offline_ref.reg', exported: false }],
+      serviceSnapshots: [{ serviceName: 'wuauserv', startMode: 'Auto', status: 'Offline' }],
+      isPreviewSimulated: true
+    };
+    window.localStorage.setItem(ROLLBACK_STORAGE_KEY, JSON.stringify([offlineOnlySnap]));
+    const emptyRes = await executeOneClickRollback('snap_offline_meta', true);
+    assert.equal(emptyRes.success, false);
+    const persisted = listRollbackSnapshots()[0];
+    assert.equal(persisted.rolledBackAt, undefined);
+    assert.equal(persisted.lastRollbackFailed, true);
+
+    const rollbackDrawer = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'RollbackManagerDrawer.tsx'),
+      'utf8'
+    );
+    assert.ok(rollbackDrawer.includes('confirmClearAll'));
+    assert.ok(rollbackDrawer.includes('backupError'));
+    assert.ok(rollbackDrawer.includes('lastRollbackFailed'));
+  });
 });
 
 describe('TS-14: WinPE EFI/BCD Bootloader Rebuild, Third-Party Driver Removal & Modular Summary-First UI', () => {
@@ -1487,7 +1551,512 @@ describe('TS-14: WinPE EFI/BCD Bootloader Rebuild, Third-Party Driver Removal & 
     assert.ok(panelCode.includes("import { RollbackManagerDrawer } from '@/components/diagnostics/RollbackManagerDrawer'"));
     assert.ok(panelCode.includes("import { WinpeBootDriverDrawer } from '@/components/diagnostics/WinpeBootDriverDrawer'"));
   });
+
+  it('TS-14-4: enforces PS 5.1 safe drive-colon interpolation, independent bcd/bootsect exit codes, and safe/accessible drawers', () => {
+    const auditPs = buildEfiBcdAuditScript('D:');
+    const rebuildPs = buildEfiBcdRebuildScript('D:', 'ALL');
+    const rawVarColonPattern = /\$(?:drv|espLetter):\\/;
+    assert.equal(rawVarColonPattern.test(auditPs), false);
+    assert.equal(rawVarColonPattern.test(rebuildPs), false);
+    assert.ok(auditPs.includes('$($drv):\\Windows\\System32\\ntoskrnl.exe'));
+    assert.ok(rebuildPs.includes('$($espLetter):\\EFI\\Microsoft\\Boot\\BCD'));
+    assert.ok(rebuildPs.includes('$bcdExit'));
+    assert.ok(rebuildPs.includes('$bsExit'));
+
+    const rollbackDrawer = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'RollbackManagerDrawer.tsx'),
+      'utf8'
+    );
+    assert.ok(rollbackDrawer.includes('listRollbackSnapshots()'));
+    assert.equal(rollbackDrawer.includes('localStorage.getItem('), false);
+    assert.equal(rollbackDrawer.includes('JSON.parse('), false);
+    assert.ok(rollbackDrawer.includes('isLight'));
+    assert.ok(rollbackDrawer.includes('role="dialog"'));
+
+    const winpeDrawer = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'WinpeBootDriverDrawer.tsx'),
+      'utf8'
+    );
+    assert.ok(winpeDrawer.includes('isLight'));
+    assert.ok(winpeDrawer.includes('role="dialog"'));
+    assert.ok(winpeDrawer.includes('requestIdRef'));
+  });
+
+  it('TS-14-5: prefers target OS-disk ESP on multi-disk setups, rejects missing UEFI ESP, uses Promise.allSettled, and localizes summary labels', () => {
+    const auditPs = buildEfiBcdAuditScript('D:');
+    const rebuildPs = buildEfiBcdRebuildScript('D:', 'UEFI');
+    assert.ok(auditPs.includes('Get-Partition -DriveLetter $drv'));
+    assert.ok(auditPs.includes('$_.DiskNumber -eq $targetPartObj.DiskNumber'));
+    assert.ok(rebuildPs.includes('Get-Partition -DriveLetter $drv'));
+    assert.ok(rebuildPs.includes('$_.DiskNumber -eq $targetPartObj.DiskNumber'));
+    assert.ok(rebuildPs.includes('if ($mode -eq "UEFI" -and -not $espLetter)'));
+
+    const winpeDrawer = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'WinpeBootDriverDrawer.tsx'),
+      'utf8'
+    );
+    assert.ok(winpeDrawer.includes('Promise.allSettled'));
+    assert.ok(winpeDrawer.includes('aria-label={isKo ? \'타사 드라이버 검색\' : \'Filter third-party drivers\'}'));
+
+    const summaryView = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticResultsSummaryView.tsx'),
+      'utf8'
+    );
+    assert.ok(summaryView.includes("VPN/virtual adapter(s)"));
+    assert.ok(summaryView.includes("${cand.issueCount} issue(s)"));
+  });
 });
+
+describe('TS-15: BSOD-to-Driver Suspect Matching & WinPE Drawer Highlighting', () => {
+  it('TS-15-1: matches direct .sys crash stems and GPU/anticheat/0x7B signatures while ignoring OS core stems', () => {
+    const sampleDrivers = [
+      { publishedName: 'oem12.inf', originalFileName: 'nv_dispi.inf', provider: 'NVIDIA', className: 'Display' },
+      { publishedName: 'oem27.inf', originalFileName: 'vgkbootstatus.inf', provider: 'Riot Games', className: 'System' },
+      { publishedName: 'oem30.inf', originalFileName: 'customaudio.inf', provider: 'Acme Audio', className: 'Media' }
+    ];
+
+    const hints = extractBsodSuspectKeywords(
+      [
+        {
+          code: '0x00000116',
+          symbol: 'VIDEO_TDR_FAILURE',
+          source: 'nvlddmkm.sys',
+          parameters: 'ntoskrnl.exe customaudio.sys'
+        }
+      ],
+      [
+        {
+          id: 'bsod_minifilter_suspect',
+          titleKo: '커널 안티치트(vgk.sys) 충돌 의심',
+          evidenceKo: 'vgkbootstatus loaded'
+        }
+      ]
+    );
+
+    const matched = matchSuspectDrivers(sampleDrivers, hints);
+    assert.equal(matched['oem12.inf']?.severity, 'high');
+    assert.equal(matched['oem27.inf']?.severity, 'high');
+    assert.equal(matched['oem30.inf']?.severity, 'high');
+    assert.ok(matched['oem30.inf']?.reasonKo.includes('customaudio'));
+
+    const emptyMatch = matchSuspectDrivers(sampleDrivers, []);
+    assert.deepEqual(emptyMatch, {});
+  });
+
+  it('TS-15-2: wires suspectHints from AutoDiagnosticsPanel into WinpeBootDriverDrawer with Suspects Only filter', () => {
+    const drawerCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'WinpeBootDriverDrawer.tsx'),
+      'utf8'
+    );
+    assert.ok(drawerCode.includes('matchSuspectDrivers(drivers, suspectHints)'));
+    assert.ok(drawerCode.includes('suspectOnly'));
+    assert.ok(drawerCode.includes('BSOD 의심만'));
+
+    const panelCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'),
+      'utf8'
+    );
+    assert.ok(panelCode.includes('extractBsodSuspectKeywords(report.bsodEvents, report.issues)'));
+  });
+});
+
+describe('TS-16: Portable JSON Report Bundle & Domain/GPO Policy Context Evaluator', () => {
+  it('TS-16-1: exports and validates wrapped/legacy report bundles while rejecting invalid or unrelated schemas', () => {
+    assert.equal(sanitizeReportFileName('bad/name:*?report..json'), 'bad_name_report.json');
+
+    const sampleReport: FullScanReport = {
+      id: 'rpt_bundle_1',
+      timestamp: '2026-12-20 15:00:00',
+      scanDepth: 'quick',
+      isLiveRuntime: false,
+      selectedDomains: ['update_store'],
+      telemetry: {
+        osCaption: 'Windows 11 Pro',
+        osBuild: '26100',
+        uptimeHours: 2,
+        ramTotalGb: 16,
+        ramUsedPercent: 35,
+        cFreeGb: 120,
+        cTotalGb: 500,
+        cFreePercent: 24,
+        pendingReboot: false
+      },
+      overallHealthScore: 92,
+      totalChecks: 6,
+      totalHealthy: 6,
+      issues: [],
+      bsodEvents: [],
+      diagnosticEvents: [],
+      rootCauseClusters: [],
+      domainSummaries: [
+        {
+          domain: 'update_store',
+          totalChecks: 6,
+          healthyCount: 6,
+          healthPercent: 100,
+          checks: [],
+          issues: [],
+          durationMs: 120
+        }
+      ],
+      durationMs: 120
+    };
+
+    const bundleJson = buildPortableReportBundle(sampleReport, '0.15.0');
+    const parsed = parsePortableReportBundle(bundleJson);
+    assert.equal(parsed.ok, true);
+    if (parsed.ok) {
+      assert.equal(parsed.isLegacyFormat, false);
+      assert.equal(parsed.appVersion, '0.15.0');
+      assert.equal(parsed.report.overallHealthScore, 92);
+      assert.equal(parsed.report.id, 'rpt_bundle_1');
+    }
+
+    const legacyParsed = parsePortableReportBundle(JSON.stringify({ ...sampleReport, overallHealthScore: 150 }));
+    assert.equal(legacyParsed.ok, true);
+    if (legacyParsed.ok) {
+      assert.equal(legacyParsed.isLegacyFormat, true);
+      assert.equal(legacyParsed.report.overallHealthScore, 100);
+    }
+
+    assert.equal(parsePortableReportBundle('').ok, false);
+    assert.equal(parsePortableReportBundle('{invalid').ok, false);
+    assert.equal(parsePortableReportBundle(JSON.stringify({ schema: 'other_app_v9', report: sampleReport })).ok, false);
+    assert.equal(parsePortableReportBundle(JSON.stringify({ schema: DIAGNOSTIC_BUNDLE_SCHEMA, report: {} })).ok, false);
+  });
+
+  it('TS-16-2: explains enterprise GPO/MDM managed states only on domain/MDM-managed PCs', () => {
+    const unmanaged = evaluatePolicyEnvironment({
+      isDomainOrMdmManaged: false,
+      wuPolicyDisabled: true,
+      telemetryPolicyDisabled: true,
+      defenderPolicyManaged: true
+    });
+    assert.equal(unmanaged.wuPolicySuppressed, false);
+    assert.equal(unmanaged.notes.length, 0);
+
+    const managed = evaluatePolicyEnvironment({
+      isDomainOrMdmManaged: true,
+      domainOrTenantName: 'CONTOSO.CORP',
+      wuPolicyDisabled: true,
+      telemetryPolicyDisabled: true,
+      defenderPolicyManaged: true
+    });
+    assert.equal(managed.wuPolicySuppressed, true);
+    assert.equal(managed.telemetryPolicySuppressed, true);
+    assert.equal(managed.defenderPolicySuppressed, true);
+    assert.equal(managed.notes.length, 3);
+    assert.ok(managed.notes.every((n) => n.category === 'managed_policy'));
+    assert.ok(managed.notes[0].titleKo.includes('CONTOSO.CORP'));
+  });
+});
+
+describe('TS-17: GPO/MDM Policy Auto-Locking & Batch Repair Exclusion', () => {
+  it('TS-17-1: locks policy-controlled WU/Defender issues and excludes them from safe batching & clusters', () => {
+    const baseIssues: ScanIssue[] = [
+      {
+        id: 'svc_wu_policy_blocked',
+        domain: 'update_store',
+        severity: 'warning',
+        titleKo: '업데이트 차단 정책',
+        titleEn: 'WU Policy Blocked',
+        evidenceKo: 'WUServer=https://wsus.corp',
+        evidenceEn: 'WUServer=https://wsus.corp',
+        impactKo: '',
+        impactEn: '',
+        recommendedFixKey: 'fixWUPolicies',
+        needsReboot: false,
+        safeToBatch: true,
+        estimatedSec: 4
+      },
+      {
+        id: 'sec_defender_stopped',
+        domain: 'security_shell',
+        severity: 'critical',
+        titleKo: 'Defender 중지',
+        titleEn: 'Defender Stopped',
+        evidenceKo: 'Stopped',
+        evidenceEn: 'Stopped',
+        impactKo: '',
+        impactEn: '',
+        recommendedFixKey: 'fixDefender',
+        needsReboot: false,
+        safeToBatch: true,
+        estimatedSec: 6
+      },
+      {
+        id: 'net_dns_stale',
+        domain: 'network_dns',
+        severity: 'info',
+        titleKo: 'DNS 캐시',
+        titleEn: 'DNS Cache',
+        evidenceKo: '',
+        evidenceEn: '',
+        impactKo: '',
+        impactEn: '',
+        recommendedFixKey: 'flushDNS',
+        needsReboot: false,
+        safeToBatch: true,
+        estimatedSec: 2
+      }
+    ];
+
+    const report = buildFullScanReport(
+      ['update_store', 'security_shell', 'network_dns'],
+      [
+        {
+          domain: 'update_store',
+          totalChecks: 2,
+          healthyCount: 1,
+          healthPercent: 50,
+          checks: [],
+          issues: [baseIssues[0]],
+          envPolicyFlags: { wuPolicyDisabled: true },
+          durationMs: 10
+        },
+        {
+          domain: 'security_shell',
+          totalChecks: 2,
+          healthyCount: 1,
+          healthPercent: 50,
+          checks: [],
+          issues: [baseIssues[1]],
+          envPolicyFlags: { defenderPolicyManaged: true },
+          durationMs: 10
+        },
+        {
+          domain: 'network_dns',
+          totalChecks: 2,
+          healthyCount: 1,
+          healthPercent: 50,
+          checks: [],
+          issues: [baseIssues[2]],
+          durationMs: 10
+        }
+      ],
+      {
+        osCaption: 'Windows 11 Enterprise',
+        osBuild: '26100',
+        uptimeHours: 2,
+        ramTotalGb: 16,
+        ramUsedPercent: 40,
+        cFreeGb: 120,
+        cTotalGb: 256,
+        cFreePercent: 47,
+        isDomainJoined: true,
+        domainName: 'ACME.LOCAL'
+      },
+      'quick',
+      true,
+      30
+    );
+
+    const wuIssue = report.issues.find((i) => i.id === 'svc_wu_policy_blocked');
+    const defIssue = report.issues.find((i) => i.id === 'sec_defender_stopped');
+    const dnsIssue = report.issues.find((i) => i.id === 'net_dns_stale');
+
+    assert.equal(wuIssue?.policyLocked, true);
+    assert.equal(wuIssue?.safeToBatch, false);
+    assert.ok(wuIssue?.policyLockReasonKo?.includes('ACME.LOCAL'));
+    assert.equal(defIssue?.policyLocked, true);
+    assert.equal(defIssue?.safeToBatch, false);
+    assert.equal(dnsIssue?.policyLocked, undefined);
+    assert.equal(dnsIssue?.safeToBatch, true);
+
+    assert.ok(report.environmentContext?.suppressedNotes.some((n) => n.id === 'env-note-gpo-wu'));
+    assert.ok(report.environmentContext?.suppressedNotes.some((n) => n.id === 'env-note-gpo-defender'));
+    assert.equal(
+      report.rootCauseClusters.some((c) => c.safeBatchIssueIds.includes('svc_wu_policy_blocked')),
+      false
+    );
+    assert.equal(
+      report.rootCauseClusters.some((c) => c.safeBatchIssueIds.includes('sec_defender_stopped')),
+      false
+    );
+
+    const unmanagedEval = evaluatePolicyEnvironment({ isDomainOrMdmManaged: false, wuPolicyDisabled: true });
+    assert.equal(applyPolicyLocksToIssues(baseIssues, unmanagedEval).lockedCount, 0);
+  });
+
+  it('TS-17-2: marks policy-locked items clearly in Markdown report and Audit UI', () => {
+    const sampleReport: FullScanReport = {
+      id: 'rpt_pol_md',
+      timestamp: '2026-12-20 12:00:00',
+      scanDepth: 'quick',
+      isLiveRuntime: true,
+      selectedDomains: ['update_store'],
+      telemetry: {
+        osCaption: 'Windows 11 Enterprise',
+        osBuild: '26100',
+        uptimeHours: 1,
+        ramTotalGb: 16,
+        ramUsedPercent: 30,
+        cFreeGb: 100,
+        cTotalGb: 256,
+        cFreePercent: 39
+      },
+      overallHealthScore: 80,
+      totalChecks: 5,
+      totalHealthy: 4,
+      issues: [
+        {
+          id: 'svc_wu_policy_blocked',
+          domain: 'update_store',
+          severity: 'warning',
+          titleKo: '업데이트 차단 정책',
+          titleEn: 'WU Policy Blocked',
+          evidenceKo: 'WUServer',
+          evidenceEn: 'WUServer',
+          impactKo: '',
+          impactEn: '',
+          recommendedFixKey: 'fixWUPolicies',
+          needsReboot: false,
+          safeToBatch: false,
+          policyLocked: true,
+          policyLockReasonKo: '조직 정책(ACME.LOCAL)으로 잠긴 Windows Update 항목 — 일괄 복구에서 자동 제외',
+          policyLockReasonEn: 'Windows Update locked by ACME.LOCAL policy — auto-excluded from batch repair'
+        }
+      ],
+      bsodEvents: [],
+      diagnosticEvents: [],
+      rootCauseClusters: [],
+      domainSummaries: [],
+      durationMs: 10
+    };
+    const md = formatDiagnosticReportMarkdown(sampleReport, true);
+    assert.ok(md.includes('[POLICY LOCKED]'));
+    assert.ok(md.includes('ACME.LOCAL'));
+
+    const auditView = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticIssuesAuditView.tsx'),
+      'utf8'
+    );
+    assert.ok(auditView.includes('policyLocked'));
+    assert.ok(auditView.includes('정책 잠금 (자동 제외)'));
+  });
+});
+
+describe('TS-18: Imported Report Auto-Comparison & Extracted Formatter/Banner Modules', () => {
+  it('TS-18-1: converts imported report to baseline entry and computes resolved/new/recurring diff', () => {
+    const importedReport: FullScanReport = {
+      id: 'rpt_old',
+      timestamp: '2026-12-19 09:00:00',
+      scanDepth: 'deep',
+      isLiveRuntime: true,
+      selectedDomains: ['network_dns', 'update_store'],
+      telemetry: {
+        osCaption: 'Windows 11 Pro',
+        osBuild: '26100',
+        uptimeHours: 10,
+        ramTotalGb: 16,
+        ramUsedPercent: 55,
+        cFreeGb: 80,
+        cTotalGb: 256,
+        cFreePercent: 31
+      },
+      overallHealthScore: 68,
+      totalChecks: 20,
+      totalHealthy: 15,
+      issues: [
+        {
+          id: 'net_dns_stale',
+          domain: 'network_dns',
+          severity: 'warning',
+          titleKo: 'DNS 지연',
+          titleEn: 'DNS Stale',
+          evidenceKo: '',
+          evidenceEn: '',
+          impactKo: '',
+          impactEn: '',
+          recommendedFixKey: 'flushDNS',
+          needsReboot: false,
+          safeToBatch: true
+        },
+        {
+          id: 'svc_bits_errors',
+          domain: 'update_store',
+          severity: 'warning',
+          titleKo: 'BITS 정체',
+          titleEn: 'BITS Stuck',
+          evidenceKo: '',
+          evidenceEn: '',
+          impactKo: '',
+          impactEn: '',
+          recommendedFixKey: 'clearBitsQueue',
+          needsReboot: false,
+          safeToBatch: true
+        }
+      ],
+      bsodEvents: [],
+      diagnosticEvents: [],
+      rootCauseClusters: [],
+      domainSummaries: [],
+      durationMs: 250
+    };
+
+    const currentReport: FullScanReport = {
+      ...importedReport,
+      id: 'rpt_now',
+      timestamp: '2026-12-20 15:00:00',
+      overallHealthScore: 88,
+      totalHealthy: 18,
+      issues: [
+        importedReport.issues[1],
+        {
+          id: 'wu_time_desync',
+          domain: 'update_store',
+          severity: 'warning',
+          titleKo: '시간 동기화 오류',
+          titleEn: 'Time Desync',
+          evidenceKo: '',
+          evidenceEn: '',
+          impactKo: '',
+          impactEn: '',
+          recommendedFixKey: 'fixTimeSync',
+          needsReboot: false,
+          safeToBatch: true
+        }
+      ]
+    };
+
+    const baseline = reportToBaselineEntry(importedReport, 'Imported: prev.json');
+    assert.ok(baseline.id.startsWith('imported-baseline-rpt_old-'));
+    assert.ok(baseline.timestamp.includes('Imported: prev.json'));
+    assert.equal(baseline.issueSummaries?.length, 2);
+
+    const diff = computeScanComparisonDiff(currentReport, baseline);
+    assert.ok(diff);
+    assert.equal(diff?.scoreDelta, 20);
+    assert.equal(diff?.resolvedIssues.length, 1);
+    assert.equal(diff?.resolvedIssues[0].id, 'net_dns_stale');
+    assert.deepEqual(diff?.recurringIssueIds, ['svc_bits_errors']);
+    assert.deepEqual(diff?.newIssueIds, ['wu_time_desync']);
+  });
+
+  it('TS-18-2: confirms diagnosticReportFormatter extraction and ImportedReportBanner wiring', () => {
+    assert.ok(
+      fs.existsSync(path.join(ROOT_DIR, 'src', 'services', 'diagnosticReportFormatter.ts'))
+    );
+    assert.ok(
+      fs.existsSync(path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'ImportedReportBanner.tsx'))
+    );
+    const scannerCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'services', 'windowsAutoScanner.ts'),
+      'utf8'
+    );
+    assert.ok(scannerCode.includes("from '@/services/diagnosticReportFormatter'"));
+
+    const panelCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'),
+      'utf8'
+    );
+    assert.ok(panelCode.includes('ImportedReportBanner'));
+    assert.ok(panelCode.includes('reportToBaselineEntry'));
+    assert.ok(panelCode.includes('!i.policyLocked'));
+  });
+});
+
+
 
 
 

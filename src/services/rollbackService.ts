@@ -35,7 +35,9 @@ export interface RollbackSnapshotEntry {
   regBackups: RollbackRegBackupItem[];
   serviceSnapshots: RollbackServiceSnapshotItem[];
   isPreviewSimulated?: boolean;
+  backupError?: string;
   rolledBackAt?: string;
+  lastRollbackFailed?: boolean;
   rollbackResultMessage?: string;
 }
 
@@ -200,7 +202,7 @@ export const buildPreBatchBackupScript = (
       `if (Test-Path "${escapedPsKey}") {`,
       `  $outFile = Join-Path $snapDir "${fileName}"`,
       `  & reg.exe export "${escapedRawKey}" "$outFile" /y 2>&1 | Out-Null`,
-      `  $ok = Test-Path $outFile`,
+      `  $ok = ($LASTEXITCODE -eq 0 -and (Test-Path $outFile) -and ((Get-Item $outFile -ErrorAction SilentlyContinue).Length -gt 0))`,
       `  $regResults += [PSCustomObject]@{ regKey = "${escapedRawKey}"; filePath = $outFile; exported = [bool]$ok }`,
       `}`
     );
@@ -252,17 +254,23 @@ export const buildRollbackRestoreScript = (snapshot: RollbackSnapshotEntry): str
     const escapedSvc = escapePsString(cleanSvc);
     lines.push(
       `$svcObj = Get-Service -Name "${escapedSvc}" -ErrorAction SilentlyContinue`,
-      `if ($svcObj) {`
+      `if ($svcObj) {`,
+      `  $svcOk = $true`,
+      `  try {`
     );
     if (startupType) {
-      lines.push(`  Set-Service -Name "${escapedSvc}" -StartupType ${startupType} -ErrorAction SilentlyContinue`);
+      lines.push(`    Set-Service -Name "${escapedSvc}" -StartupType ${startupType} -ErrorAction Stop`);
     }
     if (svc.status === 'Running') {
-      lines.push(`  if ($svcObj.Status -ne "Running") { Start-Service -Name "${escapedSvc}" -ErrorAction SilentlyContinue }`);
+      lines.push(`    if ($svcObj.Status -ne "Running") { Start-Service -Name "${escapedSvc}" -ErrorAction Stop }`);
     } else if (svc.status === 'Stopped') {
-      lines.push(`  if ($svcObj.Status -eq "Running") { Stop-Service -Name "${escapedSvc}" -Force -ErrorAction SilentlyContinue }`);
+      lines.push(`    if ($svcObj.Status -eq "Running") { Stop-Service -Name "${escapedSvc}" -Force -ErrorAction Stop }`);
     }
-    lines.push(`  $svcRestored++`, `}`);
+    lines.push(
+      `  } catch { $svcOk = $false }`,
+      `  if ($svcOk) { $svcRestored++ }`,
+      `}`
+    );
   }
 
   lines.push(
@@ -393,6 +401,8 @@ export const capturePreBatchRollbackSnapshot = async (params: {
         startMode: String(s?.startMode || 'Manual'),
         status: String(s?.status || 'Stopped')
       }));
+    } else {
+      entry.backupError = res.error || 'Failed to capture live pre-batch backup snapshot.';
     }
   }
 
@@ -417,14 +427,35 @@ export const executeOneClickRollback = async (
     };
   }
 
+  const exportableRegs = target.regBackups.filter((r) => r.exported);
+  const restorableServices = target.serviceSnapshots.filter((s) => s.status !== 'Offline');
+  if (exportableRegs.length === 0 && restorableServices.length === 0) {
+    const emptyMsg = isKo
+      ? '복원할 수 있는 실제 .reg 백업 또는 라이브 서비스 스냅샷이 없습니다 (오프라인 메타데이터 전용 또는 백업 실패 스냅샷).'
+      : 'No restorable .reg backups or live service snapshots found in this entry.';
+    const updatedEmpty = snapshots.map((s) =>
+      s.id === snapshotId
+        ? { ...s, lastRollbackFailed: true, rollbackResultMessage: emptyMsg }
+        : s
+    );
+    saveRollbackSnapshots(updatedEmpty);
+    return {
+      success: false,
+      snapshotId,
+      restoredRegCount: 0,
+      restoredServiceCount: 0,
+      message: emptyMsg
+    };
+  }
+
   let restoredRegCount = 0;
   let restoredServiceCount = 0;
   let success = true;
   let message = '';
 
   if (target.isPreviewSimulated || !isLiveWindowsRuntime()) {
-    restoredRegCount = target.regBackups.filter((r) => r.exported).length;
-    restoredServiceCount = target.serviceSnapshots.length;
+    restoredRegCount = exportableRegs.length;
+    restoredServiceCount = restorableServices.length;
     message = isKo
       ? `시뮬레이션 롤백 완료 (레지스트리 ${restoredRegCount}개 · 서비스 ${restoredServiceCount}개 원상 복구)`
       : `Simulated rollback completed (${restoredRegCount} registry key(s), ${restoredServiceCount} service(s) restored).`;
@@ -453,7 +484,8 @@ export const executeOneClickRollback = async (
     s.id === snapshotId
       ? {
           ...s,
-          rolledBackAt: new Date().toISOString(),
+          ...(success ? { rolledBackAt: new Date().toISOString() } : {}),
+          lastRollbackFailed: !success,
           rollbackResultMessage: message
         }
       : s

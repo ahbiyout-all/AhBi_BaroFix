@@ -16,13 +16,16 @@ import {
   readRemediationBaseline
 } from '@/services/remediationBaselineService';
 import {
+  DomainPolicyFlags,
   EnvironmentContextSummary,
   EnvironmentSuppressedNote,
   PnpFaultDeviceInput,
+  applyPolicyLocksToIssues,
   buildPreviewEnvironmentContext,
   classifyPnpFaultDevices,
   detectKnownThirdPartyAvFromList,
   detectKnownThirdPartyFwFromList,
+  evaluatePolicyEnvironment,
   evaluateSecurityEnvironment,
   filterVirtualVpnAdapterNames
 } from '@/services/environmentContextService';
@@ -81,6 +84,9 @@ export interface ScanIssue {
   needsReboot: boolean;
   safeToBatch: boolean;
   estimatedSec?: number;
+  policyLocked?: boolean;
+  policyLockReasonKo?: string;
+  policyLockReasonEn?: string;
 }
 
 export interface SystemTelemetrySnapshot {
@@ -142,6 +148,9 @@ export interface DomainScanResult {
   bsodEvents?: BsodEventRecord[];
   diagnosticEvents?: ExtractedDiagnosticEvent[];
   envSuppressedNotes?: EnvironmentSuppressedNote[];
+  envPolicyFlags?: DomainPolicyFlags;
+  envTransientPnpCount?: number;
+  envDisabledPnpCount?: number;
   historicalExcludedCount?: number;
   durationMs: number;
 }
@@ -1212,7 +1221,8 @@ const scanUpdateAndStoreLive = async (depth: ScanDepth): Promise<DomainScanResul
     }
     $wuPolAU = (Get-ItemProperty "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU" -Name "NoAutoUpdate").NoAutoUpdate
     $wuServer = (Get-ItemProperty "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate" -Name "WUServer").WUServer
-    $wuPolicyBlocked = ($wuPolAU -eq 1) -or ([string]::IsNullOrWhiteSpace($wuServer) -eq $false)
+    $wuDisAccess = (Get-ItemProperty "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate" -Name "DisableWindowsUpdateAccess").DisableWindowsUpdateAccess
+    $wuPolicyBlocked = ($wuPolAU -eq 1) -or ($wuDisAccess -eq 1) -or ([string]::IsNullOrWhiteSpace($wuServer) -eq $false)
 
     $sinceWu = (Get-Date).AddDays(-14)
     $wuErrEvtsAll = @(Get-WinEvent -FilterHashtable @{ LogName='System'; ProviderName='Microsoft-Windows-WindowsUpdateClient'; Id=20,25; StartTime=$sinceWu } -MaxEvents 25)
@@ -1313,7 +1323,7 @@ const scanUpdateAndStoreLive = async (depth: ScanDepth): Promise<DomainScanResul
       bitsErrors = $bitsCount
       wuDownloadMb = $wuOldSize
       wuPolicyBlocked = $wuPolicyBlocked
-      wuPolicyDetail = if ($wuServer) { "WUServer=$wuServer" } elseif ($wuPolAU -eq 1) { "NoAutoUpdate=1" } else { "" }
+      wuPolicyDetail = if ($wuServer) { "WUServer=$wuServer" } elseif ($wuPolAU -eq 1) { "NoAutoUpdate=1" } elseif ($wuDisAccess -eq 1) { "DisableWindowsUpdateAccess=1" } else { "" }
       wuFailCodes = @($wuFailCodes.ToArray())
       wuExcludedCount = $wuExcludedCount
       msiStuck = $msiProcs
@@ -1770,6 +1780,7 @@ const scanUpdateAndStoreLive = async (depth: ScanDepth): Promise<DomainScanResul
     });
   }
 
+  const wuPolicyDisabled = Boolean(data?.wuPolicyBlocked);
   return {
     domain: 'update_store',
     totalChecks: checks.length,
@@ -1778,6 +1789,7 @@ const scanUpdateAndStoreLive = async (depth: ScanDepth): Promise<DomainScanResul
     checks,
     issues,
     diagnosticEvents,
+    envPolicyFlags: wuPolicyDisabled ? { wuPolicyDisabled: true } : undefined,
     durationMs: Date.now() - startedAt
   };
 };
@@ -2570,6 +2582,8 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
   const bsodEvents: BsodEventRecord[] = [];
   const diagnosticEvents: ExtractedDiagnosticEvent[] = [];
   const envSuppressedNotes: EnvironmentSuppressedNote[] = [];
+  let envTransientPnpCount = 0;
+  let envDisabledPnpCount = 0;
 
   if (data) {
     // 1. BSOD Stop Codes
@@ -2744,6 +2758,11 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
                 ]
               : []
           );
+
+    envDisabledPnpCount = pnpClassSummary.transientOrDisabled.filter(
+      (d) => d.category === 'disabled_by_user'
+    ).length;
+    envTransientPnpCount = pnpClassSummary.transientOrDisabled.length - envDisabledPnpCount;
 
     if (pnpClassSummary.transientOrDisabled.length > 0) {
       const sampleNames = pnpClassSummary.transientOrDisabled
@@ -3205,6 +3224,8 @@ const scanBsodAndDriversLive = async (depth: ScanDepth): Promise<DomainScanResul
     bsodEvents,
     diagnosticEvents,
     envSuppressedNotes: envSuppressedNotes.length > 0 ? envSuppressedNotes : undefined,
+    envTransientPnpCount: envTransientPnpCount > 0 ? envTransientPnpCount : undefined,
+    envDisabledPnpCount: envDisabledPnpCount > 0 ? envDisabledPnpCount : undefined,
     durationMs: Date.now() - startedAt
   };
 };
@@ -5070,6 +5091,9 @@ const scanSecurityAndShellLive = async (depth: ScanDepth): Promise<DomainScanRes
     $wsearch = Get-Service -Name "WSearch"
     $taskMgrPolicy = (Get-ItemProperty "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System" -Name "DisableTaskMgr").DisableTaskMgr
     $uacLua = (Get-ItemProperty "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System" -Name "EnableLUA").EnableLUA
+    $allowTelemetryPol = (Get-ItemProperty "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection" -Name "AllowTelemetry").AllowTelemetry
+    $defPolDisableAS = (Get-ItemProperty "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows Defender" -Name "DisableAntiSpyware").DisableAntiSpyware
+    $defPolDisableRT = (Get-ItemProperty "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows Defender\\Real-Time Protection" -Name "DisableRealtimeMonitoring").DisableRealtimeMonitoring
     $smb1Feature = (Get-WindowsOptionalFeature -Online -FeatureName "SMB1Protocol").State
     $avProducts = @()
     $fwProducts = @()
@@ -5175,6 +5199,8 @@ const scanSecurityAndShellLive = async (depth: ScanDepth): Promise<DomainScanRes
       suspiciousTaskCount = $suspiciousTaskCount
       riskyExclusions = @($riskyExclusions | Select-Object -Unique)
       disabledFwProfiles = @($disabledFwProfiles)
+      telemetryPolicyDisabled = ($null -ne $allowTelemetryPol -and [int]$allowTelemetryPol -eq 0)
+      defenderPolicyManaged = (($defPolDisableAS -eq 1) -or ($defPolDisableRT -eq 1))
     } | ConvertTo-Json -Depth 3 -Compress
   `.trim();
 
@@ -5657,6 +5683,14 @@ const scanSecurityAndShellLive = async (depth: ScanDepth): Promise<DomainScanRes
     });
   }
 
+  const secPolicyFlags: DomainPolicyFlags | undefined =
+    data && (data.telemetryPolicyDisabled || data.defenderPolicyManaged)
+      ? {
+          telemetryPolicyDisabled: Boolean(data.telemetryPolicyDisabled),
+          defenderPolicyManaged: Boolean(data.defenderPolicyManaged)
+        }
+      : undefined;
+
   return {
     domain: 'security_shell',
     totalChecks: checks.length,
@@ -5665,6 +5699,7 @@ const scanSecurityAndShellLive = async (depth: ScanDepth): Promise<DomainScanRes
     checks,
     issues,
     envSuppressedNotes: envSuppressedNotes.length > 0 ? envSuppressedNotes : undefined,
+    envPolicyFlags: secPolicyFlags,
     durationMs: Date.now() - startedAt
   };
 };
@@ -9622,7 +9657,7 @@ export const buildFullScanReport = (
   targetDrive?: string,
   isOfflineTarget: boolean = isWinPE
 ): FullScanReport => {
-  const allIssues = domainSummaries.flatMap((d) => d.issues);
+  const allIssuesRaw = domainSummaries.flatMap((d) => d.issues);
   const allBsodEvents = domainSummaries.flatMap((d) => d.bsodEvents || []);
   const allDiagnosticEvents = domainSummaries.flatMap((d) => d.diagnosticEvents || []);
   const severityRank: Record<ScanSeverity, number> = {
@@ -9630,7 +9665,25 @@ export const buildFullScanReport = (
     warning: 1,
     info: 2
   };
-  allIssues.sort((a, b) => severityRank[a.severity] - severityRank[b.severity]);
+  allIssuesRaw.sort((a, b) => severityRank[a.severity] - severityRank[b.severity]);
+
+  const aggregatedPolicyFlags: DomainPolicyFlags = {
+    wuPolicyDisabled: domainSummaries.some((d) => d.envPolicyFlags?.wuPolicyDisabled),
+    telemetryPolicyDisabled: domainSummaries.some((d) => d.envPolicyFlags?.telemetryPolicyDisabled),
+    defenderPolicyManaged: domainSummaries.some((d) => d.envPolicyFlags?.defenderPolicyManaged)
+  };
+  const policyEval = evaluatePolicyEnvironment({
+    isDomainOrMdmManaged: Boolean(telemetry.isDomainJoined),
+    domainOrTenantName: telemetry.domainName,
+    wuPolicyDisabled: aggregatedPolicyFlags.wuPolicyDisabled,
+    telemetryPolicyDisabled: aggregatedPolicyFlags.telemetryPolicyDisabled,
+    defenderPolicyManaged: aggregatedPolicyFlags.defenderPolicyManaged
+  });
+  const { issues: allIssues } = applyPolicyLocksToIssues(
+    allIssuesRaw,
+    policyEval,
+    telemetry.domainName
+  );
 
   const rootCauseClusters = buildRootCauseClusters(allIssues, allBsodEvents, allDiagnosticEvents);
 
@@ -9649,7 +9702,17 @@ export const buildFullScanReport = (
       ? Math.round(domainSummaries.reduce((acc, d) => acc + d.healthPercent, 0) / domainSummaries.length)
       : 100;
 
-  const suppressedNotes = domainSummaries.flatMap((d) => d.envSuppressedNotes || []);
+  const seenNoteIds = new Set<string>();
+  const suppressedNotes: EnvironmentSuppressedNote[] = [];
+  for (const note of [
+    ...domainSummaries.flatMap((d) => d.envSuppressedNotes || []),
+    ...policyEval.notes
+  ]) {
+    if (!seenNoteIds.has(note.id)) {
+      seenNoteIds.add(note.id);
+      suppressedNotes.push(note);
+    }
+  }
   const previewEnv = !isLive ? buildPreviewEnvironmentContext() : null;
   const boardLower = String(telemetry.boardModel || '').toLowerCase();
   const isVmBoard = /vmware|virtualbox|qemu|hyper-v|kvm|xen/i.test(boardLower);
@@ -9672,8 +9735,14 @@ export const buildFullScanReport = (
         thirdPartyAvNames: telemetry.thirdPartyAvNames || [],
         thirdPartyFwNames: telemetry.thirdPartyFwNames || [],
         virtualOrVpnAdapters: telemetry.virtualAdapters || [],
-        transientPnpCount: suppressedNotes.filter((n) => n.category === 'transient_usb').length,
-        disabledPnpCount: 0,
+        transientPnpCount: domainSummaries.reduce(
+          (acc, d) => acc + (d.envTransientPnpCount || 0),
+          0
+        ),
+        disabledPnpCount: domainSummaries.reduce(
+          (acc, d) => acc + (d.envDisabledPnpCount || 0),
+          0
+        ),
         suppressedNotes
       };
 
@@ -9837,399 +9906,8 @@ export const runWindowsAutoScan = async (
   );
 };
 
-export const formatDiagnosticReportMarkdown = (
-  report: FullScanReport,
-  isKo: boolean,
-  comparisonDiff?: ScanComparisonDiff | null
-): string => {
-  const lines: string[] = [];
-  lines.push(`# ${isKo ? 'AhBi_BaroFix Windows 자동 진단 리포트' : 'AhBi_BaroFix Windows Diagnostic Report'}`);
-  lines.push(`- ${isKo ? '진단 시각' : 'Timestamp'}: ${report.timestamp}`);
-  lines.push(
-    `- ${isKo ? '스캔 모드' : 'Scan Depth'}: ${report.scanDepth.toUpperCase()} (${
-      report.isWinPE
-        ? `WinPE Offline ${report.targetDrive || 'C:'}`
-        : report.isOfflineTarget
-        ? `Multi-Boot Offline ${report.targetDrive || 'C:'}`
-        : report.isLiveRuntime
-        ? `LIVE ${report.targetDrive || 'C:'}`
-        : `PREVIEW ${report.targetDrive || 'C:'}`
-    })`
-  );
-  const buildLabel = `${report.telemetry.osBuild}${report.telemetry.osUbr ? `.${report.telemetry.osUbr}` : ''}`;
-  const verSuffix = report.telemetry.osDisplayVersion ? ` ${report.telemetry.osDisplayVersion}` : '';
-  lines.push(`- ${isKo ? '시스템 정보' : 'System'}: ${report.telemetry.osCaption}${verSuffix} (Build ${buildLabel})`);
-  lines.push(`- ${isKo ? '가동 시간 / 메모리 / C: 여유' : 'Uptime / RAM / C: Free'}: ${report.telemetry.uptimeHours}h · ${report.telemetry.ramUsedPercent}% RAM · ${report.telemetry.cFreeGb}/${report.telemetry.cTotalGb} GB`);
-  const hwDetails: string[] = [];
-  if (report.telemetry.cpuModel) hwDetails.push(report.telemetry.cpuModel);
-  if (report.telemetry.gpuSummary) hwDetails.push(report.telemetry.gpuSummary);
-  if (report.telemetry.boardModel) hwDetails.push(report.telemetry.boardModel);
-  if (report.telemetry.biosVersion) hwDetails.push(`BIOS ${report.telemetry.biosVersion}${report.telemetry.biosDate ? ` (${report.telemetry.biosDate})` : ''}`);
-  if (report.telemetry.ramSummary) hwDetails.push(report.telemetry.ramSummary);
-  if (report.telemetry.recentHotfixes && report.telemetry.recentHotfixes.length > 0) hwDetails.push(`KB ${report.telemetry.recentHotfixes[0]}`);
-  if (report.telemetry.shadowCopyCount !== null && report.telemetry.shadowCopyCount !== undefined) hwDetails.push(`${isKo ? '복원 지점' : 'Restore Points'} ${report.telemetry.shadowCopyCount}`);
-  if (report.telemetry.secureBoot && report.telemetry.secureBoot !== 'Unknown') hwDetails.push(`SecureBoot ${report.telemetry.secureBoot}`);
-  if (report.telemetry.tpmSummary) hwDetails.push(report.telemetry.tpmSummary);
-  if (report.telemetry.bitLockerStatus && report.telemetry.bitLockerStatus !== 'Unknown') hwDetails.push(`BitLocker ${report.telemetry.bitLockerStatus}`);
-  if (report.telemetry.vbsStatus) hwDetails.push(`VBS ${report.telemetry.vbsStatus}`);
-  if (report.telemetry.reliabilityScore !== null && report.telemetry.reliabilityScore !== undefined) hwDetails.push(`${isKo ? '안정성' : 'Reliability'} ${report.telemetry.reliabilityScore}/10`);
-  if (report.telemetry.batteryHealthPct !== null && report.telemetry.batteryHealthPct !== undefined) hwDetails.push(`${isKo ? '배터리 수명' : 'Battery'} ${report.telemetry.batteryHealthPct}%`);
-  if (hwDetails.length > 0) {
-    lines.push(`- ${isKo ? '하드웨어 · 보안 자세' : 'Hardware & Security Posture'}: ${hwDetails.join(' · ')}`);
-  }
-  if (report.telemetry.pendingReboot) {
-    lines.push(`- ${isKo ? '재부팅 대기' : 'Pending Reboot'}: YES`);
-  }
-  lines.push(`- ${isKo ? '종합 건강 점수' : 'Overall Health Score'}: ${report.overallHealthScore}/100 (${report.totalHealthy}/${report.totalChecks} ${isKo ? '정상' : 'healthy'})`);
-  if (report.environmentContext && report.environmentContext.suppressedNotes.length > 0) {
-    lines.push(
-      `- ${isKo ? '환경 맞춤 오진 방지' : 'Environment Context Filters'}: ${report.environmentContext.suppressedNotes
-        .map((n) => (isKo ? n.titleKo : n.titleEn))
-        .join(' · ')}`
-    );
-  }
-  if (comparisonDiff) {
-    const scoreSign = comparisonDiff.scoreDelta >= 0 ? `+${comparisonDiff.scoreDelta}` : `${comparisonDiff.scoreDelta}`;
-    lines.push(
-      `- ${isKo ? '이전 스캔 대비 변화' : 'Comparison vs Baseline'} (${comparisonDiff.baselineTimestamp}): ${
-        isKo
-          ? `건강도 ${scoreSign}점 · 해소 ${comparisonDiff.resolvedIssues.length}건 · 신규 ${comparisonDiff.newIssueIds.length}건 · 지속/재발 ${comparisonDiff.recurringIssueIds.length}건`
-          : `Score ${scoreSign} · ${comparisonDiff.resolvedIssues.length} resolved · ${comparisonDiff.newIssueIds.length} new · ${comparisonDiff.recurringIssueIds.length} recurring`
-      }`
-    );
-  }
-  lines.push('');
-
-  if (report.rootCauseClusters.length > 0) {
-    lines.push(`## ${isKo ? '1. 근본 원인 묶음 & 우선순위 복구 로드맵' : '1. Root-Cause Clusters & Repair Order'} (${report.rootCauseClusters.length})`);
-    report.rootCauseClusters.forEach((cl, idx) => {
-      lines.push(`### ${idx + 1}. [${cl.severity.toUpperCase()}] ${isKo ? cl.titleKo : cl.titleEn}`);
-      lines.push(`- ${isKo ? '연관 분석' : 'Correlation'}: ${isKo ? cl.reasonKo : cl.reasonEn}`);
-      cl.orderedFixSteps.forEach((step) => {
-        lines.push(
-          `  - ${step.order}. [Stage ${step.stage}] ${isKo ? step.labelKo : step.labelEn} (\`${step.fixKey}\`, ~${step.estimatedSec}s${
-            step.needsReboot ? (isKo ? ', 재부팅 권장' : ', Reboot recommended') : ''
-          })`
-        );
-      });
-      lines.push('');
-    });
-  }
-
-  lines.push(`## ${isKo ? '2. 추출된 이벤트 · 업데이트 · 앱 · 드라이버 오류 코드' : '2. Extracted Update, App & Driver Fault Events'} (${report.diagnosticEvents.length})`);
-  if (report.diagnosticEvents.length === 0) {
-    lines.push(isKo ? '- 추출된 업데이트/앱 충돌/드라이버 이벤트 오류가 없습니다.' : '- No extracted update, app crash, or driver fault events.');
-  } else {
-    report.diagnosticEvents.forEach((ev, idx) => {
-      lines.push(`- ${idx + 1}. [${ev.kind.toUpperCase()}] **${ev.code}** · ${ev.source} (${ev.occurrenceCount}x · ${ev.timestamp})`);
-      lines.push(`  - ${isKo ? ev.detailKo : ev.detailEn} (\`${ev.recommendedFixKey}\`)`);
-    });
-  }
-  lines.push('');
-
-  lines.push(`## ${isKo ? '3. 발견된 문제 목록' : '3. Detected Issues'} (${report.issues.length})`);
-  if (report.issues.length === 0) {
-    lines.push(isKo ? '- 발견된 오류가 없습니다.' : '- No issues detected.');
-  } else {
-    report.issues.forEach((issue, idx) => {
-      lines.push(`### ${idx + 1}. [${issue.severity.toUpperCase()}] ${isKo ? issue.titleKo : issue.titleEn}`);
-      lines.push(`- ${isKo ? '감지 근거' : 'Evidence'}: ${isKo ? issue.evidenceKo : issue.evidenceEn}`);
-      lines.push(`- ${isKo ? '영향' : 'Impact'}: ${isKo ? issue.impactKo : issue.impactEn}`);
-      lines.push(`- ${isKo ? '연결 해결 키' : 'Recommended Fix Key'}: \`${issue.recommendedFixKey}\``);
-      lines.push('');
-    });
-  }
-
-  lines.push(`## ${isKo ? '4. BSOD 블루스크린 스톱 코드 분석' : '4. BSOD BugCheck Stop Codes'} (${report.bsodEvents.length})`);
-  if (report.bsodEvents.length === 0) {
-    lines.push(isKo ? '- 최근 감지된 블루스크린(BugCheck) 스톱 코드가 없습니다.' : '- No BSOD BugCheck stop codes recorded.');
-  } else {
-    report.bsodEvents.forEach((ev, idx) => {
-      lines.push(`- ${idx + 1}. **${ev.code} (${ev.symbol})** · ${ev.source} · ${ev.timestamp}`);
-      lines.push(`  - ${isKo ? '원인' : 'Cause'}: ${isKo ? ev.causeKo : ev.causeEn}`);
-      lines.push(`  - ${isKo ? '권장 조치' : 'Action'}: ${isKo ? ev.actionKo : ev.actionEn} (\`${ev.recommendedFixKey}\`)`);
-      if (ev.parameters) lines.push(`  - ${isKo ? '인수(Params)' : 'Parameters'}: \`${ev.parameters}\``);
-      if (ev.dumpFile) lines.push(`  - ${isKo ? '덤프 파일' : 'Dump File'}: \`${ev.dumpFile}\``);
-    });
-  }
-  lines.push('');
-
-  lines.push(`## ${isKo ? '5. 영역별 세부 점검 내역' : '5. Domain Probe Audit'}`);
-  report.domainSummaries.forEach((dom) => {
-    const meta = SCAN_DOMAINS_META.find((m) => m.id === dom.domain);
-    lines.push(`### ${meta ? (isKo ? meta.titleKo : meta.titleEn) : dom.domain} (${dom.healthPercent}/100 · ${dom.healthyCount}/${dom.totalChecks})`);
-    dom.checks.forEach((chk) => {
-      lines.push(`- [${chk.status.toUpperCase()}] ${isKo ? chk.labelKo : chk.labelEn}: ${isKo ? chk.measuredKo : chk.measuredEn}`);
-    });
-    lines.push('');
-  });
-
-  return lines.join('\n');
-};
-
-const escapeHtml = (input: unknown): string =>
-  String(input ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-
-export const formatDiagnosticReportHtml = (
-  report: FullScanReport,
-  isKo: boolean,
-  comparisonDiff?: ScanComparisonDiff | null,
-  remediationSummary?: Array<{ title: string; fixKey: string; state: string }>
-): string => {
-  const modeLabel = report.isWinPE
-    ? `WinPE Offline (${report.targetDrive || 'C:'})`
-    : report.isOfflineTarget
-    ? `Multi-Boot Offline (${report.targetDrive || 'C:'})`
-    : report.isLiveRuntime
-    ? `LIVE OS (${report.targetDrive || 'C:'})`
-    : 'PREVIEW';
-  const scoreColor =
-    report.overallHealthScore >= 85
-      ? '#059669'
-      : report.overallHealthScore >= 60
-      ? '#d97706'
-      : '#e11d48';
-
-  const clusterRows = report.rootCauseClusters
-    .map(
-      (cl, idx) => `
-      <div class="card">
-        <div class="card-head">
-          <span class="tag tag-${escapeHtml(cl.severity)}">${escapeHtml(cl.severity.toUpperCase())}</span>
-          <strong>${idx + 1}. ${escapeHtml(isKo ? cl.titleKo : cl.titleEn)}</strong>
-        </div>
-        <p class="muted">${escapeHtml(isKo ? cl.reasonKo : cl.reasonEn)}</p>
-        <ul class="step-list">
-          ${cl.orderedFixSteps
-            .map(
-              (s) =>
-                `<li><strong>[${s.order}] Stage ${s.stage}</strong> · ${escapeHtml(
-                  isKo ? s.labelKo : s.labelEn
-                )} <code>${escapeHtml(s.fixKey)}</code> (~${s.estimatedSec}s${
-                  s.needsReboot ? (isKo ? ', 재부팅 권장' : ', Reboot') : ''
-                })</li>`
-            )
-            .join('')}
-        </ul>
-      </div>`
-    )
-    .join('');
-
-  const issueRows =
-    report.issues.length === 0
-      ? `<tr><td colspan="5" class="muted">${escapeHtml(isKo ? '발견된 오류가 없습니다.' : 'No issues detected.')}</td></tr>`
-      : report.issues
-          .map(
-            (i, idx) => `
-          <tr>
-            <td>${idx + 1}</td>
-            <td><span class="tag tag-${escapeHtml(i.severity)}">${escapeHtml(i.severity.toUpperCase())}</span></td>
-            <td><strong>${escapeHtml(isKo ? i.titleKo : i.titleEn)}</strong><div class="sub">${escapeHtml(isKo ? i.impactKo : i.impactEn)}</div></td>
-            <td>${escapeHtml(isKo ? i.evidenceKo : i.evidenceEn)}</td>
-            <td><code>${escapeHtml(i.recommendedFixKey)}</code></td>
-          </tr>`
-          )
-          .join('');
-
-  const eventRows =
-    report.diagnosticEvents.length === 0
-      ? ''
-      : `<h2>${escapeHtml(isKo ? '추출된 오류 코드 및 BSOD 기록' : 'Extracted Fault Codes & BSOD History')}</h2>
-         <table><thead><tr><th>Kind</th><th>Code</th><th>Source</th><th>Count</th><th>Fix Key</th></tr></thead><tbody>
-         ${report.diagnosticEvents
-           .map(
-             (ev) =>
-               `<tr><td>${escapeHtml(ev.kind)}</td><td><code>${escapeHtml(ev.code)}</code></td><td>${escapeHtml(
-                 ev.source
-               )}</td><td>${ev.occurrenceCount}x</td><td><code>${escapeHtml(ev.recommendedFixKey)}</code></td></tr>`
-           )
-           .join('')}
-         ${report.bsodEvents
-           .map(
-             (b) =>
-               `<tr><td>BSOD</td><td><code>${escapeHtml(b.code)} (${escapeHtml(b.symbol)})</code></td><td>${escapeHtml(
-                 b.source
-               )}</td><td>1</td><td><code>${escapeHtml(b.recommendedFixKey)}</code></td></tr>`
-           )
-           .join('')}
-         </tbody></table>`;
-
-  const remediationHtml =
-    remediationSummary && remediationSummary.length > 0
-      ? `<h2>${escapeHtml(isKo ? '적용된 복구 실행 결과' : 'Applied Remediation Results')}</h2>
-         <table><thead><tr><th>Task</th><th>Fix Key</th><th>Result</th></tr></thead><tbody>
-         ${remediationSummary
-           .map(
-             (r) =>
-               `<tr><td>${escapeHtml(r.title)}</td><td><code>${escapeHtml(r.fixKey)}</code></td><td><strong>${escapeHtml(
-                 r.state.toUpperCase()
-               )}</strong></td></tr>`
-           )
-           .join('')}
-         </tbody></table>`
-      : '';
-
-  const domainHtml = report.domainSummaries
-    .map((dom) => {
-      const meta = SCAN_DOMAINS_META.find((m) => m.id === dom.domain);
-      const title = meta ? (isKo ? meta.titleKo : meta.titleEn) : dom.domain;
-      return `
-        <div class="domain-block">
-          <div class="domain-head">
-            <span>${escapeHtml(title)}</span>
-            <span>${dom.healthPercent}/100 · ${dom.healthyCount}/${dom.totalChecks}</span>
-          </div>
-          <table>
-            <tbody>
-              ${dom.checks
-                .map(
-                  (c) => `<tr>
-                    <td style="width:90px"><span class="st-${escapeHtml(c.status)}">${escapeHtml(c.status.toUpperCase())}</span></td>
-                    <td>${escapeHtml(isKo ? c.labelKo : c.labelEn)}</td>
-                    <td class="mono">${escapeHtml(isKo ? c.measuredKo : c.measuredEn)}</td>
-                  </tr>`
-                )
-                .join('')}
-            </tbody>
-          </table>
-        </div>`;
-    })
-    .join('');
-
-  return `<!doctype html>
-<html lang="${isKo ? 'ko' : 'en'}">
-<head>
-<meta charset="utf-8" />
-<title>${escapeHtml(isKo ? 'AhBi_BaroFix Windows 진단 리포트' : 'AhBi_BaroFix Diagnostic Report')}</title>
-<style>
-  * { box-sizing: border-box; }
-  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0f172a; background: #f8fafc; margin: 0; padding: 28px; line-height: 1.5; }
-  .wrap { max-width: 1020px; margin: 0 auto; background: #fff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 28px 32px; }
-  header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #e2e8f0; padding-bottom: 16px; margin-bottom: 18px; }
-  h1 { margin: 0; font-size: 20px; }
-  h2 { font-size: 15px; margin: 22px 0 10px; border-left: 3px solid #4f46e5; padding-left: 10px; }
-  .score { font-size: 28px; font-weight: 800; color: ${scoreColor}; text-align: right; }
-  .meta-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 18px; }
-  .meta-box { background: #f1f5f9; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; font-size: 12px; }
-  .meta-label { color: #64748b; font-size: 11px; margin-bottom: 2px; }
-  table { width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 14px; }
-  th, td { border: 1px solid #e2e8f0; padding: 7px 9px; text-align: left; vertical-align: top; }
-  th { background: #f8fafc; color: #475569; font-weight: 700; }
-  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; background: #f1f5f9; padding: 1px 5px; border-radius: 4px; }
-  .card { border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 14px; margin-bottom: 10px; background: #fcfcfd; }
-  .card-head { display: flex; align-items: center; gap: 8px; font-size: 13px; }
-  .muted { color: #475569; font-size: 12px; margin: 5px 0; }
-  .sub { color: #64748b; font-size: 11px; margin-top: 3px; }
-  .step-list { margin: 6px 0 0 18px; padding: 0; font-size: 12px; }
-  .tag { display: inline-block; font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 4px; }
-  .tag-critical { background: #ffe4e6; color: #be123c; }
-  .tag-warning { background: #fef3c7; color: #b45309; }
-  .tag-info { background: #e0f2fe; color: #0369a1; }
-  .st-passed { color: #059669; font-weight: 700; }
-  .st-warning { color: #d97706; font-weight: 700; }
-  .st-failed { color: #dc2626; font-weight: 700; }
-  .domain-block { margin-bottom: 12px; page-break-inside: avoid; }
-  .domain-head { display: flex; justify-content: space-between; font-size: 12.5px; font-weight: 700; background: #f1f5f9; padding: 6px 10px; border: 1px solid #e2e8f0; border-bottom: none; border-radius: 6px 6px 0 0; }
-  .mono { font-family: ui-monospace, monospace; font-size: 11px; }
-  @media print {
-    body { background: #fff; padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-    .wrap { border: none; padding: 12px; }
-  }
-</style>
-</head>
-<body>
-<div class="wrap">
-  <header>
-    <div>
-      <h1>${escapeHtml(isKo ? 'AhBi_BaroFix Windows 자동 정밀 진단 리포트' : 'AhBi_BaroFix Windows Diagnostic Inspection Report')}</h1>
-      <div class="muted">${escapeHtml(report.timestamp)} · ${escapeHtml(report.scanDepth.toUpperCase())} · ${escapeHtml(modeLabel)} · ${report.durationMs} ms</div>
-    </div>
-    <div class="score">${report.overallHealthScore}/100<div class="sub">${report.totalHealthy}/${report.totalChecks} ${escapeHtml(isKo ? '항목 정상' : 'Passed')}</div></div>
-  </header>
-
-  <div class="meta-grid">
-    <div class="meta-box"><div class="meta-label">OS</div><strong>${escapeHtml(report.telemetry.osCaption)}${report.telemetry.osDisplayVersion ? ` ${escapeHtml(report.telemetry.osDisplayVersion)}` : ''}</strong><div>Build ${escapeHtml(report.telemetry.osBuild)}${report.telemetry.osUbr ? `.${escapeHtml(report.telemetry.osUbr)}` : ''}</div></div>
-    <div class="meta-box"><div class="meta-label">${escapeHtml(isKo ? '메모리 / 가동' : 'RAM / Uptime')}</div><strong>${report.telemetry.ramTotalGb} GB (${report.telemetry.ramUsedPercent}%)</strong><div>${report.telemetry.uptimeHours}h${report.telemetry.ramSummary ? ` · ${escapeHtml(report.telemetry.ramSummary)}` : ''}</div></div>
-    <div class="meta-box"><div class="meta-label">${escapeHtml(isKo ? '시스템 볼륨 여유' : 'OS Volume Free')}</div><strong>${report.telemetry.cFreeGb} / ${report.telemetry.cTotalGb} GB</strong><div>${report.telemetry.cFreePercent}% free</div></div>
-    <div class="meta-box"><div class="meta-label">${escapeHtml(isKo ? '감지 문제 / 재부팅' : 'Issues / Reboot')}</div><strong>${report.issues.length} ${escapeHtml(isKo ? '건' : 'issues')}</strong><div>${report.telemetry.pendingReboot ? (isKo ? '재부팅 대기 중' : 'Pending Reboot') : (isKo ? '대기 없음' : 'Clear')}</div></div>
-  </div>
-  ${
-    report.telemetry.cpuModel || report.telemetry.gpuSummary || report.telemetry.boardModel || report.telemetry.secureBoot || report.telemetry.tpmSummary || report.telemetry.bitLockerStatus
-      ? `<div class="muted" style="margin-bottom:14px;"><strong>${escapeHtml(isKo ? '하드웨어 · 보안:' : 'Hardware & Security:')}</strong> ${escapeHtml(
-          [
-            report.telemetry.cpuModel,
-            report.telemetry.gpuSummary,
-            report.telemetry.boardModel,
-            report.telemetry.biosVersion ? `BIOS ${report.telemetry.biosVersion}${report.telemetry.biosDate ? ` (${report.telemetry.biosDate})` : ''}` : '',
-            report.telemetry.recentHotfixes && report.telemetry.recentHotfixes.length > 0 ? `KB ${report.telemetry.recentHotfixes[0]}` : '',
-            report.telemetry.shadowCopyCount !== null && report.telemetry.shadowCopyCount !== undefined ? `${isKo ? '복원 지점' : 'Restore Points'} ${report.telemetry.shadowCopyCount}` : '',
-            report.telemetry.secureBoot && report.telemetry.secureBoot !== 'Unknown' ? `SecureBoot ${report.telemetry.secureBoot}` : '',
-            report.telemetry.tpmSummary,
-            report.telemetry.bitLockerStatus && report.telemetry.bitLockerStatus !== 'Unknown' ? `BitLocker ${report.telemetry.bitLockerStatus}` : '',
-            report.telemetry.vbsStatus ? `VBS ${report.telemetry.vbsStatus}` : '',
-            report.telemetry.reliabilityScore !== null && report.telemetry.reliabilityScore !== undefined ? `${isKo ? '안정성' : 'Reliability'} ${report.telemetry.reliabilityScore}/10` : '',
-            report.telemetry.batteryHealthPct !== null && report.telemetry.batteryHealthPct !== undefined ? `${isKo ? '배터리' : 'Battery'} ${report.telemetry.batteryHealthPct}%` : ''
-          ]
-            .filter(Boolean)
-            .join(' · ')
-        )}</div>`
-      : ''
-  }
-
-  ${
-    report.environmentContext && report.environmentContext.suppressedNotes.length > 0
-      ? `<div class="card"><strong>${escapeHtml(
-          isKo ? 'PC 환경 맞춤 진단 필터 (오진 방지)' : 'Environment-Aware Diagnostic Filters'
-        )}</strong><ul class="step-list">${report.environmentContext.suppressedNotes
-          .map(
-            (n) =>
-              `<li><strong>${escapeHtml(isKo ? n.titleKo : n.titleEn)}</strong> — ${escapeHtml(
-                isKo ? n.detailKo : n.detailEn
-              )}</li>`
-          )
-          .join('')}</ul></div>`
-      : ''
-  }
-
-  ${
-    comparisonDiff
-      ? `<div class="card"><strong>${escapeHtml(
-          isKo ? `이전 스캔(${comparisonDiff.baselineTimestamp}) 대비 변화` : `Delta vs Baseline (${comparisonDiff.baselineTimestamp})`
-        )}</strong>: ${comparisonDiff.scoreDelta >= 0 ? `+${comparisonDiff.scoreDelta}` : comparisonDiff.scoreDelta} pts · ${
-          isKo
-            ? `해소 ${comparisonDiff.resolvedIssues.length}건 · 신규 ${comparisonDiff.newIssueIds.length}건 · 지속/재발 ${comparisonDiff.recurringIssueIds.length}건`
-            : `${comparisonDiff.resolvedIssues.length} resolved · ${comparisonDiff.newIssueIds.length} new · ${comparisonDiff.recurringIssueIds.length} recurring`
-        }</div>`
-      : ''
-  }
-
-  ${report.rootCauseClusters.length > 0 ? `<h2>${escapeHtml(isKo ? '근본 원인 묶음 & 우선순위 복구 순서' : 'Root-Cause Clusters & Repair Order')}</h2>${clusterRows}` : ''}
-
-  <h2>${escapeHtml(isKo ? '발견된 문제 상세' : 'Detected Issues')} (${report.issues.length})</h2>
-  <table><thead><tr><th>#</th><th>Severity</th><th>${escapeHtml(isKo ? '문제 및 영향' : 'Issue & Impact')}</th><th>${escapeHtml(isKo ? '근거' : 'Evidence')}</th><th>Fix Key</th></tr></thead><tbody>${issueRows}</tbody></table>
-
-  ${eventRows}
-  ${remediationHtml}
-
-  <h2>${escapeHtml(isKo ? '영역별 세부 프로브 결과' : 'Domain Probe Audit')}</h2>
-  ${domainHtml}
-</div>
-</body>
-</html>`;
-};
-
-export const formatDiagnosticReportJson = (
-  report: FullScanReport,
-  comparisonDiff?: ScanComparisonDiff | null
-): string => {
-  return JSON.stringify(
-    comparisonDiff ? { ...report, comparisonDiff } : report,
-    null,
-    2
-  );
-};
+export {
+  formatDiagnosticReportMarkdown,
+  formatDiagnosticReportHtml,
+  formatDiagnosticReportJson
+} from '@/services/diagnosticReportFormatter';

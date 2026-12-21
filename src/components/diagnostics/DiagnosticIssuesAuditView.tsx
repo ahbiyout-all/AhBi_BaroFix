@@ -11,6 +11,7 @@ import {
   HelpCircle,
   Info,
   Loader2,
+  Lock,
   Play,
   RefreshCw,
   RotateCcw,
@@ -771,11 +772,18 @@ export const DiagnosticIssuesAuditView: React.FC<DiagnosticIssuesAuditViewProps>
                         {!isIgnored && (
                           <input
                             type="checkbox"
-                            checked={isChecked}
-                            disabled={isBusy}
+                            checked={isChecked && !issue.policyLocked}
+                            disabled={isBusy || Boolean(issue.policyLocked)}
                             onChange={() => onToggleIssueSelection(issue.id)}
+                            title={
+                              issue.policyLocked
+                                ? isKo
+                                  ? issue.policyLockReasonKo || '조직 정책으로 잠겨 일괄 복구에서 제외됩니다.'
+                                  : issue.policyLockReasonEn || 'Locked by organization policy and excluded from batch repair.'
+                                : undefined
+                            }
                             aria-label={isKo ? issue.titleKo : issue.titleEn}
-                            className="mt-1 w-4 h-4 accent-indigo-600 rounded cursor-pointer shrink-0"
+                            className="mt-1 w-4 h-4 accent-indigo-600 rounded cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
                           />
                         )}
                         <div className="min-w-0 flex-1 space-y-1">
@@ -794,6 +802,15 @@ export const DiagnosticIssuesAuditView: React.FC<DiagnosticIssuesAuditViewProps>
                                 <span aria-hidden="true" className={mutedText}>·</span>
                                 <span className={`font-semibold ${isLight ? 'text-indigo-700' : 'text-indigo-300'}`}>
                                   {isKo ? '지속/재발' : 'Recurring'}
+                                </span>
+                              </>
+                            )}
+                            {issue.policyLocked && (
+                              <>
+                                <span aria-hidden="true" className={mutedText}>·</span>
+                                <span className={`inline-flex items-center gap-1 font-bold ${isLight ? 'text-amber-700' : 'text-amber-300'}`}>
+                                  <Lock className="w-3 h-3" />
+                                  <span>{isKo ? '정책 잠금 (자동 제외)' : 'Policy Locked (Auto-Excluded)'}</span>
                                 </span>
                               </>
                             )}
@@ -840,6 +857,12 @@ export const DiagnosticIssuesAuditView: React.FC<DiagnosticIssuesAuditViewProps>
                           {fixInfo && (
                             <p className={`text-xs font-medium ${isLight ? 'text-indigo-700' : 'text-indigo-300'}`}>
                               {isKo ? `연결된 해결 방법: ${fixInfo.title}` : `Matched fix: ${fixInfo.title}`}
+                            </p>
+                          )}
+
+                          {issue.policyLocked && (issue.policyLockReasonKo || issue.policyLockReasonEn) && (
+                            <p className={`text-xs font-medium ${isLight ? 'text-amber-800' : 'text-amber-300'}`}>
+                              {isKo ? issue.policyLockReasonKo : issue.policyLockReasonEn}
                             </p>
                           )}
 
@@ -1126,7 +1149,11 @@ export const DiagnosticIssuesAuditView: React.FC<DiagnosticIssuesAuditViewProps>
       )}
 
       {/* Audit Header Actions */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/70 dark:border-white/10">
+      <div
+        className={`flex flex-wrap items-center justify-between gap-2 pt-2 border-t ${
+          isLight ? 'border-slate-200/70' : 'border-white/10'
+        }`}
+      >
         <span className={`text-xs font-semibold ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
           {isKo ? '영역별 진단 결과 및 세부 점검 내역' : 'Per-Domain Health & Probe Audit'}
         </span>

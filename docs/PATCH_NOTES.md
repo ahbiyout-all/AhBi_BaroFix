@@ -1,3 +1,102 @@
+# 🛠 AhBi_BaroFix v0.16.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.16.0 (GPO/MDM Policy Auto-Lock & Repair Exclusion, Imported Report Auto-Comparison & Safe Module Extraction)
+- **배포일**: 2026년 12월 20일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 도메인 · GPO/MDM 정책 판정 라이브 스캔 연동 및 일괄 복구 자동 제외 (`environmentContextService.ts`, `windowsAutoScanner.ts`, `scanIntelligence.ts`, `DiagnosticIssuesAuditView.tsx`, `DiagnosticResultsSummaryView.tsx`)
+- **정책 플래그 실측 수집**: `update_store`(`NoAutoUpdate`, `WUServer`, `DisableWindowsUpdateAccess`)와 `security_shell`(`AllowTelemetry`, `DisableAntiSpyware`, `DisableRealtimeMonitoring`) 프로브에서 조직 정책 플래그를 수집하고 `buildFullScanReport`에서 `evaluatePolicyEnvironment` 및 `applyPolicyLocksToIssues`를 자동 실행합니다.
+- **일괄 복구 자동 제외 & UI 잠금 표시**: 정책으로 잠긴 이슈는 `policyLocked: true`, `safeToBatch: false`로 전환되어 클러스터 `safeBatchIssueIds`·기본 선택·전체 선택·안전 선택에서 자동 제외되며, 상세 감사 목록에 **`정책 잠금 (자동 제외)`** 배지와 잠금 사유가 표시됩니다.
+
+### 2. 불러온 JSON 진단 리포트 ↔ 현재 상태 자동 비교 (`reportBundleService.ts`, `ImportedReportBanner.tsx`, `AutoDiagnosticsPanel.tsx`)
+- **자동 비교 기준선 변환 (`reportToBaselineEntry`)**: 현재 리포트가 열린 상태에서 타 PC 또는 이전 세션의 JSON 리포트를 불러오면 자동으로 현재 상태와 비교(건강도 변화·해소·신규·지속)하여 요약 뷰에 표시합니다.
+- **전용 전환 배너 (`ImportedReportBanner`)**: **`불러온 리포트만 보기` ↔ `현재 상태와 비교`** 및 **`닫기`** 버튼을 제공하여 기존 진단 결과를 잃지 않고 비교·열람할 수 있습니다.
+
+### 3. 대형 모듈 안전 분리 (`diagnosticReportFormatter.ts`, `ImportedReportBanner.tsx`)
+- **`windowsAutoScanner.ts` 리포트 포매터 분리**: Markdown/HTML/JSON 리포트 생성 로직(약 390줄)을 `diagnosticReportFormatter.ts`로 추출하고 기존 경로에서 재내보내어 호환성을 100% 유지했습니다. (HTML/Markdown 내보내기에도 `[POLICY LOCKED]` 표기 추가)
+
+### 4. 단위 테스트 확장 (`tests/core.unit.test.ts`, `docs/TEST_SCENARIOS.md`)
+- **`TS-17`, `TS-18` (4종 추가, 총 58종)**: 도메인/GPO/MDM 정책 자동 잠금·일괄 복구 제외·리포트 표기(`TS-17`), 불러온 리포트 자동 비교 Diff 및 분리 모듈 구성 검증(`TS-18`)을 추가하고 전체 버전을 `v0.16.0`으로 동기화했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.15.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.15.0 (BSOD-to-Driver Suspect Matching, Portable JSON Report Bundle Import/Export & GPO/MDM Policy Evaluator)
+- **배포일**: 2026년 12월 20일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. BSOD · 크래시 ↔ 타사 `oem*.inf` 드라이버 자동 매칭 및 의심 강조 (`winpeBootRecoveryService.ts`, `WinpeBootDriverDrawer.tsx`, `AutoDiagnosticsPanel.tsx`)
+- **의심 드라이버 자동 상관분석 (`extractBsodSuspectKeywords`, `matchSuspectDrivers`)**: 스캔 리포트의 BSOD 이벤트(`code`/`symbol`/`source`/`parameters`/`dumpFile`) 및 드라이버·미니필터 이슈에서 직접 언급된 `*.sys`/`*.inf`와 GPU(`0x116`/`0x119`·`nvlddmkm`/`amdkmd`/`igdkmd`), 안티치트(`vgk`/`EasyAntiCheat`/`BattlEye`), 네트워크 IRQL(`0xD1`), 부팅 컨트롤러(`0x7B`), 전원 지연(`0x9F`) 시그니처를 타사 `oem*.inf` 목록과 자동 대조합니다.
+- **상단 우선 정렬 · 강조 · 필터 토글**: 일치하는 의심 드라이버는 목록 최상단에 우선 정렬되고 원인 라벨과 함께 강조 표시되며, **`BSOD 의심만 (N)`** 필터 버튼으로 즉시 추려 제거할 수 있습니다.
+
+### 2. 이동식 진단 리포트 번들(JSON) 내보내기 · 불러오기 신설 (`reportBundleService.ts`, `AutoDiagnosticsPanel.tsx`)
+- **표준 스키마 번들 (`ahbi_barofix_report_v1`)**: `CURRENT_APP_VERSION`(SSoT)과 `exportedAt`, 비교 Diff를 포함한 이동식 JSON 번들로 내보내며, **리포트 불러오기** 버튼으로 다른 PC 또는 WinPE 세션에서 추출한 `.json` 리포트를 즉시 앱 내 요약·상세 뷰에 열 수 있습니다.
+- **엄격한 스키마/용량 검증 (`parsePortableReportBundle`)**: 빈 파일, 10MB 초과, 잘못된 JSON, 타 스키마를 안전하게 거절하고 레거시 형식 호환·점수 클램핑(`0~100`)을 보장합니다.
+
+### 3. 기업 도메인 · GPO/MDM 관리 정책 환경 판정기 (`environmentContextService.ts`)
+- **`evaluatePolicyEnvironment`**: 도메인 조인/MDM 관리 PC에서 WSUS·Intune 정책으로 잠긴 Windows Update, `AllowTelemetry` 제한, 기업 Defender 정책을 무단 손상과 구분해 `managed_policy` 설명 노트로 안내합니다.
+
+### 4. 단위 테스트 확장 (`tests/core.unit.test.ts`, `docs/TEST_SCENARIOS.md`)
+- **`TS-15`, `TS-16` (4종 추가, 총 54종)**: BSOD-드라이버 직접/시그니처 매칭 및 UI 연동(`TS-15`), 이동식 JSON 번들 내보내기/불러오기 검증 및 GPO/MDM 정책 판정(`TS-16`)을 추가하고 전체 버전을 `v0.15.0`으로 동기화했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.14.2 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.14.2 (Multi-Disk WinPE ESP Targeting, Rollback Integrity Verification, Drawer Safety & i18n Hardening)
+- **배포일**: 2026년 12월 20일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 다중 디스크 WinPE ESP 오선택 방지 · UEFI/드라이버 오류 전파 보강 (`winpeBootRecoveryService.ts`)
+- **OS 디스크 ESP 우선 매칭**: WinPE USB 부팅 등 다중 GPT 디스크 환경에서 다른 디스크(USB)의 EFI 파티션을 먼저 잡지 않도록 `Get-Partition -DriveLetter $drv`의 `DiskNumber`와 동일한 ESP를 우선 선택하고, 없을 때만 타 디스크로 폴백합니다.
+- **UEFI ESP 누락 명시적 실패 & 실제 로그 전파**: `UEFI` 모드에서 ESP를 찾지 못하면 `bcdboot`를 맹목 실행하지 않고 즉시 실패를 반환하며, `rebuildEfiAndBcd`·`removeThirdPartyDriver` 실패 시 `parsed.outputLog` 원문을 그대로 표시합니다. `enumerateThirdPartyDrivers` 실패 시 빈 목록으로 은폐하지 않고 예외를 전파합니다.
+
+### 2. 백업·원클릭 롤백 무결성 및 오작동 방어 (`rollbackService.ts`, `RollbackManagerDrawer.tsx`, `AutoDiagnosticsPanel.tsx`)
+- **`.reg` 내보내기 실측 검증 & 서비스 복원 추적**: `reg.exe export`의 `$LASTEXITCODE -eq 0` 및 파일 크기(`> 0`)를 확인하고, 서비스 복원 시 `try/catch`(`-ErrorAction Stop`)로 실제 성공 건수만 집계합니다.
+- **실패/메타데이터 전용 스냅샷 오표시 차단**: 복원 가능한 `.reg`/라이브 서비스가 없는 오프라인 메타데이터 전용 스냅샷은 롤백을 거부하며, 실패 시 `rolledBackAt`을 찍지 않고 `lastRollbackFailed`와 `backupError`를 정확히 표시합니다.
+- **전체 삭제 2단계 확인 & 실행 중 예외 방어**: `RollbackManagerDrawer`의 **전체 삭제**에 확인/취소 2단계를 추가하고, `AutoDiagnosticsPanel`의 사전 스냅샷 호출을 `try/catch`로 감싸 백업 예외 시 적용 상태가 멈추지 않도록 보강했습니다.
+
+### 3. WinPE 서랍 비동기 격리 · 요약 뷰 영문 현지화 (`WinpeBootDriverDrawer.tsx`, `DiagnosticResultsSummaryView.tsx`)
+- **독립 결과 로딩 (`Promise.allSettled`) 및 접근성**: 드라이버 조회가 실패해도 EFI/BCD 감사 결과가 유지되도록 분리하고, 재구축 후 재검사에도 `requestIdRef` 가드를 적용했으며 작업 중 펌웨어 선택창 잠금과 검색창 `aria-label`을 추가했습니다.
+- **영문 UI 문자열·키 정합화**: 요약 뷰의 `VPN/가상 어댑터`·비교 기준 `건` 표기를 영문 모드에 맞게 현지화하고 텔레메트리 항목 React 키를 안정화했습니다.
+
+### 4. 단위 테스트 확장 (`tests/core.unit.test.ts`, `docs/TEST_SCENARIOS.md`)
+- **`TS-13-3`, `TS-14-5` 추가 (총 50종)**: `.reg` 종료코드/크기 검증, 서비스 `try/catch` 복원, 오프라인 전용 스냅샷 거부, `confirmClearAll`, 다중 디스크 ESP 매칭, UEFI ESP 누락 차단, `Promise.allSettled` 및 영문 현지화를 검증합니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.14.1 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.14.1 (PowerShell 5.1 Boot Script Syntax Fix, Drawer Safety/Theme/A11y Hardening & Accurate PnP Telemetry)
+- **배포일**: 2026년 12월 20일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. WinPE EFI/BCD PowerShell 5.1 구문 오류 및 종료 코드 판별 수정 (`winpeBootRecoveryService.ts`)
+- **변수-콜론 보간 구문 수정**: PowerShell 5.1에서 치명적 파서 오류를 유발하는 `"$drv:\..."`, `"$espLetter:\..."` 7개소를 `"$($drv):\..."`, `"$($espLetter):\..."` 형식으로 전수 교정했습니다.
+- **독립 종료 코드 판별 (`$bcdExit`, `$bsExit`)**: `buildEfiBcdRebuildScript`에서 `bootsect.exe` 종료 코드가 `bcdboot.exe` 실패를 가리거나 `UEFI`/`ALL` 재구축 성공을 오판하지 않도록 `$bcdExit`와 `$bsExit`를 분리 검증합니다.
+
+### 2. 롤백·WinPE 복구 서랍 안정성·테마·접근성 보강 (`RollbackManagerDrawer.tsx`, `WinpeBootDriverDrawer.tsx`, `DiagnosticIssuesAuditView.tsx`, `AutoDiagnosticsPanel.tsx`)
+- **안전 저장소 조회 (`RollbackManagerDrawer`)**: 보호되지 않은 `localStorage.getItem` + `JSON.parse` 직접 호출을 `listRollbackSnapshots()`로 교체하고, 열기 시 상태 초기화·최신 스냅샷 자동 펼침을 추가했습니다.
+- **명시적 `isLight` 테마 & 모달 접근성**: 두 서랍 컴포넌트와 `DiagnosticIssuesAuditView` 경계선에 명시적 `isLight` 스타일 분기를 적용하고 `role="dialog"`, `aria-modal="true"`, `z-[99980]`, 배경 클릭 닫기(작업 중 차단), `Escape` 키 닫기를 추가했습니다.
+- **비동기 경합 방어 (`WinpeBootDriverDrawer`)**: `loadAuditAndDrivers()`에 `requestIdRef` 오래된 응답 차단과 예외 안내를 추가하고, 작업 진행 중(`isMutating`) 재확인/닫기/제거 버튼 중복 실행을 차단했습니다.
+
+### 3. 임시 USB · 수동 사용중지 PnP 집계 정교화 (`windowsAutoScanner.ts`)
+- **실제 장치별 집계 전파**: `buildFullScanReport`에서 `disabledPnpCount`를 `0`으로 고정하거나 요약 노트 수로 세던 문제를 수정해 `DomainScanResult`의 `envTransientPnpCount`·`envDisabledPnpCount` 실제 장치 개수를 합산하도록 개선했습니다.
+
+### 4. 회귀 단위 테스트 확장 (`tests/core.unit.test.ts`, `docs/TEST_SCENARIOS.md`)
+- **`TS-14-4` 추가 및 `TS-12-4` 확장 (총 48종)**: PS 5.1 변수-콜론 안전 보간·독립 `$bcdExit`/`$bsExit` 검증, 서랍 안전 저장소·`isLight`·`role="dialog"`·`requestIdRef` 검증 및 `transientPnpCount`/`disabledPnpCount` 동시 집계를 단위 테스트로 고정했습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.14.0 (MINOR) 노트 (Patch Notes)
 
 ## 📅 패치 개요

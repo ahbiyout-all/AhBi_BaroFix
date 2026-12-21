@@ -232,7 +232,7 @@ export const DiagnosticResultsSummaryView: React.FC<DiagnosticResultsSummaryView
         return (
           <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-mono tabular-nums ${mutedText}`}>
             {items.map((item, idx) => (
-              <React.Fragment key={item.text}>
+              <React.Fragment key={`${idx}-${item.text}`}>
                 {idx > 0 && <span aria-hidden="true">·</span>}
                 <span className={item.toneClass}>{item.text}</span>
               </React.Fragment>
@@ -328,7 +328,10 @@ export const DiagnosticResultsSummaryView: React.FC<DiagnosticResultsSummaryView
                   : 'PC'}
                 {env.thirdPartyAvNames.length > 0 && ` · ${isKo ? '타사 백신' : 'AV'}: ${env.thirdPartyAvNames.join(', ')}`}
                 {env.thirdPartyFwNames.length > 0 && ` · ${isKo ? '타사 방화벽' : 'FW'}: ${env.thirdPartyFwNames.join(', ')}`}
-                {env.virtualOrVpnAdapters.length > 0 && ` · VPN/가상 어댑터 ${env.virtualOrVpnAdapters.length}개`}
+                {env.virtualOrVpnAdapters.length > 0 &&
+                  (isKo
+                    ? ` · VPN/가상 어댑터 ${env.virtualOrVpnAdapters.length}개`
+                    : ` · ${env.virtualOrVpnAdapters.length} VPN/virtual adapter(s)`)}
                 {env.isDomainOrMdmManaged && ` · ${isKo ? '도메인 관리' : 'Domain Managed'}${env.domainOrTenantName ? ` (${env.domainOrTenantName})` : ''}`}
               </span>
             </div>
@@ -346,6 +349,14 @@ export const DiagnosticResultsSummaryView: React.FC<DiagnosticResultsSummaryView
                   </p>
                 </div>
               ))}
+            </div>
+          )}
+
+          {activeReportIssues.some((i) => i.policyLocked) && (
+            <div className={`pt-1.5 border-t text-xs font-semibold ${isLight ? 'border-emerald-200/70 text-amber-800' : 'border-emerald-500/20 text-amber-300'}`}>
+              {isKo
+                ? `조직 정책(GPO/MDM)으로 잠긴 ${activeReportIssues.filter((i) => i.policyLocked).length}건은 기본 일괄 복구에서 자동 제외되었습니다.`
+                : `${activeReportIssues.filter((i) => i.policyLocked).length} issue(s) locked by GPO/MDM policy were automatically excluded from batch repair.`}
             </div>
           )}
         </div>
@@ -423,7 +434,8 @@ export const DiagnosticResultsSummaryView: React.FC<DiagnosticResultsSummaryView
                   >
                     {baselineCandidates.map((cand) => (
                       <option key={cand.id} value={cand.id}>
-                        {cand.timestamp} ({cand.overallHealthScore}/100 · {cand.issueCount}건)
+                        {cand.timestamp} ({cand.overallHealthScore}/100 ·{' '}
+                        {isKo ? `${cand.issueCount}건` : `${cand.issueCount} issue(s)`})
                       </option>
                     ))}
                   </select>

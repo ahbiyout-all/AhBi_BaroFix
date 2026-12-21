@@ -46,6 +46,13 @@ export interface DriverRemovalResult {
   outputLog?: string;
 }
 
+export interface DriverSuspectMatch {
+  publishedName: string;
+  severity: 'high' | 'medium';
+  reasonKo: string;
+  reasonEn: string;
+}
+
 const VALID_OEM_INF_REGEX = /^oem\d+\.inf$/i;
 
 export const sanitizeDriveLetter = (drive?: string): string => {
@@ -66,6 +73,137 @@ export const sanitizeBootFirmwareMode = (mode?: string): BootFirmwareMode => {
   const upper = String(mode || 'UEFI').trim().toUpperCase();
   if (upper === 'BIOS' || upper === 'ALL' || upper === 'UEFI') return upper;
   return 'UEFI';
+};
+
+const DRIVER_SIGNATURE_RULES: Array<{
+  trigger: RegExp;
+  driverPattern: RegExp;
+  reasonKo: string;
+  reasonEn: string;
+  severity: 'high' | 'medium';
+}> = [
+  {
+    trigger: /(nvlddmkm|nvidia|0x00000116|0x00000119|0x00000117|video_tdr|video_scheduler)/i,
+    driverPattern: /(nv_disp|nvidia|nvlddmkm|display)/i,
+    reasonKo: '그래픽(TDR/BSOD) 오류와 연관된 디스플레이 드라이버 의심',
+    reasonEn: 'Suspected display driver linked to GPU/TDR BSOD events',
+    severity: 'high'
+  },
+  {
+    trigger: /(amdkmd|atikmdag|radeon|0x00000116|0x00000119|video_tdr)/i,
+    driverPattern: /(amd|ati|radeon|u0\d+\.inf)/i,
+    reasonKo: 'AMD 그래픽 크래시와 연관된 드라이버 의심',
+    reasonEn: 'Suspected AMD display driver linked to GPU crash',
+    severity: 'high'
+  },
+  {
+    trigger: /(igdkmd|igfx|intel.*graphics|0x00000116)/i,
+    driverPattern: /(iigd|igdlh|intel.*display)/i,
+    reasonKo: 'Intel 내장 그래픽 크래시와 연관된 드라이버 의심',
+    reasonEn: 'Suspected Intel graphics driver linked to GPU crash',
+    severity: 'high'
+  },
+  {
+    trigger: /(vgk|vanguard|easyanticheat|battleye|anticheat|xigncode|nprotect)/i,
+    driverPattern: /(vgk|vanguard|anticheat|riot|battleye|npk|xign)/i,
+    reasonKo: '커널 안티치트 · 필터 드라이버 충돌 의심',
+    reasonEn: 'Suspected kernel anti-cheat / filter driver conflict',
+    severity: 'high'
+  },
+  {
+    trigger: /(rt640|rtwlane|rtwlan|realtek|0x000000d1|driver_irql_not_less)/i,
+    driverPattern: /(realtek|rt640|rtw|net)/i,
+    reasonKo: 'IRQL/네트워크 BSOD와 연관된 드라이버 의심',
+    reasonEn: 'Suspected network driver linked to IRQL/NDIS BSOD',
+    severity: 'medium'
+  },
+  {
+    trigger: /(0x0000007b|inaccessible_boot_device|storahci|stornvme|iaStor)/i,
+    driverPattern: /(iastor|storahci|stornvme|nvme|ahci|raid|scsi)/i,
+    reasonKo: '부팅 저장소 컨트롤러(0x7B) 연관 드라이버 의심',
+    reasonEn: 'Suspected storage controller driver linked to 0x7B boot failure',
+    severity: 'high'
+  },
+  {
+    trigger: /(0x0000009f|driver_power_state_failure)/i,
+    driverPattern: /(bluetooth|wlan|wifi|net|display|audio|thunderbolt)/i,
+    reasonKo: '전원 상태 전환(0x9F) 지연 연관 가능 드라이버',
+    reasonEn: 'Possible driver tied to power state failure (0x9F)',
+    severity: 'medium'
+  }
+];
+
+export const extractBsodSuspectKeywords = (
+  bsodEvents: Array<{ code?: string; symbol?: string; source?: string; parameters?: string; dumpFile?: string }> = [],
+  issues: Array<{ id?: string; titleKo?: string; titleEn?: string; evidenceKo?: string; evidenceEn?: string }> = []
+): string[] => {
+  const tokens = new Set<string>();
+  for (const ev of bsodEvents) {
+    if (ev.code) tokens.add(String(ev.code));
+    if (ev.symbol) tokens.add(String(ev.symbol));
+    if (ev.source) tokens.add(String(ev.source));
+    if (ev.parameters) tokens.add(String(ev.parameters));
+    if (ev.dumpFile) tokens.add(String(ev.dumpFile));
+  }
+  for (const iss of issues) {
+    const id = String(iss.id || '');
+    if (/(bsod|whea|gpu|tdr|minifilter|driver|pnp|0x0000|lke)/i.test(id)) {
+      if (iss.titleKo) tokens.add(iss.titleKo);
+      if (iss.titleEn) tokens.add(iss.titleEn);
+      if (iss.evidenceKo) tokens.add(iss.evidenceKo);
+      if (iss.evidenceEn) tokens.add(iss.evidenceEn);
+    }
+  }
+  return Array.from(tokens).filter(Boolean);
+};
+
+export const matchSuspectDrivers = (
+  drivers: ThirdPartyDriverEntry[],
+  suspectHints: string[]
+): Record<string, DriverSuspectMatch> => {
+  const result: Record<string, DriverSuspectMatch> = {};
+  const joinedHints = suspectHints.join(' ').trim();
+  if (!joinedHints) return result;
+
+  // Direct *.sys / *.inf mention matching
+  const sysMatches = Array.from(
+    new Set(
+      (joinedHints.match(/\b([a-z0-9_\-]{3,})\.(?:sys|inf)\b/gi) || []).map((m) =>
+        m.replace(/\.(?:sys|inf)$/i, '').toLowerCase()
+      )
+    )
+  ).filter((stem) => !/^(ntoskrnl|hal|win32k|acpi|pci|disk|fltmgr|ntfs|tcpip|ndis)$/.test(stem));
+
+  for (const drv of drivers) {
+    const haystack = [drv.originalFileName || '', drv.provider || '', drv.className || '']
+      .join(' ')
+      .toLowerCase();
+
+    const directHit = sysMatches.find((stem) => haystack.includes(stem));
+    if (directHit) {
+      result[drv.publishedName] = {
+        publishedName: drv.publishedName,
+        severity: 'high',
+        reasonKo: `크래시 로그 직접 일치 (${directHit})`,
+        reasonEn: `Direct crash log match (${directHit})`
+      };
+      continue;
+    }
+
+    for (const rule of DRIVER_SIGNATURE_RULES) {
+      if (rule.trigger.test(joinedHints) && rule.driverPattern.test(haystack)) {
+        result[drv.publishedName] = {
+          publishedName: drv.publishedName,
+          severity: rule.severity,
+          reasonKo: rule.reasonKo,
+          reasonEn: rule.reasonEn
+        };
+        break;
+      }
+    }
+  }
+
+  return result;
 };
 
 const extractJsonBlock = (output: string): any | null => {
@@ -207,7 +345,7 @@ export const buildEfiBcdAuditScript = (targetDrive: string): string => {
   return `
 $ErrorActionPreference = "SilentlyContinue"
 $drv = "${drv}"
-$winExists = Test-Path "$drv:\\Windows\\System32\\ntoskrnl.exe"
+$winExists = Test-Path "$($drv):\\Windows\\System32\\ntoskrnl.exe"
 $firmware = "Unknown"
 try {
   $fwVal = (Get-ItemProperty "HKLM:\\SYSTEM\\CurrentControlSet\\Control" -Name PEFirmwareType -ErrorAction SilentlyContinue).PEFirmwareType
@@ -230,7 +368,14 @@ $tempMountedPath = $null
 $espPartObj = $null
 
 try {
-  $espPartObj = Get-Partition -ErrorAction SilentlyContinue | Where-Object { $_.GptType -eq "{c12a7328-f81f-11d2-ba4b-00a0c93bc93b}" } | Select-Object -First 1
+  $targetPartObj = Get-Partition -DriveLetter $drv -ErrorAction SilentlyContinue
+  $allEspParts = @(Get-Partition -ErrorAction SilentlyContinue | Where-Object { $_.GptType -eq "{c12a7328-f81f-11d2-ba4b-00a0c93bc93b}" })
+  if ($targetPartObj) {
+    $espPartObj = $allEspParts | Where-Object { $_.DiskNumber -eq $targetPartObj.DiskNumber } | Select-Object -First 1
+  }
+  if (-not $espPartObj -and $allEspParts.Count -gt 0) {
+    $espPartObj = $allEspParts | Select-Object -First 1
+  }
   if ($espPartObj) {
     $espDetected = $true
     $espSizeMb = [math]::Round(($espPartObj.Size / 1MB), 0)
@@ -252,8 +397,8 @@ try {
   }
 
   $candidates = @()
-  if ($espLetter) { $candidates += "$espLetter:\\EFI\\Microsoft\\Boot\\BCD" }
-  $candidates += "$drv:\\Boot\\BCD"
+  if ($espLetter) { $candidates += "$($espLetter):\\EFI\\Microsoft\\Boot\\BCD" }
+  $candidates += "$($drv):\\Boot\\BCD"
   foreach ($c in $candidates) {
     if (Test-Path $c) {
       $bcdPresent = $true
@@ -305,7 +450,7 @@ export const buildEfiBcdRebuildScript = (
 $ErrorActionPreference = "Continue"
 $drv = "${drv}"
 $mode = "${mode}"
-$winPath = "$drv:\\Windows"
+$winPath = "$($drv):\\Windows"
 if (-not (Test-Path $winPath)) {
   [PSCustomObject]@{ success = $false; message = "Windows directory not found at $winPath"; backupPath = "" } | ConvertTo-Json -Compress
   return
@@ -321,7 +466,14 @@ $espLetter = ""
 $logs = @()
 
 try {
-  $espPartObj = Get-Partition -ErrorAction SilentlyContinue | Where-Object { $_.GptType -eq "{c12a7328-f81f-11d2-ba4b-00a0c93bc93b}" } | Select-Object -First 1
+  $targetPartObj = Get-Partition -DriveLetter $drv -ErrorAction SilentlyContinue
+  $allEspParts = @(Get-Partition -ErrorAction SilentlyContinue | Where-Object { $_.GptType -eq "{c12a7328-f81f-11d2-ba4b-00a0c93bc93b}" })
+  if ($targetPartObj) {
+    $espPartObj = $allEspParts | Where-Object { $_.DiskNumber -eq $targetPartObj.DiskNumber } | Select-Object -First 1
+  }
+  if (-not $espPartObj -and $allEspParts.Count -gt 0) {
+    $espPartObj = $allEspParts | Select-Object -First 1
+  }
   if ($espPartObj) {
     if ($espPartObj.DriveLetter -and $espPartObj.DriveLetter -ne [char]0) {
       $espLetter = [string]$espPartObj.DriveLetter
@@ -340,10 +492,10 @@ try {
     }
   }
 
-  $existingBcd = if ($espLetter -and (Test-Path "$espLetter:\\EFI\\Microsoft\\Boot\\BCD")) {
-    "$espLetter:\\EFI\\Microsoft\\Boot\\BCD"
-  } elseif (Test-Path "$drv:\\Boot\\BCD") {
-    "$drv:\\Boot\\BCD"
+  $existingBcd = if ($espLetter -and (Test-Path "$($espLetter):\\EFI\\Microsoft\\Boot\\BCD")) {
+    "$($espLetter):\\EFI\\Microsoft\\Boot\\BCD"
+  } elseif (Test-Path "$($drv):\\Boot\\BCD") {
+    "$($drv):\\Boot\\BCD"
   } else {
     ""
   }
@@ -353,23 +505,36 @@ try {
     $logs += "BCD backed up to $backupPath"
   }
 
-  if (($mode -eq "UEFI" -or $mode -eq "ALL") -and $espLetter) {
+  $bcdExit = 1
+  if ($mode -eq "UEFI" -and -not $espLetter) {
+    [PSCustomObject]@{
+      success = $false
+      backupPath = $backupPath
+      message = "EFI System Partition (ESP) not found for drive $($drv):"
+      outputLog = ($logs -join " | ")
+    } | ConvertTo-Json -Compress
+    return
+  } elseif (($mode -eq "UEFI" -or $mode -eq "ALL") -and $espLetter) {
     $bcdOut = (& bcdboot.exe "$winPath" /s "$($espLetter):" /f $mode 2>&1) -join " "
-    $logs += "bcdboot(UEFI): $bcdOut (exit=$LASTEXITCODE)"
+    $bcdExit = $LASTEXITCODE
+    $logs += "bcdboot(UEFI): $bcdOut (exit=$bcdExit)"
     if (Test-Path "$($espLetter):\\EFI\\Microsoft\\Boot\\BCD") {
       & bcdedit.exe /store "$($espLetter):\\EFI\\Microsoft\\Boot\\BCD" /set "{default}" recoveryenabled Yes 2>&1 | Out-Null
     }
   } else {
     $bcdOut = (& bcdboot.exe "$winPath" /f $mode 2>&1) -join " "
-    $logs += "bcdboot($mode): $bcdOut (exit=$LASTEXITCODE)"
+    $bcdExit = $LASTEXITCODE
+    $logs += "bcdboot($mode): $bcdOut (exit=$bcdExit)"
   }
 
+  $bsExit = 0
   if ($mode -eq "BIOS" -or $mode -eq "ALL") {
     $bsOut = (& bootsect.exe /nt60 "$($drv):" /mbr 2>&1) -join " "
-    $logs += "bootsect: $bsOut"
+    $bsExit = $LASTEXITCODE
+    $logs += "bootsect: $bsOut (exit=$bsExit)"
   }
 
-  $ok = ($LASTEXITCODE -eq 0)
+  $ok = if ($mode -eq "BIOS") { ($bcdExit -eq 0 -and $bsExit -eq 0) } else { ($bcdExit -eq 0) }
   [PSCustomObject]@{
     success = $ok
     backupPath = $backupPath
@@ -553,6 +718,7 @@ export const rebuildEfiAndBcd = async (
         ? `${drv}: 드라이브 ${mode} EFI/BCD 부트로더 재구축을 완료했습니다.`
         : `Rebuilt ${mode} EFI/BCD bootloader for ${drv}:\\Windows.`
       : parsed?.message ||
+        parsed?.outputLog ||
         res.error ||
         (isKo
           ? 'EFI/BCD 재구축에 실패했습니다. WinPE 관리자 권한 또는 디스크 파티션을 확인하세요.'
@@ -574,6 +740,9 @@ export const enumerateThirdPartyDrivers = async (
     isOfflineTarget ? 'WinPE:EnumOfflineDrivers' : 'Live:EnumThirdPartyDrivers'
   );
   const output = res.output || '';
+  if (!res.success && !output.trim()) {
+    throw new Error(res.error || 'Driver enumeration failed');
+  }
   return isOfflineTarget ? parseDismDriversOutput(output) : parsePnpUtilDriversOutput(output);
 };
 
@@ -628,7 +797,8 @@ export const removeThirdPartyDriver = async (
       ? isKo
         ? `타사 드라이버(${cleanInf}) 제거가 완료되었습니다.`
         : `Removed third-party driver ${cleanInf}.`
-      : res.error ||
+      : parsed?.outputLog ||
+        res.error ||
         (isKo
           ? `${cleanInf} 드라이버 제거에 실패했습니다.`
           : `Failed to remove driver ${cleanInf}.`),

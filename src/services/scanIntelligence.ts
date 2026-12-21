@@ -557,7 +557,7 @@ export const buildRootCauseClusters = (
 
     sortedIssues.forEach((iss) => {
       const stage = computeStageForIssue(iss);
-      if (iss.safeToBatch && !safeBatchIssueIds.includes(iss.id)) {
+      if (iss.safeToBatch && !iss.policyLocked && !safeBatchIssueIds.includes(iss.id)) {
         safeBatchIssueIds.push(iss.id);
       }
       if (!seenKeys.has(iss.recommendedFixKey)) {

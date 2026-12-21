@@ -1,7 +1,7 @@
 # 🧪 AhBi_BaroFix 단위 테스트 시나리오 (Unit Test Scenarios)
 
-**문서 식별자**: `DOC-AHBI-TEST-SCENARIOS-v0.14.0`  
-**기준 버전**: AhBi_BaroFix v0.14.0  
+**문서 식별자**: `DOC-AHBI-TEST-SCENARIOS-v0.16.0`  
+**기준 버전**: AhBi_BaroFix v0.16.0  
 **테스트 러너**: `npm test` (`scripts/run_unit_tests.mjs` ➔ `esbuild` TS 번들 + Node.js `node:test` / `node:assert/strict`)  
 **테스트 스위트 경로**: `tests/core.unit.test.ts`
 
@@ -23,8 +23,12 @@
 | **TS-10** | `rebootResumeService.ts`, `PostRebootCollectionModal.tsx`, `ModalRenderer.tsx`, `useAppStore.ts` | 재부팅 직후 부팅 동기 감지(`?resumeReboot=1`/Tauri/`rebooting`), 폴백 세션 생성, `POST_REBOOT_COLLECTION` 정적 번들·진행 상태 전이 검증 | 2 |
 | **TS-11** | `PostRebootCollectionModal.tsx`, `useAppStore.ts` | 재부팅 후 오류 수집 모달 백그라운드 숨기기·계속 실행 안내 및 에러 상태 관리 견고성 검증 | 2 |
 | **TS-12** | `environmentContextService.ts`, `windowsAutoScanner.ts` | 타사 백신/방화벽 감지·Defender/방화벽 오진 억제, 임시 USB(`Code 45`)·사용중지(`Code 22`)·가상 어댑터 분리 및 Live 스캔 `environmentContext` 검증 | 4 |
-| **TS-13** | `rollbackService.ts` | 롤백 `.reg`/키/서비스명 보안 검증, 일괄 복구 전 스냅샷 캡처·복원 스크립트 생성 및 원클릭 롤백 라이프사이클 검증 | 2 |
-| **TS-14** | `winpeBootRecoveryService.ts`, `AutoDiagnosticsPanel.tsx` | 드라이브/`oem*.inf` 인젝션 방어, EFI/BCD 감사·재구축(`finally` ESP 해제), 한/영 DISM·pnputil 파싱·제거 및 요약 우선 모듈 구성 검증 | 3 |
+| **TS-13** | `rollbackService.ts`, `RollbackManagerDrawer.tsx` | 롤백 `.reg`/키/서비스명 보안 검증, 내보내기 크기·서비스 복원 검증, 오프라인 빈 롤백 거부, 2단계 전체 삭제 확인 및 원클릭 롤백 라이프사이클 검증 | 3 |
+| **TS-14** | `winpeBootRecoveryService.ts`, `AutoDiagnosticsPanel.tsx`, `RollbackManagerDrawer.tsx`, `WinpeBootDriverDrawer.tsx`, `DiagnosticResultsSummaryView.tsx` | 드라이브/`oem*.inf` 인젝션 방어, 다중 디스크 ESP 우선 매칭·EFI/BCD 재구축·PS 5.1 안전 구문, 한/영 DISM·pnputil 파싱·제거, 요약 우선 모듈 및 서랍 안전성/접근성/다국어 검증 | 5 |
+| **TS-15** | `winpeBootRecoveryService.ts`, `WinpeBootDriverDrawer.tsx`, `AutoDiagnosticsPanel.tsx` | BSOD/크래시 로그 ↔ `oem*.inf` 타사 드라이버 직접·시그니처 매칭, 의심 드라이버 상단 강조 및 `BSOD 의심만` 필터 연동 검증 | 2 |
+| **TS-16** | `reportBundleService.ts`, `environmentContextService.ts` | 이동식 진단 리포트 JSON 번들(`ahbi_barofix_report_v1`) 내보내기/불러오기 검증·레거시 호환·오류 차단 및 도메인/GPO/MDM 관리 정책 판정 검증 | 2 |
+| **TS-17** | `environmentContextService.ts`, `windowsAutoScanner.ts`, `diagnosticReportFormatter.ts`, `DiagnosticIssuesAuditView.tsx` | 도메인/GPO/MDM 정책 플래그 연동, 정책 잠금 이슈 자동 일괄 복구 제외, 클러스터 제외 및 Markdown/UI `[POLICY LOCKED]` 표기 검증 | 2 |
+| **TS-18** | `reportBundleService.ts`, `ImportedReportBanner.tsx`, `AutoDiagnosticsPanel.tsx` | 불러온 JSON 리포트 기준선 변환(`reportToBaselineEntry`) 및 현재 상태 자동 비교 Diff, 리포트 포매터·배너 모듈 분리 검증 | 2 |
 
 ---
 
@@ -99,13 +103,32 @@
 - **TS-12-1 (타사 백신·방화벽 및 가상/VPN 어댑터 감지)**: `AhnLab V3`, `ALYac`, `Kaspersky`, `Bitdefender`, `glasswire` 등 타사 보안 제품과 `WireGuard`/`Tailscale`/`vEthernet` 가상 어댑터를 식별하고 기본 `Windows Defender`/`Windows Firewall`은 제외하는지 검증한다.
 - **TS-12-2 (타사 보안 활성 시 Defender/방화벽 오진 억제)**: 타사 백신/방화벽이 활성 상태일 때 `defenderStopSuppressed`·`defenderStaleSuppressed`·`firewallStopSuppressed`·`firewallProfileSuppressed` 및 `notes`가 정확히 생성되고, 타사 보안 부재 시에는 정상적으로 경고하는지 검증한다.
 - **TS-12-3 (PnP 장치 오류 환경 분류)**: `Code 45`(미연결 USB), `Code 22`(사용자 수동 비활성), 가상 어댑터 노드를 핵심 하드웨어 드라이버 오류(`PCI\VEN_*`)와 분리하는지 검증한다.
-- **TS-12-4 (Live 스캔 통합 오진 방지)**: 타사 백신(`AhnLab V3`)과 미연결 USB(`Code 45`) 환경 목업으로 `runWindowsAutoScan`을 실행할 때 `sec_defender_stopped`, `sec_firewall_stopped`, `int_pnp_errors`가 억제되고 `report.environmentContext`에 기록되는지 검증한다.
+- **TS-12-4 (Live 스캔 통합 오진 방지)**: 타사 백신(`AhnLab V3`), 미연결 USB(`Code 45`), 사용자 비활성 카메라(`Code 22`) 환경 목업으로 `runWindowsAutoScan`을 실행할 때 `sec_defender_stopped`, `sec_firewall_stopped`, `int_pnp_errors`가 억제되고 `report.environmentContext`에 `transientPnpCount: 1`, `disabledPnpCount: 1`이 정확히 기록되는지 검증한다.
 
 ### TS-13. 일괄 복구 전 자동 백업 및 앱 내 원클릭 롤백 (`rollbackService.ts`)
 - **TS-13-1 (경로/키/서비스 인젝션 차단 및 대상 추출)**: `sanitizeRegFilePath`·`sanitizeRegKeyPath`·`sanitizeServiceName`이 `..` 경로 탈출·비`.reg` 확장자·명령 구분자(`;`, `"`)를 차단하고, 이슈 목록에서 `wuauserv`/`bits` 및 `CrashControl` 레지스트리 백업 대상과 스크립트를 정확히 생성하는지 검증한다.
 - **TS-13-2 (스냅샷 생성·복원 스크립트·원클릭 롤백 라이프사이클)**: `capturePreBatchRollbackSnapshot` → `buildRollbackRestoreScript`(`reg.exe import`, `Set-Service`) → `executeOneClickRollback` → `deleteRollbackSnapshot` 흐름이 상태 유실 없이 완료되는지 검증한다.
+- **TS-13-3 (내보내기 검증 · 실패 추적 · 빈 오프라인 스냅샷 거부 · 전체 삭제 확인)**: `buildPreBatchBackupScript`가 `$LASTEXITCODE -eq 0` 및 `.Length -gt 0`을 확인하고, `buildRollbackRestoreScript`가 `try/catch`(`-ErrorAction Stop`)로 성공 건수만 집계하며, 오프라인 메타데이터 전용 스냅샷 롤백 시 `rolledBackAt` 없이 `lastRollbackFailed: true`를 반환하는지 검증한다.
 
 ### TS-14. WinPE EFI/BCD 부트로더 재구축 · 타사 드라이버 제거 · 요약 우선 모듈화 (`winpeBootRecoveryService.ts`, `AutoDiagnosticsPanel.tsx`)
 - **TS-14-1 (드라이브/`oem*.inf` 검증 및 스크립트 안전성)**: `sanitizeDriverInfName`이 `oem14.inf`만 허용하고 `acpi.inf` 및 `oem1.inf & whoami`를 거부하며, `buildEfiBcdAuditScript`/`buildEfiBcdRebuildScript`가 GPT ESP GUID, `bcdedit /export`, `bcdboot`, `bootsect`, `finally { Remove-PartitionAccessPath }`를 포함하는지 검증한다.
 - **TS-14-2 (한/영 DISM·pnputil 파싱 및 프리뷰 드라이버 제거)**: 한글 DISM 출력 및 영문 `pnputil` 출력에서 `oem*.inf`만 파싱하고, `removeThirdPartyDriver`가 비정상 INF를 거부하며 정상 타사 드라이버 제거를 반영하는지 검증한다.
 - **TS-14-3 (요약 우선 뷰 기본값 및 분리 모듈 구성)**: `AutoDiagnosticsPanel.tsx`가 기본 `resultsViewTab`을 `'summary'`로 초기화하고 `DiagnosticResultsSummaryView`, `DiagnosticIssuesAuditView`, `RollbackManagerDrawer`, `WinpeBootDriverDrawer`를 정적 조합하는지 검증한다.
+- **TS-14-4 (PS 5.1 안전 구문 · 독립 종료 코드 · 서랍 안전성/테마/접근성)**: `buildEfiBcdAuditScript`/`buildEfiBcdRebuildScript`에 치명적 `$drv:\`/`$espLetter:\` 구문이 없고 `$($drv):\` 및 `$bcdExit`/`$bsExit`가 적용되었는지, `RollbackManagerDrawer`가 `listRollbackSnapshots()`·`isLight`·`role="dialog"`를 사용하고 직접 `localStorage.getItem`/`JSON.parse`를 호출하지 않는지, `WinpeBootDriverDrawer`가 `isLight`·`role="dialog"`·`requestIdRef`를 갖추었는지 검증한다.
+- **TS-14-5 (다중 디스크 ESP 우선 매칭 · UEFI ESP 누락 차단 · `Promise.allSettled` · 영문 현지화)**: 대상 드라이브와 동일한 `DiskNumber`의 ESP를 우선 선택하고, `UEFI` 모드 ESP 누락 시 명시적으로 실패하며, `WinpeBootDriverDrawer`의 `Promise.allSettled`/검색창 `aria-label` 및 `DiagnosticResultsSummaryView`의 영문 현지화를 검증한다.
+
+### TS-15. BSOD/크래시 ↔ 타사 `oem*.inf` 드라이버 자동 매칭 (`winpeBootRecoveryService.ts`, `WinpeBootDriverDrawer.tsx`)
+- **TS-15-1 (직접 `.sys` 일치 및 시그니처 매칭)**: `extractBsodSuspectKeywords`·`matchSuspectDrivers`가 `nvlddmkm.sys`/`0x00000116`, `vgk.sys`, `customaudio.sys`를 타사 `oem*.inf`와 정확히 매칭하고 빈 힌트 시 오탐 없이 빈 객체를 반환하는지 검증한다.
+- **TS-15-2 (서랍 연동 및 의심 필터 UI)**: `AutoDiagnosticsPanel`이 `suspectHints`를 `WinpeBootDriverDrawer`에 전달하고 서랍이 `matchSuspectDrivers`·`suspectOnly`(`BSOD 의심만`) 필터를 제공하는지 검증한다.
+
+### TS-16. 이동식 진단 리포트 JSON 번들 · GPO/MDM 정책 판정 (`reportBundleService.ts`, `environmentContextService.ts`)
+- **TS-16-1 (JSON 번들 내보내기/불러오기 스키마 검증)**: `buildPortableReportBundle`과 `parsePortableReportBundle`이 표준 번들(`ahbi_barofix_report_v1`)·레거시 리포트(점수 클램핑 포함)를 안전하게 파싱하고 빈 문자열·손상 JSON·타 스키마를 거부하는지 검증한다.
+- **TS-16-2 (기업 도메인/GPO/MDM 관리 정책 판정)**: `evaluatePolicyEnvironment`가 비관리 PC에서는 오진 억제 없이 통과시키고, 도메인/MDM 관리 PC에서는 Windows Update·텔레메트리·Defender 정책을 `managed_policy` 설명 노트로 분류하는지 검증한다.
+
+### TS-17. GPO/MDM 정책 잠금 라이브 연동 및 일괄 복구 자동 제외 (`environmentContextService.ts`, `windowsAutoScanner.ts`)
+- **TS-17-1 (정책 잠금 및 클러스터 일괄 제외)**: 도메인 조인 PC에서 `envPolicyFlags`(`wuPolicyDisabled`, `defenderPolicyManaged`)가 집계되면 `buildFullScanReport`가 `svc_wu_policy_blocked`·`sec_defender_stopped`를 `policyLocked: true`, `safeToBatch: false`로 잠그고 클러스터 `safeBatchIssueIds`에서 제외하는지 검증한다.
+- **TS-17-2 (리포트 및 감사 UI 표기)**: `formatDiagnosticReportMarkdown`과 `DiagnosticIssuesAuditView.tsx`가 정책 잠금 항목에 `[POLICY LOCKED]` 및 `정책 잠금 (자동 제외)` 배지를 표시하는지 검증한다.
+
+### TS-18. 불러온 리포트 ↔ 현재 상태 자동 비교 및 모듈 분리 (`reportBundleService.ts`, `ImportedReportBanner.tsx`, `diagnosticReportFormatter.ts`)
+- **TS-18-1 (자동 비교 Diff 정합성)**: `reportToBaselineEntry`가 불러온 JSON 리포트를 상세 기준선으로 변환하고 `computeScanComparisonDiff`가 건강도 변화량·해소·신규·지속/재발 이슈를 정확히 계산하는지 검증한다.
+- **TS-18-2 (안전 분리 모듈 정적 검증)**: `diagnosticReportFormatter.ts` 및 `ImportedReportBanner.tsx` 파일 존재, `windowsAutoScanner.ts` 재내보내기, `AutoDiagnosticsPanel.tsx` 배너 연동 및 `!i.policyLocked` 선택 가드를 검증한다.

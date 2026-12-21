@@ -363,6 +363,155 @@ export const evaluateSecurityEnvironment = (input: {
   };
 };
 
+export interface PolicyEnvironmentEvaluation {
+  wuPolicySuppressed: boolean;
+  telemetryPolicySuppressed: boolean;
+  defenderPolicySuppressed: boolean;
+  notes: EnvironmentSuppressedNote[];
+}
+
+export const evaluatePolicyEnvironment = (input: {
+  isDomainOrMdmManaged: boolean;
+  domainOrTenantName?: string;
+  wuPolicyDisabled?: boolean;
+  telemetryPolicyDisabled?: boolean;
+  defenderPolicyManaged?: boolean;
+}): PolicyEnvironmentEvaluation => {
+  const notes: EnvironmentSuppressedNote[] = [];
+  if (!input.isDomainOrMdmManaged) {
+    return {
+      wuPolicySuppressed: false,
+      telemetryPolicySuppressed: false,
+      defenderPolicySuppressed: false,
+      notes
+    };
+  }
+
+  const orgLabel = input.domainOrTenantName?.trim() || 'Enterprise/MDM';
+  const wuPolicySuppressed = Boolean(input.wuPolicyDisabled);
+  const telemetryPolicySuppressed = Boolean(input.telemetryPolicyDisabled);
+  const defenderPolicySuppressed = Boolean(input.defenderPolicyManaged);
+
+  if (wuPolicySuppressed) {
+    notes.push({
+      id: 'env-note-gpo-wu',
+      domain: 'update_store',
+      category: 'managed_policy',
+      titleKo: `조직 정책(${orgLabel})에 의한 Windows Update 관리 상태 감지`,
+      titleEn: `Windows Update controlled by ${orgLabel} policy`,
+      detailKo: `도메인 또는 MDM(WSUS/Intune) 정책으로 자동 업데이트가 중앙 관리 중입니다. 일반 OS 손상 오류와 구분하여 안내합니다.`,
+      detailEn: `Windows Update settings are managed centrally by ${orgLabel} GPO/MDM rather than damaged locally.`
+    });
+  }
+
+  if (telemetryPolicySuppressed) {
+    notes.push({
+      id: 'env-note-gpo-telemetry',
+      domain: 'security_shell',
+      category: 'managed_policy',
+      titleKo: `조직 정책(${orgLabel})에 의한 진단 데이터 제한 확인`,
+      titleEn: `Telemetry restricted by ${orgLabel} policy`,
+      detailKo: `관리자 그룹 정책(AllowTelemetry) 설정이므로 무단 변조로 판정하지 않습니다.`,
+      detailEn: `Configured by organization group policy (AllowTelemetry); excluded from tampering warnings.`
+    });
+  }
+
+  if (defenderPolicySuppressed) {
+    notes.push({
+      id: 'env-note-gpo-defender',
+      domain: 'security_shell',
+      category: 'managed_policy',
+      titleKo: `조직 정책(${orgLabel})에 의한 보안 에이전트 제어 감지`,
+      titleEn: `Endpoint security managed by ${orgLabel} policy`,
+      detailKo: `기업용 보안 정책(GPO/MDM)으로 Defender 설정이 잠겨 있어 강제 변경을 건너뜁니다.`,
+      detailEn: `Defender configuration is locked by organization policy; automatic override skipped.`
+    });
+  }
+
+  return {
+    wuPolicySuppressed,
+    telemetryPolicySuppressed,
+    defenderPolicySuppressed,
+    notes
+  };
+};
+
+export interface DomainPolicyFlags {
+  wuPolicyDisabled?: boolean;
+  telemetryPolicyDisabled?: boolean;
+  defenderPolicyManaged?: boolean;
+}
+
+export interface PolicyLockableIssue {
+  id: string;
+  recommendedFixKey: string;
+  safeToBatch: boolean;
+  policyLocked?: boolean;
+  policyLockReasonKo?: string;
+  policyLockReasonEn?: string;
+}
+
+export const applyPolicyLocksToIssues = <T extends PolicyLockableIssue>(
+  issues: T[],
+  policyEval: PolicyEnvironmentEvaluation,
+  domainOrTenantName?: string
+): { issues: T[]; lockedCount: number } => {
+  if (
+    !policyEval.wuPolicySuppressed &&
+    !policyEval.telemetryPolicySuppressed &&
+    !policyEval.defenderPolicySuppressed
+  ) {
+    return { issues, lockedCount: 0 };
+  }
+
+  const orgLabel = domainOrTenantName?.trim() || 'Enterprise/MDM';
+  let lockedCount = 0;
+
+  const updated = issues.map((issue) => {
+    const isWuLocked =
+      policyEval.wuPolicySuppressed &&
+      (issue.id === 'svc_wu_policy_blocked' ||
+        issue.id === 'svc_wu_disabled' ||
+        issue.recommendedFixKey === 'fixWUPolicies');
+    const isDefenderLocked =
+      policyEval.defenderPolicySuppressed &&
+      (issue.id === 'sec_defender_stopped' ||
+        issue.id === 'sec_defender_stale' ||
+        issue.id === 'sec_defender_disabled' ||
+        issue.recommendedFixKey === 'fixDefender' ||
+        issue.recommendedFixKey === 'resetDefenderSigs');
+    const isTelemetryLocked =
+      policyEval.telemetryPolicySuppressed && /telemetry/i.test(issue.id);
+
+    if (!isWuLocked && !isDefenderLocked && !isTelemetryLocked) {
+      return issue;
+    }
+
+    lockedCount += 1;
+    const areaKo = isWuLocked
+      ? 'Windows Update'
+      : isDefenderLocked
+      ? 'Defender 보안'
+      : '진단 데이터(Telemetry)';
+    const areaEn = isWuLocked
+      ? 'Windows Update'
+      : isDefenderLocked
+      ? 'Defender security'
+      : 'Telemetry';
+
+    return {
+      ...issue,
+      safeToBatch: false,
+      policyLocked: true,
+      policyLockReasonKo: `조직 정책(${orgLabel})으로 잠긴 ${areaKo} 항목 — 일괄 복구에서 자동 제외`,
+      policyLockReasonEn: `${areaEn} locked by ${orgLabel} policy — auto-excluded from batch repair`
+    };
+  });
+
+  return { issues: updated, lockedCount };
+};
+
+
 export const buildPreviewEnvironmentContext = (): EnvironmentContextSummary => ({
   deviceFormFactor: 'desktop',
   hasBattery: false,
