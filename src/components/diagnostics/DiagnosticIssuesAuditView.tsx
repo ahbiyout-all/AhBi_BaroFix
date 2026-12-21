@@ -109,7 +109,7 @@ interface DiagnosticIssuesAuditViewProps {
   onRescanSingleDomain: (dom: ScanDomainId) => void;
   unlockedPolicyIssueIds?: string[];
   policyOverrides?: PolicyLockOverrideEntry[];
-  onUnlockPolicyIssue?: (id: string) => void;
+  onUnlockPolicyIssue?: (id: string, reasonNote?: string) => void;
   onRelockPolicyIssue?: (id: string) => void;
 }
 
@@ -180,6 +180,7 @@ export const DiagnosticIssuesAuditView: React.FC<DiagnosticIssuesAuditViewProps>
   onRelockPolicyIssue
 }) => {
   const [confirmUnlockIssueId, setConfirmUnlockIssueId] = React.useState<string | null>(null);
+  const [unlockReasonNote, setUnlockReasonNote] = React.useState<string>('');
   return (
     <div className="space-y-4">
       {/* BSOD BugCheck Stop Codes & Extracted Event Error Codes Panel */}
@@ -917,7 +918,10 @@ export const DiagnosticIssuesAuditView: React.FC<DiagnosticIssuesAuditViewProps>
                                   <button
                                     type="button"
                                     disabled={isBusy}
-                                    onClick={() => setConfirmUnlockIssueId(issue.id)}
+                                    onClick={() => {
+                                      setConfirmUnlockIssueId(issue.id);
+                                      setUnlockReasonNote('');
+                                    }}
                                     className={`inline-flex items-center gap-1 px-2 py-0.5 min-h-[24px] rounded-md border text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-50 ${
                                       isLight
                                         ? 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
@@ -929,12 +933,26 @@ export const DiagnosticIssuesAuditView: React.FC<DiagnosticIssuesAuditViewProps>
                                   </button>
                                 ) : (
                                   <div className="inline-flex flex-wrap items-center gap-1.5">
+                                    <input
+                                      type="text"
+                                      maxLength={200}
+                                      value={unlockReasonNote}
+                                      onChange={(e) => setUnlockReasonNote(e.target.value)}
+                                      placeholder={isKo ? '사유 메모 (선택)' : 'Reason note (optional)'}
+                                      aria-label={isKo ? '정책 잠금 수동 해제 사유 메모' : 'Policy override reason note'}
+                                      className={`px-2 py-0.5 min-h-[24px] w-44 rounded-md border text-[11px] outline-none ${
+                                        isLight
+                                          ? 'bg-white border-amber-300 text-slate-900'
+                                          : 'bg-slate-950 border-amber-500/40 text-slate-100'
+                                      }`}
+                                    />
                                     <button
                                       type="button"
                                       disabled={isBusy}
                                       onClick={() => {
-                                        onUnlockPolicyIssue(issue.id);
+                                        onUnlockPolicyIssue(issue.id, unlockReasonNote.trim() || undefined);
                                         setConfirmUnlockIssueId(null);
+                                        setUnlockReasonNote('');
                                       }}
                                       className="inline-flex items-center gap-1 px-2 py-0.5 min-h-[24px] rounded-md bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
                                     >
@@ -943,7 +961,10 @@ export const DiagnosticIssuesAuditView: React.FC<DiagnosticIssuesAuditViewProps>
                                     </button>
                                     <button
                                       type="button"
-                                      onClick={() => setConfirmUnlockIssueId(null)}
+                                      onClick={() => {
+                                        setConfirmUnlockIssueId(null);
+                                        setUnlockReasonNote('');
+                                      }}
                                       className={`px-2 py-0.5 min-h-[24px] rounded-md border text-[11px] font-semibold cursor-pointer ${
                                         isLight ? 'bg-white border-slate-300 text-slate-600' : 'bg-white/5 border-white/15 text-slate-300'
                                       }`}

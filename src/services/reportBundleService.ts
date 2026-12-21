@@ -237,13 +237,21 @@ export const parsePortableReportBundle = (rawJson: string): ParsedReportBundleRe
   const rawOverrides = Array.isArray(parsed.policyOverrides)
     ? parsed.policyOverrides
     : [];
-  const normalizedOverrides: PolicyLockOverrideEntry[] = rawOverrides.filter(
-    (entry): entry is PolicyLockOverrideEntry =>
-      isPlainObject(entry) &&
-      typeof entry.issueId === 'string' &&
-      typeof entry.unlockedAt === 'string' &&
-      (entry.action === 'unlocked' || entry.action === 'relocked')
-  );
+  const normalizedOverrides: PolicyLockOverrideEntry[] = rawOverrides
+    .filter(
+      (entry): entry is PolicyLockOverrideEntry =>
+        isPlainObject(entry) &&
+        typeof entry.issueId === 'string' &&
+        typeof entry.unlockedAt === 'string' &&
+        (entry.action === 'unlocked' || entry.action === 'relocked')
+    )
+    .map((entry) => {
+      const note =
+        typeof entry.reasonNote === 'string' && entry.reasonNote.trim()
+          ? entry.reasonNote.trim().slice(0, 200)
+          : undefined;
+      return note ? { ...entry, reasonNote: note } : entry;
+    });
 
   return {
     ok: true,

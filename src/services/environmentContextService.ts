@@ -593,6 +593,7 @@ export interface PolicyLockOverrideEntry {
   action: 'unlocked' | 'relocked';
   policyReasonKo?: string;
   policyReasonEn?: string;
+  reasonNote?: string;
 }
 
 export const listPolicyLockOverrides = (): PolicyLockOverrideEntry[] => {
@@ -618,10 +619,18 @@ export const listPolicyLockOverrides = (): PolicyLockOverrideEntry[] => {
 export const recordPolicyLockOverride = (
   entry: Omit<PolicyLockOverrideEntry, 'unlockedAt'> & { unlockedAt?: string }
 ): PolicyLockOverrideEntry => {
+  const cleanedNote =
+    typeof entry.reasonNote === 'string' && entry.reasonNote.trim()
+      ? entry.reasonNote.trim().slice(0, 200)
+      : undefined;
   const fullEntry: PolicyLockOverrideEntry = {
     ...entry,
+    ...(cleanedNote ? { reasonNote: cleanedNote } : {}),
     unlockedAt: entry.unlockedAt || new Date().toISOString()
   };
+  if (!cleanedNote) {
+    delete fullEntry.reasonNote;
+  }
   const existing = listPolicyLockOverrides();
   const next = [fullEntry, ...existing].slice(0, MAX_POLICY_OVERRIDE_ENTRIES);
   safeStorage.setItem(POLICY_OVERRIDE_STORAGE_KEY, JSON.stringify(next));

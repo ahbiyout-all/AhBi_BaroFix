@@ -38,6 +38,7 @@ const CommandTerminal = React.lazy(() => import('@/components/CommandTerminal'))
 const App: React.FC = () => {
   const {
     lang,
+    uiMode,
     activeTab,
     themeId,
     highContrast,
@@ -773,11 +774,13 @@ ${exePath}
                 </MicroAppErrorBoundary>
               </React.Suspense>
             </div>
-            <div className={`pt-6 border-t border-white/5 opacity-60 hover:opacity-100 transition-opacity`}>
-              <React.Suspense fallback={null}>
-                <CommandTerminal commands={lastCommands} />
-              </React.Suspense>
-            </div>
+            {uiMode === 'expert' && (
+              <div className={`pt-6 border-t border-white/5 opacity-60 hover:opacity-100 transition-opacity`}>
+                <React.Suspense fallback={null}>
+                  <CommandTerminal commands={lastCommands} />
+                </React.Suspense>
+              </div>
+            )}
           </div>
         </div>
       </main>

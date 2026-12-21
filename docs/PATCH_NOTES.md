@@ -1,3 +1,46 @@
+# 🛠 AhBi_BaroFix v0.23.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.23.0 (Simple Mode Default & Expert Mode Toggle)
+- **배포일**: 2026년 12월 21일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 간단 모드(기본) / 전문가 모드 토글 신설 (`useAppStore.ts`, `EngineerMenuBar.tsx`)
+- 앱 상단 헤더에 **`간단` / `전문가`** 모드 전환 토글을 추가하고, 앱 최초 실행 시 **간단 모드(`simple`)**로 시작하도록 기본값을 설정했습니다. 선택한 모드는 로컬 저장소에 유지됩니다.
+
+### 2. 모드별 화면 구성 최적화 (`App.tsx`, `AutoDiagnosticsPanel.tsx`, `ExtraTab.tsx`)
+- **간단 모드**: 핵심 자동 스캔·빠른/심층 선택·요약 복사 등 필수 기능 위주로 단순화하고, 하단 명령 터미널·8대 영역 수동 선택·오프라인 하이브·BSOD 코드 조회·WinPE 복구·다중 포맷 내보내기·카탈로그 고급 도구(소스/열 전환/동기화 메타데이터)를 숨겼습니다. *(단, 오프라인 대상/WinPE 환경에서는 대상 드라이브 바 자동 표시)*
+- **전문가 모드**: 8대 영역 범위 설정, 하이브 마운트 진단, BSOD 코드 조회, 백업 롤백·WinPE 복구, 정책 해제 이력, MD/JSON/HTML/CSV 내보내기, 카탈로그 고급 도구 및 하단 명령 터미널을 모두 표시합니다.
+
+### 3. 단위 테스트 확장 (`tests/core.unit.test.ts`, `docs/TEST_SCENARIOS.md`)
+- **`TS-31` (2종 추가, 총 85종)**: `uiMode` 기본값·저장·정규화 및 헤더/셸/패널/카탈로그 모드 분기 연동을 검증하고 전체 버전을 `v0.23.0`으로 동기화했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.22.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.22.0 (Hive Formatter & Scan Progress Panel Extractions, Hive Search/Status Filters & Policy Override Reason Notes)
+- **배포일**: 2026년 12월 21일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 대형 모듈 구조 분리 (`offlineHiveReportFormatter.ts`, `DiagnosticScanProgressPanel.tsx`)
+- **오프라인 하이브 리포트 포매터·파서 분리**: `offlineHiveDiagnostics.ts`의 Markdown/JSON/CSV/HTML 포매터, 스키마, JSON 파서(약 520줄)를 `offlineHiveReportFormatter.ts`로 분리하고 기존 경로에서 재내보내 호환성을 100% 유지했습니다.
+- **병렬 스캔 진행 매트릭스·일괄 적용 바 분리**: `AutoDiagnosticsPanel.tsx`의 실시간 도메인 병렬 스캔 매트릭스와 일괄 복구 진행률 UI를 `DiagnosticScanProgressPanel.tsx`로 분리했습니다.
+
+### 2. 오프라인 하이브 점검 결과 검색·상태 필터·이상 항목만 보기 (`OfflineHiveAuditDrawer.tsx`)
+- 하이브 점검 항목 및 이상 레지스트리 키 목록에 실시간 검색어 입력, 상태 필터(`전체` / `실패/심각` / `경고` / `정상`), **`이상 항목만 보기`** 토글, 일치 건수 표기 및 **`필터 초기화`** 버튼을 추가했습니다.
+
+### 3. 정책 잠금 수동 해제 선택형 사유 메모 (`environmentContextService.ts`, `DiagnosticIssuesAuditView.tsx`, `DiagnosticPolicyOverrideDrawer.tsx`, `diagnosticReportFormatter.ts`, `reportBundleService.ts`)
+- 2단계 수동 해제 확인 단계에 선택형 **사유 메모(최대 200자)** 입력란을 추가해 감사 이력 저장·검색·CSV 내보내기 및 Markdown/HTML/CSV/JSON 리포트 전 포맷에 일괄 반영했습니다.
+
+### 4. 단위 테스트 확장 (`tests/core.unit.test.ts`, `docs/TEST_SCENARIOS.md`)
+- **`TS-29`, `TS-30` (4종 추가, 총 83종)**: 하이브 포매터·진행 매트릭스 분리 및 필터 UI 연동(`TS-29`), 정책 해제 사유 메모 정제·저장·전 포맷 반영(`TS-30`)을 추가하고 전체 버전을 `v0.22.0`으로 동기화했습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.21.0 (MINOR) 노트 (Patch Notes)
 
 ## 📅 패치 개요

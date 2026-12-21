@@ -13,6 +13,8 @@ import type { ScanDomainId } from '@/services/windowsAutoScanner';
 
 import { PathManager } from '@/utils/pathManager';
 
+export type UiMode = 'simple' | 'expert';
+
 export type PostRebootCollectionStage =
   | 'initializing'
   | 'stabilizing'
@@ -79,6 +81,8 @@ export interface ActiveTaskLock {
 interface AppState {
   lang: Language;
   setLang: (lang: Language) => void;
+  uiMode: UiMode;
+  setUiMode: (mode: UiMode) => void;
   activeTab: TabId;
   setActiveTab: (tab: TabId) => void;
   themeId: ThemeId;
@@ -172,6 +176,11 @@ const getInitialLang = (): Language => {
   return saved === 'EN' ? 'EN' : 'KO';
 };
 
+const getInitialUiMode = (): UiMode => {
+  const saved = safeStorage.getItem('ahbiyout_ui_mode');
+  return saved === 'expert' ? 'expert' : 'simple';
+};
+
 const getInitialTheme = (): ThemeId => {
   const saved = safeStorage.getItem('ahbiyout_theme');
   const validThemes: ThemeId[] = [
@@ -222,6 +231,12 @@ export const useAppStore = create<AppState>((set) => ({
   setLang: (lang) => {
     safeStorage.setItem('ahbiyout_lang', lang);
     set({ lang });
+  },
+  uiMode: getInitialUiMode(),
+  setUiMode: (uiMode) => {
+    const normalized: UiMode = uiMode === 'expert' ? 'expert' : 'simple';
+    safeStorage.setItem('ahbiyout_ui_mode', normalized);
+    set({ uiMode: normalized });
   },
   activeTab: initialData.activeTab,
   setActiveTab: (activeTab) => set({ activeTab }),

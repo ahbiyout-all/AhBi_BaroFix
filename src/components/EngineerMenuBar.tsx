@@ -13,7 +13,9 @@ import {
   Square,
   Copy,
   X,
-  Download
+  Download,
+  Sparkles,
+  SlidersHorizontal
 } from 'lucide-react';
 
 interface EngineerMenuBarProps {
@@ -30,6 +32,8 @@ export const EngineerMenuBar: React.FC<EngineerMenuBarProps> = ({ lang, onQuit }
     setThemeId,
     uiScale,
     setUiScale,
+    uiMode,
+    setUiMode,
     activeTaskLock
   } = useAppStore();
   const { openModal } = useModalStore();
@@ -103,8 +107,58 @@ export const EngineerMenuBar: React.FC<EngineerMenuBarProps> = ({ lang, onQuit }
         AhBi_BaroFix
       </span>
 
-      {/* Right: View Controls & Electron Caption Buttons */}
+      {/* Right: Mode Switch, View Controls & Electron Caption Buttons */}
       <div className="flex items-center gap-2 shrink-0 no-drag">
+        {/* Simple / Expert Mode Toggle */}
+        <div
+          className={`flex items-center p-0.5 border rounded-lg ${
+            isLight ? 'border-slate-300 bg-white' : 'border-slate-700/80 bg-slate-900/70'
+          }`}
+          role="group"
+          aria-label={isKo ? '사용 모드 전환' : 'Interface Mode'}
+        >
+          <button
+            type="button"
+            onClick={() => setUiMode('simple')}
+            aria-pressed={uiMode === 'simple'}
+            title={
+              isKo
+                ? '간단 모드: 핵심 자동 스캔과 필수 복구 기능만 깔끔하게 표시'
+                : 'Simple Mode: Show essential auto-scan and one-click fixes only'
+            }
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+              uiMode === 'simple'
+                ? 'bg-emerald-600 text-white'
+                : isLight
+                ? 'text-slate-700 hover:bg-slate-100'
+                : 'text-slate-300 hover:bg-slate-800'
+            }`}
+          >
+            <Sparkles className="w-3 h-3 shrink-0" />
+            <span>{isKo ? '간단' : 'Simple'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setUiMode('expert')}
+            aria-pressed={uiMode === 'expert'}
+            title={
+              isKo
+                ? '전문가 모드: 8대 영역 선택·하이브 진단·WinPE·리포트 내보내기·터미널 전체 표시'
+                : 'Expert Mode: Show all 8-domain scope, hive audit, WinPE, exports & terminal'
+            }
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+              uiMode === 'expert'
+                ? 'bg-indigo-600 text-white'
+                : isLight
+                ? 'text-slate-700 hover:bg-slate-100'
+                : 'text-slate-300 hover:bg-slate-800'
+            }`}
+          >
+            <SlidersHorizontal className="w-3 h-3 shrink-0" />
+            <span>{isKo ? '전문가' : 'Expert'}</span>
+          </button>
+        </div>
+
         {/* UI Scale / Text Zoom Controls */}
         <div
           className={`hidden sm:flex items-center border rounded-lg overflow-hidden ${

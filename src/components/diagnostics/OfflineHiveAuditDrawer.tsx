@@ -9,6 +9,7 @@ import {
   Loader2,
   Play,
   RefreshCw,
+  Search,
   ShieldAlert,
   Trash2,
   Upload,
@@ -117,6 +118,9 @@ export const OfflineHiveAuditDrawer: React.FC<OfflineHiveAuditDrawerProps> = ({
   } | null>(null);
   const [importFeedback, setImportFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [confirmClearHistory, setConfirmClearHistory] = useState<boolean>(false);
+  const [hiveSearchQuery, setHiveSearchQuery] = useState<string>('');
+  const [hiveStatusFilter, setHiveStatusFilter] = useState<'all' | 'failed' | 'warning' | 'passed'>('all');
+  const [abnormalOnly, setAbnormalOnly] = useState<boolean>(false);
   const lastRecordedKeyRef = useRef<string | null>(null);
   const importHiveInputRef = useRef<HTMLInputElement>(null);
 
@@ -163,6 +167,34 @@ export const OfflineHiveAuditDrawer: React.FC<OfflineHiveAuditDrawerProps> = ({
     const baseline = comparableBaselines.find((e) => e.id === selectedBaselineId);
     return baseline ? computeHiveAuditDiff(displayedReport, baseline) : null;
   }, [displayedReport, selectedBaselineId, comparableBaselines]);
+
+  const filteredHiveChecks = useMemo(() => {
+    if (!displayedReport) return [];
+    const q = hiveSearchQuery.trim().toLowerCase();
+    return displayedReport.checks.filter((chk) => {
+      if (abnormalOnly && chk.status === 'passed') return false;
+      if (hiveStatusFilter !== 'all' && chk.status !== hiveStatusFilter) return false;
+      if (!q) return true;
+      return [chk.hive, chk.labelKo, chk.labelEn, chk.measuredKo, chk.measuredEn, chk.keyPath]
+        .some((field) => field.toLowerCase().includes(q));
+    });
+  }, [displayedReport, hiveSearchQuery, hiveStatusFilter, abnormalOnly]);
+
+  const filteredHiveFindings = useMemo(() => {
+    if (!displayedReport) return [];
+    const q = hiveSearchQuery.trim().toLowerCase();
+    return displayedReport.findings.filter((f) => {
+      if (hiveStatusFilter === 'passed') return false;
+      if (hiveStatusFilter === 'failed' && f.severity !== 'critical') return false;
+      if (hiveStatusFilter === 'warning' && f.severity !== 'warning') return false;
+      if (!q) return true;
+      return [f.hive, f.titleKo, f.titleEn, f.evidenceKo, f.evidenceEn, f.impactKo, f.impactEn]
+        .some((field) => field.toLowerCase().includes(q));
+    });
+  }, [displayedReport, hiveSearchQuery, hiveStatusFilter]);
+
+  const hasActiveHiveFilter =
+    Boolean(hiveSearchQuery.trim()) || hiveStatusFilter !== 'all' || abnormalOnly;
 
   const handleImportHiveJsonFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -802,39 +834,126 @@ export const OfflineHiveAuditDrawer: React.FC<OfflineHiveAuditDrawerProps> = ({
             </div>
           )}
 
-          {/* Diagnostic Checks Table */}
-          <div className={`rounded-xl border divide-y ${cardBg} ${isLight ? 'divide-slate-200' : 'divide-white/10'}`}>
-            {displayedReport.checks.map((chk) => (
-              <div key={chk.id} className="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-                <div className="flex items-start gap-2 min-w-0">
-                  {chk.status === 'passed' ? (
-                    <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
-                  ) : chk.status === 'warning' ? (
-                    <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
-                  ) : (
-                    <ShieldAlert className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
-                  )}
-                  <div className="min-w-0">
-                    <div className="font-semibold">
-                      <span className={`font-mono text-[10px] mr-1.5 ${mutedText}`}>[{chk.hive}]</span>
-                      {isKo ? chk.labelKo : chk.labelEn}
-                    </div>
-                    <div className={`font-mono text-[11px] truncate ${mutedText}`}>{chk.keyPath}</div>
-                  </div>
-                </div>
-                <div
-                  className={`font-mono text-xs shrink-0 ${
-                    chk.status === 'failed'
-                      ? isLight ? 'text-rose-700 font-bold' : 'text-rose-400 font-bold'
-                      : chk.status === 'warning'
-                      ? isLight ? 'text-amber-700 font-semibold' : 'text-amber-300 font-semibold'
-                      : isLight ? 'text-emerald-700' : 'text-emerald-400'
+          {/* Search, Status Filter & Abnormal-Only Toolbar */}
+          <div className={`rounded-xl border px-3 py-2.5 flex flex-wrap items-center gap-2 text-xs ${cardBg}`}>
+            <div className="relative flex-1 min-w-[180px]">
+              <Search className={`w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 ${mutedText}`} />
+              <input
+                type="text"
+                value={hiveSearchQuery}
+                onChange={(e) => setHiveSearchQuery(e.target.value)}
+                aria-label={isKo ? '하이브 점검 항목 및 이상 키 검색' : 'Search hive checks and findings'}
+                placeholder={isKo ? '하이브, 항목, 경로, 측정값 검색...' : 'Search hive, check, key path...'}
+                className={`w-full pl-8 pr-3 py-1 min-h-[30px] rounded-lg border text-xs outline-none ${
+                  isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-white/15 text-slate-100'
+                }`}
+              />
+            </div>
+
+            <div className="inline-flex rounded-lg border overflow-hidden text-[11px] font-semibold shrink-0 border-slate-300/60 dark:border-white/15">
+              {([
+                ['all', isKo ? '전체' : 'All'],
+                ['failed', isKo ? '실패/심각' : 'Failed'],
+                ['warning', isKo ? '경고' : 'Warning'],
+                ['passed', isKo ? '정상' : 'Passed']
+              ] as const).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setHiveStatusFilter(key)}
+                  className={`px-2 py-1 min-h-[30px] cursor-pointer transition-colors ${
+                    hiveStatusFilter === key
+                      ? 'bg-indigo-600 text-white'
+                      : isLight
+                      ? 'bg-slate-50 text-slate-700 hover:bg-slate-100'
+                      : 'bg-slate-950/60 text-slate-300 hover:bg-white/10'
                   }`}
                 >
-                  {isKo ? chk.measuredKo : chk.measuredEn}
-                </div>
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <label
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 min-h-[30px] rounded-lg border text-[11px] font-semibold cursor-pointer select-none ${
+                abnormalOnly
+                  ? isLight
+                    ? 'bg-amber-50 border-amber-400 text-amber-900'
+                    : 'bg-amber-950/40 border-amber-500/45 text-amber-200'
+                  : isLight
+                  ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                  : 'bg-white/5 border-white/15 text-slate-300 hover:bg-white/10'
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={abnormalOnly}
+                onChange={(e) => setAbnormalOnly(e.target.checked)}
+                className="w-3.5 h-3.5 accent-amber-600 rounded cursor-pointer"
+              />
+              <span>{isKo ? '이상 항목만 보기' : 'Abnormal Only'}</span>
+            </label>
+
+            <span className={`font-mono text-[11px] tabular-nums ${mutedText}`}>
+              {filteredHiveChecks.length}/{displayedReport.checks.length}
+            </span>
+
+            {hasActiveHiveFilter && (
+              <button
+                type="button"
+                onClick={() => {
+                  setHiveSearchQuery('');
+                  setHiveStatusFilter('all');
+                  setAbnormalOnly(false);
+                }}
+                className={`px-2 py-1 min-h-[30px] rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                  isLight ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100' : 'bg-white/5 border-white/15 text-slate-300 hover:bg-white/10'
+                }`}
+              >
+                {isKo ? '필터 초기화' : 'Reset'}
+              </button>
+            )}
+          </div>
+
+          {/* Diagnostic Checks Table */}
+          <div className={`rounded-xl border divide-y ${cardBg} ${isLight ? 'divide-slate-200' : 'divide-white/10'}`}>
+            {filteredHiveChecks.length === 0 ? (
+              <div className={`px-3.5 py-5 text-center text-xs ${mutedText}`}>
+                {isKo ? '현재 검색/필터 조건에 일치하는 점검 항목이 없습니다.' : 'No audit checks match the current filter.'}
               </div>
-            ))}
+            ) : (
+              filteredHiveChecks.map((chk) => (
+                <div key={chk.id} className="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                  <div className="flex items-start gap-2 min-w-0">
+                    {chk.status === 'passed' ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                    ) : chk.status === 'warning' ? (
+                      <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                    ) : (
+                      <ShieldAlert className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                    )}
+                    <div className="min-w-0">
+                      <div className="font-semibold">
+                        <span className={`font-mono text-[10px] mr-1.5 ${mutedText}`}>[{chk.hive}]</span>
+                        {isKo ? chk.labelKo : chk.labelEn}
+                      </div>
+                      <div className={`font-mono text-[11px] truncate ${mutedText}`}>{chk.keyPath}</div>
+                    </div>
+                  </div>
+                  <div
+                    className={`font-mono text-xs shrink-0 ${
+                      chk.status === 'failed'
+                        ? isLight ? 'text-rose-700 font-bold' : 'text-rose-400 font-bold'
+                        : chk.status === 'warning'
+                        ? isLight ? 'text-amber-700 font-semibold' : 'text-amber-300 font-semibold'
+                        : isLight ? 'text-emerald-700' : 'text-emerald-400'
+                    }`}
+                  >
+                    {isKo ? chk.measuredKo : chk.measuredEn}
+                  </div>
+                </div>
+              ))
+            )}
           </div>
 
           {/* Actionable Findings & Offline Hive Repairs */}
@@ -845,8 +964,8 @@ export const OfflineHiveAuditDrawer: React.FC<OfflineHiveAuditDrawerProps> = ({
                   <Wrench className="w-3.5 h-3.5 text-amber-500" />
                   <span>
                     {isKo
-                      ? `감지된 손상 · 이상 레지스트리 키 (${displayedReport.findings.length}건)`
-                      : `Detected Damaged / Abnormal Registry Keys (${displayedReport.findings.length})`}
+                      ? `감지된 손상 · 이상 레지스트리 키 (${filteredHiveFindings.length}/${displayedReport.findings.length}건)`
+                      : `Detected Damaged / Abnormal Registry Keys (${filteredHiveFindings.length}/${displayedReport.findings.length})`}
                   </span>
                 </div>
                 {importedHiveBundle?.mode !== 'view' && displayedReport.findings.some((f) => f.offlineRepairable) && (
@@ -865,7 +984,11 @@ export const OfflineHiveAuditDrawer: React.FC<OfflineHiveAuditDrawerProps> = ({
                   </button>
                 )}
               </div>
-              {displayedReport.findings.map((f) => {
+              {filteredHiveFindings.length === 0 ? (
+                <div className={`rounded-xl border p-4 text-center text-xs ${cardBg} ${mutedText}`}>
+                  {isKo ? '현재 필터 조건에 일치하는 이상 레지스트리 키가 없습니다.' : 'No abnormal registry keys match the current filter.'}
+                </div>
+              ) : filteredHiveFindings.map((f) => {
                 const st = repairStates[f.id]?.status || 'idle';
                 const msg = repairStates[f.id]?.message;
                 return (

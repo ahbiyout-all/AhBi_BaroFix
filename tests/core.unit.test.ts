@@ -65,6 +65,7 @@ import {
 } from '@/services/rebootResumeService';
 import { useAppStore } from '@/store/useAppStore';
 import { useModalStore } from '@/store/useModalStore';
+import { safeStorage } from '@/utils/safeStorage';
 import {
   applyPolicyLocksToIssues,
   classifyPnpFaultDevices,
@@ -3041,5 +3042,185 @@ describe('TS-28: Offline hive CSV/HTML exports, history deletion & panel extract
   });
 });
 
+describe('TS-29: Hive report formatter extraction, hive drawer filters & scan progress panel extraction', () => {
+  it('TS-29-1: confirms offlineHiveReportFormatter extraction preserves re-exports and shrinks offlineHiveDiagnostics', () => {
+    const formatterPath = path.join(ROOT_DIR, 'src', 'services', 'offlineHiveReportFormatter.ts');
+    const hivePath = path.join(ROOT_DIR, 'src', 'services', 'offlineHiveDiagnostics.ts');
+    assert.ok(fs.existsSync(formatterPath));
 
+    const hiveCode = fs.readFileSync(hivePath, 'utf8');
+    assert.ok(hiveCode.includes("from '@/services/offlineHiveReportFormatter'"));
+    assert.ok(hiveCode.split('\n').length < 1950);
+    assert.equal(HIVE_AUDIT_SCHEMA, 'ahbi-offline-hive-audit-v1');
+    assert.equal(typeof formatHiveAuditReportMarkdown, 'function');
+    assert.equal(typeof formatHiveAuditReportJson, 'function');
+    assert.equal(typeof formatHiveAuditReportCsv, 'function');
+    assert.equal(typeof formatHiveAuditReportHtml, 'function');
+    assert.equal(typeof parseHiveAuditReportJson, 'function');
+  });
 
+  it('TS-29-2: wires hive search/status/abnormal-only filters and extracts DiagnosticScanProgressPanel', () => {
+    const hiveDrawerCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'OfflineHiveAuditDrawer.tsx'),
+      'utf8'
+    );
+    assert.ok(hiveDrawerCode.includes('hiveSearchQuery'));
+    assert.ok(hiveDrawerCode.includes('hiveStatusFilter'));
+    assert.ok(hiveDrawerCode.includes('abnormalOnly'));
+    assert.ok(hiveDrawerCode.includes('filteredHiveChecks'));
+    assert.ok(hiveDrawerCode.includes('filteredHiveFindings'));
+
+    const progressPath = path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticScanProgressPanel.tsx');
+    assert.ok(fs.existsSync(progressPath));
+
+    const panelCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'),
+      'utf8'
+    );
+    assert.ok(panelCode.includes('<DiagnosticScanProgressPanel'));
+    assert.ok(panelCode.split('\n').length < 3500);
+  });
+});
+
+describe('TS-30: Optional operator reason note for policy lock manual overrides', () => {
+  it('TS-30-1: trims/clamps reasonNote, persists it, and includes it across MD, HTML, CSV, and JSON bundle exports', () => {
+    clearPolicyLockOverrides();
+    const longNote = `  긴급 보안 패치 확인 ${'x'.repeat(250)}`;
+    const saved = recordPolicyLockOverride({
+      issueId: 'svc_wu_policy_blocked',
+      titleKo: 'WSUS 정책 잠금',
+      titleEn: 'WSUS Policy Locked',
+      reportId: 'rep-note-1',
+      action: 'unlocked',
+      reasonNote: longNote
+    });
+
+    assert.ok(saved.reasonNote);
+    assert.equal(saved.reasonNote!.length, 200);
+    assert.ok(saved.reasonNote!.startsWith('긴급 보안 패치 확인'));
+
+    const report: FullScanReport = {
+      id: 'rep-note-1',
+      timestamp: '2026-12-21T10:30:00.000Z',
+      scanDepth: 'quick',
+      selectedDomains: ['update_store'],
+      isLiveRuntime: false,
+      overallHealthScore: 84,
+      totalChecks: 1,
+      totalHealthy: 0,
+      durationMs: 100,
+      telemetry: {
+        osCaption: 'Windows 11 Pro',
+        osBuild: '26100',
+        uptimeHours: 2,
+        ramTotalGb: 16,
+        ramUsedPercent: 35,
+        cFreeGb: 120,
+        cTotalGb: 500,
+        cFreePercent: 24,
+        pendingReboot: false
+      },
+      domainSummaries: [],
+      bsodEvents: [],
+      diagnosticEvents: [],
+      rootCauseClusters: [],
+      issues: [
+        {
+          id: 'svc_wu_policy_blocked',
+          domain: 'update_store',
+          severity: 'info',
+          titleKo: 'WSUS 정책 잠금',
+          titleEn: 'WSUS Policy Locked',
+          evidenceKo: 'WUServer set',
+          evidenceEn: 'WUServer set',
+          impactKo: '관리 정책',
+          impactEn: 'Managed policy',
+          recommendedFixKey: 'fixWuReset',
+          needsReboot: false,
+          safeToBatch: false,
+          policyLocked: true,
+          policyLockReasonKo: '조직 GPO 관리 중',
+          policyLockReasonEn: 'Managed by org GPO'
+        }
+      ]
+    };
+
+    const md = formatDiagnosticReportMarkdown(report, true, null, [saved]);
+    assert.ok(md.includes('긴급 보안 패치 확인'));
+
+    const html = formatDiagnosticReportHtml(report, true, null, undefined, [saved]);
+    assert.ok(html.includes('긴급 보안 패치 확인'));
+
+    const csv = formatDiagnosticReportCsv(report, true, [saved]);
+    assert.ok(csv.includes('긴급 보안 패치 확인'));
+
+    const parsed = parsePortableReportBundle(buildPortableReportBundle(report, '0.22.0', null, [saved]));
+    assert.equal(parsed.ok, true);
+    if (parsed.ok) {
+      assert.ok(parsed.policyOverrides?.[0].reasonNote?.startsWith('긴급 보안 패치 확인'));
+    }
+
+    clearPolicyLockOverrides();
+  });
+
+  it('TS-30-2: wires unlockReasonNote input and drawer search/CSV column', () => {
+    const auditViewCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticIssuesAuditView.tsx'),
+      'utf8'
+    );
+    assert.ok(auditViewCode.includes('unlockReasonNote'));
+    assert.ok(auditViewCode.includes('사유 메모 (선택)'));
+
+    const drawerCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticPolicyOverrideDrawer.tsx'),
+      'utf8'
+    );
+    assert.ok(drawerCode.includes('점검자 메모'));
+    assert.ok(drawerCode.includes('entry.reasonNote'));
+  });
+});
+
+describe('TS-31: Simple Mode default & Expert Mode toggle', () => {
+  it('TS-31-1: defaults uiMode to simple, persists expert/simple switches, and normalizes invalid input', () => {
+    const store = useAppStore.getState();
+    assert.equal(store.uiMode, 'simple');
+
+    store.setUiMode('expert');
+    assert.equal(useAppStore.getState().uiMode, 'expert');
+    assert.equal(safeStorage.getItem('ahbiyout_ui_mode'), 'expert');
+
+    store.setUiMode('invalid' as 'simple');
+    assert.equal(useAppStore.getState().uiMode, 'simple');
+    assert.equal(safeStorage.getItem('ahbiyout_ui_mode'), 'simple');
+  });
+
+  it('TS-31-2: wires Simple/Expert toggle in header and gates expert controls across shell and panels', () => {
+    const headerCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'EngineerMenuBar.tsx'),
+      'utf8'
+    );
+    assert.ok(headerCode.includes("setUiMode('simple')"));
+    assert.ok(headerCode.includes("setUiMode('expert')"));
+    assert.ok(headerCode.includes('간단'));
+    assert.ok(headerCode.includes('전문가'));
+
+    const appCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'App.tsx'), 'utf8');
+    assert.ok(appCode.includes("uiMode === 'expert'"));
+    assert.ok(appCode.includes('<CommandTerminal'));
+
+    const panelCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'),
+      'utf8'
+    );
+    assert.ok(panelCode.includes('isExpertMode'));
+    assert.ok(panelCode.includes('전문가 도구 열기'));
+    assert.ok(panelCode.includes("resultsViewTab === 'recovery'"));
+    assert.ok(panelCode.split('\n').length < 3500);
+
+    const extraCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'tabs', 'ExtraTab.tsx'),
+      'utf8'
+    );
+    assert.ok(extraCode.includes('isExpertMode'));
+  });
+});

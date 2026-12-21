@@ -122,8 +122,10 @@ const ExtraTab: React.FC<MiscTabProps> = ({
     setPostRebootContinueRequest,
     postRebootCollection,
     patchPostRebootCollection,
-    setPostRebootCollection
+    setPostRebootCollection,
+    uiMode
   } = useAppStore();
+  const isExpertMode = uiMode === 'expert';
   const {
     issues: wizardIssues,
     status: knowledgeStatus,
@@ -2596,7 +2598,8 @@ const ExtraTab: React.FC<MiscTabProps> = ({
                 )}
               </div>
 
-              {/* Source Filter + Layout & Sync Controls */}
+              {/* Source Filter + Layout & Sync Controls (Expert Mode) */}
+              {isExpertMode && (
               <div className="flex flex-wrap items-center gap-2">
                 {/* Unified Source Filter */}
                 <div className={`flex items-center p-0.5 rounded-xl border ${
@@ -2707,6 +2710,7 @@ const ExtraTab: React.FC<MiscTabProps> = ({
                   <span>{knowledgeStatus === 'syncing' ? (lang === 'KO' ? '동기화 중...' : 'Syncing...') : (lang === 'KO' ? '지식베이스 동기화' : 'Sync KB')}</span>
                 </button>
               </div>
+              )}
             </div>
 
             {/* Category Filter Bar + Knowledge Base Sync Metadata */}
@@ -2796,6 +2800,8 @@ const ExtraTab: React.FC<MiscTabProps> = ({
               )}
 
               <div className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-mono tabular-nums whitespace-nowrap ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
+                {isExpertMode && (
+                  <>
                 <span>
                   {lang === 'KO'
                     ? `지식베이스 ${wizardIssues.length}건 · ${
@@ -2842,6 +2848,8 @@ const ExtraTab: React.FC<MiscTabProps> = ({
                   </>
                 )}
                 <span aria-hidden="true">·</span>
+                  </>
+                )}
                 <span>{lang === 'KO' ? `표시 중 ${totalVisibleCatalogCount}개` : `Showing ${totalVisibleCatalogCount}`}</span>
               </div>
             </div>

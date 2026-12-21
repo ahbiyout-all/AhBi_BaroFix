@@ -56,6 +56,7 @@ import { DiagnosticScopeConfigSection } from '@/components/diagnostics/Diagnosti
 import { DiagnosticRecoveryTab } from '@/components/diagnostics/DiagnosticRecoveryTab';
 import { DiagnosticPreFlightBar } from '@/components/diagnostics/DiagnosticPreFlightBar';
 import { DiagnosticPolicyOverrideDrawer } from '@/components/diagnostics/DiagnosticPolicyOverrideDrawer';
+import { DiagnosticScanProgressPanel } from '@/components/diagnostics/DiagnosticScanProgressPanel';
 import {
   DiagnosticVerificationSummary,
   type DiagnosticVerifySummaryData,
@@ -316,8 +317,11 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     postRebootContinueRequest,
     setPostRebootContinueRequest,
     patchPostRebootCollection,
-    setActiveTaskLock
+    setActiveTaskLock,
+    uiMode,
+    setUiMode
   } = useAppStore();
+  const isExpertMode = uiMode === 'expert';
   const wizardIssues = useKnowledgeStore((s) => s.issues);
   const openModal = useModalStore((s) => s.openModal);
   const helpMap: Record<string, HelpItem> = isKo ? HELP_DATA : HELP_DATA_EN;
@@ -588,6 +592,10 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (!isExpertMode && resultsViewTab === 'recovery') setResultsViewTab('summary');
+  }, [isExpertMode, resultsViewTab]);
 
   useEffect(() => {
     setBaselineState(readRemediationBaseline());
@@ -1829,7 +1837,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     });
   }, [policyOverrides, importedBundleState, report]);
 
-  const handleUnlockPolicyIssue = (issueId: string) => {
+  const handleUnlockPolicyIssue = (issueId: string, reasonNote?: string) => {
     if (phase === 'applying' || phase === 'verifying') return;
     setUnlockedPolicyIssueIds((prev) => (prev.includes(issueId) ? prev : [...prev, issueId]));
     const target = report?.issues.find((i) => i.id === issueId);
@@ -1841,7 +1849,8 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
         reportId: report?.id,
         action: 'unlocked',
         policyReasonKo: target.policyLockReasonKo,
-        policyReasonEn: target.policyLockReasonEn
+        policyReasonEn: target.policyLockReasonEn,
+        ...(reasonNote ? { reasonNote } : {})
       });
       setPolicyOverrides(listPolicyLockOverrides());
     }
@@ -2559,6 +2568,8 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
               </button>
             )}
 
+            {isExpertMode ? (
+              <>
             <button
               type="button"
               onClick={() => setShowBsodLookup((prev) => !prev)}
@@ -2669,6 +2680,17 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
               <Upload className="w-3.5 h-3.5" />
               <span>{isKo ? '리포트 불러오기' : 'Import JSON'}</span>
             </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setUiMode('expert')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-xl border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${isLight ? 'bg-slate-50 border-slate-300 text-indigo-700 hover:bg-indigo-50' : 'bg-white/5 border-white/15 text-indigo-300 hover:bg-indigo-500/15'}`}
+              >
+                <Wrench className="w-3.5 h-3.5" />
+                <span>{isKo ? '전문가 도구 열기' : 'Open Expert Tools'}</span>
+              </button>
+            )}
           </div>
 
           {report && phase !== 'scanning' && (
@@ -2685,6 +2707,8 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
                 {copiedSummary ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
                 <span>{copiedSummary ? (isKo ? '복사됨' : 'Copied') : (isKo ? '요약 복사' : 'Copy')}</span>
               </button>
+              {isExpertMode && (
+                <>
               <button
                 type="button"
                 onClick={handleExportMarkdown}
@@ -2733,12 +2757,15 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
                 <Download className="w-3.5 h-3.5" />
                 <span>CSV</span>
               </button>
+                </>
+              )}
             </div>
           )}
         </div>
       </div>
 
       <div className={`px-5 pb-5 pt-4 border-t space-y-5 ${isLight ? 'border-slate-200' : 'border-white/10'}`}>
+        {(isExpertMode || runtimeCtx.isOfflineTarget || runtimeCtx.isWinPE) && (
         <DiagnosticPreFlightBar
           isLight={isLight}
           isKo={isKo}
@@ -2784,7 +2811,9 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
             });
           }}
         />
+        )}
 
+        {isExpertMode && (
         <DiagnosticPolicyOverrideDrawer
           isOpen={showPolicyOverrideDrawer}
           isLight={isLight}
@@ -2798,6 +2827,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
           }}
           onClose={() => setShowPolicyOverrideDrawer(false)}
         />
+        )}
 
         {/* One-Click Instant Launch Presets + Dynamic Estimated Duration */}
         <DiagnosticPresetsBar
@@ -2813,7 +2843,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
         />
 
         {/* Offline Windows Drive Selection & Registry Hive Mount Diagnostics Drawer */}
-        {showHiveAudit && (
+        {isExpertMode && showHiveAudit && (
           <OfflineHiveAuditDrawer
             isLight={isLight}
             isKo={isKo}
@@ -2915,7 +2945,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
         )}
 
         {/* Collapsible BSOD Stop Code Lookup Drawer */}
-        {showBsodLookup && (
+        {isExpertMode && showBsodLookup && (
           <BsodLookupDrawer
             isLight={isLight}
             isKo={isKo}
@@ -2933,6 +2963,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
           />
         )}
 
+        {isExpertMode && (
         <DiagnosticScopeConfigSection
           isLight={isLight}
           isKo={isKo}
@@ -2960,6 +2991,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
           onToggleScopeDomainDetails={handleToggleScopeDomainDetails}
           onToggleAllScopeProbes={handleToggleAllScopeProbes}
         />
+        )}
 
         {/* Post-Reboot OS Stabilization Countdown Card */}
         {stabilizeWait && (() => {
@@ -3048,152 +3080,21 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
           );
         })()}
 
-        {/* Scanning / Verifying Progress Bar + Live Parallel Domain Matrix & Elapsed Timer */}
-        {(phase === 'scanning' || phase === 'verifying') && (() => {
-          const activeList = scanProgress.activeDomains.length > 0
-            ? scanProgress.activeDomains
-            : scanProgress.currentDomain
-            ? [scanProgress.currentDomain]
-            : [];
-          const activeNames = activeList
-            .map((id) => {
-              const m = SCAN_DOMAINS_META.find((d) => d.id === id);
-              return m ? (isKo ? m.titleKo.split('·')[0].trim() : m.titleEn.split(',')[0].trim()) : id;
-            })
-            .join(', ');
-          const orderedTargets = scanningDomainsOrder.length > 0 ? scanningDomainsOrder : selectedDomains;
-          const completedByDomain = new Map(streamingDomains.map((sd) => [sd.domain, sd]));
-
-          return (
-            <div
-              role="status"
-              aria-live="polite"
-              className={`p-4 rounded-xl border space-y-3 ${
-                isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/70 border-white/10'
-              }`}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="inline-flex items-center gap-2 font-semibold min-w-0">
-                  <Loader2 className="w-4 h-4 animate-spin text-emerald-500 shrink-0" />
-                  <span className="truncate">
-                    {phase === 'verifying'
-                      ? (isKo ? '해결 후 병렬 재검증 중' : 'Verification rescan')
-                      : (isKo ? '병렬 점검 진행 중' : 'Parallel scan running')}
-                    {activeNames ? `: ${activeNames}` : ''}
-                  </span>
-                </span>
-                <div className="inline-flex items-center gap-2.5 font-mono tabular-nums shrink-0">
-                  <span className={`text-[11px] ${mutedText}`}>
-                    {isKo ? `경과 ${formatElapsedTimer(scanElapsedMs)}` : `Elapsed ${formatElapsedTimer(scanElapsedMs)}`}
-                  </span>
-                  <span aria-hidden="true" className={mutedText}>·</span>
-                  <span className="font-bold">
-                    {scanProgress.percent}% ({scanProgress.completedCount}/{scanProgress.totalCount})
-                  </span>
-                </div>
-              </div>
-
-              <div className={`w-full h-2 rounded-full overflow-hidden ${isLight ? 'bg-slate-200' : 'bg-white/10'}`}>
-                <div
-                  className="h-full bg-emerald-500 transition-all duration-150"
-                  style={{ width: `${Math.max(8, scanProgress.percent)}%` }}
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-1">
-                {orderedTargets.map((domId) => {
-                  const meta = SCAN_DOMAINS_META.find((m) => m.id === domId);
-                  const shortTitle = meta
-                    ? isKo
-                      ? meta.titleKo.split('·')[0].trim()
-                      : meta.titleEn.split(',')[0].trim()
-                    : domId;
-                  const completed = completedByDomain.get(domId);
-                  const state = completed
-                    ? 'done'
-                    : scanProgress.domainStates[domId] || 'pending';
-
-                  return (
-                    <div
-                      key={domId}
-                      className={`px-3 py-2 rounded-lg border text-[11px] flex items-center justify-between gap-2 transition-colors ${
-                        state === 'done'
-                          ? isLight
-                            ? 'bg-white border-emerald-300 text-slate-900'
-                            : 'bg-slate-900 border-emerald-500/35 text-slate-100'
-                          : state === 'running'
-                          ? isLight
-                            ? 'bg-indigo-50/70 border-indigo-300 text-indigo-950'
-                            : 'bg-indigo-950/35 border-indigo-500/40 text-indigo-100'
-                          : isLight
-                          ? 'bg-white/70 border-slate-200 text-slate-500'
-                          : 'bg-slate-900/50 border-white/10 text-slate-400'
-                      }`}
-                    >
-                      <span className="inline-flex items-center gap-1.5 min-w-0">
-                        {state === 'done' ? (
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                        ) : state === 'running' ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-500 shrink-0" />
-                        ) : (
-                          <Clock className="w-3.5 h-3.5 opacity-55 shrink-0" />
-                        )}
-                        <span className="truncate font-semibold">{shortTitle}</span>
-                      </span>
-                      <span
-                        className={`font-mono tabular-nums shrink-0 font-bold ${
-                          completed
-                            ? completed.issues.length > 0
-                              ? isLight
-                                ? 'text-amber-700'
-                                : 'text-amber-300'
-                              : isLight
-                              ? 'text-emerald-700'
-                              : 'text-emerald-400'
-                            : ''
-                        }`}
-                      >
-                        {completed
-                          ? `${completed.healthyCount}/${completed.totalChecks}${completed.issues.length > 0 ? ` · ${completed.issues.length}!` : ''}`
-                          : state === 'running'
-                          ? (isKo ? '점검 중' : 'Running')
-                          : (isKo ? '대기' : 'Queued')}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          );
-        })()}
-
-        {/* Active Batch Remediation Progress Bar */}
-        {phase === 'applying' && applyProgress && (
-          <div
-            role="status"
-            aria-live="polite"
-            className={`p-4 rounded-xl border space-y-2.5 ${
-              isLight ? 'bg-indigo-50/70 border-indigo-300 text-indigo-950' : 'bg-indigo-950/35 border-indigo-500/35 text-indigo-100'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2 text-xs font-semibold">
-              <span className="inline-flex items-center gap-2 min-w-0">
-                <Loader2 className="w-4 h-4 animate-spin text-indigo-500 shrink-0" />
-                <span className="truncate">
-                  {isKo ? `해결 적용 중: ${applyProgress.currentTitle}` : `Applying fix: ${applyProgress.currentTitle}`}
-                </span>
-              </span>
-              <span className="font-mono tabular-nums shrink-0">
-                {applyProgress.currentIndex}/{applyProgress.totalCount}
-              </span>
-            </div>
-            <div className={`w-full h-2 rounded-full overflow-hidden ${isLight ? 'bg-indigo-200' : 'bg-white/10'}`}>
-              <div
-                className="h-full bg-indigo-500 transition-all duration-150"
-                style={{ width: `${Math.round((applyProgress.currentIndex / applyProgress.totalCount) * 100)}%` }}
-              />
-            </div>
-          </div>
+        {/* Scanning / Verifying / Applying Progress Matrix */}
+        {(phase === 'scanning' || phase === 'verifying' || phase === 'applying') && (
+          <DiagnosticScanProgressPanel
+            isLight={isLight}
+            isKo={isKo}
+            mutedText={mutedText}
+            phase={phase}
+            scanProgress={scanProgress}
+            scanElapsedMs={scanElapsedMs}
+            scanningDomainsOrder={scanningDomainsOrder}
+            selectedDomains={selectedDomains}
+            streamingDomains={streamingDomains}
+            formatElapsedTimer={formatElapsedTimer}
+            applyProgress={applyProgress}
+          />
         )}
 
         {/* Post-Apply Verification Result Summary */}
@@ -3372,6 +3273,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
                       : `Details & Audit (${activeReportIssues.length})`}
                   </span>
                 </button>
+                {isExpertMode && (
                 <button
                   type="button"
                   role="tab"
@@ -3390,6 +3292,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
                   <Wrench className="w-3.5 h-3.5" />
                   <span>{isKo ? '백업 롤백 · WinPE 복구' : 'Rollback & WinPE Boot'}</span>
                 </button>
+                )}
               </div>
               <span className={`px-2 text-[11px] font-mono tabular-nums ${mutedText}`}>
                 {report.overallHealthScore}/100 · {report.totalHealthy}/{report.totalChecks}
@@ -3508,7 +3411,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
               />
             )}
 
-            {resultsViewTab === 'recovery' && (
+            {isExpertMode && resultsViewTab === 'recovery' && (
               <DiagnosticRecoveryTab
                 isLight={isLight}
                 isKo={isKo}

@@ -1,7 +1,7 @@
 # 🧪 AhBi_BaroFix 단위 테스트 시나리오 (Unit Test Scenarios)
 
-**문서 식별자**: `DOC-AHBI-TEST-SCENARIOS-v0.21.0`  
-**기준 버전**: AhBi_BaroFix v0.21.0  
+**문서 식별자**: `DOC-AHBI-TEST-SCENARIOS-v0.23.0`  
+**기준 버전**: AhBi_BaroFix v0.23.0  
 **테스트 러너**: `npm test` (`scripts/run_unit_tests.mjs` ➔ `esbuild` TS 번들 + Node.js `node:test` / `node:assert/strict`)  
 **테스트 스위트 경로**: `tests/core.unit.test.ts`
 
@@ -39,6 +39,9 @@
 | **TS-26** | `environmentContextService.ts`, `diagnosticReportFormatter.ts`, `reportBundleService.ts`, `DiagnosticRecoveryTab.tsx`, `DiagnosticCommandPreviewModal.tsx` | 정책 수동 해제 감사 이력 저장·MD/HTML/CSV/JSON 리포트 표기 및 복구 탭·미리보기 모달 분리 검증 | 2 |
 | **TS-27** | `reportBundleService.ts`, `DiagnosticPolicyOverrideDrawer.tsx`, `DiagnosticIssuesAuditView.tsx`, `AutoDiagnosticsPanel.tsx` | 불러온 JSON 리포트 `policyOverrides` 보존·검증, 정책 해제 감사 이력 조회·필터·CSV·비우기 패널 및 UI 배지 연동 검증 | 2 |
 | **TS-28** | `offlineHiveDiagnostics.ts`, `OfflineHiveAuditDrawer.tsx`, `DiagnosticPreFlightBar.tsx`, `DiagnosticVerificationSummary.tsx`, `AutoDiagnosticsPanel.tsx` | 오프라인 하이브 CSV/HTML 보안 내보내기, 기준선 이력 개별 삭제·2단계 비우기 및 사전 준비 바·재검증 요약 분리 경량화 검증 | 2 |
+| **TS-29** | `offlineHiveReportFormatter.ts`, `offlineHiveDiagnostics.ts`, `OfflineHiveAuditDrawer.tsx`, `DiagnosticScanProgressPanel.tsx`, `AutoDiagnosticsPanel.tsx` | 하이브 포매터·파서 모듈 분리(재내보내기 호환), 하이브 검색/상태/이상 항목만 필터 및 스캔 진행 매트릭스 분리 경량화 검증 | 2 |
+| **TS-30** | `environmentContextService.ts`, `DiagnosticIssuesAuditView.tsx`, `DiagnosticPolicyOverrideDrawer.tsx`, `diagnosticReportFormatter.ts`, `reportBundleService.ts` | 정책 잠금 수동 해제 선택형 사유 메모(200자 정제·저장), UI 입력·검색·CSV 및 MD/HTML/CSV/JSON 리포트 반영 검증 | 2 |
+| **TS-31** | `useAppStore.ts`, `EngineerMenuBar.tsx`, `App.tsx`, `AutoDiagnosticsPanel.tsx`, `ExtraTab.tsx` | 간단 모드 기본 시작·`uiMode` 저장/정규화 및 상단 토글 기반 전문가 도구·범위·터미널·카탈로그 고급 옵션 분기 검증 | 2 |
 
 ---
 
@@ -183,5 +186,13 @@
 ### TS-28. 오프라인 하이브 CSV·HTML 내보내기, 이력 관리 및 대형 패널 분리 (`offlineHiveDiagnostics.ts`, `OfflineHiveAuditDrawer.tsx`, `DiagnosticPreFlightBar.tsx`, `DiagnosticVerificationSummary.tsx`)
 - **TS-28-1 (CSV/HTML 보안 내보내기 및 개별 이력 삭제)**: `formatHiveAuditReportCsv`(UTF-8 BOM·수식 인젝션 방어), `formatHiveAuditReportHtml`(XSS 이스케이프), `deleteHiveAuditHistoryEntry` 동작을 검증한다.
 - **TS-28-2 (UI 연동 및 패널 경량화)**: `OfflineHiveAuditDrawer.tsx` 내 CSV/HTML 버튼·선택 삭제·2단계 비우기와 `DiagnosticPreFlightBar.tsx`/`DiagnosticVerificationSummary.tsx` 분리 후 `AutoDiagnosticsPanel.tsx` 경량화를 검증한다.
+
+### TS-29. 하이브 리포트 포매터 분리, 필터 UI 및 스캔 진행 매트릭스 분리 (`offlineHiveReportFormatter.ts`, `OfflineHiveAuditDrawer.tsx`, `DiagnosticScanProgressPanel.tsx`)
+- **TS-29-1 (포매터 분리·재내보내기 호환)**: `offlineHiveReportFormatter.ts` 존재 및 `offlineHiveDiagnostics.ts` 경량화·재내보내기 함수 호환을 검증한다.
+- **TS-29-2 (필터 UI 및 진행 매트릭스 분리)**: `OfflineHiveAuditDrawer.tsx`의 검색어·상태 필터·이상 항목만 보기 토글과 `DiagnosticScanProgressPanel.tsx` 분리 후 `AutoDiagnosticsPanel.tsx` 경량화를 검증한다.
+
+### TS-30. 정책 잠금 수동 해제 선택형 사유 메모 (`environmentContextService.ts`, `DiagnosticIssuesAuditView.tsx`, `DiagnosticPolicyOverrideDrawer.tsx`, `diagnosticReportFormatter.ts`, `reportBundleService.ts`)
+- **TS-30-1 (사유 메모 정제·저장·전 포맷 반영)**: `recordPolicyLockOverride`의 `reasonNote` 공백 제거/200자 제한 및 MD/HTML/CSV/JSON 번들 전 포맷 표기를 검증한다.
+- **TS-30-2 (UI 입력·감사 드로어 연동)**: `DiagnosticIssuesAuditView.tsx`의 `사유 메모 (선택)` 입력과 `DiagnosticPolicyOverrideDrawer.tsx`의 `점검자 메모` 검색·CSV 열 연동을 검증한다.
 
 

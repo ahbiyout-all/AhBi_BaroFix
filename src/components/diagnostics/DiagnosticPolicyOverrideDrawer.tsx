@@ -28,8 +28,8 @@ const escapeCsvField = (value: unknown): string => {
 
 const downloadOverrideCsv = (entries: (PolicyLockOverrideEntry & { source: 'local' | 'imported' })[], isKo: boolean) => {
   const header = isKo
-    ? ['출처', '시각', '작업', '항목 ID', '항목명', '정책 사유', '리포트 ID']
-    : ['Source', 'Timestamp', 'Action', 'Issue ID', 'Title', 'Policy Reason', 'Report ID'];
+    ? ['출처', '시각', '작업', '항목 ID', '항목명', '정책 사유', '점검자 메모', '리포트 ID']
+    : ['Source', 'Timestamp', 'Action', 'Issue ID', 'Title', 'Policy Reason', 'Reason Note', 'Report ID'];
   const rows = [
     header,
     ...entries.map((e) => [
@@ -39,6 +39,7 @@ const downloadOverrideCsv = (entries: (PolicyLockOverrideEntry & { source: 'loca
       e.issueId,
       isKo ? e.titleKo : e.titleEn,
       isKo ? e.policyReasonKo || '' : e.policyReasonEn || '',
+      e.reasonNote || '',
       e.reportId || ''
     ])
   ];
@@ -89,6 +90,7 @@ export const DiagnosticPolicyOverrideDrawer: React.FC<DiagnosticPolicyOverrideDr
         entry.titleEn,
         entry.policyReasonKo || '',
         entry.policyReasonEn || '',
+        entry.reasonNote || '',
         entry.reportId || ''
       ].some((field) => field.toLowerCase().includes(q));
     });
@@ -300,6 +302,11 @@ export const DiagnosticPolicyOverrideDrawer: React.FC<DiagnosticPolicyOverrideDr
                 {(entry.policyReasonKo || entry.policyReasonEn) && (
                   <div className={`text-[11px] ${mutedText}`}>
                     {isKo ? entry.policyReasonKo || entry.policyReasonEn : entry.policyReasonEn || entry.policyReasonKo}
+                  </div>
+                )}
+                {entry.reasonNote && (
+                  <div className={`text-[11px] font-medium ${isLight ? 'text-sky-800' : 'text-sky-300'}`}>
+                    {isKo ? `메모: ${entry.reasonNote}` : `Note: ${entry.reasonNote}`}
                   </div>
                 )}
               </div>

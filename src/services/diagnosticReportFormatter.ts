@@ -151,7 +151,9 @@ export const formatDiagnosticReportMarkdown = (
       }
       if (isOverridden && latestOverride) {
         lines.push(
-          `- ${isKo ? '수동 해제 일시' : 'Manual Override At'}: ${formatOverrideTime(latestOverride.unlockedAt)}`
+          `- ${isKo ? '수동 해제 일시' : 'Manual Override At'}: ${formatOverrideTime(latestOverride.unlockedAt)}${
+            latestOverride.reasonNote ? ` · ${isKo ? '사유' : 'Reason'}: ${latestOverride.reasonNote}` : ''
+          }`
         );
       }
       lines.push(`- ${isKo ? '연결 해결 키' : 'Recommended Fix Key'}: \`${issue.recommendedFixKey}\``);
@@ -171,7 +173,9 @@ export const formatDiagnosticReportMarkdown = (
           ? '다시 잠금'
           : 'RELOCKED';
       lines.push(
-        `- ${idx + 1}. [${actionLabel}] ${isKo ? ov.titleKo : ov.titleEn} (\`${ov.issueId}\`) · ${formatOverrideTime(ov.unlockedAt)}`
+        `- ${idx + 1}. [${actionLabel}] ${isKo ? ov.titleKo : ov.titleEn} (\`${ov.issueId}\`) · ${formatOverrideTime(ov.unlockedAt)}${
+          ov.reasonNote ? ` · ${isKo ? '메모' : 'Note'}: ${ov.reasonNote}` : ''
+        }`
       );
     });
     lines.push('');
@@ -272,7 +276,9 @@ export const formatDiagnosticReportHtml = (
             <td>${idx + 1}</td>
             <td><span class="tag tag-${escapeHtml(i.severity)}">${escapeHtml(i.severity.toUpperCase())}</span>${
                 isOverridden
-                  ? `<div class="sub"><strong>${escapeHtml(isKo ? '정책 수동 해제됨' : 'POLICY OVERRIDDEN')}</strong> (${escapeHtml(formatOverrideTime(latestOverride!.unlockedAt))})</div>`
+                  ? `<div class="sub"><strong>${escapeHtml(isKo ? '정책 수동 해제됨' : 'POLICY OVERRIDDEN')}</strong> (${escapeHtml(formatOverrideTime(latestOverride!.unlockedAt))}${
+                      latestOverride!.reasonNote ? ` · ${escapeHtml(latestOverride!.reasonNote)}` : ''
+                    })</div>`
                   : i.policyLocked
                   ? `<div class="sub"><strong>${escapeHtml(isKo ? '정책 잠금 제외' : 'POLICY LOCKED')}</strong></div>`
                   : ''
@@ -511,7 +517,9 @@ export const formatDiagnosticReportCsv = (
     const latestOverride = overrideMap.get(issue.id);
     const policyCell =
       issue.policyLocked && latestOverride?.action === 'unlocked'
-        ? `OVERRIDDEN (${formatOverrideTime(latestOverride.unlockedAt)})`
+        ? `OVERRIDDEN (${formatOverrideTime(latestOverride.unlockedAt)})${
+            latestOverride.reasonNote ? ` - ${latestOverride.reasonNote}` : ''
+          }`
         : issue.policyLocked
         ? 'YES'
         : 'NO';
