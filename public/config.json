@@ -1,6 +1,6 @@
 {
   "appName": "AhBi_BaroFix",
-  "version": "0.31.0",
+  "version": "0.32.0",
   "architecture": "all_in_one_standalone",
   "defaultApp": "allinone",
   "modules": [

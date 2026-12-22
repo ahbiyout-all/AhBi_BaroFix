@@ -230,3 +230,7 @@
 ### TS-39. 출고 검수 체크리스트 항목 개별 제외·복원 (`deliveryInspectionService.ts`, `DeliveryReportTab.tsx`)
 - **TS-39-1 (판정·일괄 처리·출력 생략 및 저장)**: 제외 항목이 `computeDeliveryVerdict`, 일괄 상태 변경, `fillDefaultChecklistNotes`, A4 HTML/TXT에서 생략되고 기본 제외 목록·사용자 프리셋 `excludedIds`에 보존되는지 검증한다.
 - **TS-39-2 (UI 제외·복원 바 연동)**: `DeliveryReportTab.tsx`의 `exclude-item-btn-*`, `delivery-excluded-items-bar`, 개별/전체 복원 및 기본 저장 연동을 검증한다.
+
+### TS-40. 출고 검수 보고서 A4 PDF 내보내기 및 미리보기 모달 (`main.js`, `preload.js`, `systemApi.ts`, `deliveryInspectionService.ts`, `DeliveryReportTab.tsx`)
+- **TS-40-1 (파일명 정제 및 A4 PDF/인쇄 CSS)**: `buildDeliveryPdfFilename`의 특수문자 제거·확장자 보장과 `formatDeliveryCertificateHtml`의 `@page A4 portrait`, `print-color-adjust: exact`, `break-inside: avoid`, `thead` 반복 및 보증 문구 줄바꿈 유지를 검증한다.
+- **TS-40-2 (보안 PDF IPC·폴백·미리보기 UI 연동)**: `main.js` `export-html-to-pdf`(`javascript: false`, `printToPDF`), `preload.js` 브리지, `systemApi.ts` `fallbackToPrint`, `DeliveryReportTab.tsx`의 `delivery-preview-button`, `delivery-export-pdf-button`, `delivery-preview-modal`(`sandbox=""`) 및 `window.open` 미사용을 검증한다.

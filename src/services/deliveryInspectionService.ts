@@ -1601,6 +1601,27 @@ const getStatusLabel = (status: DeliveryCheckStatus, isKo: boolean): string => {
   }
 };
 
+export const buildDeliveryPdfFilename = (
+  order: Pick<DeliveryOrderMeta, 'certificateNo' | 'customerName' | 'inspectionDate'>,
+  isKo: boolean = true
+): string => {
+  const cleanPart = (raw: string | undefined, maxLen: number): string =>
+    String(raw || '')
+      .trim()
+      .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_')
+      .replace(/\s+/g, '_')
+      .replace(/_+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, maxLen);
+
+  const prefix = isKo ? '출고검수서' : 'PC_Delivery_Report';
+  const datePart = cleanPart(String(order.inspectionDate || '').replace(/-/g, ''), 12);
+  const customerPart = cleanPart(order.customerName, 24);
+  const certPart = cleanPart(order.certificateNo, 36) || 'certificate';
+  const parts = [prefix, datePart, customerPart, certPart].filter(Boolean);
+  return `${parts.join('_')}.pdf`;
+};
+
 export const formatDeliveryCertificateHtml = (
   record: Pick<
     DeliveryInspectionRecord,
@@ -1813,16 +1834,20 @@ export const formatDeliveryCertificateHtml = (
   <meta charset="UTF-8" />
   <title>${escapeHtml(isKo ? `출고 검수 확인서 - ${order.certificateNo}` : `PC Delivery Certificate - ${order.certificateNo}`)}</title>
   <style>
-    @page { size: A4 portrait; margin: 12mm; }
+    @page { size: A4 portrait; margin: 10mm 11mm; }
     * { box-sizing: border-box; }
+    html, body {
+      print-color-adjust: exact;
+      -webkit-print-color-adjust: exact;
+    }
     body {
       font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
       color: #0f172a;
       background: #ffffff;
       margin: 0;
-      padding: 16px;
-      font-size: 12px;
-      line-height: 1.45;
+      padding: 14px;
+      font-size: 11px;
+      line-height: 1.38;
     }
     .sheet { max-width: 780px; margin: 0 auto; }
     .header {
@@ -1830,69 +1855,107 @@ export const formatDeliveryCertificateHtml = (
       justify-content: space-between;
       align-items: flex-start;
       border-bottom: 2.5px solid #0f172a;
-      padding-bottom: 12px;
-      margin-bottom: 14px;
+      padding-bottom: 9px;
+      margin-bottom: 10px;
     }
-    .title { font-size: 21px; font-weight: 900; letter-spacing: -0.02em; margin: 0 0 4px 0; }
-    .subtitle { font-size: 11px; color: #475569; margin: 0; }
-    .shop-meta { text-align: right; font-size: 11px; color: #334155; }
-    .shop-name { font-size: 14px; font-weight: 800; color: #0f172a; }
+    .title { font-size: 19px; font-weight: 900; letter-spacing: -0.02em; margin: 0 0 3px 0; }
+    .subtitle { font-size: 10.5px; color: #475569; margin: 0; }
+    .shop-meta { text-align: right; font-size: 10.5px; color: #334155; }
+    .shop-name { font-size: 13px; font-weight: 800; color: #0f172a; }
     .verdict-banner {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      padding: 11px 14px;
-      border-radius: 8px;
+      padding: 9px 13px;
+      border-radius: 7px;
       border: 1.5px solid ${verdictColor};
       background: ${verdictBg};
-      margin-bottom: 14px;
+      margin-bottom: 10px;
+      break-inside: avoid;
+      page-break-inside: avoid;
     }
-    .verdict-main { font-size: 15px; font-weight: 900; color: ${verdictColor}; }
-    .verdict-counts { font-size: 11.5px; color: #334155; font-weight: 600; }
-    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
+    .verdict-main { font-size: 14px; font-weight: 900; color: ${verdictColor}; }
+    .verdict-counts { font-size: 10.5px; color: #334155; font-weight: 600; }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 9px;
+      margin-bottom: 10px;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
     .card {
       border: 1px solid #cbd5e1;
       border-radius: 6px;
-      padding: 9px 11px;
+      padding: 7px 10px;
+      break-inside: avoid;
+      page-break-inside: avoid;
     }
-    .card-title { font-size: 11px; font-weight: 800; color: #334155; margin-bottom: 6px; text-transform: uppercase; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px; }
-    .kv-row { display: flex; gap: 8px; font-size: 11.5px; margin-bottom: 2px; }
-    .kv-key { color: #64748b; width: 88px; flex-shrink: 0; }
+    .card-title { font-size: 10.5px; font-weight: 800; color: #334155; margin-bottom: 5px; text-transform: uppercase; border-bottom: 1px solid #e2e8f0; padding-bottom: 3px; }
+    .kv-row { display: flex; gap: 6px; font-size: 10.5px; margin-bottom: 1.5px; }
+    .kv-key { color: #64748b; width: 84px; flex-shrink: 0; }
     .kv-val { color: #0f172a; font-weight: 600; word-break: break-word; }
-    .section { margin-bottom: 14px; }
-    .section-title { font-size: 12px; font-weight: 800; color: #0f172a; border-left: 3.5px solid #0f172a; padding-left: 8px; margin-bottom: 6px; }
-    table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
-    th, td { border: 1px solid #cbd5e1; padding: 6px 7px; vertical-align: middle; text-align: left; }
-    th { background: #f1f5f9; font-weight: 800; color: #1e293b; font-size: 11px; }
+    .section {
+      margin-bottom: 10px;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    .section-title { font-size: 11px; font-weight: 800; color: #0f172a; border-left: 3.5px solid #0f172a; padding-left: 7px; margin-bottom: 5px; }
+    table { width: 100%; border-collapse: collapse; font-size: 10.5px; }
+    thead { display: table-header-group; }
+    tr { break-inside: avoid; page-break-inside: avoid; }
+    th, td { border: 1px solid #cbd5e1; padding: 4.5px 6px; vertical-align: middle; text-align: left; }
+    th { background: #f1f5f9; font-weight: 800; color: #1e293b; font-size: 10px; }
     .scan-box {
       display: flex;
       flex-wrap: wrap;
-      gap: 14px;
+      gap: 12px;
       align-items: center;
       border: 1px solid #cbd5e1;
       border-radius: 6px;
-      padding: 8px 12px;
+      padding: 6px 10px;
       background: #f8fafc;
-      font-size: 11.5px;
+      font-size: 10.5px;
+      break-inside: avoid;
+      page-break-inside: avoid;
     }
-    .notes-list { margin: 6px 0 0 0; padding-left: 18px; font-size: 11px; color: #475569; }
+    .notes-list { margin: 5px 0 0 0; padding-left: 16px; font-size: 10px; color: #475569; }
     .remarks-box {
       border: 1px solid #cbd5e1;
       border-radius: 6px;
-      padding: 8px 11px;
-      min-height: 44px;
-      font-size: 11.5px;
+      padding: 7px 10px;
+      min-height: 36px;
+      font-size: 10.5px;
       white-space: pre-wrap;
       background: #ffffff;
     }
-    .sig-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 14px; }
-    .sig-box { border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px 12px; height: 74px; display: flex; flex-direction: column; justify-content: space-between; }
-    .sig-label { font-size: 11px; font-weight: 700; color: #475569; }
-    .sig-line { display: flex; justify-content: space-between; align-items: flex-end; font-size: 11.5px; color: #0f172a; }
-    .footer-note { margin-top: 12px; font-size: 10.5px; color: #64748b; text-align: center; border-top: 1px solid #e2e8f0; padding-top: 8px; }
+    .warranty-note {
+      margin-top: 5px;
+      font-size: 9.8px;
+      color: #475569;
+      white-space: pre-wrap;
+      line-height: 1.42;
+    }
+    .sig-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-top: 10px;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    .sig-box { border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px 11px; height: 64px; display: flex; flex-direction: column; justify-content: space-between; }
+    .sig-label { font-size: 10px; font-weight: 700; color: #475569; }
+    .sig-line { display: flex; justify-content: space-between; align-items: flex-end; font-size: 10.5px; color: #0f172a; }
+    .footer-note { margin-top: 9px; font-size: 9.5px; color: #64748b; text-align: center; border-top: 1px solid #e2e8f0; padding-top: 6px; }
     @media print {
-      body { padding: 0; }
-      tr { page-break-inside: avoid; }
+      html, body { padding: 0; background: #ffffff; }
+      .sheet { max-width: none; width: 100%; }
+      tr, .verdict-banner, .grid-2, .card, .section, .scan-box, .sig-grid {
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
+      thead { display: table-header-group; }
     }
   </style>
 </head>
@@ -1972,7 +2035,7 @@ export const formatDeliveryCertificateHtml = (
     <div class="section">
       <div class="section-title">${escapeHtml(isKo ? '특이사항 · 고객 안내 및 보증 규정' : 'Remarks & Warranty Terms')}</div>
       <div class="remarks-box">${escapeHtml(order.remarks || (isKo ? '특이사항 없음 — 정상 조립 및 Windows 설치 검수 완료되었습니다.' : 'No special remarks — PC assembly and Windows installation passed inspection.'))}</div>
-      ${warrantyText ? `<div style="margin-top:6px;font-size:10.5px;color:#475569;">${escapeHtml(warrantyText)}</div>` : ''}
+      ${warrantyText ? `<div class="warranty-note">${escapeHtml(warrantyText)}</div>` : ''}
     </div>
 
     <div class="sig-grid">

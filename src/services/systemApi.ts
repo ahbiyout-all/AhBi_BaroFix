@@ -2146,6 +2146,20 @@ export const systemApi = {
     return { success: false, error: "Not implemented" };
   },
 
+  exportHtmlToPdf: async (
+    filename: string,
+    html: string
+  ): Promise<{ success: boolean; path?: string; canceled?: boolean; fallbackToPrint?: boolean; error?: string }> => {
+    if (typeof window !== 'undefined' && window.electron && typeof window.electron.exportHtmlToPdf === 'function') {
+      try {
+        return await window.electron.exportHtmlToPdf({ filename, html });
+      } catch (error: any) {
+        return { success: false, error: error?.message || String(error) };
+      }
+    }
+    return { success: false, fallbackToPrint: true };
+  },
+
   quitApp: async () => {
     try {
       if (isTauri()) {

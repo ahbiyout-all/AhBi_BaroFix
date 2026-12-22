@@ -152,6 +152,7 @@ import {
   applyExcludedIdsToChecklist,
   applyScanReportToDeliveryDraft,
   buildPreviewStorageDevices,
+  buildDeliveryPdfFilename,
   clearDeliveryHistory,
   computeDeliveryVerdict,
   createDefaultDeliveryChecklist,
@@ -4080,5 +4081,83 @@ describe('TS-39: Delivery checklist item exclusion, restore & printout omission'
     assert.ok(tabCode.includes('loadExcludedChecklistItemIds'));
   });
 });
+
+describe('TS-40: Delivery certificate PDF export, A4 print CSS & sandboxed preview modal', () => {
+  it('TS-40-1: sanitizes PDF filenames and emits crisp A4 print CSS in formatDeliveryCertificateHtml', () => {
+    const koName = buildDeliveryPdfFilename(
+      {
+        inspectionDate: '2026-12-22',
+        customerName: '홍길동 / A:B*?"<>|',
+        certificateNo: 'BF-20261222-001'
+      },
+      true
+    );
+    assert.ok(koName.startsWith('출고검수서_20261222_'));
+    assert.ok(koName.endsWith('.pdf'));
+    assert.ok(!/[\\/:*?"<>|]/.test(koName));
+    assert.ok(koName.includes('BF-20261222-001'));
+
+    const enName = buildDeliveryPdfFilename(
+      {
+        inspectionDate: '2026-12-22',
+        customerName: 'Alice Kim',
+        certificateNo: 'BF-EN-99'
+      },
+      false
+    );
+    assert.equal(enName, 'PC_Delivery_Report_20261222_Alice_Kim_BF-EN-99.pdf');
+
+    const checklist = createDefaultDeliveryChecklist();
+    const html = formatDeliveryCertificateHtml(
+      {
+        shop: { ...createDefaultShopProfile(), warrantyTermsKo: '1년 무상\n소모품 제외' },
+        order: { ...createDefaultDeliveryOrder(), certificateNo: 'BF-PDF-01' },
+        specs: {
+          osLabel: 'Windows 11 Pro',
+          cpuModel: 'Core i5',
+          ramSummary: '32GB',
+          gpuSummary: 'RTX 4060',
+          boardModel: 'B760',
+          biosVersion: 'F1',
+          storageSummary: '1TB NVMe',
+          securityPosture: 'Secure Boot / TPM 2.0'
+        },
+        checklist,
+        verdict: computeDeliveryVerdict(checklist)
+      },
+      true
+    );
+
+    assert.ok(html.includes('@page { size: A4 portrait;'));
+    assert.ok(html.includes('print-color-adjust: exact;'));
+    assert.ok(html.includes('-webkit-print-color-adjust: exact;'));
+    assert.ok(html.includes('break-inside: avoid;'));
+    assert.ok(html.includes('thead { display: table-header-group; }'));
+    assert.ok(html.includes('white-space: pre-wrap;'));
+  });
+
+  it('TS-40-2: wires secure Electron printToPDF IPC, systemApi fallback, and sandboxed preview modal in DeliveryReportTab', () => {
+    const mainCode = fs.readFileSync(path.join(ROOT_DIR, 'main.js'), 'utf8');
+    assert.ok(mainCode.includes("ipcMain.handle('export-html-to-pdf'"));
+    assert.ok(mainCode.includes('printToPDF('));
+    assert.ok(mainCode.includes('javascript: false'));
+    assert.ok(mainCode.includes("pageSize: 'A4'"));
+
+    const preloadCode = fs.readFileSync(path.join(ROOT_DIR, 'preload.js'), 'utf8');
+    assert.ok(preloadCode.includes("exportHtmlToPdf: (data) => ipcRenderer.invoke('export-html-to-pdf', data)"));
+
+    const apiCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'systemApi.ts'), 'utf8');
+    assert.ok(apiCode.includes('exportHtmlToPdf: async'));
+    assert.ok(apiCode.includes('fallbackToPrint: true'));
+
+    const tabCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'tabs', 'DeliveryReportTab.tsx'), 'utf8');
+    assert.ok(tabCode.includes('delivery-preview-button'));
+    assert.ok(tabCode.includes('delivery-export-pdf-button'));
+    assert.ok(tabCode.includes('delivery-preview-modal'));
+    assert.ok(tabCode.includes('sandbox=""'));
+    assert.ok(!tabCode.includes('window.open'));
+  });
+});
+
 
 

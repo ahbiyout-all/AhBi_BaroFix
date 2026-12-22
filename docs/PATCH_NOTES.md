@@ -1,3 +1,21 @@
+# 🛠 AhBi_BaroFix v0.32.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.32.0 (Delivery Report A4 PDF Export & Preview Modal)
+- **배포일**: 2026년 12월 22일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 출고 검수 보고서 A4 PDF 즉시 내보내기 및 미리보기 (`main.js`, `preload.js`, `systemApi.ts`, `deliveryInspectionService.ts`, `DeliveryReportTab.tsx`)
+- **네이티브 A4 PDF 저장(`export-html-to-pdf`)**: Electron 데스크톱 환경에서 `printToPDF`를 통해 외부 라이브러리 추가 없이 선명한 한글 A4 PDF 파일을 즉시 저장할 수 있습니다. JavaScript가 비활성화된(`javascript: false`) 샌드박스 숨김 창으로 안전하게 렌더링한 뒤 임시 파일을 자동 정리합니다.
+- **웹/Tauri 안전 인쇄 폴백**: Electron 브리지가 없는 환경에서는 `window.open` 없이 숨김 `iframe` 인쇄 창을 열어 `[PDF로 저장]` 안내 메시지와 함께 즉시 PDF 출력이 가능합니다.
+- **인앱 A4 미리보기 모달 및 인쇄 CSS 고도화**: 출고 검수 탭 상단에 `A4 미리보기`·`PDF 내보내기` 버튼을 추가하고, `sandbox=""` 격리 미리보기 창에서 PDF 내보내기·A4 인쇄·HTML 저장을 바로 실행할 수 있습니다. `formatDeliveryCertificateHtml`의 A4 여백·배경색 유지(`print-color-adjust: exact`)·표 헤더 반복(`thead { display: table-header-group; }`)·섹션 분리 방지(`break-inside: avoid`)·줄바꿈 보증 문구(`white-space: pre-wrap`) 및 파일명 정제(`buildDeliveryPdfFilename`)도 함께 적용했습니다.
+
+### 2. 단위 테스트 확장 (`tests/core.unit.test.ts`, `docs/TEST_SCENARIOS.md`)
+- **`TS-40` (2종 추가, 총 103종)**: PDF 파일명 정제, A4 인쇄/PDF CSS 규칙, Electron `export-html-to-pdf` 보안 설정, `systemApi` 폴백, `DeliveryReportTab` 미리보기 모달(`sandbox=""`) 및 `window.open` 미사용을 검증하고 전체 버전을 `v0.32.0`으로 동기화했습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.31.0 (MINOR) 노트 (Patch Notes)
 
 ## 📅 패치 개요

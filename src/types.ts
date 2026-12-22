@@ -55,6 +55,7 @@ declare global {
     electron?: {
       runPowerShell: (command: string) => Promise<{ success: boolean; output?: string; error?: string }>;
       saveFile: (data: { filename: string, content: string, folder?: string }) => Promise<{ success: boolean; path?: string; error?: string }>;
+      exportHtmlToPdf?: (data: { filename: string; html: string }) => Promise<{ success: boolean; path?: string; canceled?: boolean; error?: string }>;
       getPath: (name: string) => Promise<string>;
       showOpenDialog: (options: any) => Promise<{ canceled: boolean; filePaths: string[] }>;
       showSaveDialog: (options: any) => Promise<{ canceled: boolean; filePath?: string }>;

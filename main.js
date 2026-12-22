@@ -666,6 +666,105 @@ ipcMain.handle('save-file', async (event, { filename, content, folder }) => {
   }
 });
 
+ipcMain.handle('export-html-to-pdf', async (event, { filename, html } = {}) => {
+  let pdfWin = null;
+  let tempHtmlPath = null;
+  try {
+    const rawHtml = String(html ?? '');
+    if (!rawHtml.trim()) {
+      return { success: false, error: '내보낼 보고서 내용이 비어 있습니다.' };
+    }
+    if (rawHtml.length > 5 * 1024 * 1024) {
+      return { success: false, error: '보고서 크기가 허용 범위(5MB)를 초과했습니다.' };
+    }
+
+    const rawBase = path.basename(String(filename || 'PC_Delivery_Report.pdf').trim());
+    const stripped = rawBase.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').replace(/\s+/g, '_').replace(/^_+|_+$/g, '');
+    const safeName = (stripped && stripped !== '.' && stripped !== '..' ? stripped : 'PC_Delivery_Report')
+      .replace(/\.pdf$/i, '') + '.pdf';
+
+    let defaultDir;
+    try {
+      defaultDir = app.getPath('desktop');
+    } catch {
+      defaultDir = getTempPath();
+    }
+    const defaultPath = path.join(defaultDir, safeName);
+
+    const parentWin = BrowserWindow.fromWebContents(event.sender) || BrowserWindow.getFocusedWindow() || undefined;
+    const dialogResult = await dialog.showSaveDialog(parentWin, {
+      title: 'PDF 보고서 저장',
+      defaultPath,
+      filters: [{ name: 'PDF Document', extensions: ['pdf'] }]
+    });
+
+    if (dialogResult.canceled || !dialogResult.filePath) {
+      return { success: false, canceled: true };
+    }
+
+    const targetPath = /\.pdf$/i.test(dialogResult.filePath)
+      ? dialogResult.filePath
+      : `${dialogResult.filePath}.pdf`;
+
+    const tempDir = getTempPath();
+    if (!fs.existsSync(tempDir)) fs.mkdirSync(tempDir, { recursive: true });
+    tempHtmlPath = path.join(tempDir, `ahbi_pdf_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.html`);
+    fs.writeFileSync(tempHtmlPath, rawHtml, 'utf8');
+
+    pdfWin = new BrowserWindow({
+      show: false,
+      width: 794,
+      height: 1123,
+      backgroundColor: '#ffffff',
+      webPreferences: {
+        nodeIntegration: false,
+        contextIsolation: true,
+        sandbox: true,
+        javascript: false
+      }
+    });
+
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('PDF 렌더링 시간이 초과되었습니다.')), 15000);
+      pdfWin.webContents.once('did-finish-load', () => {
+        clearTimeout(timer);
+        setTimeout(resolve, 120);
+      });
+      pdfWin.webContents.once('did-fail-load', (_ev, _code, desc) => {
+        clearTimeout(timer);
+        reject(new Error(desc || 'HTML 로드 실패'));
+      });
+      pdfWin.loadFile(tempHtmlPath).catch((err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+    });
+
+    const pdfBuffer = await pdfWin.webContents.printToPDF({
+      pageSize: 'A4',
+      printBackground: true,
+      preferCSSPageSize: true,
+      margins: { top: 0, bottom: 0, left: 0, right: 0 }
+    });
+
+    fs.writeFileSync(targetPath, pdfBuffer);
+    return { success: true, path: targetPath };
+  } catch (error) {
+    return { success: false, error: error && error.message ? error.message : String(error) };
+  } finally {
+    if (pdfWin && !pdfWin.isDestroyed()) {
+      try {
+        pdfWin.destroy();
+      } catch {}
+    }
+    if (tempHtmlPath) {
+      try {
+        if (fs.existsSync(tempHtmlPath)) fs.unlinkSync(tempHtmlPath);
+      } catch {}
+    }
+  }
+});
+
 /**
  * Enhanced PowerShell Handler using 'spawn' for security and stability
  */

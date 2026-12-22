@@ -4,7 +4,9 @@ import {
   ClipboardCheck,
   Copy,
   Download,
+  Eye,
   EyeOff,
+  FileDown,
   FileText,
   HardDrive,
   History,
@@ -49,6 +51,7 @@ import {
   applyChecklistPreset,
   applyExcludedIdsToChecklist,
   applyScanReportToDeliveryDraft,
+  buildDeliveryPdfFilename,
   clearDeliveryHistory,
   collectStorageDevicesForDelivery,
   computeDeliveryVerdict,
@@ -83,6 +86,7 @@ import {
   sortStorageDevicesOsFirst,
   toggleChecklistItemExcluded
 } from '@/services/deliveryInspectionService';
+import { systemApi } from '@/services/systemApi';
 import { useAppStore } from '@/store/useAppStore';
 
 interface DeliveryReportTabProps {
@@ -156,6 +160,9 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
   );
   const [saveTplKind, setSaveTplKind] = useState<DeliveryTextTemplateKind | null>(null);
   const [newTplLabel, setNewTplLabel] = useState('');
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [showPreviewModal, setShowPreviewModal] = useState(false);
+  const [previewHtml, setPreviewHtml] = useState('');
 
   const verdict = useMemo(() => computeDeliveryVerdict(checklist), [checklist]);
   const activeChecklist = useMemo(() => getActiveChecklistItems(checklist), [checklist]);
@@ -795,6 +802,60 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
     }
   };
 
+  const handleOpenPreview = () => {
+    const html = formatDeliveryCertificateHtml(buildCurrentPayload(), isKo);
+    setPreviewHtml(html);
+    setShowPreviewModal(true);
+  };
+
+  const handleExportPdf = async () => {
+    if (isExportingPdf) return;
+    setIsExportingPdf(true);
+    try {
+      const html = formatDeliveryCertificateHtml(buildCurrentPayload(), isKo);
+      const filename = buildDeliveryPdfFilename(order, isKo);
+      const result = await systemApi.exportHtmlToPdf(filename, html);
+      if (result.canceled) {
+        return;
+      }
+      if (result.success) {
+        saveDeliveryRecord({
+          shop,
+          order,
+          specs,
+          storageDevices: sortedStorageDevices,
+          checklist,
+          linkedScan
+        });
+        setHistory(listDeliveryHistory());
+        const savedLabel = result.path ? result.path.split(/[\\/]/).pop() || filename : filename;
+        flashNotice(
+          'ok',
+          isKo
+            ? `PDF 출고 검수서를 저장했습니다. (${savedLabel})`
+            : `Saved PDF certificate (${savedLabel}).`
+        );
+        return;
+      }
+      if (result.fallbackToPrint) {
+        handlePrintCertificate();
+        flashNotice(
+          'ok',
+          isKo
+            ? '인쇄 창이 열렸습니다. 대상 프린터에서 [PDF로 저장]을 선택해 주세요.'
+            : 'Print dialog opened. Choose "Save as PDF" as the destination.'
+        );
+        return;
+      }
+      flashNotice(
+        'err',
+        result.error || (isKo ? 'PDF 내보내기에 실패했습니다.' : 'Failed to export PDF.')
+      );
+    } finally {
+      setIsExportingPdf(false);
+    }
+  };
+
   const verdictBadge = (() => {
     if (verdict.verdict === 'pass') {
       return {
@@ -914,6 +975,39 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
                 <span>{isKo ? '최근 진단 불러오기' : 'Import Last Scan'}</span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={handleOpenPreview}
+              data-testid="delivery-preview-button"
+              className={secondaryBtnClass}
+            >
+              <Eye className="w-3.5 h-3.5" />
+              <span>{isKo ? 'A4 미리보기' : 'A4 Preview'}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isExportingPdf}
+              onClick={handleExportPdf}
+              data-testid="delivery-export-pdf-button"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold cursor-pointer transition-colors disabled:opacity-55 disabled:cursor-not-allowed"
+            >
+              {isExportingPdf ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <FileDown className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {isExportingPdf
+                  ? isKo
+                    ? 'PDF 생성 중...'
+                    : 'Exporting PDF...'
+                  : isKo
+                  ? 'PDF 내보내기'
+                  : 'Export PDF'}
+              </span>
+            </button>
 
             <button
               type="button"
@@ -2399,6 +2493,93 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Sandboxed A4 PDF / Print Preview Modal */}
+      {showPreviewModal && (
+        <div
+          data-testid="delivery-preview-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-label={isKo ? 'A4 출고 검수 보고서 미리보기' : 'A4 Delivery Report Preview'}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-3 sm:p-5"
+          onClick={() => setShowPreviewModal(false)}
+        >
+          <div
+            className={`w-full max-w-5xl h-[92vh] rounded-2xl border shadow-2xl flex flex-col overflow-hidden ${
+              isLight
+                ? 'bg-white border-slate-200 text-slate-900'
+                : 'bg-slate-900 border-white/15 text-slate-100'
+            }`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              className={`px-4 py-3 border-b flex flex-wrap items-center justify-between gap-2 shrink-0 ${
+                isLight ? 'border-slate-200 bg-slate-50' : 'border-white/10 bg-slate-900/95'
+              }`}
+            >
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold truncate">
+                  {isKo ? 'A4 출고 검수 보고서 미리보기' : 'A4 Delivery Certificate Preview'}
+                </h3>
+                <p className={`text-[11px] truncate ${mutedText}`}>
+                  {buildDeliveryPdfFilename(order, isKo)}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={isExportingPdf}
+                  onClick={handleExportPdf}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold cursor-pointer transition-colors disabled:opacity-55 disabled:cursor-not-allowed"
+                >
+                  {isExportingPdf ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <FileDown className="w-3.5 h-3.5" />
+                  )}
+                  <span>{isKo ? 'PDF 내보내기' : 'Export PDF'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePrintCertificate}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer transition-colors"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>{isKo ? 'A4 인쇄' : 'Print A4'}</span>
+                </button>
+                <button type="button" onClick={handleExportHtml} className={secondaryBtnClass}>
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{isKo ? 'HTML 저장' : 'Save HTML'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowPreviewModal(false)}
+                  className={secondaryBtnClass}
+                  aria-label={isKo ? '미리보기 닫기' : 'Close preview'}
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>{isKo ? '닫기' : 'Close'}</span>
+                </button>
+              </div>
+            </div>
+
+            <div
+              className={`flex-1 overflow-auto p-3 sm:p-5 flex justify-center ${
+                isLight ? 'bg-slate-200/80' : 'bg-slate-950/85'
+              }`}
+            >
+              <div className="w-full max-w-[820px] min-h-[1080px] bg-white rounded-lg shadow-xl overflow-hidden border border-slate-300/80">
+                <iframe
+                  title={isKo ? 'A4 출고 검수 보고서 미리보기' : 'A4 Preview'}
+                  sandbox=""
+                  srcDoc={previewHtml}
+                  className="w-full h-full min-h-[1080px] border-0 bg-white"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
