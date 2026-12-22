@@ -76,6 +76,28 @@ export const formatDiagnosticReportMarkdown = (
         .join(' · ')}`
     );
   }
+  if (report.environmentContext?.relationships && report.environmentContext.relationships.length > 0) {
+    lines.push(`- ${isKo ? '환경 관계 판정' : 'Environment Relationships'}:`);
+    report.environmentContext.relationships.forEach((rel) => {
+      const sevLabel =
+        rel.severity === 'advisory'
+          ? isKo
+            ? '주의'
+            : 'Advisory'
+          : rel.severity === 'protected'
+          ? isKo
+            ? '보호'
+            : 'Protected'
+          : isKo
+          ? '참고'
+          : 'Info';
+      lines.push(
+        `  - [${sevLabel}] ${isKo ? rel.causeKo : rel.causeEn} -> ${isKo ? rel.effectKo : rel.effectEn} (${
+          isKo ? rel.guidanceKo : rel.guidanceEn
+        })`
+      );
+    });
+  }
   const policyLockedIssues = report.issues.filter((i) => i.policyLocked);
   const overrideMap = getActiveOverrideMap(policyOverrides);
   const activeUnlockedOverrides = Array.from(overrideMap.values()).filter(
@@ -456,6 +478,34 @@ export const formatDiagnosticReportHtml = (
   }
 
   ${
+    report.environmentContext?.relationships && report.environmentContext.relationships.length > 0
+      ? `<div class="card"><strong>${escapeHtml(
+          isKo ? 'PC 환경 관계 판정 (원인 → 영향)' : 'Environment Relationship Analysis (Cause → Effect)'
+        )}</strong><ul class="step-list">${report.environmentContext.relationships
+          .map((rel) => {
+            const sevLabel =
+              rel.severity === 'advisory'
+                ? isKo
+                  ? '주의'
+                  : 'Advisory'
+                : rel.severity === 'protected'
+                ? isKo
+                  ? '보호'
+                  : 'Protected'
+                : isKo
+                ? '참고'
+                : 'Info';
+            return `<li><strong>[${escapeHtml(sevLabel)}] ${escapeHtml(
+              isKo ? rel.causeKo : rel.causeEn
+            )}</strong> → ${escapeHtml(isKo ? rel.effectKo : rel.effectEn)}<div class="meta">${escapeHtml(
+              isKo ? rel.guidanceKo : rel.guidanceEn
+            )}</div></li>`;
+          })
+          .join('')}</ul></div>`
+      : ''
+  }
+
+  ${
     comparisonDiff
       ? `<div class="card"><strong>${escapeHtml(
           isKo ? `이전 스캔(${comparisonDiff.baselineTimestamp}) 대비 변화` : `Delta vs Baseline (${comparisonDiff.baselineTimestamp})`
@@ -579,3 +629,131 @@ export const formatDiagnosticReportCsv = (
   return '\uFEFF' + rows.map((r) => r.map(csvEscapeCell).join(',')).join('\r\n');
 };
 
+export const formatDiagnosticSummaryText = (
+  report: FullScanReport,
+  isKo: boolean,
+  comparisonDiff?: ScanComparisonDiff | null,
+  policyOverrides?: PolicyLockOverrideEntry[]
+): string => {
+  const divider = '==================================================';
+  const subDivider = '--------------------------------------------------';
+  const healthLabel =
+    report.overallHealthScore >= 90
+      ? (isKo ? '매우 양호' : 'Excellent')
+      : report.overallHealthScore >= 75
+      ? (isKo ? '양호 (일부 점검 권장)' : 'Good (minor items)')
+      : report.overallHealthScore >= 50
+      ? (isKo ? '주의 필요' : 'Needs Attention')
+      : (isKo ? '점검 및 복구 권장' : 'Action Recommended');
+
+  const modeLabel = report.isWinPE
+    ? (isKo ? `WinPE 오프라인 (${report.targetDrive || 'C:'})` : `WinPE Offline (${report.targetDrive || 'C:'})`)
+    : report.isOfflineTarget
+    ? (isKo ? `보조 OS 오프라인 (${report.targetDrive || 'C:'})` : `Offline OS (${report.targetDrive || 'C:'})`)
+    : report.isLiveRuntime
+    ? (isKo ? `실시간 Windows (${report.targetDrive || 'C:'})` : `Live Windows (${report.targetDrive || 'C:'})`)
+    : (isKo ? '미리보기 진단' : 'Preview Simulation');
+
+  const lines: string[] = [
+    divider,
+    isKo ? 'AhBi_BaroFix PC 진단 쉬운 요약 보고서' : 'AhBi_BaroFix Easy PC Diagnostic Summary',
+    divider,
+    `${isKo ? '점검 일시' : 'Scanned At'}: ${report.timestamp}`,
+    `${isKo ? '점검 환경' : 'Mode'}: ${modeLabel} (${report.scanDepth === 'deep' ? (isKo ? '정밀 점검' : 'Deep Audit') : (isKo ? '빠른 점검' : 'Quick Scan')})`,
+    `${isKo ? '종합 점수' : 'Health Score'}: ${report.overallHealthScore} / 100 (${healthLabel})`,
+    `${isKo ? '정상 항목' : 'Passed Checks'}: ${report.totalHealthy} / ${report.totalChecks}`,
+    `${isKo ? '발견된 문제' : 'Detected Issues'}: ${report.issues.length}${isKo ? '건' : ''}`,
+    '',
+    isKo ? '[PC 기본 정보]' : '[PC Overview]',
+    subDivider,
+    `OS: ${report.telemetry.osCaption}${report.telemetry.osDisplayVersion ? ` ${report.telemetry.osDisplayVersion}` : ''} (Build ${report.telemetry.osBuild}${report.telemetry.osUbr ? `.${report.telemetry.osUbr}` : ''})`,
+    `${isKo ? '메모리 사용량' : 'Memory Usage'}: ${report.telemetry.ramTotalGb} GB (${report.telemetry.ramUsedPercent}%)`,
+    `${isKo ? '시스템 드라이브 여유' : 'System Drive Free'}: ${report.telemetry.cFreeGb} / ${report.telemetry.cTotalGb} GB (${report.telemetry.cFreePercent}%)`,
+    `${isKo ? '재부팅 필요 여부' : 'Pending Reboot'}: ${report.telemetry.pendingReboot ? (isKo ? '예 (재부팅 권장)' : 'Yes (reboot recommended)') : (isKo ? '아니오' : 'No')}`,
+  ];
+
+  if (report.environmentContext?.relationships && report.environmentContext.relationships.length > 0) {
+    lines.push(
+      '',
+      isKo ? '[PC 환경 관계 안내]' : '[PC Environment Relationships]',
+      subDivider
+    );
+    report.environmentContext.relationships.forEach((rel, idx) => {
+      const sevLabel =
+        rel.severity === 'advisory'
+          ? isKo
+            ? '주의'
+            : 'Advisory'
+          : rel.severity === 'protected'
+          ? isKo
+            ? '보호'
+            : 'Protected'
+          : isKo
+          ? '참고'
+          : 'Info';
+      lines.push(
+        `${idx + 1}. [${sevLabel}] ${isKo ? rel.causeKo : rel.causeEn} -> ${isKo ? rel.effectKo : rel.effectEn}`
+      );
+      lines.push(`   - ${isKo ? '권장 조치' : 'Guidance'}: ${isKo ? rel.guidanceKo : rel.guidanceEn}`);
+    });
+  }
+
+  if (comparisonDiff) {
+    lines.push(
+      '',
+      isKo ? `[이전 점검(${comparisonDiff.baselineTimestamp}) 대비 변화]` : `[Changes vs Previous Scan (${comparisonDiff.baselineTimestamp})]`,
+      subDivider,
+      isKo
+        ? `점수 변화: ${comparisonDiff.scoreDelta >= 0 ? `+${comparisonDiff.scoreDelta}` : comparisonDiff.scoreDelta}점 | 해결 ${comparisonDiff.resolvedIssues.length}건 | 신규 ${comparisonDiff.newIssueIds.length}건 | 지속 ${comparisonDiff.recurringIssueIds.length}건`
+        : `Score Delta: ${comparisonDiff.scoreDelta >= 0 ? `+${comparisonDiff.scoreDelta}` : comparisonDiff.scoreDelta} pts | Resolved ${comparisonDiff.resolvedIssues.length} | New ${comparisonDiff.newIssueIds.length} | Recurring ${comparisonDiff.recurringIssueIds.length}`
+    );
+  }
+
+  lines.push('', isKo ? '[발견된 문제 요약]' : '[Detected Issues Summary]', subDivider);
+  if (report.issues.length === 0) {
+    lines.push(
+      isKo
+        ? '중대한 문제가 발견되지 않았습니다. 현재 PC 상태가 양호합니다.'
+        : 'No significant issues were detected. Your PC looks healthy.'
+    );
+  } else {
+    const overrideMap = new Map<string, PolicyLockOverrideEntry>();
+    (policyOverrides || []).forEach((o) => {
+      if (o.action === 'unlocked') overrideMap.set(o.issueId, o);
+    });
+    report.issues.forEach((issue, idx) => {
+      const sevLabel =
+        issue.severity === 'critical'
+          ? (isKo ? '심각' : 'Critical')
+          : issue.severity === 'warning'
+          ? (isKo ? '주의' : 'Warning')
+          : (isKo ? '안내' : 'Info');
+      const title = isKo ? issue.titleKo : issue.titleEn;
+      const impact = isKo ? issue.impactKo : issue.impactEn;
+      const lockSuffix = issue.policyLocked
+        ? overrideMap.has(issue.id)
+          ? (isKo ? ' [정책 수동 해제됨]' : ' [Policy Manually Unlocked]')
+          : (isKo ? ' [조직 정책 보호]' : ' [Managed by Policy]')
+        : '';
+      lines.push(`${idx + 1}. [${sevLabel}] ${title}${lockSuffix}`);
+      lines.push(`   - ${isKo ? '설명' : 'Details'}: ${impact}`);
+      const override = overrideMap.get(issue.id);
+      if (override?.reasonNote) {
+        lines.push(`   - ${isKo ? '점검 메모' : 'Note'}: ${override.reasonNote}`);
+      }
+      if (issue.needsReboot) {
+        lines.push(`   - ${isKo ? '조치 후 재부팅이 필요할 수 있습니다.' : 'A reboot may be required after applying this fix.'}`);
+      }
+    });
+  }
+
+  lines.push(
+    '',
+    subDivider,
+    isKo
+      ? '※ 이 문서는 일반 사용자 확인 및 점검 기록 보관용 쉬운 요약본입니다.'
+      : '※ This plain-text summary is formatted for easy reading and record keeping.',
+    divider
+  );
+  return lines.join('\r\n');
+};

@@ -1,7 +1,7 @@
 # 🧪 AhBi_BaroFix 단위 테스트 시나리오 (Unit Test Scenarios)
 
-**문서 식별자**: `DOC-AHBI-TEST-SCENARIOS-v0.23.0`  
-**기준 버전**: AhBi_BaroFix v0.23.0  
+**문서 식별자**: `DOC-AHBI-TEST-SCENARIOS-v0.25.0`  
+**기준 버전**: AhBi_BaroFix v0.25.0  
 **테스트 러너**: `npm test` (`scripts/run_unit_tests.mjs` ➔ `esbuild` TS 번들 + Node.js `node:test` / `node:assert/strict`)  
 **테스트 스위트 경로**: `tests/core.unit.test.ts`
 
@@ -41,7 +41,9 @@
 | **TS-28** | `offlineHiveDiagnostics.ts`, `OfflineHiveAuditDrawer.tsx`, `DiagnosticPreFlightBar.tsx`, `DiagnosticVerificationSummary.tsx`, `AutoDiagnosticsPanel.tsx` | 오프라인 하이브 CSV/HTML 보안 내보내기, 기준선 이력 개별 삭제·2단계 비우기 및 사전 준비 바·재검증 요약 분리 경량화 검증 | 2 |
 | **TS-29** | `offlineHiveReportFormatter.ts`, `offlineHiveDiagnostics.ts`, `OfflineHiveAuditDrawer.tsx`, `DiagnosticScanProgressPanel.tsx`, `AutoDiagnosticsPanel.tsx` | 하이브 포매터·파서 모듈 분리(재내보내기 호환), 하이브 검색/상태/이상 항목만 필터 및 스캔 진행 매트릭스 분리 경량화 검증 | 2 |
 | **TS-30** | `environmentContextService.ts`, `DiagnosticIssuesAuditView.tsx`, `DiagnosticPolicyOverrideDrawer.tsx`, `diagnosticReportFormatter.ts`, `reportBundleService.ts` | 정책 잠금 수동 해제 선택형 사유 메모(200자 정제·저장), UI 입력·검색·CSV 및 MD/HTML/CSV/JSON 리포트 반영 검증 | 2 |
-| **TS-31** | `useAppStore.ts`, `EngineerMenuBar.tsx`, `App.tsx`, `AutoDiagnosticsPanel.tsx`, `ExtraTab.tsx` | 간단 모드 기본 시작·`uiMode` 저장/정규화 및 상단 토글 기반 전문가 도구·범위·터미널·카탈로그 고급 옵션 분기 검증 | 2 |
+| **TS-31** | `useAppStore.ts`, `EngineerMenuBar.tsx`, `App.tsx`, `AutoDiagnosticsPanel.tsx`, `ExtraTab.tsx`, `DiagnosticHeaderToolbar.tsx` | 간단 모드 기본 시작·`uiMode` 저장/정규화 및 상단 토글 기반 전문가 도구·범위·터미널·카탈로그 고급 옵션 분기 검증 | 2 |
+| **TS-32** | `diagnosticReportFormatter.ts`, `DiagnosticHeaderToolbar.tsx`, `DiagnosticStabilizeCard.tsx`, `AutoDiagnosticsPanel.tsx` | 쉬운 요약 텍스트 포매터(`formatDiagnosticSummaryText`), 원클릭 인쇄/저장 연동 및 상단 툴바·안정화 카드 분리 경량화 검증 | 2 |
+| **TS-33** | `environmentContextService.ts`, `windowsAutoScanner.ts`, `diagnosticReportFormatter.ts`, `DiagnosticResultsSummaryView.tsx` | 12종 다중 교차 PC 환경 관계 판정(충돌·암호화·연쇄·폼팩터·가상화), 스캐너 연동 및 MD/HTML/쉬운 요약/UI 반영 검증 | 2 |
 
 ---
 
@@ -195,4 +197,6 @@
 - **TS-30-1 (사유 메모 정제·저장·전 포맷 반영)**: `recordPolicyLockOverride`의 `reasonNote` 공백 제거/200자 제한 및 MD/HTML/CSV/JSON 번들 전 포맷 표기를 검증한다.
 - **TS-30-2 (UI 입력·감사 드로어 연동)**: `DiagnosticIssuesAuditView.tsx`의 `사유 메모 (선택)` 입력과 `DiagnosticPolicyOverrideDrawer.tsx`의 `점검자 메모` 검색·CSV 열 연동을 검증한다.
 
-
+### TS-33. PC 환경 맞춤 다중 교차 관계 판정 고도화 (`environmentContextService.ts`, `windowsAutoScanner.ts`, `diagnosticReportFormatter.ts`, `DiagnosticResultsSummaryView.tsx`)
+- **TS-33-1 (12종 교차 관계 규칙 및 위험 등급)**: 복수 타사 백신 충돌/단일 백신 인계, 관리 PC/WinPE + BitLocker 복구 키 주의, 재부팅/디스크 부족/장시간 무재부팅 연쇄, 노트북 배터리 저하, VM 게스트, VPN+네트워크 오류, 임시 USB 분리, 하이브리드 GPU, 복원 지점 없음 가드, 구형 Win10 보안 기준 및 `environmentRiskLevel` 산출을 검증한다.
+- **TS-33-2 (스캐너·리포트·요약 UI 연동)**: Live `buildFullScanReport` 산출 결과의 `relationships`, Markdown/HTML/쉬운 요약(`.txt`) 출력, `DiagnosticResultsSummaryView.tsx`의 `environment-relationships-list` 및 위험 수준 배지 연동을 검증한다.

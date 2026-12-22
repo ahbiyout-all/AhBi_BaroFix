@@ -1,3 +1,44 @@
+# 🛠 AhBi_BaroFix v0.25.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.25.0 (Multi-Factor Cross-Domain PC Environment Relationship Engine)
+- **배포일**: 2026년 12월 22일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. PC 환경 맞춤 교차 관계 판정 고도화 (`environmentContextService.ts`, `windowsAutoScanner.ts`)
+- **12종 교차 관계 규칙 엔진 신설 (`evaluateEnvironmentRelationships`)**: 복수 타사 백신 충돌 vs 단일 백신/방화벽 정상 인계, 조직 정책(AD/MDM/Entra) + BitLocker 복구 키 주의(WinPE/관리 PC), 재부팅 대기 연쇄 영향, C: 여유 공간 부족 ↔ 업데이트/DISM/복원 지점 연쇄, 장시간 무재부팅 + 고메모리, 노트북 배터리 수명 저하, VM 게스트 환경, VPN/가상 어댑터 ↔ 네트워크/업데이트 라우팅, 임시 USB/수동 비활성 분리, 하이브리드 다중 GPU, 복원 지점 없음 안전 가드, 구형 Windows 10 보안 기준 등 복합 관계를 자동 판정합니다.
+- **환경 위험 수준(`environmentRiskLevel`) 및 추가 안내 노트 병합**: Live 스캔과 미리보기 모두 `relationships` 및 `attention`/`managed`/`normal` 위험 등급을 산출합니다.
+
+### 2. 요약 화면 및 전 리포트 포맷 반영 (`DiagnosticResultsSummaryView.tsx`, `diagnosticReportFormatter.ts`)
+- **요약 뷰 UI**: `PC 환경 맞춤 판정 적용됨` 카드에 상태 배지(`주의 관계 감지`/`정책 관리`/`안정`)와 `원인 → 영향 · 권장 조치 · 연관 영역` 관계 목록을 표시합니다.
+- **리포트 내보내기 연동**: Markdown, HTML(원클릭 인쇄 포함), 쉬운 요약(`.txt`) 보고서에 교차 환경 관계 판정 항목을 자동 포함합니다.
+
+### 3. 단위 테스트 확장 (`tests/core.unit.test.ts`, `docs/TEST_SCENARIOS.md`)
+- **`TS-33` (2종 추가, 총 89종)**: 12종 교차 관계 규칙, 스캐너 연동, MD/HTML/쉬운 요약 출력 및 요약 UI 연동을 검증하고 전체 버전을 `v0.25.0`으로 동기화했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.24.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.24.0 (Easy Summary Export, One-Click Print & HeaderToolbar/StabilizeCard Extractions)
+- **배포일**: 2026년 12월 22일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 진단 결과 원클릭 인쇄 및 쉬운 요약 저장 (`diagnosticReportFormatter.ts`, `DiagnosticHeaderToolbar.tsx`, `AutoDiagnosticsPanel.tsx`)
+- **쉬운 요약 저장 (`.txt`)**: `formatDiagnosticSummaryText`를 신설해 마크다운 기호 없이 일반 사용자가 바로 읽기 쉬운 UTF-8 텍스트 요약 보고서(종합 점수, PC 기본 정보, 이전 점검 대비 변화, 문제 설명 및 정책 해제 메모 포함) 저장을 지원합니다.
+- **원클릭 인쇄**: 숨김 `iframe` 기반으로 인쇄용 HTML 리포트를 바로 인쇄/PDF 저장하도록 연동했으며, 인쇄가 제한된 환경에서는 HTML 파일 저장으로 안전하게 폴백합니다. 두 버튼 모두 **간단·전문가 모드** 양쪽에서 사용할 수 있습니다.
+
+### 2. `AutoDiagnosticsPanel` 상단 툴바·안정화 카드 구조 분리 (`DiagnosticHeaderToolbar.tsx`, `DiagnosticStabilizeCard.tsx`)
+- 기존 `v0.23.0` 간단·전문가 모드 분리 수준을 그대로 유지하면서, 상단 헤더·보조 툴바 및 재부팅 후 안정화 대기 카드를 별도 컴포넌트로 무손실 분리해 `AutoDiagnosticsPanel.tsx` 크기를 약 320줄 이상 경량화했습니다.
+
+### 3. 단위 테스트 확장 (`tests/core.unit.test.ts`, `docs/TEST_SCENARIOS.md`)
+- **`TS-32` (2종 추가, 총 87종)**: 쉬운 요약 포매터 정합성, `DiagnosticHeaderToolbar` / `DiagnosticStabilizeCard` 분리 및 인쇄/저장 연동을 검증하고 전체 버전을 `v0.24.0`으로 동기화했습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.23.0 (MINOR) 노트 (Patch Notes)
 
 ## 📅 패치 개요

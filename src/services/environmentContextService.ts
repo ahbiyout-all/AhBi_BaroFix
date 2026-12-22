@@ -31,14 +31,59 @@ export interface PnpClassificationSummary {
   summaryEn: string;
 }
 
+export type EnvironmentSuppressedNoteCategory =
+  | 'third_party_av'
+  | 'third_party_fw'
+  | 'transient_usb'
+  | 'managed_policy'
+  | 'laptop_power'
+  | 'vm_guest'
+  | 'virtual_vpn'
+  | 'storage_pressure'
+  | 'pending_reboot'
+  | 'security_stack'
+  | 'hybrid_gpu'
+  | 'legacy_os';
+
 export interface EnvironmentSuppressedNote {
   id: string;
   domain: ScanDomainId;
-  category: 'third_party_av' | 'third_party_fw' | 'transient_usb' | 'managed_policy' | 'laptop_power';
+  category: EnvironmentSuppressedNoteCategory;
   titleKo: string;
   titleEn: string;
   detailKo: string;
   detailEn: string;
+}
+
+export type EnvironmentRelationshipSeverity = 'protected' | 'advisory' | 'info';
+
+export type EnvironmentRelationshipType =
+  | 'security_handoff'
+  | 'security_conflict'
+  | 'policy_lock'
+  | 'encryption_recovery'
+  | 'hardware_formfactor'
+  | 'vm_virtualization'
+  | 'virtual_network'
+  | 'storage_update_chain'
+  | 'reboot_cascade'
+  | 'uptime_memory'
+  | 'device_isolation'
+  | 'restore_safety'
+  | 'hybrid_gpu'
+  | 'legacy_platform';
+
+export interface EnvironmentRelationship {
+  id: string;
+  relationType: EnvironmentRelationshipType;
+  severity: EnvironmentRelationshipSeverity;
+  domains: ScanDomainId[];
+  causeKo: string;
+  causeEn: string;
+  effectKo: string;
+  effectEn: string;
+  guidanceKo: string;
+  guidanceEn: string;
 }
 
 export interface EnvironmentContextSummary {
@@ -52,6 +97,8 @@ export interface EnvironmentContextSummary {
   transientPnpCount: number;
   disabledPnpCount: number;
   suppressedNotes: EnvironmentSuppressedNote[];
+  relationships?: EnvironmentRelationship[];
+  environmentRiskLevel?: 'normal' | 'attention' | 'managed';
 }
 
 const KNOWN_AV_PATTERNS: Array<{ regex: RegExp; label: string }> = [
@@ -546,36 +593,475 @@ export const detectMdmOrEntraManagement = (input: {
   return { isManaged: false, source: 'none' };
 };
 
-export const buildPreviewEnvironmentContext = (): EnvironmentContextSummary => ({
-  deviceFormFactor: 'desktop',
-  hasBattery: false,
-  isDomainOrMdmManaged: false,
-  thirdPartyAvNames: ['AhnLab V3 (Preview Simulation)'],
-  thirdPartyFwNames: [],
-  virtualOrVpnAdapters: ['Hyper-V Virtual Ethernet Adapter'],
-  transientPnpCount: 1,
-  disabledPnpCount: 0,
-  suppressedNotes: [
-    {
-      id: 'preview-env-av',
+export interface EnvironmentRelationshipInput {
+  deviceFormFactor: 'desktop' | 'laptop' | 'vm' | 'unknown';
+  hasBattery: boolean;
+  batteryHealthPct?: number | null;
+  isDomainOrMdmManaged: boolean;
+  domainOrTenantName?: string;
+  thirdPartyAvNames: string[];
+  thirdPartyFwNames: string[];
+  virtualOrVpnAdapters: string[];
+  transientPnpCount: number;
+  disabledPnpCount: number;
+  pendingReboot?: boolean;
+  uptimeHours?: number;
+  ramUsedPercent?: number;
+  cFreeGb?: number;
+  cFreePercent?: number;
+  bitLockerStatus?: string;
+  secureBoot?: string;
+  tpmSummary?: string;
+  osBuild?: string;
+  gpuSummary?: string;
+  shadowCopyCount?: number | null;
+  isWinPE?: boolean;
+  isOfflineTarget?: boolean;
+  issueDomains?: ScanDomainId[];
+  issueCount?: number;
+  policyLockedCount?: number;
+}
+
+export interface EnvironmentRelationshipResult {
+  relationships: EnvironmentRelationship[];
+  additionalNotes: EnvironmentSuppressedNote[];
+  environmentRiskLevel: 'normal' | 'attention' | 'managed';
+}
+
+const isBitLockerActive = (status?: string): boolean => {
+  const s = String(status || '').trim().toLowerCase();
+  if (!s || s === 'unknown' || s === 'off' || s === 'fully decrypted' || s === 'disabled') return false;
+  return /(on|encrypted|protection|active|locked|사용|암호화|켜짐)/i.test(s);
+};
+
+const isDualGpuSummary = (gpuSummary?: string): boolean => {
+  const s = String(gpuSummary || '').trim();
+  if (!s) return false;
+  if (/[|+]/.test(s)) return true;
+  const hasIntegrated = /(intel|radeon\(tm\)\s*graphics|amd\s*radeon\s*\d+m)/i.test(s);
+  const hasDiscrete = /(nvidia|geforce|rtx|gtx|quadro|rx\s*\d{3,4})/i.test(s);
+  return hasIntegrated && hasDiscrete;
+};
+
+export const evaluateEnvironmentRelationships = (
+  input: EnvironmentRelationshipInput
+): EnvironmentRelationshipResult => {
+  const relationships: EnvironmentRelationship[] = [];
+  const additionalNotes: EnvironmentSuppressedNote[] = [];
+  const issueDomains = new Set<ScanDomainId>(input.issueDomains || []);
+  const issueCount = input.issueCount ?? issueDomains.size;
+  const orgLabel = input.domainOrTenantName?.trim() || 'Enterprise/MDM';
+
+  // 1. Multi-AV engine conflict (2+ third-party AV products)
+  if (input.thirdPartyAvNames.length >= 2) {
+    const avList = input.thirdPartyAvNames.join(', ');
+    relationships.push({
+      id: 'rel-multi-av-conflict',
+      relationType: 'security_conflict',
+      severity: 'advisory',
+      domains: ['security_shell', 'perf_power', 'bsod_driver'],
+      causeKo: `복수 타사 백신 동시 감지 (${avList})`,
+      causeEn: `Multiple third-party AV products (${avList})`,
+      effectKo: '실시간 감시 충돌로 속도 저하·업데이트 실패·BSOD 위험 증가',
+      effectEn: 'Competing realtime filters increase stalls, update errors, and BSOD risk',
+      guidanceKo: '주력 백신 1개만 유지하고 나머지 백신의 실시간 감시 제거를 권장합니다.',
+      guidanceEn: 'Keep a single primary antivirus engine and remove duplicate realtime suites.'
+    });
+    additionalNotes.push({
+      id: 'env-note-multi-av-conflict',
       domain: 'security_shell',
-      category: 'third_party_av',
-      titleKo: '타사 백신(AhnLab V3) 보호 환경 감지 · Defender 중지 오진 방지 적용',
-      titleEn: 'Third-party AV (AhnLab V3) detected · Defender false-positive suppressed',
-      detailKo: 'Windows Defender가 중지되어 있어도 SecurityCenter2에 등록된 활성 타사 백신이 확인되면 정상 대기 상태로 판정합니다.',
-      detailEn: 'Registered third-party antivirus puts Windows Defender in expected standby mode.'
-    },
-    {
-      id: 'preview-env-usb',
-      domain: 'bsod_driver',
-      category: 'transient_usb',
-      titleKo: '임시 USB 장치(Code 45) 1건 환경 필터링 · 핵심 장치 정상',
-      titleEn: '1 transient disconnected USB device (Code 45) filtered',
-      detailKo: '현재 연결 해제된 임시 USB/외장 장치 코드는 내부 하드웨어 드라이버 오류와 분리해 불필요한 PnP 복구를 실행하지 않습니다.',
-      detailEn: 'Temporarily unplugged USB devices are separated from persistent internal hardware driver faults.'
+      category: 'security_stack',
+      titleKo: `복수 타사 백신(${avList}) 동시 활성화 충돌 위험`,
+      titleEn: `Multiple third-party AV conflict (${avList})`,
+      detailKo: '2개 이상의 백신 엔진이 동시에 실행 중이면 파일 잠금·부팅 지연·커널 충돌(BSOD)의 원인이 될 수 있습니다.',
+      detailEn: 'Running two or more active antivirus suites can cause lockups, slow boot, and kernel crashes.'
+    });
+  } else if (input.thirdPartyAvNames.length === 1 || input.thirdPartyFwNames.length > 0) {
+    const parts: string[] = [];
+    if (input.thirdPartyAvNames.length > 0) parts.push(`AV: ${input.thirdPartyAvNames.join(', ')}`);
+    if (input.thirdPartyFwNames.length > 0) parts.push(`FW: ${input.thirdPartyFwNames.join(', ')}`);
+    relationships.push({
+      id: 'rel-security-handoff',
+      relationType: 'security_handoff',
+      severity: 'protected',
+      domains: ['security_shell'],
+      causeKo: `타사 보안 솔루션 보호 중 (${parts.join(' · ')})`,
+      causeEn: `Third-party security stack active (${parts.join(' · ')})`,
+      effectKo: 'Windows Defender/방화벽 대기 상태를 정상으로 판정하고 강제 복구를 건너뜀',
+      effectEn: 'Defender/Firewall standby treated as expected and excluded from forced resets',
+      guidanceKo: '보안 갱신 및 차단은 설치된 타사 보안 프로그램에서 관리하세요.',
+      guidanceEn: 'Manage definitions and firewall rules inside your active security suite.'
+    });
+  }
+
+  // 2. Domain / MDM / Entra policy + BitLocker recovery relationship
+  const bitLockerOn = isBitLockerActive(input.bitLockerStatus);
+  if (input.isDomainOrMdmManaged) {
+    relationships.push({
+      id: 'rel-managed-policy',
+      relationType: 'policy_lock',
+      severity: 'protected',
+      domains: ['update_store', 'security_shell'],
+      causeKo: `조직 정책 관리 PC (${orgLabel})`,
+      causeEn: `Policy-managed device (${orgLabel})`,
+      effectKo: `중앙 정책 잠금 항목 ${input.policyLockedCount ?? 0}건 일괄 복구 자동 제외`,
+      effectEn: `${input.policyLockedCount ?? 0} centrally locked item(s) auto-excluded from batch repair`,
+      guidanceKo: '현장 점검 시 조직 정책 변경이 필요한 항목은 관리자 승인 후 개별 해제하세요.',
+      guidanceEn: 'Obtain admin approval before overriding centrally managed policies.'
+    });
+  }
+
+  if (bitLockerOn && (input.isDomainOrMdmManaged || input.isWinPE || input.isOfflineTarget)) {
+    const triggerKo =
+      input.isWinPE || input.isOfflineTarget
+        ? 'WinPE/오프라인 복구 + BitLocker 암호화 활성'
+        : `조직 관리(${orgLabel}) + BitLocker 암호화 활성`;
+    const triggerEn =
+      input.isWinPE || input.isOfflineTarget
+        ? 'WinPE/offline repair + BitLocker active'
+        : `Managed PC (${orgLabel}) + BitLocker active`;
+    relationships.push({
+      id: 'rel-bitlocker-recovery',
+      relationType: 'encryption_recovery',
+      severity: 'advisory',
+      domains: ['integrity_disk', 'bsod_driver'],
+      causeKo: triggerKo,
+      causeEn: triggerEn,
+      effectKo: '부팅(BCD)·TPM·BIOS 작업 시 BitLocker 복구 키 요구 가능',
+      effectEn: 'BCD, TPM, or BIOS changes may prompt for the BitLocker recovery key',
+      guidanceKo: '복구 또는 펌웨어 변경 전에 Microsoft/AD/Intune에 백업된 48자리 복구 키를 확인하세요.',
+      guidanceEn: 'Verify your 48-digit BitLocker recovery key in Microsoft/AD/Intune before BCD/BIOS edits.'
+    });
+  }
+
+  // 3. Pending reboot cascade across domains
+  if (input.pendingReboot) {
+    relationships.push({
+      id: 'rel-pending-reboot-cascade',
+      relationType: 'reboot_cascade',
+      severity: 'advisory',
+      domains: ['update_store', 'integrity_disk', 'apps_runtime', 'bsod_driver'],
+      causeKo: '재부팅 대기 상태 감지 (Pending Reboot)',
+      causeEn: 'Pending OS reboot detected',
+      effectKo: '파일·서비스 잠금으로 업데이트/무결성/드라이버 오류가 일시 오진될 수 있음',
+      effectEn: 'Locked servicing files may trigger transient update, SFC, or driver warnings',
+      guidanceKo: '추가 복구 전 PC를 1회 완전히 다시 시작한 뒤 재스캔하는 것이 가장 정확합니다.',
+      guidanceEn: 'Perform a full restart and re-scan before applying deeper repairs.'
+    });
+    additionalNotes.push({
+      id: 'env-note-pending-reboot',
+      domain: 'update_store',
+      category: 'pending_reboot',
+      titleKo: '재부팅 대기 상태와 타 영역 오류 연쇄 가능성',
+      titleEn: 'Pending reboot may cascade into other domain checks',
+      detailKo: '대기 중인 업데이트/설치 작업이 끝나지 않아 CBS·드라이버·앱 런타임 점검 결과가 일시적으로 낮아질 수 있습니다.',
+      detailEn: 'Unfinished update/installer restarts can temporarily depress servicing, driver, and app checks.'
+    });
+  }
+
+  // 4. Low OS disk space <-> Update / Integrity / Restore Point chain
+  const cFreeGb = typeof input.cFreeGb === 'number' ? input.cFreeGb : undefined;
+  const cFreePct = typeof input.cFreePercent === 'number' ? input.cFreePercent : undefined;
+  const isLowDisk =
+    (cFreeGb !== undefined && cFreeGb < 20) || (cFreePct !== undefined && cFreePct < 15);
+  if (isLowDisk) {
+    const sizeText =
+      cFreeGb !== undefined && cFreePct !== undefined
+        ? `${cFreeGb}GB (${cFreePct}%)`
+        : cFreeGb !== undefined
+        ? `${cFreeGb}GB`
+        : `${cFreePct}%`;
+    relationships.push({
+      id: 'rel-storage-update-chain',
+      relationType: 'storage_update_chain',
+      severity: 'advisory',
+      domains: ['update_store', 'integrity_disk', 'perf_power'],
+      causeKo: `시스템 볼륨 여유 공간 부족 (${sizeText})`,
+      causeEn: `Low system volume free space (${sizeText})`,
+      effectKo: '업데이트 임시 설치 실패·DISM/복원 지점 생성 중단·가상메모리 병목 연쇄 위험',
+      effectEn: 'May break Windows Update staging, DISM/restore points, and pagefile stability',
+      guidanceKo: '최소 20GB 이상 여유 공간을 확보한 뒤 업데이트 및 복구 작업을 진행하세요.',
+      guidanceEn: 'Free at least 20 GB on the OS drive before retrying updates or servicing repairs.'
+    });
+    additionalNotes.push({
+      id: 'env-note-storage-pressure',
+      domain: 'update_store',
+      category: 'storage_pressure',
+      titleKo: `시스템 드라이브 여유 부족(${sizeText}) · 업데이트/복원 연쇄 영향`,
+      titleEn: `Low OS disk space (${sizeText}) affecting updates & restore points`,
+      detailKo: '저장 공간 부족이 Windows Update 오류 코드, 시스템 복원 지점 누락, 디스크 성능 저하와 직접 연결됩니다.',
+      detailEn: 'Disk pressure directly links to update failures, missing restore points, and paging slowdowns.'
+    });
+  }
+
+  // 5. Long uptime + high memory pressure (Fast Startup accumulation)
+  const uptimeHours = typeof input.uptimeHours === 'number' ? input.uptimeHours : 0;
+  const ramPct = typeof input.ramUsedPercent === 'number' ? input.ramUsedPercent : 0;
+  if ((uptimeHours >= 168 && ramPct >= 75) || uptimeHours >= 240) {
+    const days = Math.max(1, Math.floor(uptimeHours / 24));
+    relationships.push({
+      id: 'rel-uptime-memory',
+      relationType: 'uptime_memory',
+      severity: 'advisory',
+      domains: ['perf_power', 'apps_runtime'],
+      causeKo: `장시간 무재부팅 (${days}일)${ramPct > 0 ? ` + 메모리 사용 ${ramPct}%` : ''}`,
+      causeEn: `Extended uptime (${days}d)${ramPct > 0 ? ` + RAM ${ramPct}%` : ''}`,
+      effectKo: '빠른 시작 누적으로 메모리 단편화·드라이버 핸들 누수·앱 지연 발생 가능',
+      effectEn: 'Accumulated sessions/Fast Startup cause memory leaks, stale handles, and UI lag',
+      guidanceKo: '종료가 아닌 [다시 시작]으로 커널 세션을 완전히 초기화해 보세요.',
+      guidanceEn: 'Use Restart (not Shut down) to flush Fast Startup kernel state and reclaim memory.'
+    });
+  }
+
+  // 6. Laptop / battery wear & power relationship
+  if (input.deviceFormFactor === 'laptop' || input.hasBattery) {
+    const health =
+      typeof input.batteryHealthPct === 'number' ? input.batteryHealthPct : null;
+    if (health !== null && health < 60) {
+      relationships.push({
+        id: 'rel-laptop-battery-wear',
+        relationType: 'hardware_formfactor',
+        severity: 'advisory',
+        domains: ['perf_power', 'bsod_driver'],
+        causeKo: `노트북 배터리 수명 저하 (${health}%)`,
+        causeEn: `Degraded laptop battery health (${health}%)`,
+        effectKo: '갑작스러운 전원 차단(Kernel-Power 41)·스로틀링·업데이트 중단 위험',
+        effectEn: 'Increases risk of sudden power loss (Kernel-Power 41), throttling, and failed updates',
+        guidanceKo: '복구 및 BIOS/Windows 업데이트 작업은 반드시 AC 어댑터 연결 상태에서 진행하세요.',
+        guidanceEn: 'Always connect the AC charger during repairs, BIOS updates, or feature upgrades.'
+      });
+    } else {
+      relationships.push({
+        id: 'rel-laptop-power-context',
+        relationType: 'hardware_formfactor',
+        severity: 'info',
+        domains: ['perf_power', 'network_dns'],
+        causeKo: `노트북(배터리) 폼팩터${health !== null ? ` · 배터리 건강도 ${health}%` : ''}`,
+        causeEn: `Laptop form factor${health !== null ? ` · Battery ${health}%` : ''}`,
+        effectKo: '절전/덮개 닫힘 정책으로 Wi-Fi 재연결·드라이버 절전 이벤트가 흔히 발생',
+        effectEn: 'Sleep/power-saving modes commonly generate Wi-Fi reconnect and wake events',
+        guidanceKo: '성능/네트워크 점검은 전원 연결 후 고성능 상태에서 재측정하면 정확합니다.',
+        guidanceEn: 'Re-check performance or Wi-Fi issues while plugged in on balanced/high power.'
+      });
     }
-  ]
-});
+    additionalNotes.push({
+      id: 'env-note-laptop-power',
+      domain: 'perf_power',
+      category: 'laptop_power',
+      titleKo:
+        health !== null && health < 60
+          ? `노트북 배터리 수명 저하(${health}%) · 전원/성능 관계 주의`
+          : '노트북(배터리) 환경 절전·성능 기준 적용',
+      titleEn:
+        health !== null && health < 60
+          ? `Laptop battery wear (${health}%) affecting power/performance`
+          : 'Laptop power-saving context applied',
+      detailKo:
+        health !== null && health < 60
+          ? '노후 배터리는 CPU 클럭 제한 및 비정상 종료 이벤트와 연관될 수 있어 AC 전원 연결 후 점검을 권장합니다.'
+          : '절전 모드 및 배터리 전원 전환 시 발생하는 일시적인 네트워크/성능 변동은 데스크톱과 구분해 해석합니다.',
+      detailEn:
+        health !== null && health < 60
+          ? 'Worn batteries can cause CPU throttling and unexpected shutdowns; plug in AC before servicing.'
+          : 'Transient sleep/wake transitions on battery are evaluated differently from desktop faults.'
+    });
+  }
+
+  // 7. Virtual Machine (VM) guest environment
+  if (input.deviceFormFactor === 'vm') {
+    relationships.push({
+      id: 'rel-vm-guest',
+      relationType: 'vm_virtualization',
+      severity: 'info',
+      domains: ['bsod_driver', 'perf_power', 'security_shell'],
+      causeKo: '가상 머신(VM) 게스트 환경 감지',
+      causeEn: 'Virtual machine (VM) guest environment detected',
+      effectKo: '물리 센서·배터리·GPU·TPM/SecureBoot 누락 또는 저성능 수치가 정상일 수 있음',
+      effectEn: 'Missing physical sensors, battery, GPU, or TPM/SecureBoot can be normal in VMs',
+      guidanceKo: '디스플레이/네트워크 이상은 호스트 하이퍼바이저의 통합 도구(Guest Additions 등)를 점검하세요.',
+      guidanceEn: 'Check guest integration tools on the host hypervisor for display or NIC issues.'
+    });
+    additionalNotes.push({
+      id: 'env-note-vm-guest',
+      domain: 'perf_power',
+      category: 'vm_guest',
+      titleKo: '가상 머신(VM) 게스트 환경 기준 적용',
+      titleEn: 'Virtual machine (VM) guest context applied',
+      detailKo: '가상 하드웨어 특성상 물리 PC와 다른 전원·그래픽·보안 장치 구성을 오류로 오진하지 않도록 표시합니다.',
+      detailEn: 'Virtualized hardware differs from bare-metal PCs in power, GPU, and security telemetry.'
+    });
+  }
+
+  // 8. Virtual / VPN adapters <-> Network / DNS / Update routing
+  if (input.virtualOrVpnAdapters.length > 0) {
+    const hasNetOrWuIssue =
+      issueDomains.has('network_dns') || issueDomains.has('update_store');
+    const adapterSample = input.virtualOrVpnAdapters.slice(0, 2).join(', ');
+    relationships.push({
+      id: 'rel-virtual-vpn-network',
+      relationType: 'virtual_network',
+      severity: hasNetOrWuIssue ? 'advisory' : 'info',
+      domains: ['network_dns', 'update_store'],
+      causeKo: `VPN/가상 어댑터 ${input.virtualOrVpnAdapters.length}개 (${adapterSample})`,
+      causeEn: `${input.virtualOrVpnAdapters.length} VPN/virtual adapter(s) (${adapterSample})`,
+      effectKo: hasNetOrWuIssue
+        ? '네트워크/업데이트 오류가 VPN 라우팅·가상 스위치 DNS 충돌 때문일 수 있음'
+        : '가상 네트워크 인터페이스 분리로 일반 NIC 오류와 구분',
+      effectEn: hasNetOrWuIssue
+        ? 'Network/update faults may stem from VPN routing or virtual switch DNS conflicts'
+        : 'Virtual NICs isolated from physical network adapter faults',
+      guidanceKo: hasNetOrWuIssue
+        ? 'Winsock/네트워크 초기화 전 VPN을 잠시 해제하고 연결 상태를 재확인하세요.'
+        : '업데이트나 스토어 접속 지연 시 VPN Split-Tunnel/DNS 설정을 먼저 확인하세요.',
+      guidanceEn: hasNetOrWuIssue
+        ? 'Disconnect VPN temporarily and re-test before resetting Winsock or NIC drivers.'
+        : 'Check VPN split-tunnel or DNS settings first if Store or Update slows down.'
+    });
+    if (hasNetOrWuIssue) {
+      additionalNotes.push({
+        id: 'env-note-virtual-vpn',
+        domain: 'network_dns',
+        category: 'virtual_vpn',
+        titleKo: `VPN/가상 어댑터(${adapterSample})와 네트워크·업데이트 라우팅 관계 주의`,
+        titleEn: `VPN/virtual adapters (${adapterSample}) linked to network/update routing`,
+        detailKo: 'VPN 또는 가상 스위치(Hyper-V/WSL)가 활성화되어 있으면 DNS·스토어·업데이트 연결 실패의 직접 원인이 될 수 있습니다.',
+        detailEn: 'Active VPNs or virtual switches (Hyper-V/WSL) can override DNS and block Store/Update endpoints.'
+      });
+    }
+  }
+
+  // 9. Transient USB / user-disabled PnP device isolation
+  if (input.transientPnpCount > 0 || input.disabledPnpCount > 0) {
+    relationships.push({
+      id: 'rel-pnp-isolation',
+      relationType: 'device_isolation',
+      severity: 'protected',
+      domains: ['peripherals_audio', 'bsod_driver'],
+      causeKo: `임시 분리 USB ${input.transientPnpCount}건 · 수동 사용 안 함 ${input.disabledPnpCount}건`,
+      causeEn: `${input.transientPnpCount} transient USB · ${input.disabledPnpCount} disabled device(s)`,
+      effectKo: '외장/수동 비활성 장치를 내부 드라이버 손상과 분리해 불필요한 복구 방지',
+      effectEn: 'Separated external/disabled devices from persistent internal driver faults',
+      guidanceKo: '특정 USB 장치만 인식이 안 될 때는 다른 포트에 연결 후 해당 드라이버만 재설치하세요.',
+      guidanceEn: 'Replug flaky USB devices into a direct motherboard port before resetting drivers.'
+    });
+  }
+
+  // 10. Hybrid / Dual GPU context
+  if (isDualGpuSummary(input.gpuSummary)) {
+    relationships.push({
+      id: 'rel-hybrid-gpu',
+      relationType: 'hybrid_gpu',
+      severity: 'info',
+      domains: ['bsod_driver', 'apps_runtime'],
+      causeKo: `하이브리드/다중 GPU 환경 (${input.gpuSummary})`,
+      causeEn: `Hybrid/multi-GPU configuration (${input.gpuSummary})`,
+      effectKo: '내장·외장 GPU 전환 및 드라이버 버전 불일치가 화면 멈춤/TDR 오류에 영향 가능',
+      effectEn: 'Switching between iGPU and dGPU can contribute to freezes or VIDEO_TDR_FAILURE',
+      guidanceKo: '화면 깜빡임이나 게임 충돌 시 내장·외장 GPU 드라이버를 모두 최신 안정 버전으로 맞추세요.',
+      guidanceEn: 'Update both integrated and discrete GPU drivers together if display crashes occur.'
+    });
+  }
+
+  // 11. No restore point + detected issues safety guard
+  if (input.shadowCopyCount === 0 && issueCount > 0) {
+    relationships.push({
+      id: 'rel-no-restore-point',
+      relationType: 'restore_safety',
+      severity: 'advisory',
+      domains: ['integrity_disk'],
+      causeKo: `시스템 복원 지점 없음 (0개) + 조치 대상 문제 ${issueCount}건`,
+      causeEn: `No System Restore points (0) + ${issueCount} issue(s)`,
+      effectKo: '복구 중 예기치 않은 변경 시 OS 시점 되돌리기가 제한될 수 있음',
+      effectEn: 'OS rollback options are limited if a repair triggers unexpected side effects',
+      guidanceKo: '일괄 복구 전 자동 레지스트리 백업 또는 시스템 복원 지점 생성 옵션을 유지하세요.',
+      guidanceEn: 'Keep automatic registry backup or restore point creation enabled before batch repairs.'
+    });
+  }
+
+  // 12. Legacy Windows 10 build context
+  const buildNum = parseInt(String(input.osBuild || '').replace(/\D/g, ''), 10);
+  if (!Number.isNaN(buildNum) && buildNum > 0 && buildNum < 22000) {
+    const missingWin11Security =
+      /off|disabled|unknown|미지원|꺼짐/i.test(String(input.secureBoot || '')) ||
+      !input.tpmSummary;
+    if (missingWin11Security) {
+      relationships.push({
+        id: 'rel-legacy-win10-security',
+        relationType: 'legacy_platform',
+        severity: 'info',
+        domains: ['security_shell', 'update_store'],
+        causeKo: `Windows 10 환경 (Build ${buildNum}) + SecureBoot/TPM 미활성`,
+        causeEn: `Windows 10 (Build ${buildNum}) without active SecureBoot/TPM`,
+        effectKo: 'Windows 11 기준 보안 항목 누락은 구형 플랫폼 특성으로 해석',
+        effectEn: 'Missing Windows 11 security baselines reflect legacy platform specs',
+        guidanceKo: '보안 유지 또는 Windows 11 업그레이드 계획 시 BIOS의 TPM 2.0/UEFI 설정을 확인하세요.',
+        guidanceEn: 'Review BIOS TPM 2.0/UEFI settings if planning a Windows 11 upgrade.'
+      });
+    }
+  }
+
+  const hasAdvisory = relationships.some((r) => r.severity === 'advisory');
+  const environmentRiskLevel: 'normal' | 'attention' | 'managed' = hasAdvisory
+    ? 'attention'
+    : input.isDomainOrMdmManaged
+    ? 'managed'
+    : 'normal';
+
+  return {
+    relationships,
+    additionalNotes,
+    environmentRiskLevel
+  };
+};
+
+export const buildPreviewEnvironmentContext = (): EnvironmentContextSummary => {
+  const base = {
+    deviceFormFactor: 'desktop' as const,
+    hasBattery: false,
+    isDomainOrMdmManaged: false,
+    thirdPartyAvNames: ['AhnLab V3 (Preview Simulation)'],
+    thirdPartyFwNames: [],
+    virtualOrVpnAdapters: ['Hyper-V Virtual Ethernet Adapter'],
+    transientPnpCount: 1,
+    disabledPnpCount: 0
+  };
+  const relResult = evaluateEnvironmentRelationships({
+    ...base,
+    issueDomains: ['network_dns', 'update_store'],
+    issueCount: 2,
+    pendingReboot: false,
+    cFreeGb: 120,
+    cFreePercent: 24,
+    uptimeHours: 12,
+    ramUsedPercent: 42
+  });
+  return {
+    ...base,
+    suppressedNotes: [
+      {
+        id: 'preview-env-av',
+        domain: 'security_shell',
+        category: 'third_party_av',
+        titleKo: '타사 백신(AhnLab V3) 보호 환경 감지 · Defender 중지 오진 방지 적용',
+        titleEn: 'Third-party AV (AhnLab V3) detected · Defender false-positive suppressed',
+        detailKo: 'Windows Defender가 중지되어 있어도 SecurityCenter2에 등록된 활성 타사 백신이 확인되면 정상 대기 상태로 판정합니다.',
+        detailEn: 'Registered third-party antivirus puts Windows Defender in expected standby mode.'
+      },
+      {
+        id: 'preview-env-usb',
+        domain: 'bsod_driver',
+        category: 'transient_usb',
+        titleKo: '임시 USB 장치(Code 45) 1건 환경 필터링 · 핵심 장치 정상',
+        titleEn: '1 transient disconnected USB device (Code 45) filtered',
+        detailKo: '현재 연결 해제된 임시 USB/외장 장치 코드는 내부 하드웨어 드라이버 오류와 분리해 불필요한 PnP 복구를 실행하지 않습니다.',
+        detailEn: 'Temporarily unplugged USB devices are separated from persistent internal hardware driver faults.'
+      },
+      ...relResult.additionalNotes
+    ],
+    relationships: relResult.relationships,
+    environmentRiskLevel: relResult.environmentRiskLevel
+  };
+};
 
 // ---------------------------------------------------------------------------
 // Policy Lock Manual Override Audit Log (v0.20.0)

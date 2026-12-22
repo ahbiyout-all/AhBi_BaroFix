@@ -73,6 +73,7 @@ import {
   detectKnownThirdPartyAvFromList,
   detectKnownThirdPartyFwFromList,
   detectMdmOrEntraManagement,
+  evaluateEnvironmentRelationships,
   evaluatePolicyEnvironment,
   evaluateSecurityEnvironment,
   filterVirtualVpnAdapterNames,
@@ -140,7 +141,10 @@ import {
   recordHiveAuditHistory,
   type OfflineHiveAuditReport
 } from '@/services/offlineHiveDiagnostics';
-import { formatDiagnosticReportHtml } from '@/services/diagnosticReportFormatter';
+import {
+  formatDiagnosticReportHtml,
+  formatDiagnosticSummaryText
+} from '@/services/diagnosticReportFormatter';
 
 const ROOT_DIR = process.cwd();
 
@@ -3213,14 +3217,279 @@ describe('TS-31: Simple Mode default & Expert Mode toggle', () => {
       'utf8'
     );
     assert.ok(panelCode.includes('isExpertMode'));
-    assert.ok(panelCode.includes('전문가 도구 열기'));
     assert.ok(panelCode.includes("resultsViewTab === 'recovery'"));
-    assert.ok(panelCode.split('\n').length < 3500);
+    assert.ok(panelCode.split('\n').length < 3250);
+
+    const toolbarCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticHeaderToolbar.tsx'),
+      'utf8'
+    );
+    assert.ok(toolbarCode.includes('전문가 도구 열기'));
 
     const extraCode = fs.readFileSync(
       path.join(ROOT_DIR, 'src', 'tabs', 'ExtraTab.tsx'),
       'utf8'
     );
     assert.ok(extraCode.includes('isExpertMode'));
+  });
+});
+
+describe('TS-32: Easy summary save, one-click print & HeaderToolbar/StabilizeCard extractions', () => {
+  it('TS-32-1: formats readable plain-text summary including policy notes, diff, and no raw markdown headings', () => {
+    const sampleReport: FullScanReport = {
+      id: 'rep-easy-1',
+      timestamp: '2026-12-22 10:00:00',
+      scanDepth: 'quick',
+      selectedDomains: ['update_store'],
+      isLiveRuntime: true,
+      overallHealthScore: 82,
+      totalChecks: 10,
+      totalHealthy: 9,
+      durationMs: 420,
+      telemetry: {
+        osCaption: 'Windows 11 Home',
+        osBuild: '26100',
+        uptimeHours: 3,
+        ramTotalGb: 16,
+        ramUsedPercent: 41,
+        cFreeGb: 150,
+        cTotalGb: 500,
+        cFreePercent: 30,
+        pendingReboot: false
+      },
+      domainSummaries: [],
+      bsodEvents: [],
+      diagnosticEvents: [],
+      rootCauseClusters: [],
+      issues: [
+        {
+          id: 'wu_cache_dirty',
+          domain: 'update_store',
+          severity: 'warning',
+          titleKo: '업데이트 캐시 정리 필요',
+          titleEn: 'Update cache cleanup needed',
+          evidenceKo: 'cache 420MB',
+          evidenceEn: 'cache 420MB',
+          impactKo: '업데이트 속도가 느려질 수 있습니다.',
+          impactEn: 'Windows Updates may slow down.',
+          recommendedFixKey: 'fixWuReset',
+          needsReboot: true,
+          safeToBatch: true,
+          policyLocked: true
+        }
+      ]
+    };
+
+    const summaryKo = formatDiagnosticSummaryText(
+      sampleReport,
+      true,
+      {
+        baselineId: 'b1',
+        baselineTimestamp: '2026-12-21 10:00:00',
+        baselineScore: 76,
+        scoreDelta: 6,
+        issueDelta: 0,
+        hasDetailedBaseline: true,
+        resolvedIssues: [],
+        newIssueIds: [],
+        recurringIssueIds: ['wu_cache_dirty']
+      },
+      [
+        {
+          issueId: 'wu_cache_dirty',
+          titleKo: '업데이트 캐시 정리 필요',
+          titleEn: 'Update cache cleanup needed',
+          reportId: 'rep-easy-1',
+          action: 'unlocked',
+          unlockedAt: '2026-12-22 10:05:00',
+          reasonNote: '담당자 확인 완료'
+        }
+      ]
+    );
+
+    assert.ok(summaryKo.includes('AhBi_BaroFix PC 진단 쉬운 요약 보고서'));
+    assert.ok(summaryKo.includes('82 / 100'));
+    assert.ok(summaryKo.includes('업데이트 캐시 정리 필요'));
+    assert.ok(summaryKo.includes('정책 수동 해제됨'));
+    assert.ok(summaryKo.includes('담당자 확인 완료'));
+    assert.ok(summaryKo.includes('점수 변화: +6점'));
+    assert.ok(!summaryKo.includes('## '));
+  });
+
+  it('TS-32-2: extracts DiagnosticHeaderToolbar and DiagnosticStabilizeCard and wires easy save/print', () => {
+    const toolbarPath = path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticHeaderToolbar.tsx');
+    const stabilizePath = path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticStabilizeCard.tsx');
+    assert.ok(fs.existsSync(toolbarPath));
+    assert.ok(fs.existsSync(stabilizePath));
+
+    const toolbarCode = fs.readFileSync(toolbarPath, 'utf8');
+    assert.ok(toolbarCode.includes('쉬운 요약 저장'));
+    assert.ok(toolbarCode.includes('onSaveEasySummary'));
+    assert.ok(toolbarCode.includes('onPrintReport'));
+    assert.ok(toolbarCode.includes('인쇄'));
+
+    const panelCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'),
+      'utf8'
+    );
+    assert.ok(panelCode.includes('<DiagnosticHeaderToolbar'));
+    assert.ok(panelCode.includes('<DiagnosticStabilizeCard'));
+    assert.ok(panelCode.includes('handleSaveEasySummary'));
+    assert.ok(panelCode.includes('handlePrintReport'));
+    assert.ok(!panelCode.includes('window.open('));
+    assert.ok(panelCode.split('\n').length < 3250);
+  });
+});
+
+describe('TS-33: Enhanced multi-factor PC environment relationship engine', () => {
+  it('TS-33-1: evaluates multi-AV conflict, BitLocker+managed/WinPE, reboot/disk/uptime cascades, hardware/VM/VPN/GPU/restore/legacy rules', () => {
+    const complex = evaluateEnvironmentRelationships({
+      deviceFormFactor: 'laptop',
+      hasBattery: true,
+      batteryHealthPct: 48,
+      isDomainOrMdmManaged: true,
+      domainOrTenantName: 'CORP.LOCAL',
+      thirdPartyAvNames: ['AhnLab V3', 'ALYac (알약)'],
+      thirdPartyFwNames: ['GlassWire'],
+      virtualOrVpnAdapters: ['WireGuard Tunnel'],
+      transientPnpCount: 2,
+      disabledPnpCount: 1,
+      pendingReboot: true,
+      uptimeHours: 200,
+      ramUsedPercent: 82,
+      cFreeGb: 12,
+      cFreePercent: 8,
+      bitLockerStatus: 'On (Encrypted)',
+      secureBoot: 'Off',
+      tpmSummary: '',
+      osBuild: '19045',
+      gpuSummary: 'Intel Iris Xe Graphics | NVIDIA GeForce RTX 4060',
+      shadowCopyCount: 0,
+      isWinPE: true,
+      isOfflineTarget: true,
+      issueDomains: ['network_dns', 'update_store'],
+      issueCount: 3,
+      policyLockedCount: 1
+    });
+
+    const ids = new Set(complex.relationships.map((r) => r.id));
+    assert.equal(complex.environmentRiskLevel, 'attention');
+    assert.ok(ids.has('rel-multi-av-conflict'));
+    assert.ok(!ids.has('rel-security-handoff'));
+    assert.ok(ids.has('rel-managed-policy'));
+    assert.ok(ids.has('rel-bitlocker-recovery'));
+    assert.ok(ids.has('rel-pending-reboot-cascade'));
+    assert.ok(ids.has('rel-storage-update-chain'));
+    assert.ok(ids.has('rel-uptime-memory'));
+    assert.ok(ids.has('rel-laptop-battery-wear'));
+    assert.ok(ids.has('rel-virtual-vpn-network'));
+    assert.ok(ids.has('rel-pnp-isolation'));
+    assert.ok(ids.has('rel-hybrid-gpu'));
+    assert.ok(ids.has('rel-no-restore-point'));
+    assert.ok(ids.has('rel-legacy-win10-security'));
+    assert.ok(complex.additionalNotes.some((n) => n.id === 'env-note-multi-av-conflict'));
+    assert.ok(complex.additionalNotes.some((n) => n.id === 'env-note-storage-pressure'));
+    assert.ok(complex.additionalNotes.some((n) => n.id === 'env-note-virtual-vpn'));
+
+    const singleAvManaged = evaluateEnvironmentRelationships({
+      deviceFormFactor: 'vm',
+      hasBattery: false,
+      isDomainOrMdmManaged: true,
+      domainOrTenantName: 'Intune/MDM',
+      thirdPartyAvNames: ['Bitdefender'],
+      thirdPartyFwNames: [],
+      virtualOrVpnAdapters: [],
+      transientPnpCount: 0,
+      disabledPnpCount: 0,
+      cFreeGb: 180,
+      cFreePercent: 60,
+      uptimeHours: 8,
+      ramUsedPercent: 35,
+      shadowCopyCount: 2,
+      issueDomains: [],
+      issueCount: 0
+    });
+    assert.equal(singleAvManaged.environmentRiskLevel, 'managed');
+    assert.ok(singleAvManaged.relationships.some((r) => r.id === 'rel-security-handoff'));
+    assert.ok(singleAvManaged.relationships.some((r) => r.id === 'rel-vm-guest'));
+    assert.ok(!singleAvManaged.relationships.some((r) => r.id === 'rel-no-restore-point'));
+  });
+
+  it('TS-33-2: wires relationships into live scanner, MD/HTML/Easy Summary formatters, and DiagnosticResultsSummaryView', () => {
+    const report = buildFullScanReport(
+      ['network_dns'],
+      [
+        {
+          domain: 'network_dns',
+          totalChecks: 2,
+          healthyCount: 1,
+          healthPercent: 50,
+          checks: [],
+          issues: [
+            {
+              id: 'net_dns_stale',
+              domain: 'network_dns',
+              severity: 'warning',
+              titleKo: 'DNS 지연',
+              titleEn: 'DNS Stale',
+              evidenceKo: 'timeout',
+              evidenceEn: 'timeout',
+              impactKo: '웹 접속 지연',
+              impactEn: 'Slow browsing',
+              recommendedFixKey: 'flushDNS',
+              needsReboot: false,
+              safeToBatch: true
+            }
+          ],
+          durationMs: 25
+        }
+      ],
+      {
+        osCaption: 'Windows 11 Pro',
+        osBuild: '26100',
+        uptimeHours: 250,
+        ramTotalGb: 16,
+        ramUsedPercent: 80,
+        cFreeGb: 15,
+        cTotalGb: 256,
+        cFreePercent: 6,
+        pendingReboot: true,
+        boardModel: 'ASUS TUF',
+        thirdPartyAvNames: ['AhnLab V3', 'McAfee'],
+        virtualAdapters: ['WireGuard Tunnel'],
+        shadowCopyCount: 0
+      },
+      'quick',
+      true,
+      50
+    );
+
+    assert.equal(report.environmentContext?.environmentRiskLevel, 'attention');
+    assert.ok(report.environmentContext?.relationships && report.environmentContext.relationships.length >= 5);
+
+    const md = formatDiagnosticReportMarkdown(report, true);
+    assert.ok(md.includes('환경 관계 판정'));
+    assert.ok(md.includes('복수 타사 백신 동시 감지'));
+
+    const html = formatDiagnosticReportHtml(report, true);
+    assert.ok(html.includes('PC 환경 관계 판정'));
+    assert.ok(html.includes('재부팅 대기 상태 감지'));
+
+    const summaryTxt = formatDiagnosticSummaryText(report, true);
+    assert.ok(summaryTxt.includes('[PC 환경 관계 안내]'));
+    assert.ok(summaryTxt.includes('시스템 볼륨 여유 공간 부족'));
+
+    const scannerCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'services', 'windowsAutoScanner.ts'),
+      'utf8'
+    );
+    assert.ok(scannerCode.includes('evaluateEnvironmentRelationships'));
+
+    const summaryViewCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticResultsSummaryView.tsx'),
+      'utf8'
+    );
+    assert.ok(summaryViewCode.includes('environment-relationships-list'));
+    assert.ok(summaryViewCode.includes('environment-risk-level-badge'));
   });
 });

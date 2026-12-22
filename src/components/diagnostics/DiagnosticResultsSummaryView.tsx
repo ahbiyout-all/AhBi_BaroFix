@@ -311,6 +311,36 @@ export const DiagnosticResultsSummaryView: React.FC<DiagnosticResultsSummaryView
               <span className="font-bold">
                 {isKo ? 'PC 환경 맞춤 판정 적용됨' : 'Environment-Aware Context Applied'}
               </span>
+              {env.environmentRiskLevel && (
+                <span
+                  data-testid="environment-risk-level-badge"
+                  className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                    env.environmentRiskLevel === 'attention'
+                      ? isLight
+                        ? 'bg-amber-50 border-amber-200 text-amber-800'
+                        : 'bg-amber-950/45 border-amber-500/35 text-amber-300'
+                      : env.environmentRiskLevel === 'managed'
+                      ? isLight
+                        ? 'bg-sky-50 border-sky-200 text-sky-800'
+                        : 'bg-sky-950/45 border-sky-500/35 text-sky-300'
+                      : isLight
+                      ? 'bg-emerald-100/70 border-emerald-200 text-emerald-800'
+                      : 'bg-emerald-950/60 border-emerald-500/30 text-emerald-300'
+                  }`}
+                >
+                  {env.environmentRiskLevel === 'attention'
+                    ? isKo
+                      ? '주의 관계 감지'
+                      : 'Attention'
+                    : env.environmentRiskLevel === 'managed'
+                    ? isKo
+                      ? '정책 관리'
+                      : 'Managed'
+                    : isKo
+                    ? '안정'
+                    : 'Normal'}
+                </span>
+              )}
               <span aria-hidden="true" className={mutedText}>·</span>
               <span className={`font-mono text-[11px] ${mutedText}`}>
                 {env.deviceFormFactor === 'laptop'
@@ -336,6 +366,83 @@ export const DiagnosticResultsSummaryView: React.FC<DiagnosticResultsSummaryView
               </span>
             </div>
           </div>
+
+          {env.relationships && env.relationships.length > 0 && (
+            <div
+              data-testid="environment-relationships-list"
+              className={`pt-2 border-t space-y-1.5 text-xs ${
+                isLight ? 'border-emerald-200/70' : 'border-emerald-500/20'
+              }`}
+            >
+              <div className={`text-[11px] font-bold ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                {isKo
+                  ? `교차 환경 관계 판정 (${env.relationships.length}건)`
+                  : `Cross-Domain Environment Relationships (${env.relationships.length})`}
+              </div>
+              <div className="space-y-1.5">
+                {env.relationships.map((rel) => {
+                  const sevClass =
+                    rel.severity === 'advisory'
+                      ? isLight
+                        ? 'bg-amber-50 border-amber-200 text-amber-800'
+                        : 'bg-amber-950/45 border-amber-500/35 text-amber-300'
+                      : rel.severity === 'protected'
+                      ? isLight
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                        : 'bg-emerald-950/45 border-emerald-500/35 text-emerald-300'
+                      : isLight
+                      ? 'bg-slate-100 border-slate-200 text-slate-700'
+                      : 'bg-slate-800/70 border-white/10 text-slate-300';
+                  const sevLabel =
+                    rel.severity === 'advisory'
+                      ? isKo
+                        ? '주의'
+                        : 'Advisory'
+                      : rel.severity === 'protected'
+                      ? isKo
+                        ? '보호'
+                        : 'Protected'
+                      : isKo
+                      ? '참고'
+                      : 'Info';
+                  return (
+                    <div
+                      key={rel.id}
+                      className={`p-2 rounded-lg border space-y-0.5 ${
+                        isLight ? 'bg-white/75 border-emerald-200/60' : 'bg-slate-950/40 border-white/10'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${sevClass}`}>
+                          {sevLabel}
+                        </span>
+                        <span className={`font-semibold ${isLight ? 'text-slate-900' : 'text-slate-100'}`}>
+                          {isKo ? rel.causeKo : rel.causeEn}
+                        </span>
+                        <span aria-hidden="true" className={mutedText}>→</span>
+                        <span className={isLight ? 'text-slate-700' : 'text-slate-300'}>
+                          {isKo ? rel.effectKo : rel.effectEn}
+                        </span>
+                      </div>
+                      <div className={`flex flex-wrap items-center justify-between gap-2 text-[11px] ${mutedText}`}>
+                        <span>{isKo ? rel.guidanceKo : rel.guidanceEn}</span>
+                        {rel.domains.length > 0 && (
+                          <span className="font-mono text-[10px] opacity-80">
+                            {rel.domains
+                              .map((domId) => {
+                                const meta = SCAN_DOMAINS_META.find((d) => d.id === domId);
+                                return meta ? (isKo ? meta.titleKo : meta.titleEn) : domId;
+                              })
+                              .join(' · ')}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {env.suppressedNotes.length > 0 && (
             <div className={`pt-1.5 border-t space-y-1.5 text-xs ${isLight ? 'border-emerald-200/70' : 'border-emerald-500/20'}`}>

@@ -26,6 +26,7 @@ import {
   detectKnownThirdPartyAvFromList,
   detectKnownThirdPartyFwFromList,
   detectMdmOrEntraManagement,
+  evaluateEnvironmentRelationships,
   evaluatePolicyEnvironment,
   evaluateSecurityEnvironment,
   filterVirtualVpnAdapterNames
@@ -8349,34 +8350,83 @@ export const buildFullScanReport = (
   const previewEnv = !isLive ? buildPreviewEnvironmentContext() : null;
   const boardLower = String(telemetry.boardModel || '').toLowerCase();
   const isVmBoard = /vmware|virtualbox|qemu|hyper-v|kvm|xen/i.test(boardLower);
+  const deviceFormFactor: EnvironmentContextSummary['deviceFormFactor'] = isVmBoard
+    ? 'vm'
+    : telemetry.hasBattery || telemetry.batteryHealthPct !== null
+    ? 'laptop'
+    : telemetry.boardModel
+    ? 'desktop'
+    : 'unknown';
+  const hasBattery = Boolean(telemetry.hasBattery || telemetry.batteryHealthPct !== null);
+  const transientPnpCount = domainSummaries.reduce(
+    (acc, d) => acc + (d.envTransientPnpCount || 0),
+    0
+  );
+  const disabledPnpCount = domainSummaries.reduce(
+    (acc, d) => acc + (d.envDisabledPnpCount || 0),
+    0
+  );
+  const policyLockedCount = allIssues.filter((i) => i.policyLocked).length;
+  const issueDomains = allIssues.map((i) => i.domain);
+
+  const liveRelResult = evaluateEnvironmentRelationships({
+    deviceFormFactor,
+    hasBattery,
+    batteryHealthPct: telemetry.batteryHealthPct,
+    isDomainOrMdmManaged: Boolean(telemetry.isDomainJoined),
+    domainOrTenantName: telemetry.domainName,
+    thirdPartyAvNames: telemetry.thirdPartyAvNames || [],
+    thirdPartyFwNames: telemetry.thirdPartyFwNames || [],
+    virtualOrVpnAdapters: telemetry.virtualAdapters || [],
+    transientPnpCount,
+    disabledPnpCount,
+    pendingReboot: telemetry.pendingReboot,
+    uptimeHours: telemetry.uptimeHours,
+    ramUsedPercent: telemetry.ramUsedPercent,
+    cFreeGb: telemetry.cFreeGb,
+    cFreePercent: telemetry.cFreePercent,
+    bitLockerStatus: telemetry.bitLockerStatus,
+    secureBoot: telemetry.secureBoot,
+    tpmSummary: telemetry.tpmSummary,
+    osBuild: telemetry.osBuild,
+    gpuSummary: telemetry.gpuSummary,
+    shadowCopyCount: telemetry.shadowCopyCount,
+    isWinPE,
+    isOfflineTarget,
+    issueDomains,
+    issueCount: allIssues.length,
+    policyLockedCount
+  });
+
+  if (isLive) {
+    for (const note of liveRelResult.additionalNotes) {
+      if (!seenNoteIds.has(note.id)) {
+        seenNoteIds.add(note.id);
+        suppressedNotes.push(note);
+      }
+    }
+  }
+
   const environmentContext: EnvironmentContextSummary = previewEnv
     ? {
         ...previewEnv,
-        suppressedNotes: suppressedNotes.length > 0 ? suppressedNotes : previewEnv.suppressedNotes
+        suppressedNotes: suppressedNotes.length > 0 ? suppressedNotes : previewEnv.suppressedNotes,
+        relationships: previewEnv.relationships ?? liveRelResult.relationships,
+        environmentRiskLevel: previewEnv.environmentRiskLevel ?? liveRelResult.environmentRiskLevel
       }
     : {
-        deviceFormFactor: isVmBoard
-          ? 'vm'
-          : telemetry.hasBattery || telemetry.batteryHealthPct !== null
-          ? 'laptop'
-          : telemetry.boardModel
-          ? 'desktop'
-          : 'unknown',
-        hasBattery: Boolean(telemetry.hasBattery || telemetry.batteryHealthPct !== null),
+        deviceFormFactor,
+        hasBattery,
         isDomainOrMdmManaged: Boolean(telemetry.isDomainJoined),
         domainOrTenantName: telemetry.domainName,
         thirdPartyAvNames: telemetry.thirdPartyAvNames || [],
         thirdPartyFwNames: telemetry.thirdPartyFwNames || [],
         virtualOrVpnAdapters: telemetry.virtualAdapters || [],
-        transientPnpCount: domainSummaries.reduce(
-          (acc, d) => acc + (d.envTransientPnpCount || 0),
-          0
-        ),
-        disabledPnpCount: domainSummaries.reduce(
-          (acc, d) => acc + (d.envDisabledPnpCount || 0),
-          0
-        ),
-        suppressedNotes
+        transientPnpCount,
+        disabledPnpCount,
+        suppressedNotes,
+        relationships: liveRelResult.relationships,
+        environmentRiskLevel: liveRelResult.environmentRiskLevel
       };
 
   return {
