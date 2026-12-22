@@ -145,6 +145,43 @@ import {
   formatDiagnosticReportHtml,
   formatDiagnosticSummaryText
 } from '@/services/diagnosticReportFormatter';
+import {
+  DELIVERY_CHECKLIST_PRESETS,
+  applyBulkChecklistStatus,
+  applyChecklistPreset,
+  applyExcludedIdsToChecklist,
+  applyScanReportToDeliveryDraft,
+  buildPreviewStorageDevices,
+  clearDeliveryHistory,
+  computeDeliveryVerdict,
+  createDefaultDeliveryChecklist,
+  createDefaultDeliveryOrder,
+  createDefaultShopProfile,
+  deleteCustomChecklistPreset,
+  deleteDeliveryRecord,
+  deleteDeliveryTextTemplate,
+  fillDefaultChecklistNotes,
+  formatDeliveryCertificateHtml,
+  formatDeliverySummaryText,
+  formatStorageSummaryLine,
+  getActiveChecklistItems,
+  getChecklistItemNotePresets,
+  listCustomChecklistPresets,
+  listDeliveryHistory,
+  listDeliveryTextTemplates,
+  loadDefaultRemarks,
+  loadExcludedChecklistItemIds,
+  loadShopProfile,
+  parseStorageDevicesPayload,
+  restoreAllExcludedChecklistItems,
+  saveCustomChecklistPreset,
+  saveDefaultRemarks,
+  saveDeliveryRecord,
+  saveDeliveryTextTemplate,
+  saveExcludedChecklistItemIds,
+  saveShopProfile,
+  toggleChecklistItemExcluded
+} from '@/services/deliveryInspectionService';
 
 const ROOT_DIR = process.cwd();
 
@@ -3493,3 +3530,555 @@ describe('TS-33: Enhanced multi-factor PC environment relationship engine', () =
     assert.ok(summaryViewCode.includes('environment-risk-level-badge'));
   });
 });
+
+describe('TS-34: PC shop delivery inspection tab & printable customer handover certificate', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+    clearDeliveryHistory();
+  });
+
+  it('TS-34-1: auto-fills specs & checklist from scan report, computes verdicts, persists shop profile & history', () => {
+    const sampleReport = buildFullScanReport(
+      ['network_dns'],
+      [
+        {
+          domain: 'network_dns',
+          totalChecks: 4,
+          healthyCount: 4,
+          healthPercent: 100,
+          checks: [],
+          issues: [],
+          durationMs: 20
+        }
+      ],
+      {
+        osCaption: 'Windows 11 Pro',
+        osDisplayVersion: '24H2',
+        osBuild: '26100',
+        osUbr: '2605',
+        uptimeHours: 2,
+        ramTotalGb: 32,
+        ramUsedPercent: 22,
+        ramSummary: '32GB DDR5',
+        cFreeGb: 850,
+        cTotalGb: 1000,
+        cFreePercent: 85,
+        cpuModel: 'AMD Ryzen 7 7800X3D',
+        gpuSummary: 'NVIDIA GeForce RTX 4070 SUPER',
+        boardModel: 'B650 TOMAHAWK',
+        biosVersion: '1.A0',
+        secureBoot: 'On',
+        tpmSummary: 'TPM 2.0',
+        shadowCopyCount: 1,
+        pendingReboot: false
+      },
+      'quick',
+      true,
+      30
+    );
+
+    const baseChecklist = createDefaultDeliveryChecklist();
+    const applied = applyScanReportToDeliveryDraft(baseChecklist, sampleReport);
+    assert.ok(applied.specs.osLabel.includes('Windows 11 Pro'));
+    assert.ok(applied.specs.cpuModel.includes('7800X3D'));
+    assert.ok(applied.specs.storageSummary.includes('850 GB'));
+    assert.equal(applied.linkedScan.overallHealthScore, 100);
+
+    // Remaining pending items -> conditional until confirmed
+    const partialVerdict = computeDeliveryVerdict(applied.checklist);
+    assert.equal(partialVerdict.verdict, 'conditional');
+    assert.ok(partialVerdict.pendingCount > 0);
+
+    // Mark remaining as pass -> pass verdict
+    const allPassChecklist = applied.checklist.map((item) => ({
+      ...item,
+      status: 'pass' as const
+    }));
+    const passVerdict = computeDeliveryVerdict(allPassChecklist);
+    assert.equal(passVerdict.verdict, 'pass');
+    assert.equal(passVerdict.passCount, 12);
+
+    // Any fail item -> fail verdict
+    const withFail = allPassChecklist.map((item, idx) =>
+      idx === 0 ? { ...item, status: 'fail' as const } : item
+    );
+    assert.equal(computeDeliveryVerdict(withFail).verdict, 'fail');
+
+    // Shop profile persistence
+    saveShopProfile({
+      ...createDefaultShopProfile(),
+      shopName: '한빛컴퓨터 용산점',
+      contactPhone: '02-1234-5678',
+      technicianName: '김엔지니어',
+      warrantyMonths: 24
+    });
+    const loadedShop = loadShopProfile();
+    assert.equal(loadedShop.shopName, '한빛컴퓨터 용산점');
+    assert.equal(loadedShop.warrantyMonths, 24);
+
+    // History persistence & deletion
+    const order = {
+      ...createDefaultDeliveryOrder(),
+      certificateNo: 'BF-20261222-TEST',
+      customerName: '홍길동',
+      remarks: '조립 및 설치 정상 완료 <script>alert(1)</script>'
+    };
+    const savedRec = saveDeliveryRecord({
+      shop: loadedShop,
+      order,
+      specs: applied.specs,
+      checklist: allPassChecklist,
+      linkedScan: applied.linkedScan
+    });
+    assert.equal(listDeliveryHistory().length, 1);
+
+    // Printable A4 HTML must escape XSS and include key certificate sections
+    const html = formatDeliveryCertificateHtml(savedRec, true);
+    assert.ok(html.includes('PC 조립 · 설치 출고 검수 확인서'));
+    assert.ok(html.includes('출고 적합 · 이상 없음'));
+    assert.ok(html.includes('한빛컴퓨터 용산점'));
+    assert.ok(html.includes('홍길동'));
+    assert.ok(html.includes('BF-20261222-TEST'));
+    assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+    assert.ok(!html.includes('<script>alert(1)</script>'));
+    assert.ok(html.includes('@page { size: A4 portrait;'));
+
+    // Plain-text summary
+    const txt = formatDeliverySummaryText(savedRec, true);
+    assert.ok(txt.includes('출고 적합 (이상 없음)'));
+    assert.ok(txt.includes('AMD Ryzen 7 7800X3D'));
+    assert.ok(txt.includes('24개월'));
+
+    deleteDeliveryRecord(savedRec.id);
+    assert.equal(listDeliveryHistory().length, 0);
+  });
+
+  it('TS-34-2: registers DeliveryReportTab in ExtraTab without window.open', () => {
+    const tabCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'tabs', 'DeliveryReportTab.tsx'),
+      'utf8'
+    );
+    assert.ok(tabCode.includes('formatDeliveryCertificateHtml'));
+    assert.ok(tabCode.includes('formatDeliverySummaryText'));
+    assert.ok(tabCode.includes('delivery-print-button'));
+    assert.ok(!tabCode.includes('window.open('));
+
+    const extraCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'tabs', 'ExtraTab.tsx'),
+      'utf8'
+    );
+    assert.ok(extraCode.includes("id: 'delivery'"));
+    assert.ok(extraCode.includes('출고 검수서'));
+    assert.ok(extraCode.includes('<DeliveryReportTab'));
+    assert.ok(extraCode.includes('onReportChange={setLatestScanReport}'));
+  });
+});
+
+describe('TS-35: Multi-storage device listing & Windows OS boot drive separation', () => {
+  it('TS-35-1: parses multi-disk PowerShell JSON, flags & sorts OS disk first, and renders OS vs data drives in A4 HTML & TXT', () => {
+    const rawPsOutput = JSON.stringify({
+      disks: [
+        {
+          Number: 1,
+          FriendlyName: 'Seagate BarraCuda 4TB',
+          BusType: 'SATA',
+          MediaType: 'HDD',
+          PartitionStyle: 'GPT',
+          Size: 4000787030016,
+          IsBoot: false,
+          HealthStatus: 'Healthy',
+          SerialNumber: 'ST4000-001'
+        },
+        {
+          Number: 0,
+          FriendlyName: 'Samsung SSD 990 PRO 1TB',
+          BusType: 'NVMe',
+          MediaType: 'SSD',
+          PartitionStyle: 'GPT',
+          Size: 1000204886016,
+          IsBoot: true,
+          IsSystem: true,
+          HealthStatus: 'Healthy',
+          SerialNumber: 'S790-990PRO'
+        },
+        {
+          Number: 2,
+          FriendlyName: 'SK hynix P41 2TB',
+          BusType: 'NVMe',
+          MediaType: 'SSD',
+          PartitionStyle: 'GPT',
+          Size: 2000398934016,
+          IsBoot: false,
+          HealthStatus: 'Warning',
+          SerialNumber: 'P41-002'
+        }
+      ],
+      partitions: [
+        { DiskNumber: 0, DriveLetter: null, Type: 'System', IsSystem: true },
+        { DiskNumber: 0, DriveLetter: 'C', Type: 'Basic', IsBoot: true },
+        { DiskNumber: 1, DriveLetter: 'D', Type: 'Basic', IsBoot: false },
+        { DiskNumber: 2, DriveLetter: 'E', Type: 'Basic', IsBoot: false }
+      ],
+      volumes: [
+        { DriveLetter: 'C', SizeRemaining: 700000000000 },
+        { DriveLetter: 'D', SizeRemaining: 3800000000000 },
+        { DriveLetter: 'E', SizeRemaining: 1900000000000 }
+      ]
+    });
+
+    const parsed = parseStorageDevicesPayload(rawPsOutput, 'C:');
+    assert.equal(parsed.length, 3);
+    assert.equal(parsed[0].isOsDisk, true);
+    assert.equal(parsed[0].model, 'Samsung SSD 990 PRO 1TB');
+    assert.equal(parsed[0].mediaType, 'NVMe SSD');
+    assert.equal(parsed[0].hasEfiSystem, true);
+    assert.deepEqual(parsed[0].driveLetters, ['C:']);
+    assert.equal(parsed[1].isOsDisk, false);
+    assert.equal(parsed[1].mediaType, 'HDD');
+    assert.deepEqual(parsed[1].driveLetters, ['D:']);
+    assert.equal(parsed[2].mediaType, 'NVMe SSD');
+    assert.equal(parsed[2].healthStatus, 'Warning');
+
+    const summaryLine = formatStorageSummaryLine(parsed, true);
+    assert.ok(summaryLine.includes('[Windows 설치]'));
+    assert.ok(summaryLine.includes('추가 저장장치 2개'));
+
+    const html = formatDeliveryCertificateHtml(
+      {
+        shop: createDefaultShopProfile(),
+        order: { ...createDefaultDeliveryOrder(), certificateNo: 'BF-MULTI-01' },
+        specs: {
+          osLabel: 'Windows 11 Pro',
+          cpuModel: 'Ryzen 9',
+          ramSummary: '64GB',
+          gpuSummary: 'RTX 4090',
+          boardModel: 'X670E',
+          biosVersion: '1.0',
+          storageSummary: summaryLine,
+          securityPosture: 'SecureBoot On'
+        },
+        storageDevices: parsed,
+        checklist: createDefaultDeliveryChecklist().map((c) => ({ ...c, status: 'pass' })),
+        verdict: computeDeliveryVerdict(
+          createDefaultDeliveryChecklist().map((c) => ({ ...c, status: 'pass' }))
+        )
+      },
+      true
+    );
+    assert.ok(html.includes('저장장치 구성 및 Windows 설치 디스크 (3개 연결'));
+    assert.ok(html.includes('Windows 설치됨'));
+    assert.ok(html.includes('보조 / 데이터'));
+    assert.ok(html.includes('Seagate BarraCuda 4TB'));
+    assert.ok(html.includes('SK hynix P41 2TB'));
+
+    const txt = formatDeliverySummaryText(
+      {
+        shop: createDefaultShopProfile(),
+        order: { ...createDefaultDeliveryOrder(), certificateNo: 'BF-MULTI-01' },
+        specs: {
+          osLabel: 'Windows 11 Pro',
+          cpuModel: '',
+          ramSummary: '',
+          gpuSummary: '',
+          boardModel: '',
+          biosVersion: '',
+          storageSummary: summaryLine,
+          securityPosture: ''
+        },
+        storageDevices: buildPreviewStorageDevices(),
+        checklist: createDefaultDeliveryChecklist(),
+        verdict: computeDeliveryVerdict(createDefaultDeliveryChecklist())
+      },
+      true
+    );
+    assert.ok(txt.includes('[저장장치 상세 구성 (2개 · Windows 설치 디스크 별도 표시)]'));
+    assert.ok(txt.includes('[★ Windows 설치됨]'));
+    assert.ok(txt.includes('[보조 / 데이터]'));
+  });
+
+  it('TS-35-2: renders separate OS and additional storage sections in DeliveryReportTab', () => {
+    const tabCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'tabs', 'DeliveryReportTab.tsx'),
+      'utf8'
+    );
+    assert.ok(tabCode.includes('delivery-storage-devices-card'));
+    assert.ok(tabCode.includes('delivery-os-storage-section'));
+    assert.ok(tabCode.includes('delivery-extra-storage-section'));
+    assert.ok(tabCode.includes('collectStorageDevicesForDelivery'));
+    assert.ok(tabCode.includes('Windows 설치 디스크로 지정'));
+  });
+});
+
+describe('TS-36: Delivery checklist presets & multi-status bulk actions', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+  });
+
+  it('TS-36-1: applies built-in presets, respects onlyPending, saves/deletes custom presets, and bulk updates statuses', () => {
+    assert.equal(DELIVERY_CHECKLIST_PRESETS.length, 6);
+    const base = createDefaultDeliveryChecklist().map((item) => ({
+      ...item,
+      autoMeasured: `measured:${item.id}`,
+      note: item.id === 'hw_cpu_ram' ? '듀얼채널 확인' : undefined
+    }));
+
+    const osPreset = DELIVERY_CHECKLIST_PRESETS.find((p) => p.id === 'preset_os_reinstall')!;
+    const afterOs = applyChecklistPreset(base, osPreset);
+    assert.equal(afterOs.changedCount, 12);
+    assert.equal(afterOs.checklist.find((i) => i.id === 'hw_cooling_bios')?.status, 'na');
+    assert.equal(afterOs.checklist.find((i) => i.id === 'os_activation')?.status, 'pass');
+    assert.equal(afterOs.checklist.find((i) => i.id === 'hw_cpu_ram')?.note, '듀얼채널 확인');
+    assert.equal(afterOs.checklist.find((i) => i.id === 'os_activation')?.autoMeasured, 'measured:os_activation');
+
+    const partial = base.map((item) =>
+      item.id === 'net_lan_wifi' ? { ...item, status: 'fail' as const } : item
+    );
+    const noOsPreset = DELIVERY_CHECKLIST_PRESETS.find((p) => p.id === 'preset_no_os')!;
+    const afterPartial = applyChecklistPreset(partial, noOsPreset, { onlyPending: true });
+    assert.equal(afterPartial.checklist.find((i) => i.id === 'net_lan_wifi')?.status, 'fail');
+    assert.equal(afterPartial.checklist.find((i) => i.id === 'hw_cpu_ram')?.status, 'pass');
+    assert.equal(afterPartial.checklist.find((i) => i.id === 'os_install_clean')?.status, 'na');
+
+    const withOnePass = base.map((item) =>
+      item.id === 'hw_cpu_ram' ? { ...item, status: 'pass' as const } : item
+    );
+    const bulkNa = applyBulkChecklistStatus(withOnePass, 'na', 'pending');
+    assert.equal(bulkNa.changedCount, 11);
+    assert.equal(bulkNa.checklist.find((i) => i.id === 'hw_cpu_ram')?.status, 'pass');
+    assert.equal(bulkNa.checklist.filter((i) => i.status === 'na').length, 11);
+
+    const bulkFail = applyBulkChecklistStatus(withOnePass, 'fail', 'pending');
+    assert.equal(bulkFail.changedCount, 11);
+    assert.equal(computeDeliveryVerdict(bulkFail.checklist).verdict, 'fail');
+
+    const bulkReset = applyBulkChecklistStatus(bulkFail.checklist, 'pending', 'all');
+    assert.equal(bulkReset.changedCount, 12);
+    assert.equal(bulkReset.checklist.every((i) => i.status === 'pending'), true);
+
+    assert.equal(saveCustomChecklistPreset('   ', base), null);
+    const saved = saveCustomChecklistPreset('게이밍 출고 표준', afterOs.checklist, 'new_build');
+    assert.ok(saved);
+    const listed = listCustomChecklistPresets();
+    assert.equal(listed.length, 1);
+    assert.equal(listed[0].nameKo, '게이밍 출고 표준');
+    assert.equal(listed[0].statuses.hw_cooling_bios, 'na');
+    assert.equal(deleteCustomChecklistPreset(saved!.id).length, 0);
+  });
+
+  it('TS-36-2: wires presets bar and multi-status bulk controls into DeliveryReportTab', () => {
+    const tabCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'tabs', 'DeliveryReportTab.tsx'),
+      'utf8'
+    );
+    assert.ok(tabCode.includes('delivery-bulk-action-bar'));
+    assert.ok(tabCode.includes('delivery-bulk-status-select'));
+    assert.ok(tabCode.includes('delivery-bulk-scope-select'));
+    assert.ok(tabCode.includes('delivery-bulk-apply-button'));
+    assert.ok(tabCode.includes('delivery-checklist-presets-bar'));
+    assert.ok(tabCode.includes('DELIVERY_CHECKLIST_PRESETS'));
+    assert.ok(tabCode.includes('applyBulkChecklistStatus'));
+    assert.ok(tabCode.includes('saveCustomChecklistPreset'));
+  });
+});
+
+describe('TS-37: Delivery checklist per-item note presets & smart default note filler', () => {
+  it('TS-37-1: provides KO/EN presets for all 12 checklist items and fills empty notes without touching FAIL or custom notes', () => {
+    const items = createDefaultDeliveryChecklist();
+    assert.equal(items.length, 12);
+    for (const item of items) {
+      const ko = getChecklistItemNotePresets(item.id, true);
+      const en = getChecklistItemNotePresets(item.id, false);
+      assert.ok(ko.length >= 4, `Expected >=4 KO presets for ${item.id}`);
+      assert.ok(en.length >= 4, `Expected >=4 EN presets for ${item.id}`);
+    }
+    assert.deepEqual(getChecklistItemNotePresets('non_existent', true), []);
+
+    const draft = items.map((item) => {
+      if (item.id === 'hw_cpu_ram') return { ...item, status: 'pass' as const, note: '직접 작성한 메모' };
+      if (item.id === 'net_lan_wifi') return { ...item, status: 'fail' as const };
+      if (item.id === 'hw_cooling_bios') return { ...item, status: 'na' as const };
+      return { ...item, status: 'pass' as const };
+    });
+
+    const filled = fillDefaultChecklistNotes(draft, true, true);
+    assert.equal(filled.filledCount, 10);
+    assert.equal(filled.checklist.find((i) => i.id === 'hw_cpu_ram')?.note, '직접 작성한 메모');
+    assert.equal(filled.checklist.find((i) => i.id === 'net_lan_wifi')?.note, undefined);
+    assert.equal(filled.checklist.find((i) => i.id === 'hw_cooling_bios')?.note, '작업 대상 아님 (해당없음)');
+    assert.equal(
+      filled.checklist.find((i) => i.id === 'hw_storage')?.note,
+      getChecklistItemNotePresets('hw_storage', true)[0]
+    );
+  });
+
+  it('TS-37-2: wires per-item preset select, datalist autocomplete, and fill-default button in DeliveryReportTab', () => {
+    const tabCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'tabs', 'DeliveryReportTab.tsx'),
+      'utf8'
+    );
+    assert.ok(tabCode.includes('getChecklistItemNotePresets'));
+    assert.ok(tabCode.includes('fillDefaultChecklistNotes'));
+    assert.ok(tabCode.includes('note-preset-select-'));
+    assert.ok(tabCode.includes('delivery-fill-default-notes-btn'));
+    assert.ok(tabCode.includes('<datalist id={datalistId}>'));
+  });
+});
+
+describe('TS-38: Remarks & warranty terms default save and reusable template library', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+  });
+
+  it('TS-38-1: saves/clears default remarks, persists long warranty terms (up to 1000 chars), and manages templates per kind', () => {
+    assert.equal(loadDefaultRemarks(), '');
+    assert.equal(saveDefaultRemarks('여분 케이블 및 매뉴얼 동봉'), '여분 케이블 및 매뉴얼 동봉');
+    assert.equal(loadDefaultRemarks(), '여분 케이블 및 매뉴얼 동봉');
+    assert.equal(saveDefaultRemarks('   '), '');
+    assert.equal(loadDefaultRemarks(), '');
+
+    const longWarranty = '보증'.repeat(320); // 640 chars (> old 500 cap)
+    saveShopProfile({
+      ...createDefaultShopProfile(),
+      warrantyTermsKo: longWarranty
+    });
+    assert.equal(loadShopProfile().warrantyTermsKo.length, 640);
+
+    assert.equal(saveDeliveryTextTemplate('remarks', '', '내용'), null);
+    assert.equal(saveDeliveryTextTemplate('remarks', '라벨', '  '), null);
+
+    const r1 = saveDeliveryTextTemplate('remarks', '케이블 동봉', '여분 SATA 케이블 동봉');
+    const w1 = saveDeliveryTextTemplate('warranty', '부품별 제조사 보증', '출고 후 각 부품 제조사 규정 보증');
+    assert.ok(r1 && w1);
+    assert.equal(listDeliveryTextTemplates('remarks').length, 1);
+    assert.equal(listDeliveryTextTemplates('warranty').length, 1);
+    assert.equal(listDeliveryTextTemplates().length, 2);
+
+    // Overwriting same label replaces instead of duplicating
+    saveDeliveryTextTemplate('remarks', '케이블 동봉', 'SATA + 전원 케이블 동봉');
+    assert.equal(listDeliveryTextTemplates('remarks').length, 1);
+    assert.equal(listDeliveryTextTemplates('remarks')[0].content, 'SATA + 전원 케이블 동봉');
+
+    deleteDeliveryTextTemplate(r1!.id);
+    // Original r1 id was replaced by overwrite, deleting w1 leaves 1 remarks template
+    assert.equal(deleteDeliveryTextTemplate(w1!.id).length, 1);
+  });
+
+  it('TS-38-2: wires save-default, template save/apply/delete, and reset prefill into DeliveryReportTab', () => {
+    const tabCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'tabs', 'DeliveryReportTab.tsx'),
+      'utf8'
+    );
+    assert.ok(tabCode.includes('delivery-remarks-warranty-card'));
+    assert.ok(tabCode.includes('delivery-save-remarks-default-btn'));
+    assert.ok(tabCode.includes('delivery-save-warranty-default-btn'));
+    assert.ok(tabCode.includes('delivery-save-remarks-template-toggle'));
+    assert.ok(tabCode.includes('delivery-save-warranty-template-toggle'));
+    assert.ok(tabCode.includes('loadDefaultRemarks()'));
+    assert.ok(tabCode.includes('saveDeliveryTextTemplate'));
+  });
+});
+
+describe('TS-39: Delivery checklist item exclusion, restore & printout omission', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+  });
+
+  it('TS-39-1: excludes items from verdict, bulk actions, note fill, HTML & TXT reports, and persists defaults/presets', () => {
+    const base = createDefaultDeliveryChecklist().map((item) => ({
+      ...item,
+      status: item.id === 'net_lan_wifi' ? ('fail' as const) : ('pass' as const)
+    }));
+    // Before excluding the failing item, verdict is fail
+    assert.equal(computeDeliveryVerdict(base).verdict, 'fail');
+    assert.equal(computeDeliveryVerdict(base).totalCount, 12);
+
+    const excluded = toggleChecklistItemExcluded(base, 'net_lan_wifi', true);
+    assert.equal(getActiveChecklistItems(excluded).length, 11);
+    const v = computeDeliveryVerdict(excluded);
+    assert.equal(v.verdict, 'pass');
+    assert.equal(v.totalCount, 11);
+    assert.equal(v.failCount, 0);
+
+    // Bulk status & default note fill skip excluded items
+    const bulk = applyBulkChecklistStatus(excluded, 'na', 'all');
+    assert.equal(bulk.changedCount, 11);
+    assert.equal(bulk.checklist.find((i) => i.id === 'net_lan_wifi')?.status, 'fail');
+
+    const filled = fillDefaultChecklistNotes(excluded, true, true);
+    assert.equal(filled.filledCount, 11);
+    assert.equal(filled.checklist.find((i) => i.id === 'net_lan_wifi')?.note, undefined);
+
+    // HTML & TXT omit excluded item
+    const html = formatDeliveryCertificateHtml(
+      {
+        shop: createDefaultShopProfile(),
+        order: { ...createDefaultDeliveryOrder(), certificateNo: 'BF-EXC-01' },
+        specs: {
+          osLabel: 'Win 11',
+          cpuModel: '',
+          ramSummary: '',
+          gpuSummary: '',
+          boardModel: '',
+          biosVersion: '',
+          storageSummary: '',
+          securityPosture: ''
+        },
+        checklist: excluded,
+        verdict: v
+      },
+      true
+    );
+    assert.ok(!html.includes('유선 LAN / Wi-Fi 인터넷 연결 정상'));
+    assert.ok(html.includes('CPU · RAM · 메인보드 정상 인식'));
+
+    const txt = formatDeliverySummaryText(
+      {
+        shop: createDefaultShopProfile(),
+        order: { ...createDefaultDeliveryOrder(), certificateNo: 'BF-EXC-01' },
+        specs: {
+          osLabel: 'Win 11',
+          cpuModel: '',
+          ramSummary: '',
+          gpuSummary: '',
+          boardModel: '',
+          biosVersion: '',
+          storageSummary: '',
+          securityPosture: ''
+        },
+        checklist: excluded,
+        verdict: v
+      },
+      true
+    );
+    assert.ok(!txt.includes('유선 LAN / Wi-Fi 인터넷 연결 정상'));
+
+    // Persist excluded defaults & restore all
+    assert.deepEqual(saveExcludedChecklistItemIds(['net_lan_wifi', 'invalid_id']), ['net_lan_wifi']);
+    assert.deepEqual(loadExcludedChecklistItemIds(), ['net_lan_wifi']);
+    const applied = applyExcludedIdsToChecklist(createDefaultDeliveryChecklist(), loadExcludedChecklistItemIds());
+    assert.equal(applied.find((i) => i.id === 'net_lan_wifi')?.excluded, true);
+    assert.equal(getActiveChecklistItems(restoreAllExcludedChecklistItems(applied)).length, 12);
+
+    // Custom preset captures excludedIds and restores them
+    const preset = saveCustomChecklistPreset('유선 제외 출고', excluded, 'new_build');
+    assert.deepEqual(preset?.excludedIds, ['net_lan_wifi']);
+    const reloadedPreset = listCustomChecklistPresets()[0];
+    const reapplied = applyChecklistPreset(createDefaultDeliveryChecklist(), reloadedPreset);
+    assert.equal(reapplied.checklist.find((i) => i.id === 'net_lan_wifi')?.excluded, true);
+  });
+
+  it('TS-39-2: wires exclude buttons, recovery bar, and default-exclusion persistence into DeliveryReportTab', () => {
+    const tabCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'tabs', 'DeliveryReportTab.tsx'),
+      'utf8'
+    );
+    assert.ok(tabCode.includes('delivery-excluded-items-bar'));
+    assert.ok(tabCode.includes('exclude-item-btn-'));
+    assert.ok(tabCode.includes('restore-item-btn-'));
+    assert.ok(tabCode.includes('delivery-restore-all-excluded-btn'));
+    assert.ok(tabCode.includes('delivery-save-excluded-btn'));
+    assert.ok(tabCode.includes('loadExcludedChecklistItemIds'));
+  });
+});
+
+

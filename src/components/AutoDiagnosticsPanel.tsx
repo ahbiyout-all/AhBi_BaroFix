@@ -170,6 +170,7 @@ interface AutoDiagnosticsPanelProps {
   onCreateRestorePoint?: (silent?: boolean) => Promise<boolean>;
   onRebootRequired?: () => void;
   onShowHelp?: (key: string, title?: string, desc?: string) => void;
+  onReportChange?: (report: FullScanReport | null) => void;
 }
 
 type PanelPhase = 'idle' | 'scanning' | 'diagnosed' | 'applying' | 'verifying' | 'verified';
@@ -297,7 +298,8 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
   onExecuteFix,
   onCreateRestorePoint,
   onRebootRequired,
-  onShowHelp
+  onShowHelp,
+  onReportChange
 }) => {
   const isKo = lang === 'KO';
   const {
@@ -350,6 +352,9 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
   const [isRefreshingDrives, setIsRefreshingDrives] = useState<boolean>(false);
 
   const [report, setReport] = useState<FullScanReport | null>(null);
+  useEffect(() => {
+    onReportChange?.(report);
+  }, [report, onReportChange]);
   const [scanHistory, setScanHistory] = useState<ScanHistoryEntry[]>(() => getScanHistory());
   const [showHistory, setShowHistory] = useState<boolean>(false);
   const [showBsodLookup, setShowBsodLookup] = useState<boolean>(false);

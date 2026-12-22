@@ -1,7 +1,7 @@
 # 🧪 AhBi_BaroFix 단위 테스트 시나리오 (Unit Test Scenarios)
 
-**문서 식별자**: `DOC-AHBI-TEST-SCENARIOS-v0.25.0`  
-**기준 버전**: AhBi_BaroFix v0.25.0  
+**문서 식별자**: `DOC-AHBI-TEST-SCENARIOS-v0.31.0`  
+**기준 버전**: AhBi_BaroFix v0.31.0  
 **테스트 러너**: `npm test` (`scripts/run_unit_tests.mjs` ➔ `esbuild` TS 번들 + Node.js `node:test` / `node:assert/strict`)  
 **테스트 스위트 경로**: `tests/core.unit.test.ts`
 
@@ -44,6 +44,12 @@
 | **TS-31** | `useAppStore.ts`, `EngineerMenuBar.tsx`, `App.tsx`, `AutoDiagnosticsPanel.tsx`, `ExtraTab.tsx`, `DiagnosticHeaderToolbar.tsx` | 간단 모드 기본 시작·`uiMode` 저장/정규화 및 상단 토글 기반 전문가 도구·범위·터미널·카탈로그 고급 옵션 분기 검증 | 2 |
 | **TS-32** | `diagnosticReportFormatter.ts`, `DiagnosticHeaderToolbar.tsx`, `DiagnosticStabilizeCard.tsx`, `AutoDiagnosticsPanel.tsx` | 쉬운 요약 텍스트 포매터(`formatDiagnosticSummaryText`), 원클릭 인쇄/저장 연동 및 상단 툴바·안정화 카드 분리 경량화 검증 | 2 |
 | **TS-33** | `environmentContextService.ts`, `windowsAutoScanner.ts`, `diagnosticReportFormatter.ts`, `DiagnosticResultsSummaryView.tsx` | 12종 다중 교차 PC 환경 관계 판정(충돌·암호화·연쇄·폼팩터·가상화), 스캐너 연동 및 MD/HTML/쉬운 요약/UI 반영 검증 | 2 |
+| **TS-34** | `deliveryInspectionService.ts`, `DeliveryReportTab.tsx`, `ExtraTab.tsx`, `AutoDiagnosticsPanel.tsx` | 판매점 출고 검수서 자동 사양/판정 연동, 매장·이력 저장, A4 인쇄용 HTML XSS 이스케이프 및 신규 탭 등록 검증 | 2 |
+| **TS-35** | `deliveryInspectionService.ts`, `DeliveryReportTab.tsx` | 다중 저장장치(NVMe/SATA/HDD) 파싱·Windows 설치 디스크 별도 표시·우선 정렬 및 A4 HTML/TXT/UI 반영 검증 | 2 |
+| **TS-36** | `deliveryInspectionService.ts`, `DeliveryReportTab.tsx` | 출고 검수 체크리스트 프리셋(내장 6종·사용자 저장/삭제) 및 정상 외 일괄 상태 변경(4상태×2범위) 검증 | 2 |
+| **TS-37** | `deliveryInspectionService.ts`, `DeliveryReportTab.tsx` | 체크리스트 항목별 자주 쓰는 메모 프리셋(12개×5종 한/영), 자동완성 및 빈 메모 대표값 채우기 검증 | 2 |
+| **TS-38** | `deliveryInspectionService.ts`, `DeliveryReportTab.tsx` | 특이사항 · 무상 보증/A/S 안내 문구 기본 저장(1,000자 확장) 및 재사용 상용구 저장/적용/삭제 검증 | 2 |
+| **TS-39** | `deliveryInspectionService.ts`, `DeliveryReportTab.tsx` | 출고 검수 체크리스트 12개 항목 개별 제외·복원, 판정/A4·TXT 생략 및 기본 제외·프리셋 저장 검증 | 2 |
 
 ---
 
@@ -200,3 +206,27 @@
 ### TS-33. PC 환경 맞춤 다중 교차 관계 판정 고도화 (`environmentContextService.ts`, `windowsAutoScanner.ts`, `diagnosticReportFormatter.ts`, `DiagnosticResultsSummaryView.tsx`)
 - **TS-33-1 (12종 교차 관계 규칙 및 위험 등급)**: 복수 타사 백신 충돌/단일 백신 인계, 관리 PC/WinPE + BitLocker 복구 키 주의, 재부팅/디스크 부족/장시간 무재부팅 연쇄, 노트북 배터리 저하, VM 게스트, VPN+네트워크 오류, 임시 USB 분리, 하이브리드 GPU, 복원 지점 없음 가드, 구형 Win10 보안 기준 및 `environmentRiskLevel` 산출을 검증한다.
 - **TS-33-2 (스캐너·리포트·요약 UI 연동)**: Live `buildFullScanReport` 산출 결과의 `relationships`, Markdown/HTML/쉬운 요약(`.txt`) 출력, `DiagnosticResultsSummaryView.tsx`의 `environment-relationships-list` 및 위험 수준 배지 연동을 검증한다.
+
+### TS-34. PC 판매점 출고 검수서 탭 및 A4 확인서 출력 (`deliveryInspectionService.ts`, `DeliveryReportTab.tsx`, `ExtraTab.tsx`, `AutoDiagnosticsPanel.tsx`)
+- **TS-34-1 (자동 기입·판정·저장·A4 HTML 보안 포맷)**: `applyScanReportToDeliveryDraft`, `computeDeliveryVerdict`, 매장 정보/발급 이력 저장·삭제, A4 인쇄용 HTML XSS 이스케이프 및 요약 텍스트 출력 정합성을 검증한다.
+- **TS-34-2 (신규 탭 등록 및 안전 인쇄)**: `ExtraTab.tsx`의 `delivery` 탭·`onReportChange` 연동 및 `DeliveryReportTab.tsx` 내 `window.open` 미사용을 검증한다.
+
+### TS-35. 출고 검수서 다중 저장장치 및 Windows 설치 디스크 별도 표시 (`deliveryInspectionService.ts`, `DeliveryReportTab.tsx`)
+- **TS-35-1 (다중 디스크 파싱·정렬·HTML/TXT 분리 출력)**: `parseStorageDevicesPayload`의 `NVMe SSD`/`HDD` 유형 판별, `EFI`/`IsBoot` 기반 OS 디스크 우선 정렬, 요약 라인(`추가 저장장치 N개`) 및 A4 HTML/TXT `Windows 설치됨`·`보조 / 데이터` 분리 표기를 검증한다.
+- **TS-35-2 (전용 저장장치 카드 UI 연동)**: `DeliveryReportTab.tsx`의 OS 섹션·추가 저장장치 섹션, 자동 감지 및 OS 지정 전환 버튼 연동을 검증한다.
+
+### TS-36. 출고 검수 체크리스트 프리셋 및 정상 외 일괄 처리 (`deliveryInspectionService.ts`, `DeliveryReportTab.tsx`)
+- **TS-36-1 (내장·사용자 프리셋 및 다중 상태 일괄 변경)**: 6종 내장 프리셋, `onlyPending` 옵션, 메모/측정값 보존, 사용자 프리셋 저장·조회·삭제 및 `applyBulkChecklistStatus`(`pass`/`na`/`fail`/`pending` × `pending`/`all`) 동작을 검증한다.
+- **TS-36-2 (UI 컨트롤 연동)**: `DeliveryReportTab.tsx`의 프리셋 바, 저장 폼 및 일괄 상태/범위 선택·적용 도구 연동을 검증한다.
+
+### TS-37. 출고 검수 체크리스트 항목별 메모 프리셋 (`deliveryInspectionService.ts`, `DeliveryReportTab.tsx`)
+- **TS-37-1 (12개 항목 한/영 프리셋 및 스마트 기본값 채우기)**: 모든 체크리스트 항목에 한/영 4종 이상 프리셋이 제공되는지, `fillDefaultChecklistNotes`가 수동 메모와 `fail` 항목을 보호하고 `na`·빈 항목만 채우는지 검증한다.
+- **TS-37-2 (UI 선택·자동완성·일괄 채우기 연동)**: `DeliveryReportTab.tsx`의 `note-preset-select-*`, `<datalist>`, `delivery-fill-default-notes-btn` 연동을 검증한다.
+
+### TS-38. 특이사항 및 무상 보증/A/S 문구 저장·상용구 관리 (`deliveryInspectionService.ts`, `DeliveryReportTab.tsx`)
+- **TS-38-1 (기본값 저장·1,000자 확장·상용구 CRUD)**: `saveDefaultRemarks`/`loadDefaultRemarks`, `saveShopProfile`의 1,000자 보증 문구 보존, `saveDeliveryTextTemplate`/`listDeliveryTextTemplates`/`deleteDeliveryTextTemplate` 동작을 검증한다.
+- **TS-38-2 (UI 저장·적용·복원 연동)**: `DeliveryReportTab.tsx`의 `기본 문구 저장`, `상용구 저장`, 새 검수서 기본값 자동 적용 연동을 검증한다.
+
+### TS-39. 출고 검수 체크리스트 항목 개별 제외·복원 (`deliveryInspectionService.ts`, `DeliveryReportTab.tsx`)
+- **TS-39-1 (판정·일괄 처리·출력 생략 및 저장)**: 제외 항목이 `computeDeliveryVerdict`, 일괄 상태 변경, `fillDefaultChecklistNotes`, A4 HTML/TXT에서 생략되고 기본 제외 목록·사용자 프리셋 `excludedIds`에 보존되는지 검증한다.
+- **TS-39-2 (UI 제외·복원 바 연동)**: `DeliveryReportTab.tsx`의 `exclude-item-btn-*`, `delivery-excluded-items-bar`, 개별/전체 복원 및 기본 저장 연동을 검증한다.

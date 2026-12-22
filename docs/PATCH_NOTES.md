@@ -1,3 +1,118 @@
+# 🛠 AhBi_BaroFix v0.31.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.31.0 (Delivery Checklist Item Exclusion & Default Persistence)
+- **배포일**: 2026년 12월 22일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 출고 검수 체크리스트 12개 항목 개별 제외·복원 (`deliveryInspectionService.ts`, `DeliveryReportTab.tsx`)
+- **항목별 제외·즉시 복원**: 각 체크리스트 항목 우측의 `제외` 버튼으로 불필요한 항목을 숨길 수 있으며, 상단 `제외된 항목` 바에서 개별 복원 또는 `모두 복원`을 지원합니다.
+- **판정·일괄 처리·A4/TXT 출력 연동**: 제외된 항목은 최종 판정 집계, 일괄 상태 변경, 빈 메모 대표값 채우기, A4 HTML 확인서, 요약 TXT에서 모두 자동으로 빠져 고객 보고서에 번호가 깔끔하게 정렬됩니다.
+- **기본 설정 및 프리셋 연동**: `제외 설정 기본 저장`(`ahbi_delivery_excluded_items_v1`)으로 새 검수서에서도 제외 구성을 유지할 수 있으며, 사용자 맞춤 프리셋 저장 시 제외 항목 정보도 함께 저장·복원됩니다.
+
+### 2. 단위 테스트 확장 (`tests/core.unit.test.ts`, `docs/TEST_SCENARIOS.md`)
+- **`TS-39` (2종 추가, 총 101종)**: 제외 항목의 판정·일괄 처리·메모 채우기·A4 HTML/TXT 생략, 기본 제외 목록 저장·복원, 사용자 프리셋 `excludedIds` 연동 및 `DeliveryReportTab` UI 연동을 검증하고 전체 버전을 `v0.31.0`으로 동기화했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.30.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.30.0 (Saved Default Remarks & Warranty Terms Templates)
+- **배포일**: 2026년 12월 22일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 특이사항 · 고객 안내 메모 및 무상 보증/A/S 문구 저장 기능 (`deliveryInspectionService.ts`, `DeliveryReportTab.tsx`)
+- **기본 문구 즉시 저장**: 하단 `특이사항 · 고객 안내 메모`와 `무상 보증 및 A/S 안내 문구` 카드에 각각 `기본 문구 저장` 버튼을 추가해 새 검수서 생성 및 앱 재실행 시 자동 적용되도록 했습니다. 보증 안내 문구 최대 저장 길이도 `500자 → 1,000자`로 확장했습니다.
+- **재사용 상용구 저장·적용·삭제**: 두 항목 모두 `상용구 저장`으로 여러 문구(항목별 최대 15개)를 이름 붙여 보관하고 칩 클릭으로 즉시 불러오거나 삭제할 수 있습니다. `기본값 불러오기` / `기본값 복원` 버튼도 함께 제공합니다.
+
+### 2. 단위 테스트 확장 (`tests/core.unit.test.ts`, `docs/TEST_SCENARIOS.md`)
+- **`TS-38` (2종 추가, 총 99종)**: 기본 특이사항 저장·비우기, 640자 이상 보증 문구 저장, 상용구 중복 이름 교체·삭제 및 `DeliveryReportTab` 저장/불러오기 UI 연동을 검증하고 전체 버전을 `v0.30.0`으로 동기화했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.29.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.29.0 (Per-Item Delivery Checklist Note Presets)
+- **배포일**: 2026년 12월 22일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 출고 검수 체크리스트 항목별 자주 쓰는 메모 프리셋 (`deliveryInspectionService.ts`, `DeliveryReportTab.tsx`)
+- **12개 전 항목 한/영 메모 프리셋**: 하드웨어·저장장치·조립/BIOS·OS 설치·정품 인증·보안·드라이버·USB/사운드·네트워크·재부팅/안정성·자동 진단·인계 각 항목별 실무에서 자주 쓰는 5종 메모 문구를 사전 탑재했습니다.
+- **드롭다운 선택 + 자동완성**: 각 항목의 `메모 (선택)` 입력란 옆에 `자주 쓰는 메모` 선택 박스와 HTML `<datalist>` 자동완성을 연결해 클릭 또는 타이핑으로 즉시 입력·수정할 수 있습니다.
+- **빈 메모 대표값 일괄 채우기**: `빈 메모 대표값 채우기` 버튼으로 기존 수동 메모와 `불량` 항목은 보호하고, `해당없음` 항목과 빈 항목만 대표 문구로 한 번에 채웁니다.
+
+### 2. 단위 테스트 확장 (`tests/core.unit.test.ts`, `docs/TEST_SCENARIOS.md`)
+- **`TS-37` (2종 추가, 총 97종)**: 12개 항목 한/영 메모 프리셋 정합성, `fillDefaultChecklistNotes`의 기존 메모/`fail` 보호·`na` 문구 처리 및 `DeliveryReportTab` UI 연동을 검증하고 전체 버전을 `v0.29.0`으로 동기화했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.28.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.28.0 (Delivery Checklist Presets & Multi-Status Bulk Actions)
+- **배포일**: 2026년 12월 22일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 출고 검수 체크리스트 프리셋 신설 (`deliveryInspectionService.ts`, `DeliveryReportTab.tsx`)
+- **기본 내장 프리셋 6종**: `신규 조립 표준 (전체 정상)`, `윈도우 재설치 전용`, `부품 업그레이드`, `점검 · 수리 출고`, `OS 미설치 (FreeDOS)`, `전체 대기 초기화`를 원클릭으로 적용하며 기존 메모·측정값은 안전하게 유지합니다.
+- **사용자 맞춤 프리셋 저장·삭제**: 현재 체크리스트 상태를 원하는 이름으로 저장(`ahbi_delivery_custom_presets_v1`)·재사용·삭제할 수 있으며, `미확인 항목만 적용` 옵션으로 이미 판정한 항목을 보호할 수 있습니다.
+
+### 2. 남은 항목 일괄 처리 정상 외 옵션 확장 (`deliveryInspectionService.ts`, `DeliveryReportTab.tsx`)
+- **빠른 버튼 및 다중 상태 일괄 적용**: 기존 `남은 항목 정상` 외에 `남은 항목 해당없음` 버튼과 상태 선택(`정상` / `해당없음` / `불량/조치필요` / `대기`) + 범위 선택(`미확인만` / `전체`) + `일괄 적용` 도구를 추가했습니다.
+
+### 3. 단위 테스트 확장 (`tests/core.unit.test.ts`, `docs/TEST_SCENARIOS.md`)
+- **`TS-36` (2종 추가, 총 95종)**: 내장 프리셋 6종·`onlyPending` 보호·사용자 프리셋 저장/삭제·4상태×2범위 일괄 적용 및 `DeliveryReportTab` UI 연동을 검증하고 전체 버전을 `v0.28.0`으로 동기화했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.27.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.27.0 (Multi-Storage Device Listing & Windows OS Boot Drive Separation)
+- **배포일**: 2026년 12월 22일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 다중 저장장치 감지 및 Windows 설치 디스크 별도 구분 (`deliveryInspectionService.ts`)
+- **전체 물리 디스크 수집**: Live Windows PowerShell(`Get-Disk`/`Get-PhysicalDisk`/`Get-Partition`/`Get-Volume`) 및 `getNativeDiskInfo` 폴백으로 연결된 모든 NVMe SSD, SATA SSD, HDD의 모델명·유형·파티션 스타일(GPT/MBR)·드라이브 문자·총 용량/여유 용량·건강 상태·시리얼을 수집합니다.
+- **OS 설치 디스크 우선 정렬 및 구분**: `IsBoot`/`EFI` 파티션 및 대상 드라이브 문자를 기준으로 **Windows가 설치된 저장장치(`isOsDisk`)**를 최상단에 별도 분리 표시하고, `보조 / 데이터` 디스크와 명확히 구분합니다.
+
+### 2. 출고 검수서 탭 UI 및 A4 인쇄/요약 반영 (`DeliveryReportTab.tsx`, `deliveryInspectionService.ts`)
+- **전용 저장장치 구성 카드**: `저장장치 자동 감지`, `저장장치 추가`, 수동 편집·삭제, **`Windows 설치 디스크로 지정`** 전환 버튼을 제공합니다. `원클릭 검수 스캔` 실행 시 저장장치 목록도 동시에 수집합니다.
+- **A4 확인서 & 요약 텍스트**: 인쇄용 A4 HTML 보고서에 전용 **저장장치 구성 및 Windows 설치 디스크** 표(`Windows 설치됨` 강조 배지 / `보조 / 데이터` 배지)를 출력하며, 요약 TXT 보고서 및 발급 이력 저장/불러오기에도 동일하게 반영됩니다.
+
+### 3. 단위 테스트 확장 (`tests/core.unit.test.ts`, `docs/TEST_SCENARIOS.md`)
+- **`TS-35` (2종 추가, 총 93종)**: 3디스크 혼합 JSON 파싱·OS 우선 정렬·요약 라인·A4 HTML 테이블·요약 TXT 및 `DeliveryReportTab` 분리 UI 연동을 검증하고 전체 버전을 `v0.27.0`으로 동기화했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.26.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.26.0 (PC Shop Assembly & OS Delivery Inspection Report Tab)
+- **배포일**: 2026년 12월 22일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 신규 `출고 검수서` 탭 신설 (`DeliveryReportTab.tsx`, `ExtraTab.tsx`, `deliveryInspectionService.ts`)
+- **컴퓨터 판매점 전용 출고 검수 워크플로우**: 조립·Windows 클린 설치 완료 후 매장 정보(기본값 저장·재사용), 고객·주문 정보, PC 주요 사양, 12개 검수 체크리스트(하드웨어/OS·정품·보안/드라이버/네트워크/안정성/인계)를 작성해 최종 판정(`출고 적합 · 이상 없음` / `검수 중` / `출고 보류`)을 자동 산출합니다.
+- **자동 진단 원클릭 연동**: 탭 안에서 바로 빠른 검수 스캔을 실행하거나 `자동 오류 스캔` 탭의 최근 진단 결과를 불러와 사양·보안 상태·점수·오류 여부를 자동 기입합니다.
+
+### 2. A4 인쇄용 확인서 출력 및 고객 전달용 요약 저장 (`deliveryInspectionService.ts`)
+- **A4 인쇄(`iframe` 기반)**: 매장 정보, 문서번호, 최종 판정 배지, 주요 사양, 12개 체크리스트 측정값·판정, 자동 진단 요약, 무상 보증 문구, 엔지니어/고객 서명란이 포함된 인쇄용 HTML 확인서를 원클릭 인쇄(PDF 저장 포함)합니다. 모든 동적 입력값은 XSS 이스케이프 처리됩니다.
+- **보관 및 전달**: HTML/요약 TXT 다운로드, 클립보드 복사, 로컬 발급 이력 저장·불러오기·삭제를 지원합니다.
+
+### 3. 단위 테스트 확장 (`tests/core.unit.test.ts`, `docs/TEST_SCENARIOS.md`)
+- **`TS-34` (2종 추가, 총 91종)**: 스캔 결과 자동 기입·판정 계산·매장/이력 저장·A4 HTML XSS 이스케이프·요약 텍스트 및 `ExtraTab` 신규 탭 연동을 검증하고 전체 버전을 `v0.26.0`으로 동기화했습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.25.0 (MINOR) 노트 (Patch Notes)
 
 ## 📅 패치 개요

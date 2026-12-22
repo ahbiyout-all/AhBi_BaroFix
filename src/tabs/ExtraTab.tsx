@@ -11,8 +11,9 @@ import { useKnowledgeStore } from '@/store/useKnowledgeStore';
 import { useModalStore } from '@/store/useModalStore';
 import { searchWizardIssues } from '@/services/wizardKnowledgeService';
 import { FIX_COMMAND_CATALOG, getContextualFixCommandSpec } from '@/services/fixCommandCatalog';
-import { getRuntimeScanContext } from '@/services/windowsAutoScanner';
-import { Columns2, Columns3, Star, History, Globe, HelpCircle, Contrast, ScanSearch, Compass, Wrench, BookOpen, RefreshCw, Play, RotateCcw, CheckCircle2, Loader2, X } from 'lucide-react';
+import { getRuntimeScanContext, type FullScanReport } from '@/services/windowsAutoScanner';
+import { Columns2, Columns3, Star, History, Globe, HelpCircle, Contrast, ScanSearch, Compass, Wrench, BookOpen, RefreshCw, Play, RotateCcw, CheckCircle2, Loader2, X, ClipboardCheck } from 'lucide-react';
+import DeliveryReportTab from '@/tabs/DeliveryReportTab';
 import {
   RebootResumeSource,
   clearDiskResumeSession,
@@ -26,7 +27,7 @@ import {
   recordFixAppliedBaseline
 } from '@/services/remediationBaselineService';
 
-type ExtraFeatureTab = 'auto_scan' | 'wizard' | 'catalog' | 'favorites';
+type ExtraFeatureTab = 'auto_scan' | 'wizard' | 'catalog' | 'favorites' | 'delivery';
 type CatalogSourceFilter = 'all' | 'builtin' | 'wizard';
 
 export interface ExecuteFixOptions {
@@ -157,9 +158,16 @@ const ExtraTab: React.FC<MiscTabProps> = ({
   );
 
   const [activeActionKey, setActiveActionKey] = React.useState<string | null>(null);
+  const [latestScanReport, setLatestScanReport] = React.useState<FullScanReport | null>(null);
   const [featureTab, setFeatureTab] = React.useState<ExtraFeatureTab>(() => {
     const saved = safeStorage.getItem('ahbiyout_extra_feature_tab');
-    if (saved === 'auto_scan' || saved === 'wizard' || saved === 'catalog' || saved === 'favorites') {
+    if (
+      saved === 'auto_scan' ||
+      saved === 'wizard' ||
+      saved === 'catalog' ||
+      saved === 'favorites' ||
+      saved === 'delivery'
+    ) {
       return saved;
     }
     return 'auto_scan';
@@ -2079,11 +2087,17 @@ const ExtraTab: React.FC<MiscTabProps> = ({
 
         if (needsReboot && !options?.skipAutoRebootPrompt) {
           const titles = getFixDisplayTitles(key);
-          const source: RebootResumeSource = options?.sourceOverride || featureTab;
+          const source: RebootResumeSource =
+            options?.sourceOverride || (featureTab === 'delivery' ? 'manual' : featureTab);
           const affectedDomains = getAffectedDomainsForFix(key);
           const session = createRebootResumeSession({
             source,
-            featureTab: affectedDomains.length > 0 ? 'auto_scan' : featureTab,
+            featureTab:
+              affectedDomains.length > 0
+                ? 'auto_scan'
+                : featureTab === 'delivery'
+                ? 'auto_scan'
+                : featureTab,
             targetDrive,
             selectedDomains: affectedDomains.length > 0 ? affectedDomains : undefined,
             scanDepth: 'deep',
@@ -2323,6 +2337,12 @@ const ExtraTab: React.FC<MiscTabProps> = ({
       labelEn: 'Favorites & Recent',
       icon: <Star className="w-4 h-4 shrink-0" />,
       count: quickAccessCount > 0 ? quickAccessCount : undefined
+    },
+    {
+      id: 'delivery',
+      labelKo: '출고 검수서',
+      labelEn: 'Delivery Report',
+      icon: <ClipboardCheck className="w-4 h-4 shrink-0" />
     }
   ];
 
@@ -2529,6 +2549,7 @@ const ExtraTab: React.FC<MiscTabProps> = ({
           onCreateRestorePoint={createRestorePoint}
           onRebootRequired={onRebootRequired}
           onShowHelp={onShowHelp}
+          onReportChange={setLatestScanReport}
         />
       </div>
 
@@ -3279,6 +3300,20 @@ const ExtraTab: React.FC<MiscTabProps> = ({
           )}
         </section>
       )}
+
+      {/* Tab 5: PC Assembly Shop Delivery Inspection & Printable Customer Report */}
+      <div
+        role="tabpanel"
+        id="feature-panel-delivery"
+        aria-labelledby="feature-tab-delivery"
+        hidden={featureTab !== 'delivery'}
+      >
+        <DeliveryReportTab
+          lang={lang}
+          isLight={isLight}
+          latestScanReport={latestScanReport}
+        />
+      </div>
     </div>
   );
 };
