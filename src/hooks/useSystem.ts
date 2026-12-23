@@ -8,6 +8,7 @@ import { getPowerShellCommandForAction, escapePsString } from '@/services/powerS
 
 import { useAppStore } from '@/store/useAppStore';
 import { WinpeDialog } from '@/lib/winpeDialog';
+import { recordRawCommandFailure } from '@/services/fixFailureDiagnosisService';
 
 export const useSystem = (lang: 'KO' | 'EN') => {
   const [executionLogs, setExecutionLogs] = useState<LogEntry[]>([]);
@@ -380,7 +381,16 @@ export const useSystem = (lang: 'KO' | 'EN') => {
             allSuccess = false;
           }
         }
-        if (isExplicitError || !result.success) allSuccess = false;
+        if (isExplicitError || !result.success) {
+          recordRawCommandFailure({
+            commandText: cmdToRun,
+            error: displayError,
+            output: rawOutput,
+            exitCode: typeof result.exitCode === 'number' ? result.exitCode : null,
+            shell: isPs ? 'ps' : 'cmd'
+          });
+          allSuccess = false;
+        }
       }
       
       if (allSuccess && needsReboot) {
@@ -451,6 +461,13 @@ export const useSystem = (lang: 'KO' | 'EN') => {
           const detailMsg = result.output ? `\n>>> OUTPUT:\n${result.output.substring(0, 1000)}` : ' [OK]';
           addLog(`ACTION COMPLETED${detailMsg}`, 'success');
         } else {
+          recordRawCommandFailure({
+            commandText: getPowerShellCommandForAction(action, payload) || action,
+            error: result.error,
+            output: result.output,
+            exitCode: typeof result.exitCode === 'number' ? result.exitCode : null,
+            shell: 'action'
+          });
           addLog(`ACTION FAILED | MSG: ${result.error || 'Unknown error'}`, 'error');
         }
       }

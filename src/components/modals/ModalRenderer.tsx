@@ -11,6 +11,7 @@ import GitHubUpdateModal from './shell/GitHubUpdateModal';
 import WizardGuideModal from './shell/WizardGuideModal';
 import RebootGuidanceModal from './shell/RebootGuidanceModal';
 import PostRebootCollectionModal from './shell/PostRebootCollectionModal';
+import SettingsModal from './shell/SettingsModal';
 
 interface ModalRendererProps {
   runSystemAction: RunSystemAction;
@@ -131,6 +132,7 @@ const ModalRenderer: React.FC<ModalRendererProps> = ({ addLog }) => {
                   lang={lang}
                   session={modalData?.session || null}
                   onCancelReboot={modalData?.onCancelReboot}
+                  initialError={modalData?.initialError || null}
                 />
               </ModalWrapper>
             )}
@@ -155,6 +157,16 @@ const ModalRenderer: React.FC<ModalRendererProps> = ({ addLog }) => {
                   isOpen={true}
                   onClose={closeModal}
                   lang={lang}
+                />
+              </ModalWrapper>
+            )}
+            {activeModal === 'SETTINGS' && (
+              <ModalWrapper isOpen={true} onClose={closeModal} type="center" maxWidth="max-w-2xl">
+                <SettingsModal
+                  isOpen={true}
+                  onClose={closeModal}
+                  lang={lang}
+                  initialTab={modalData?.initialTab || 'shop'}
                 />
               </ModalWrapper>
             )}

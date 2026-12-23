@@ -5,7 +5,8 @@ export type ModalType =
   | 'GITHUB_UPDATE'
   | 'WIZARD_GUIDE'
   | 'REBOOT_GUIDANCE'
-  | 'POST_REBOOT_COLLECTION';
+  | 'POST_REBOOT_COLLECTION'
+  | 'SETTINGS';
 
 interface ModalState {
   activeModal: ModalType | null;

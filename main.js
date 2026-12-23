@@ -3,6 +3,11 @@ const { app, BrowserWindow, ipcMain, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { spawn, execSync } = require('child_process');
+const http = require('http');
+const https = require('https');
+const os = require('os');
+const crypto = require('crypto');
+const zlib = require('zlib');
 
 // WinPE 호환성을 위한 필수 플래그 설정 (Sandbox 비활성화, GPU 가속 및 오디오, WebGL 끄기)
 app.commandLine.appendSwitch('no-sandbox');
@@ -311,10 +316,15 @@ function ensureAdministratorPrivileges() {
 
       const forwardArgs = process.argv.slice(1).filter(a => a !== '--elevated');
       forwardArgs.push('--elevated');
+      if (!app.isPackaged && forwardArgs[0] !== __dirname) {
+        forwardArgs.unshift(__dirname);
+      }
 
       const argList = forwardArgs.map(a => `'${a.replace(/'/g, "''")}'`).join(', ');
-      const psCommand = `Start-Process -FilePath '${escapedExe}' -ArgumentList @(${argList}) -Verb RunAs`;
+      const psCommand = `$env:__COMPAT_LAYER = $null; Start-Process -FilePath '${escapedExe}' -ArgumentList @(${argList}) -Verb RunAs`;
       const psPath = getPowerShellPath();
+      const childEnv = { ...process.env };
+      delete childEnv.__COMPAT_LAYER;
 
       const child = spawn(psPath, [
         '-NoProfile',
@@ -322,7 +332,8 @@ function ensureAdministratorPrivileges() {
         '-WindowStyle', 'Hidden',
         '-Command', psCommand
       ], {
-        stdio: 'ignore'
+        stdio: 'ignore',
+        env: childEnv
       });
 
       let settled = false;
@@ -356,10 +367,46 @@ function ensureAdministratorPrivileges() {
   });
 }
 
+function cleanupPostRebootStartupHooksOnBoot() {
+  if (process.platform !== 'win32') return;
+  try {
+    const candidates = [];
+    if (process.env.APPDATA) {
+      candidates.push(path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'AhBiBaroFix_PostRebootResume.vbs'));
+    }
+    if (process.env.LOCALAPPDATA) {
+      candidates.push(path.join(process.env.LOCALAPPDATA, 'AhBiYout', 'post_reboot_resume.vbs'));
+    }
+    if (process.env.ProgramData) {
+      candidates.push(path.join(process.env.ProgramData, 'AhBiYout', 'post_reboot_resume.vbs'));
+    }
+    candidates.push(path.join(getTempPath(), 'AhBiYout', 'post_reboot_resume.vbs'));
+    for (const file of candidates) {
+      if (file && fs.existsSync(file)) {
+        try { fs.unlinkSync(file); } catch {}
+      }
+    }
+  } catch {}
+}
+
 app.whenReady().then(async () => {
   const canContinue = await ensureAdministratorPrivileges();
   if (!canContinue) return;
+  if (process.argv.includes('--resume-after-reboot')) {
+    cleanupPostRebootStartupHooksOnBoot();
+  }
   createWindow();
+  // Auto-start LAN Report Server ONLY on the installed edition when configured
+  try {
+    const ed = detectAppEdition();
+    if (ed.isInstalledEdition) {
+      const cfg = readReportServerConfig();
+      if (cfg.autoStart) {
+        startReportServerInstance(cfg.port).catch(() => {});
+      }
+      startReportServerBackupScheduler();
+    }
+  } catch {}
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
@@ -367,6 +414,10 @@ app.whenReady().then(async () => {
 
 app.on('will-quit', () => {
   if (process.env.API_KEY) delete process.env.API_KEY;
+  try {
+    stopReportServerBackupScheduler();
+    stopReportServerInstance();
+  } catch {}
 });
 
 app.on('render-process-gone', (event, webContents, details) => {
@@ -1848,9 +1899,9 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
       break;
 
     case 'system-reboot': {
-      const rawDelay = typeof safePayload.delaySec === 'number' ? Math.floor(safePayload.delaySec) : 0;
+      const rawDelay = typeof safePayload.delaySec === 'number' ? Math.floor(safePayload.delaySec) : 3;
       const delay = Math.max(0, Math.min(300, rawDelay));
-      command = `$sdOut = & shutdown.exe /r /t ${delay} /f 2>&1; $sdCode = $LASTEXITCODE; if ($sdCode -ne 0 -and $sdCode -ne 1190) { Write-Output ("::ERROR::shutdown exit code $sdCode - " + ($sdOut -join ' ')); exit $sdCode }; Write-Output "SUCCESS: Reboot scheduled ($sdCode)"`;
+      command = `$sdOut = & shutdown.exe /r /t ${delay} /f 2>&1; $sdCode = $LASTEXITCODE; if ($sdCode -eq 1190) { & shutdown.exe /a 2>&1 | Out-Null; Start-Sleep -Milliseconds 300; $sdOut = & shutdown.exe /r /t ${delay} /f 2>&1; $sdCode = $LASTEXITCODE }; if ($sdCode -ne 0 -and $sdCode -ne 1190) { Write-Output ("::ERROR::shutdown exit code $sdCode - " + ($sdOut -join ' ')); exit $sdCode }; Write-Output "SUCCESS: Reboot scheduled ($sdCode)"`;
       break;
     }
 
@@ -2114,6 +2165,1444 @@ if (Test-Path -LiteralPath $launchPath) {
   }
 });
 
+// =====================================================================
+// Install-Only LAN Report Server & Improved Sharded Gzip Data Engine
+// =====================================================================
+const REPORT_SERVER_DEFAULT_PORT = 47820;
+const REPORT_SERVER_MAX_BODY_BYTES = 5 * 1024 * 1024;
+const REPORT_ALLOWED_KINDS = new Set(['delivery', 'diagnostic', 'audit']);
+const REPORT_ID_REGEX = /^[a-zA-Z0-9_-]{4,64}$/;
+const REPORT_BACKUP_FORMAT = 'ahbi_report_server_backup_v1';
+const REPORT_BACKUP_FILE_REGEX = /^ahbi_server_backup_[a-zA-Z0-9_-]{6,64}\.ahbibak\.gz$/;
+const REPORT_BACKUP_MAX_UNCOMPRESSED_BYTES = 250 * 1024 * 1024;
+const REPORT_BACKUP_MAX_RECORD_BYTES = 10 * 1024 * 1024;
+const REPORT_BACKUP_CHECK_INTERVAL_MS = 30 * 60 * 1000;
+const REPORT_RATE_LIMIT_WINDOW_MS = 60 * 1000;
+const REPORT_RATE_LIMIT_MAX_REQ = 60;
+
+let reportServerHttp = null;
+let reportServerPort = null;
+let reportServerStartedAt = null;
+let reportServerLastError = null;
+let reportServerBackupTimer = null;
+const reportRateLimitMap = new Map();
+
+function isWinPEEnvironment() {
+  try {
+    if (String(process.env.SystemDrive || '').toUpperCase() === 'X:') return true;
+    if (fs.existsSync('X:\\Windows\\System32\\wpeinit.exe')) return true;
+  } catch {}
+  return false;
+}
+
+function detectAppEdition() {
+  const isWinPE = isWinPEEnvironment();
+  const isPortable = Boolean(process.env.PORTABLE_EXECUTABLE_FILE || process.env.PORTABLE_EXECUTABLE_DIR);
+  let exeDir = appPath;
+  try {
+    exeDir = path.dirname(app.getPath('exe'));
+  } catch {}
+
+  let hasInstallMarker = false;
+  let hasUninstaller = false;
+  try {
+    hasInstallMarker = fs.existsSync(path.join(exeDir, 'install.mode'));
+    const uninstallerNames = ['Uninstall AhBi_BaroFix.exe', 'uninstall.exe', 'Uninstall.exe'];
+    hasUninstaller = uninstallerNames.some((n) => fs.existsSync(path.join(exeDir, n)));
+  } catch {}
+
+  const devServerOverride = !app.isPackaged && process.env.AHBI_SERVER_MODE === '1';
+  const isInstalledEdition = !isWinPE && !isPortable && (hasInstallMarker || hasUninstaller || devServerOverride);
+  const edition = isWinPE
+    ? 'winpe'
+    : isPortable
+    ? 'portable'
+    : isInstalledEdition
+    ? 'installed'
+    : !app.isPackaged
+    ? 'dev'
+    : 'portable';
+
+  return {
+    edition,
+    isInstalledEdition,
+    isPortable,
+    isWinPE,
+    isPackaged: Boolean(app.isPackaged)
+  };
+}
+
+function getLocalLanIPv4Addresses() {
+  const ips = [];
+  try {
+    const ifaces = os.networkInterfaces();
+    for (const name of Object.keys(ifaces)) {
+      const list = ifaces[name] || [];
+      for (const info of list) {
+        if (info && (info.family === 'IPv4' || info.family === 4) && !info.internal && info.address) {
+          if (!ips.includes(info.address)) ips.push(info.address);
+        }
+      }
+    }
+  } catch {}
+  return ips;
+}
+
+function getReportServerBaseDir() {
+  const candidates = [];
+  if (process.platform === 'win32' && process.env.ProgramData) {
+    candidates.push(path.join(process.env.ProgramData, 'AhBi_BaroFix', 'ServerReports'));
+  }
+  try {
+    candidates.push(path.join(app.getPath('userData'), 'ServerReports'));
+  } catch {}
+  candidates.push(path.join(getTempPath(), 'AhBi_BaroFix_ServerReports'));
+
+  for (const dir of candidates) {
+    if (isWritableDir(dir)) return dir;
+  }
+  return candidates[candidates.length - 1];
+}
+
+function writeAtomicFileSync(targetPath, data) {
+  const dir = path.dirname(targetPath);
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  const tmpPath = `${targetPath}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+  try {
+    fs.writeFileSync(tmpPath, data);
+    fs.renameSync(tmpPath, targetPath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {}
+    throw err;
+  }
+}
+
+function sanitizeText(raw, maxLen = 160) {
+  return String(raw ?? '')
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
+function hashPairingKey(plainKey, existingSalt) {
+  const salt = existingSalt || crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(String(plainKey), salt, 32).toString('hex');
+  return { salt, hash };
+}
+
+function verifyPairingKey(plainKey, cfg) {
+  if (!cfg || !cfg.keyHash || !cfg.keySalt) return true;
+  if (typeof plainKey !== 'string' || !plainKey) return false;
+  try {
+    const derived = crypto.scryptSync(plainKey, cfg.keySalt, 32);
+    const stored = Buffer.from(cfg.keyHash, 'hex');
+    if (derived.length !== stored.length) return false;
+    return crypto.timingSafeEqual(derived, stored);
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeBackupDir(rawDir) {
+  if (typeof rawDir !== 'string') return null;
+  const trimmed = rawDir.trim();
+  if (!trimmed || trimmed.includes('\0') || trimmed.length > 260) return null;
+  if (!path.isAbsolute(trimmed)) return null;
+  const resolved = path.resolve(trimmed);
+  const parsed = path.parse(resolved);
+  if (resolved === parsed.root) return null;
+  return resolved;
+}
+
+function getReportServerPaths() {
+  const baseDir = getReportServerBaseDir();
+  return {
+    baseDir,
+    configPath: path.join(baseDir, 'config.json'),
+    indexPath: path.join(baseDir, 'index.json'),
+    recordsDir: path.join(baseDir, 'records'),
+    defaultBackupDir: path.join(baseDir, 'backups')
+  };
+}
+
+function getEffectiveBackupDir(cfg) {
+  const { defaultBackupDir } = getReportServerPaths();
+  return sanitizeBackupDir(cfg && cfg.backupDir) || defaultBackupDir;
+}
+
+function readReportServerConfig() {
+  const { configPath } = getReportServerPaths();
+  const defaults = {
+    port: REPORT_SERVER_DEFAULT_PORT,
+    autoStart: false,
+    retentionDays: 365,
+    maxRecords: 5000,
+    keySalt: null,
+    keyHash: null,
+    duplicatesSkipped: 0,
+    autoBackupEnabled: true,
+    autoBackupIntervalHours: 24,
+    backupKeepCount: 14,
+    backupDir: null,
+    lastBackupAt: null
+  };
+  try {
+    if (!fs.existsSync(configPath)) return defaults;
+    const raw = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    const portNum = Number(raw.port);
+    const retNum = Number(raw.retentionDays);
+    const maxNum = Number(raw.maxRecords);
+    const intervalNum = Number(raw.autoBackupIntervalHours);
+    const keepNum = Number(raw.backupKeepCount);
+    return {
+      port: Number.isInteger(portNum) && portNum >= 1024 && portNum <= 65535 ? portNum : REPORT_SERVER_DEFAULT_PORT,
+      autoStart: Boolean(raw.autoStart),
+      retentionDays: Number.isInteger(retNum) && retNum >= 7 && retNum <= 3650 ? retNum : 365,
+      maxRecords: Number.isInteger(maxNum) && maxNum >= 50 && maxNum <= 50000 ? maxNum : 5000,
+      keySalt: typeof raw.keySalt === 'string' ? raw.keySalt : null,
+      keyHash: typeof raw.keyHash === 'string' ? raw.keyHash : null,
+      duplicatesSkipped: Number.isFinite(Number(raw.duplicatesSkipped)) ? Math.max(0, Number(raw.duplicatesSkipped)) : 0,
+      autoBackupEnabled: typeof raw.autoBackupEnabled === 'boolean' ? raw.autoBackupEnabled : true,
+      autoBackupIntervalHours: Number.isInteger(intervalNum) && intervalNum >= 1 && intervalNum <= 168 ? intervalNum : 24,
+      backupKeepCount: Number.isInteger(keepNum) && keepNum >= 1 && keepNum <= 100 ? keepNum : 14,
+      backupDir: sanitizeBackupDir(raw.backupDir),
+      lastBackupAt: typeof raw.lastBackupAt === 'string' ? raw.lastBackupAt : null
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+function saveReportServerConfig(nextCfg) {
+  const { configPath } = getReportServerPaths();
+  writeAtomicFileSync(configPath, JSON.stringify(nextCfg, null, 2));
+  return nextCfg;
+}
+
+function computeBackupBundleChecksum(indexEntries, records) {
+  const canonical = JSON.stringify({ index: indexEntries, records });
+  return crypto.createHash('sha256').update(canonical).digest('hex');
+}
+
+function formatBackupTimestamp(now = new Date()) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+}
+
+function resolveSafeBackupPath(backupDir, filename) {
+  const safeName = String(filename || '').trim();
+  if (!REPORT_BACKUP_FILE_REGEX.test(safeName)) return null;
+  const baseResolved = path.resolve(backupDir);
+  const fullPath = path.resolve(backupDir, safeName);
+  if (!fullPath.startsWith(baseResolved + path.sep)) return null;
+  return fullPath;
+}
+
+function buildBackupFilename(reason = 'manual', now = new Date()) {
+  const safeReason = ['manual', 'auto', 'pre_restore'].includes(reason) ? reason : 'manual';
+  const suffix = crypto.randomBytes(2).toString('hex');
+  return `ahbi_server_backup_${formatBackupTimestamp(now)}_${safeReason}_${suffix}.ahbibak.gz`;
+}
+
+function parseReasonFromBackupFilename(filename) {
+  if (String(filename).includes('_pre_restore_')) return 'pre_restore';
+  if (String(filename).includes('_auto_')) return 'auto';
+  return 'manual';
+}
+
+function pruneOldServerBackups(backupDir, keepCount) {
+  try {
+    if (!fs.existsSync(backupDir)) return;
+    const files = fs
+      .readdirSync(backupDir)
+      .filter((f) => REPORT_BACKUP_FILE_REGEX.test(f))
+      .map((name) => {
+        const full = path.join(backupDir, name);
+        let mtimeMs = 0;
+        try {
+          mtimeMs = fs.statSync(full).mtimeMs;
+        } catch {}
+        return { name, full, mtimeMs };
+      })
+      .sort((a, b) => b.mtimeMs - a.mtimeMs);
+    const limit = Math.max(1, Math.min(100, Number(keepCount) || 14));
+    for (const stale of files.slice(limit)) {
+      try { fs.unlinkSync(stale.full); } catch {}
+    }
+  } catch {}
+}
+
+function readBackupBundleHeader(filePath) {
+  try {
+    const raw = fs.readFileSync(filePath);
+    const jsonText = zlib.gunzipSync(raw, { maxOutputLength: REPORT_BACKUP_MAX_UNCOMPRESSED_BYTES }).toString('utf8');
+    const parsed = JSON.parse(jsonText);
+    if (!parsed || parsed.format !== REPORT_BACKUP_FORMAT) return null;
+    return {
+      createdAt: typeof parsed.createdAt === 'string' ? parsed.createdAt : null,
+      reason: typeof parsed.reason === 'string' ? parsed.reason : 'manual',
+      recordCount: Array.isArray(parsed.records) ? parsed.records.length : Number(parsed.recordCount) || 0,
+      checksumSha256: typeof parsed.checksumSha256 === 'string' ? parsed.checksumSha256 : null,
+      appVersion: typeof parsed.appVersion === 'string' ? parsed.appVersion : null
+    };
+  } catch {
+    return null;
+  }
+}
+
+function listReportServerBackupsInternal() {
+  const cfg = readReportServerConfig();
+  const backupDir = getEffectiveBackupDir(cfg);
+  if (!fs.existsSync(backupDir)) return { backupDir, items: [], totalBytes: 0 };
+  const items = [];
+  let totalBytes = 0;
+  try {
+    const names = fs.readdirSync(backupDir).filter((f) => REPORT_BACKUP_FILE_REGEX.test(f));
+    for (const filename of names) {
+      const fullPath = resolveSafeBackupPath(backupDir, filename);
+      if (!fullPath) continue;
+      try {
+        const stat = fs.statSync(fullPath);
+        if (!stat.isFile()) continue;
+        totalBytes += stat.size;
+        const header = readBackupBundleHeader(fullPath);
+        items.push({
+          filename,
+          sizeBytes: stat.size,
+          createdAt: (header && header.createdAt) || new Date(stat.mtimeMs).toISOString(),
+          reason: (header && header.reason) || parseReasonFromBackupFilename(filename),
+          recordCount: header ? header.recordCount : 0,
+          checksumShort: header && header.checksumSha256 ? header.checksumSha256.slice(0, 12) : '',
+          valid: Boolean(header)
+        });
+      } catch {}
+    }
+  } catch {}
+  items.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  return { backupDir, items, totalBytes };
+}
+
+function buildReportServerBackupPayload(reason = 'manual') {
+  const cfg = readReportServerConfig();
+  const indexEntries = readReportIndex();
+  const records = [];
+  const validIndex = [];
+  for (const meta of indexEntries) {
+    if (!meta || !REPORT_ID_REGEX.test(String(meta.id || '')) || !/^\d{4}-\d{2}$/.test(String(meta.shard || ''))) {
+      continue;
+    }
+    const filePath = resolveSafeRecordPath(meta.shard, meta.id);
+    if (!filePath || !fs.existsSync(filePath)) continue;
+    try {
+      const gzBuf = fs.readFileSync(filePath);
+      records.push({
+        id: meta.id,
+        shard: meta.shard,
+        dataBase64Gz: gzBuf.toString('base64')
+      });
+      validIndex.push(meta);
+    } catch {}
+  }
+  const nowIso = new Date().toISOString();
+  const safeReason = ['manual', 'auto', 'pre_restore'].includes(reason) ? reason : 'manual';
+  const checksumSha256 = computeBackupBundleChecksum(validIndex, records);
+  let appVersion = '0.0.0';
+  try {
+    appVersion = app.getVersion();
+  } catch {}
+  return {
+    bundle: {
+      format: REPORT_BACKUP_FORMAT,
+      createdAt: nowIso,
+      appVersion,
+      reason: safeReason,
+      recordCount: records.length,
+      checksumSha256,
+      config: {
+        port: cfg.port,
+        autoStart: cfg.autoStart,
+        retentionDays: cfg.retentionDays,
+        maxRecords: cfg.maxRecords,
+        duplicatesSkipped: cfg.duplicatesSkipped
+      },
+      index: validIndex,
+      records
+    },
+    cfg
+  };
+}
+
+function createReportServerBackup(reason = 'manual', explicitDestPath = null) {
+  const edition = detectAppEdition();
+  if (!edition.isInstalledEdition) {
+    return { success: false, error: '서버 백업 기능은 설치형(Install) 버전에서만 사용할 수 있습니다.' };
+  }
+  try {
+    const { bundle, cfg } = buildReportServerBackupPayload(reason);
+    const compressed = zlib.gzipSync(Buffer.from(JSON.stringify(bundle), 'utf8'));
+    let filePath = explicitDestPath;
+    let filename = '';
+    if (!filePath) {
+      const backupDir = getEffectiveBackupDir(cfg);
+      fs.mkdirSync(backupDir, { recursive: true });
+      filename = buildBackupFilename(reason);
+      filePath = resolveSafeBackupPath(backupDir, filename);
+      if (!filePath) return { success: false, error: '안전한 백업 파일 경로를 생성하지 못했습니다.' };
+    } else {
+      filename = path.basename(filePath);
+    }
+    writeAtomicFileSync(filePath, compressed);
+    if (!explicitDestPath) {
+      const backupDir = getEffectiveBackupDir(cfg);
+      pruneOldServerBackups(backupDir, cfg.backupKeepCount);
+      cfg.lastBackupAt = bundle.createdAt;
+      saveReportServerConfig(cfg);
+    }
+    return {
+      success: true,
+      backup: {
+        filename,
+        filePath,
+        createdAt: bundle.createdAt,
+        reason: bundle.reason,
+        recordCount: bundle.recordCount,
+        sizeBytes: compressed.length,
+        checksumShort: bundle.checksumSha256.slice(0, 12)
+      }
+    };
+  } catch (err) {
+    return { success: false, error: `백업 생성 실패: ${err && err.message ? err.message : String(err)}` };
+  }
+}
+
+function verifyAndParseBackupFile(filePath) {
+  if (!filePath || !fs.existsSync(filePath)) {
+    return { ok: false, error: '백업 파일이 존재하지 않습니다.' };
+  }
+  try {
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile() || stat.size <= 0) {
+      return { ok: false, error: '유효하지 않은 백업 파일입니다.' };
+    }
+    const raw = fs.readFileSync(filePath);
+    const jsonText = zlib.gunzipSync(raw, { maxOutputLength: REPORT_BACKUP_MAX_UNCOMPRESSED_BYTES }).toString('utf8');
+    const parsed = JSON.parse(jsonText);
+    if (!parsed || parsed.format !== REPORT_BACKUP_FORMAT) {
+      return { ok: false, error: '지원되지 않는 백업 파일 형식입니다.' };
+    }
+    if (!Array.isArray(parsed.index) || !Array.isArray(parsed.records)) {
+      return { ok: false, error: '백업 인덱스 또는 레코드 데이터가 손상되었습니다.' };
+    }
+    if (typeof parsed.checksumSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(parsed.checksumSha256)) {
+      return { ok: false, error: '백업 무결성 체크섬이 누락되었거나 형식이 올바르지 않습니다.' };
+    }
+    const expectedHash = computeBackupBundleChecksum(parsed.index, parsed.records);
+    const a = Buffer.from(expectedHash, 'hex');
+    const b = Buffer.from(parsed.checksumSha256, 'hex');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      return { ok: false, error: '백업 무결성 검증(SHA-256)에 실패했습니다. 파일이 손상되었거나 변조되었습니다.' };
+    }
+    // Validate every record entry and decompress check before touching live data
+    const recordMap = new Map();
+    for (const rec of parsed.records) {
+      if (
+        !rec ||
+        !REPORT_ID_REGEX.test(String(rec.id || '')) ||
+        !/^\d{4}-\d{2}$/.test(String(rec.shard || '')) ||
+        typeof rec.dataBase64Gz !== 'string'
+      ) {
+        return { ok: false, error: '백업 내 레코드 메타데이터가 올바르지 않습니다.' };
+      }
+      const gzBuf = Buffer.from(rec.dataBase64Gz, 'base64');
+      zlib.gunzipSync(gzBuf, { maxOutputLength: REPORT_BACKUP_MAX_RECORD_BYTES });
+      recordMap.set(rec.id, { id: rec.id, shard: rec.shard, gzBuf });
+    }
+    const validIndex = parsed.index.filter(
+      (meta) =>
+        meta &&
+        REPORT_ID_REGEX.test(String(meta.id || '')) &&
+        /^\d{4}-\d{2}$/.test(String(meta.shard || '')) &&
+        recordMap.has(meta.id)
+    );
+    return { ok: true, bundle: parsed, validIndex, recordMap };
+  } catch (err) {
+    return { ok: false, error: `백업 파일 검증 실패: ${err && err.message ? err.message : String(err)}` };
+  }
+}
+
+function restoreReportServerBackupFromFile(filePath, mode = 'merge') {
+  const edition = detectAppEdition();
+  if (!edition.isInstalledEdition) {
+    return { success: false, error: '서버 복원 기능은 설치형(Install) 버전에서만 사용할 수 있습니다.' };
+  }
+  const safeMode = mode === 'replace' ? 'replace' : 'merge';
+  const verified = verifyAndParseBackupFile(filePath);
+  if (!verified.ok) return { success: false, error: verified.error };
+
+  // Always take a pre-restore safety snapshot before modifying live records
+  const safetyRes = createReportServerBackup('pre_restore');
+  if (!safetyRes.success) {
+    return { success: false, error: `복원 전 안전 백업 생성 실패로 복원을 중단했습니다: ${safetyRes.error}` };
+  }
+
+  try {
+    const currentEntries = readReportIndex();
+    const { validIndex, recordMap } = verified;
+    let nextEntries = [];
+    let restoredCount = 0;
+
+    if (safeMode === 'replace') {
+      const incomingIds = new Set(validIndex.map((e) => e.id));
+      for (const meta of validIndex) {
+        const rec = recordMap.get(meta.id);
+        const dest = resolveSafeRecordPath(meta.shard, meta.id);
+        if (!rec || !dest) continue;
+        writeAtomicFileSync(dest, rec.gzBuf);
+        nextEntries.push(meta);
+        restoredCount += 1;
+      }
+      // Remove stale records not present in the backup snapshot only after writes succeed
+      for (const oldMeta of currentEntries) {
+        if (!incomingIds.has(oldMeta.id)) {
+          const oldPath = resolveSafeRecordPath(oldMeta.shard, oldMeta.id);
+          if (oldPath && fs.existsSync(oldPath)) {
+            try { fs.unlinkSync(oldPath); } catch {}
+          }
+        }
+      }
+    } else {
+      // Safe merge: keep existing records and add missing or newer/higher-revision backup entries
+      const byId = new Map(currentEntries.map((e) => [e.id, e]));
+      for (const meta of validIndex) {
+        const existing = byId.get(meta.id);
+        const shouldApply =
+          !existing ||
+          (Number(meta.revision) || 1) > (Number(existing.revision) || 1) ||
+          String(meta.receivedAt || '') > String(existing.receivedAt || '');
+        if (!shouldApply) continue;
+        const rec = recordMap.get(meta.id);
+        const dest = resolveSafeRecordPath(meta.shard, meta.id);
+        if (!rec || !dest) continue;
+        writeAtomicFileSync(dest, rec.gzBuf);
+        byId.set(meta.id, meta);
+        restoredCount += 1;
+      }
+      nextEntries = Array.from(byId.values());
+    }
+
+    nextEntries.sort((a, b) => String(b.receivedAt || '').localeCompare(String(a.receivedAt || '')));
+    writeReportIndex(nextEntries);
+    return {
+      success: true,
+      mode: safeMode,
+      restoredCount,
+      totalCount: nextEntries.length,
+      safetyBackupFilename: safetyRes.backup ? safetyRes.backup.filename : null
+    };
+  } catch (err) {
+    return { success: false, error: `백업 복원 중 오류 발생: ${err && err.message ? err.message : String(err)}` };
+  }
+}
+
+function maybeRunAutoReportServerBackup() {
+  try {
+    const edition = detectAppEdition();
+    if (!edition.isInstalledEdition) return;
+    const cfg = readReportServerConfig();
+    if (!cfg.autoBackupEnabled) return;
+    const entries = readReportIndex();
+    if (!entries || entries.length === 0) return;
+    const intervalMs = Math.max(1, Number(cfg.autoBackupIntervalHours) || 24) * 3600 * 1000;
+    const lastMs = cfg.lastBackupAt ? Date.parse(cfg.lastBackupAt) || 0 : 0;
+    if (Date.now() - lastMs >= intervalMs) {
+      createReportServerBackup('auto');
+    }
+  } catch {}
+}
+
+function startReportServerBackupScheduler() {
+  stopReportServerBackupScheduler();
+  maybeRunAutoReportServerBackup();
+  reportServerBackupTimer = setInterval(() => {
+    maybeRunAutoReportServerBackup();
+  }, REPORT_BACKUP_CHECK_INTERVAL_MS);
+  if (reportServerBackupTimer && typeof reportServerBackupTimer.unref === 'function') {
+    reportServerBackupTimer.unref();
+  }
+}
+
+function stopReportServerBackupScheduler() {
+  if (reportServerBackupTimer) {
+    clearInterval(reportServerBackupTimer);
+    reportServerBackupTimer = null;
+  }
+}
+
+function readReportIndex() {
+  const { indexPath } = getReportServerPaths();
+  try {
+    if (!fs.existsSync(indexPath)) return [];
+    const parsed = JSON.parse(fs.readFileSync(indexPath, 'utf8'));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeReportIndex(entries) {
+  const { indexPath } = getReportServerPaths();
+  writeAtomicFileSync(indexPath, JSON.stringify(entries));
+}
+
+function resolveSafeRecordPath(shard, id) {
+  if (!/^\d{4}-\d{2}$/.test(String(shard || ''))) return null;
+  if (!REPORT_ID_REGEX.test(String(id || ''))) return null;
+  const { recordsDir } = getReportServerPaths();
+  const baseResolved = path.resolve(recordsDir);
+  const fullPath = path.resolve(recordsDir, shard, `${id}.json.gz`);
+  if (!fullPath.startsWith(baseResolved + path.sep)) return null;
+  return fullPath;
+}
+
+function computeCanonicalReportHash(kind, recordKey, payload) {
+  const core = JSON.stringify({
+    kind,
+    recordKey,
+    payload: payload || null
+  });
+  return crypto.createHash('sha256').update(core).digest('hex');
+}
+
+function pruneReportIndex(entries, cfg) {
+  const now = Date.now();
+  const maxAgeMs = Math.max(7, cfg.retentionDays || 365) * 86400 * 1000;
+  let kept = [];
+  const removed = [];
+  for (const item of entries) {
+    const ts = Date.parse(item.receivedAt || '') || 0;
+    if (!item.archived && ts > 0 && now - ts > maxAgeMs) {
+      removed.push(item);
+    } else {
+      kept.push(item);
+    }
+  }
+  kept.sort((a, b) => String(b.receivedAt || '').localeCompare(String(a.receivedAt || '')));
+  if (kept.length > (cfg.maxRecords || 5000)) {
+    const extra = kept.slice(cfg.maxRecords || 5000);
+    kept = kept.slice(0, cfg.maxRecords || 5000);
+    removed.push(...extra);
+  }
+  for (const rem of removed) {
+    const p = resolveSafeRecordPath(rem.shard, rem.id);
+    if (p && fs.existsSync(p)) {
+      try { fs.unlinkSync(p); } catch {}
+    }
+  }
+  return kept;
+}
+
+function ingestServerReport(body, sourceIp) {
+  if (!body || typeof body !== 'object') {
+    return { ok: false, status: 400, error: 'Invalid JSON report data' };
+  }
+  const kind = String(body.kind || '').trim().toLowerCase();
+  if (!REPORT_ALLOWED_KINDS.has(kind)) {
+    return { ok: false, status: 400, error: 'Unsupported report kind.' };
+  }
+  const rawJson = JSON.stringify(body);
+  const rawByteSize = Buffer.byteLength(rawJson, 'utf8');
+  if (rawByteSize > REPORT_SERVER_MAX_BODY_BYTES) {
+    return { ok: false, status: 413, error: 'Report payload exceeds 5MB limit.' };
+  }
+
+  const recordKey = sanitizeText(body.recordKey || body.certificateNo || `${kind}_${Date.now()}`, 120);
+  const payloadHash = computeCanonicalReportHash(kind, recordKey, body.payload);
+  const cfg = readReportServerConfig();
+  const entries = readReportIndex();
+  const nowIso = new Date().toISOString();
+
+  // Content-hash deduplication
+  const exactDup = entries.find((e) => e.payloadHash === payloadHash);
+  if (exactDup) {
+    cfg.duplicatesSkipped = (cfg.duplicatesSkipped || 0) + 1;
+    saveReportServerConfig(cfg);
+    return {
+      ok: true,
+      id: exactDup.id,
+      status: 'duplicate',
+      revision: exactDup.revision || 1,
+      receivedAt: exactDup.receivedAt,
+      rawBytes: exactDup.rawBytes || rawByteSize,
+      compressedBytes: exactDup.compressedBytes || 0
+    };
+  }
+
+  // Upsert by recordKey (same certificateNo/scan id updated with newer revision)
+  const existingIdx = entries.findIndex((e) => e.kind === kind && e.recordKey === recordKey);
+  const isUpdate = existingIdx >= 0;
+  const id = isUpdate
+    ? entries[existingIdx].id
+    : `r_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
+  const shard = isUpdate ? entries[existingIdx].shard : nowIso.slice(0, 7);
+  const revision = isUpdate ? (entries[existingIdx].revision || 1) + 1 : 1;
+
+  const targetFile = resolveSafeRecordPath(shard, id);
+  if (!targetFile) {
+    return { ok: false, status: 500, error: 'Failed to resolve storage path.' };
+  }
+
+  const envelope = {
+    schemaVersion: 2,
+    id,
+    kind,
+    recordKey,
+    revision,
+    receivedAt: nowIso,
+    sourceIp: sanitizeText(sourceIp, 64),
+    senderLabel: sanitizeText(body.senderLabel, 80),
+    clientVersion: sanitizeText(body.clientVersion, 24),
+    title: sanitizeText(body.title, 160),
+    certificateNo: sanitizeText(body.certificateNo, 80),
+    customerName: sanitizeText(body.customerName, 80),
+    technicianName: sanitizeText(body.technicianName, 80),
+    hostname: sanitizeText(body.hostname, 80),
+    verdict: sanitizeText(body.verdict, 24),
+    score: Number.isFinite(Number(body.score)) ? Number(body.score) : null,
+    summaryLine: sanitizeText(body.summaryLine, 260),
+    payload: body.payload
+  };
+
+  const compressedBuf = zlib.gzipSync(Buffer.from(JSON.stringify(envelope), 'utf8'));
+  writeAtomicFileSync(targetFile, compressedBuf);
+
+  const indexEntry = {
+    id,
+    shard,
+    kind,
+    recordKey,
+    revision,
+    payloadHash,
+    receivedAt: nowIso,
+    sourceIp: envelope.sourceIp,
+    senderLabel: envelope.senderLabel,
+    clientVersion: envelope.clientVersion,
+    title: envelope.title,
+    certificateNo: envelope.certificateNo,
+    customerName: envelope.customerName,
+    technicianName: envelope.technicianName,
+    hostname: envelope.hostname,
+    verdict: envelope.verdict,
+    score: envelope.score,
+    summaryLine: envelope.summaryLine,
+    rawBytes: rawByteSize,
+    compressedBytes: compressedBuf.length,
+    archived: isUpdate ? Boolean(entries[existingIdx].archived) : false
+  };
+
+  if (isUpdate) {
+    entries[existingIdx] = indexEntry;
+  } else {
+    entries.unshift(indexEntry);
+  }
+  const pruned = pruneReportIndex(entries, cfg);
+  writeReportIndex(pruned);
+
+  return {
+    ok: true,
+    id,
+    status: isUpdate ? 'updated' : 'created',
+    revision,
+    receivedAt: nowIso,
+    rawBytes: rawByteSize,
+    compressedBytes: compressedBuf.length
+  };
+}
+
+function buildReportServerStats(entries, cfg) {
+  const todayPrefix = new Date().toISOString().slice(0, 10);
+  let totalRawBytes = 0;
+  let totalCompressedBytes = 0;
+  let deliveryCount = 0;
+  let diagnosticCount = 0;
+  let auditCount = 0;
+  let todayCount = 0;
+  let passCount = 0;
+  let failCount = 0;
+
+  for (const item of entries) {
+    totalRawBytes += Number(item.rawBytes || 0);
+    totalCompressedBytes += Number(item.compressedBytes || 0);
+    if (item.kind === 'delivery') deliveryCount++;
+    else if (item.kind === 'diagnostic') diagnosticCount++;
+    else auditCount++;
+    if (String(item.receivedAt || '').startsWith(todayPrefix)) todayCount++;
+    if (/pass|ok|정상|적합/i.test(item.verdict || '')) passCount++;
+    if (/fail|hold|critical|불량|보류|위험/i.test(item.verdict || '')) failCount++;
+  }
+  const savingsPercent =
+    totalRawBytes > 0 ? Math.max(0, Math.round((1 - totalCompressedBytes / totalRawBytes) * 100)) : 0;
+
+  return {
+    totalCount: entries.length,
+    deliveryCount,
+    diagnosticCount,
+    auditCount,
+    todayCount,
+    passCount,
+    failCount,
+    totalRawBytes,
+    totalCompressedBytes,
+    savingsPercent,
+    duplicatesSkipped: cfg.duplicatesSkipped || 0
+  };
+}
+
+function queryReportIndex(entries, filter = {}) {
+  const kind = String(filter.kind || 'all').toLowerCase();
+  const verdict = String(filter.verdict || 'all').toLowerCase();
+  const q = String(filter.q || '').trim().toLowerCase();
+  const page = Math.max(1, Number(filter.page) || 1);
+  const pageSize = Math.min(200, Math.max(1, Number(filter.pageSize) || 25));
+
+  const filtered = entries.filter((item) => {
+    if (kind !== 'all' && item.kind !== kind) return false;
+    if (verdict !== 'all' && String(item.verdict || '').toLowerCase() !== verdict) return false;
+    if (q) {
+      const hay = [
+        item.title,
+        item.certificateNo,
+        item.customerName,
+        item.technicianName,
+        item.hostname,
+        item.senderLabel,
+        item.summaryLine,
+        item.sourceIp
+      ]
+        .join(' ')
+        .toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const total = filtered.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const start = (safePage - 1) * pageSize;
+  return {
+    items: filtered.slice(start, start + pageSize),
+    total,
+    page: safePage,
+    pageSize,
+    totalPages
+  };
+}
+
+function checkReportRateLimit(ip) {
+  const now = Date.now();
+  if (reportRateLimitMap.size > 500) {
+    for (const [k, list] of reportRateLimitMap.entries()) {
+      const fresh = list.filter((ts) => now - ts < REPORT_RATE_LIMIT_WINDOW_MS);
+      if (fresh.length === 0) reportRateLimitMap.delete(k);
+      else reportRateLimitMap.set(k, fresh);
+    }
+  }
+  const key = String(ip || 'unknown');
+  const prev = reportRateLimitMap.get(key) || [];
+  const active = prev.filter((ts) => now - ts < REPORT_RATE_LIMIT_WINDOW_MS);
+  if (active.length >= REPORT_RATE_LIMIT_MAX_REQ) {
+    reportRateLimitMap.set(key, active);
+    return false;
+  }
+  active.push(now);
+  reportRateLimitMap.set(key, active);
+  return true;
+}
+
+function sendJsonResponse(res, statusCode, payload) {
+  const body = JSON.stringify(payload);
+  res.writeHead(statusCode, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff'
+  });
+  res.end(body);
+}
+
+function stopReportServerInstance() {
+  if (reportServerHttp) {
+    try {
+      reportServerHttp.close();
+    } catch {}
+    reportServerHttp = null;
+    reportServerPort = null;
+    reportServerStartedAt = null;
+  }
+}
+
+function startReportServerInstance(requestedPort) {
+  const edition = detectAppEdition();
+  if (!edition.isInstalledEdition) {
+    return Promise.resolve({
+      success: false,
+      error: '서버 수신 기능은 설치형(Install) 버전에서만 사용할 수 있습니다.'
+    });
+  }
+  const cfg = readReportServerConfig();
+  const port =
+    Number.isInteger(Number(requestedPort)) && Number(requestedPort) >= 1024 && Number(requestedPort) <= 65535
+      ? Number(requestedPort)
+      : cfg.port;
+
+  if (reportServerHttp && reportServerPort === port) {
+    return Promise.resolve({ success: true, port, alreadyRunning: true });
+  }
+  stopReportServerInstance();
+
+  return new Promise((resolve) => {
+    const server = http.createServer((req, res) => {
+      let reqUrl;
+      try {
+        reqUrl = new URL(req.url || '/', 'http://localhost');
+      } catch {
+        return sendJsonResponse(res, 400, { ok: false, error: 'Invalid request URL.' });
+      }
+      const clientIp = String(req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
+
+      if (req.method === 'GET' && reqUrl.pathname === '/api/health') {
+        const curCfg = readReportServerConfig();
+        const entries = readReportIndex();
+        return sendJsonResponse(res, 200, {
+          ok: true,
+          service: 'AhBi_BaroFix-ReportServer',
+          version: app.getVersion(),
+          authRequired: Boolean(curCfg.keyHash),
+          stats: buildReportServerStats(entries, curCfg)
+        });
+      }
+
+      if (reqUrl.pathname === '/api/reports' && req.method === 'POST') {
+        if (!checkReportRateLimit(clientIp)) {
+          return sendJsonResponse(res, 429, { ok: false, error: 'Too many requests. Please retry shortly.' });
+        }
+        const curCfg = readReportServerConfig();
+        const suppliedKey = String(req.headers['x-ahbi-key'] || '');
+        if (!verifyPairingKey(suppliedKey, curCfg)) {
+          return sendJsonResponse(res, 401, { ok: false, error: '인증 키가 올바르지 않습니다.' });
+        }
+        const chunks = [];
+        let totalBytes = 0;
+        let aborted = false;
+        req.on('data', (chunk) => {
+          if (aborted) return;
+          totalBytes += chunk.length;
+          if (totalBytes > REPORT_SERVER_MAX_BODY_BYTES) {
+            aborted = true;
+            sendJsonResponse(res, 413, { ok: false, error: 'Payload exceeds 5MB limit.' });
+            req.destroy();
+            return;
+          }
+          chunks.push(chunk);
+        });
+        req.on('end', () => {
+          if (aborted) return;
+          try {
+            const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            const result = ingestServerReport(parsed, clientIp);
+            return sendJsonResponse(res, result.ok ? 200 : result.status || 400, result);
+          } catch {
+            return sendJsonResponse(res, 400, { ok: false, error: 'Malformed JSON body.' });
+          }
+        });
+        req.on('error', () => {
+          if (!aborted) sendJsonResponse(res, 400, { ok: false, error: 'Request stream error.' });
+        });
+        return;
+      }
+
+      if (reqUrl.pathname === '/api/reports' && req.method === 'GET') {
+        const curCfg = readReportServerConfig();
+        const suppliedKey = String(req.headers['x-ahbi-key'] || '');
+        if (!verifyPairingKey(suppliedKey, curCfg)) {
+          return sendJsonResponse(res, 401, { ok: false, error: '인증 키가 올바르지 않습니다.' });
+        }
+        const entries = readReportIndex();
+        const paged = queryReportIndex(entries, {
+          kind: reqUrl.searchParams.get('kind') || 'all',
+          verdict: reqUrl.searchParams.get('verdict') || 'all',
+          q: reqUrl.searchParams.get('q') || '',
+          page: reqUrl.searchParams.get('page') || 1,
+          pageSize: reqUrl.searchParams.get('pageSize') || 25
+        });
+        return sendJsonResponse(res, 200, { ok: true, ...paged });
+      }
+
+      return sendJsonResponse(res, 404, { ok: false, error: 'Not found' });
+    });
+
+    server.once('error', (err) => {
+      reportServerLastError = err && err.message ? err.message : String(err);
+      resolve({ success: false, error: reportServerLastError });
+    });
+
+    server.listen(port, '0.0.0.0', () => {
+      reportServerHttp = server;
+      reportServerPort = port;
+      reportServerStartedAt = new Date().toISOString();
+      reportServerLastError = null;
+      cfg.port = port;
+      saveReportServerConfig(cfg);
+      resolve({ success: true, port, lanIps: getLocalLanIPv4Addresses() });
+    });
+  });
+}
+
+function validateOutboundServerTarget(target = {}) {
+  const rawHost = String(target.host || '').trim();
+  if (!rawHost) return { ok: false, error: '서버 IP 또는 호스트 주소를 입력해 주세요.' };
+  if (/[\s/@?#\\]/.test(rawHost)) {
+    return { ok: false, error: '올바른 IP 주소 또는 호스트명만 입력해 주세요.' };
+  }
+  const lower = rawHost.toLowerCase();
+  if (lower === '169.254.169.254' || lower === '0.0.0.0' || lower === 'metadata.google.internal') {
+    return { ok: false, error: '허용되지 않은 주소입니다.' };
+  }
+  const port = Number(target.port || REPORT_SERVER_DEFAULT_PORT);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    return { ok: false, error: '포트 번호는 1~65535 사이여야 합니다.' };
+  }
+  const useHttps = Boolean(target.useHttps);
+  const hostForUrl = rawHost.includes(':') && !rawHost.startsWith('[') ? `[${rawHost}]` : rawHost;
+  return {
+    ok: true,
+    host: rawHost,
+    port,
+    useHttps,
+    baseUrl: `${useHttps ? 'https' : 'http'}://${hostForUrl}:${port}`
+  };
+}
+
+function performServerHttpRequest(urlStr, method, bodyObj, pairingKey) {
+  return new Promise((resolve) => {
+    const startMs = Date.now();
+    let parsed;
+    try {
+      parsed = new URL(urlStr);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return resolve({ success: false, error: '허용되지 않은 프로토콜입니다.' });
+      }
+    } catch {
+      return resolve({ success: false, error: '잘못된 서버 주소 형식입니다.' });
+    }
+
+    const clientLib = parsed.protocol === 'https:' ? https : http;
+    const payloadStr = bodyObj !== undefined ? JSON.stringify(bodyObj) : null;
+    const headers = {
+      Accept: 'application/json'
+    };
+    if (payloadStr !== null) {
+      headers['Content-Type'] = 'application/json; charset=utf-8';
+      headers['Content-Length'] = Buffer.byteLength(payloadStr, 'utf8');
+    }
+    if (pairingKey) {
+      headers['X-AhBi-Key'] = String(pairingKey);
+    }
+
+    const req = clientLib.request(
+      {
+        hostname: parsed.hostname,
+        port: parsed.port || (parsed.protocol === 'https:' ? 443 : 80),
+        path: parsed.pathname + parsed.search,
+        method,
+        headers,
+        timeout: 8000
+      },
+      (res) => {
+        const chunks = [];
+        let size = 0;
+        res.on('data', (chunk) => {
+          size += chunk.length;
+          if (size <= 256 * 1024) chunks.push(chunk);
+        });
+        res.on('end', () => {
+          const latencyMs = Date.now() - startMs;
+          let json = null;
+          try {
+            json = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          } catch {}
+          if (res.statusCode >= 200 && res.statusCode < 300) {
+            return resolve({ success: true, statusCode: res.statusCode, latencyMs, data: json });
+          }
+          return resolve({
+            success: false,
+            statusCode: res.statusCode,
+            latencyMs,
+            error: (json && json.error) || `HTTP ${res.statusCode}`
+          });
+        });
+      }
+    );
+
+    req.on('timeout', () => {
+      req.destroy();
+      resolve({ success: false, error: '서버 응답 시간이 초과되었습니다. (IP/방화벽 확인)' });
+    });
+    req.on('error', (err) => {
+      resolve({
+        success: false,
+        error: `서버에 연결할 수 없습니다: ${err && err.message ? err.message : String(err)}`
+      });
+    });
+
+    if (payloadStr !== null) req.write(payloadStr);
+    req.end();
+  });
+}
+
+ipcMain.handle('get-app-edition', () => {
+  return detectAppEdition();
+});
+
+ipcMain.handle('test-report-server', async (_event, target) => {
+  const validated = validateOutboundServerTarget(target);
+  if (!validated.ok) return { success: false, error: validated.error };
+  return performServerHttpRequest(`${validated.baseUrl}/api/health`, 'GET', undefined, target?.pairingKey);
+});
+
+ipcMain.handle('send-report-to-server', async (_event, { target, report } = {}) => {
+  const validated = validateOutboundServerTarget(target);
+  if (!validated.ok) return { success: false, error: validated.error };
+  if (!report || typeof report !== 'object') {
+    return { success: false, error: '전송할 보고서 데이터가 올바르지 않습니다.' };
+  }
+  const enriched = {
+    ...report,
+    hostname: report.hostname || os.hostname(),
+    clientVersion: app.getVersion()
+  };
+  return performServerHttpRequest(`${validated.baseUrl}/api/reports`, 'POST', enriched, target?.pairingKey);
+});
+
+ipcMain.handle('get-report-server-status', () => {
+  const edition = detectAppEdition();
+  const cfg = readReportServerConfig();
+  const entries = edition.isInstalledEdition ? readReportIndex() : [];
+  const backupInfo = edition.isInstalledEdition ? listReportServerBackupsInternal() : null;
+  return {
+    edition,
+    running: Boolean(reportServerHttp),
+    port: reportServerPort || cfg.port,
+    autoStart: cfg.autoStart,
+    retentionDays: cfg.retentionDays,
+    maxRecords: cfg.maxRecords,
+    hasKey: Boolean(cfg.keyHash),
+    startedAt: reportServerStartedAt,
+    lastError: reportServerLastError,
+    lanIps: edition.isInstalledEdition ? getLocalLanIPv4Addresses() : [],
+    storageDir: edition.isInstalledEdition ? getReportServerBaseDir() : null,
+    stats: edition.isInstalledEdition ? buildReportServerStats(entries, cfg) : null,
+    backup: edition.isInstalledEdition
+      ? {
+          autoBackupEnabled: cfg.autoBackupEnabled,
+          autoBackupIntervalHours: cfg.autoBackupIntervalHours,
+          backupKeepCount: cfg.backupKeepCount,
+          backupDir: cfg.backupDir,
+          effectiveBackupDir: backupInfo ? backupInfo.backupDir : getEffectiveBackupDir(cfg),
+          lastBackupAt: cfg.lastBackupAt,
+          backupCount: backupInfo ? backupInfo.items.length : 0,
+          totalBackupBytes: backupInfo ? backupInfo.totalBytes : 0
+        }
+      : null
+  };
+});
+
+ipcMain.handle('start-report-server', async (_event, port) => {
+  return startReportServerInstance(port);
+});
+
+ipcMain.handle('stop-report-server', () => {
+  const edition = detectAppEdition();
+  if (!edition.isInstalledEdition) {
+    return { success: false, error: '서버 수신 기능은 설치형(Install) 버전에서만 사용할 수 있습니다.' };
+  }
+  stopReportServerInstance();
+  return { success: true };
+});
+
+ipcMain.handle('update-report-server-config', async (_event, patch = {}) => {
+  const edition = detectAppEdition();
+  if (!edition.isInstalledEdition) {
+    return { success: false, error: '서버 수신 기능은 설치형(Install) 버전에서만 사용할 수 있습니다.' };
+  }
+  const cfg = readReportServerConfig();
+  if (patch.port !== undefined) {
+    const p = Number(patch.port);
+    if (!Number.isInteger(p) || p < 1024 || p > 65535) {
+      return { success: false, error: '포트는 1024~65535 사이여야 합니다.' };
+    }
+    cfg.port = p;
+  }
+  if (patch.autoStart !== undefined) cfg.autoStart = Boolean(patch.autoStart);
+  if (patch.retentionDays !== undefined) {
+    const r = Number(patch.retentionDays);
+    if (!Number.isInteger(r) || r < 7 || r > 3650) {
+      return { success: false, error: '보존 일수는 7~3650일 사이여야 합니다.' };
+    }
+    cfg.retentionDays = r;
+  }
+  if (patch.maxRecords !== undefined) {
+    const m = Number(patch.maxRecords);
+    if (!Number.isInteger(m) || m < 50 || m > 50000) {
+      return { success: false, error: '최대 보관 건수는 50~50000건 사이여야 합니다.' };
+    }
+    cfg.maxRecords = m;
+  }
+  if (patch.autoBackupEnabled !== undefined) cfg.autoBackupEnabled = Boolean(patch.autoBackupEnabled);
+  if (patch.autoBackupIntervalHours !== undefined) {
+    const iv = Number(patch.autoBackupIntervalHours);
+    if (!Number.isInteger(iv) || iv < 1 || iv > 168) {
+      return { success: false, error: '자동 백업 주기는 1~168시간 사이여야 합니다.' };
+    }
+    cfg.autoBackupIntervalHours = iv;
+  }
+  if (patch.backupKeepCount !== undefined) {
+    const kc = Number(patch.backupKeepCount);
+    if (!Number.isInteger(kc) || kc < 1 || kc > 100) {
+      return { success: false, error: '백업 보관 개수는 1~100개 사이여야 합니다.' };
+    }
+    cfg.backupKeepCount = kc;
+  }
+  if (patch.backupDir !== undefined) {
+    if (patch.backupDir === null || patch.backupDir === '') {
+      cfg.backupDir = null;
+    } else {
+      const safeDir = sanitizeBackupDir(patch.backupDir);
+      if (!safeDir) {
+        return { success: false, error: '올바른 절대 경로의 백업 폴더를 지정해 주세요.' };
+      }
+      cfg.backupDir = safeDir;
+    }
+  }
+  if (patch.clearKey) {
+    cfg.keySalt = null;
+    cfg.keyHash = null;
+  } else if (typeof patch.newKey === 'string' && patch.newKey.trim().length > 0) {
+    const hashed = hashPairingKey(patch.newKey.trim());
+    cfg.keySalt = hashed.salt;
+    cfg.keyHash = hashed.hash;
+  }
+  saveReportServerConfig(cfg);
+  const pruned = pruneReportIndex(readReportIndex(), cfg);
+  writeReportIndex(pruned);
+
+  if (reportServerHttp && reportServerPort !== cfg.port) {
+    const restartRes = await startReportServerInstance(cfg.port);
+    if (!restartRes.success) {
+      return {
+        success: false,
+        error: `설정은 저장되었으나 새 포트(${cfg.port}) 재시작에 실패했습니다: ${restartRes.error || ''}`
+      };
+    }
+  }
+
+  return {
+    success: true,
+    port: reportServerPort || cfg.port,
+    autoStart: cfg.autoStart,
+    retentionDays: cfg.retentionDays,
+    maxRecords: cfg.maxRecords,
+    hasKey: Boolean(cfg.keyHash),
+    autoBackupEnabled: cfg.autoBackupEnabled,
+    autoBackupIntervalHours: cfg.autoBackupIntervalHours,
+    backupKeepCount: cfg.backupKeepCount,
+    backupDir: cfg.backupDir
+  };
+});
+
+ipcMain.handle('create-server-backup', (_event, reason) => {
+  return createReportServerBackup(reason === 'auto' ? 'auto' : 'manual');
+});
+
+ipcMain.handle('list-server-backups', () => {
+  const edition = detectAppEdition();
+  if (!edition.isInstalledEdition) {
+    return { success: false, error: '서버 백업 기능은 설치형(Install) 버전에서만 사용할 수 있습니다.' };
+  }
+  const info = listReportServerBackupsInternal();
+  return { success: true, ...info };
+});
+
+ipcMain.handle('restore-server-backup', (_event, payload = {}) => {
+  const edition = detectAppEdition();
+  if (!edition.isInstalledEdition) {
+    return { success: false, error: '서버 복원 기능은 설치형(Install) 버전에서만 사용할 수 있습니다.' };
+  }
+  const safePayload = payload && typeof payload === 'object' ? payload : {};
+  const cfg = readReportServerConfig();
+  const backupDir = getEffectiveBackupDir(cfg);
+  const targetPath = resolveSafeBackupPath(backupDir, safePayload.filename);
+  if (!targetPath) {
+    return { success: false, error: '유효하지 않은 백업 파일명입니다.' };
+  }
+  return restoreReportServerBackupFromFile(targetPath, safePayload.mode);
+});
+
+ipcMain.handle('delete-server-backup', (_event, filename) => {
+  const edition = detectAppEdition();
+  if (!edition.isInstalledEdition) {
+    return { success: false, error: '서버 백업 기능은 설치형(Install) 버전에서만 사용할 수 있습니다.' };
+  }
+  const cfg = readReportServerConfig();
+  const backupDir = getEffectiveBackupDir(cfg);
+  const targetPath = resolveSafeBackupPath(backupDir, filename);
+  if (!targetPath || !fs.existsSync(targetPath)) {
+    return { success: false, error: '삭제할 백업 파일을 찾을 수 없습니다.' };
+  }
+  try {
+    fs.unlinkSync(targetPath);
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: `백업 삭제 실패: ${err && err.message ? err.message : String(err)}` };
+  }
+});
+
+ipcMain.handle('export-server-backup-file', async () => {
+  const edition = detectAppEdition();
+  if (!edition.isInstalledEdition) {
+    return { success: false, error: '서버 백업 기능은 설치형(Install) 버전에서만 사용할 수 있습니다.' };
+  }
+  try {
+    const parentWin = BrowserWindow.getFocusedWindow() || mainWindow || undefined;
+    const defaultName = buildBackupFilename('manual');
+    const dialogResult = await dialog.showSaveDialog(parentWin, {
+      title: '서버 보고서 백업 파일 저장',
+      defaultPath: defaultName,
+      filters: [
+        { name: 'AhBi 서버 백업 (*.ahbibak.gz)', extensions: ['gz'] },
+        { name: 'All Files', extensions: ['*'] }
+      ]
+    });
+    if (dialogResult.canceled || !dialogResult.filePath) {
+      return { success: false, canceled: true };
+    }
+    return createReportServerBackup('manual', dialogResult.filePath);
+  } catch (err) {
+    return { success: false, error: `외부 백업 저장 실패: ${err && err.message ? err.message : String(err)}` };
+  }
+});
+
+ipcMain.handle('import-server-backup-file', async (_event, mode = 'merge') => {
+  const edition = detectAppEdition();
+  if (!edition.isInstalledEdition) {
+    return { success: false, error: '서버 복원 기능은 설치형(Install) 버전에서만 사용할 수 있습니다.' };
+  }
+  try {
+    const parentWin = BrowserWindow.getFocusedWindow() || mainWindow || undefined;
+    const dialogResult = await dialog.showOpenDialog(parentWin, {
+      title: '복원할 서버 백업 파일 선택',
+      properties: ['openFile'],
+      filters: [
+        { name: 'AhBi 서버 백업 (*.ahbibak.gz)', extensions: ['gz'] },
+        { name: 'All Files', extensions: ['*'] }
+      ]
+    });
+    if (dialogResult.canceled || !dialogResult.filePaths || dialogResult.filePaths.length === 0) {
+      return { success: false, canceled: true };
+    }
+    return restoreReportServerBackupFromFile(dialogResult.filePaths[0], mode);
+  } catch (err) {
+    return { success: false, error: `외부 백업 복원 실패: ${err && err.message ? err.message : String(err)}` };
+  }
+});
+
+ipcMain.handle('choose-server-backup-dir', async () => {
+  const edition = detectAppEdition();
+  if (!edition.isInstalledEdition) {
+    return { success: false, error: '서버 백업 기능은 설치형(Install) 버전에서만 사용할 수 있습니다.' };
+  }
+  try {
+    const parentWin = BrowserWindow.getFocusedWindow() || mainWindow || undefined;
+    const dialogResult = await dialog.showOpenDialog(parentWin, {
+      title: '서버 자동 백업 저장 폴더 선택 (외장/다른 드라이브 권장)',
+      properties: ['openDirectory', 'createDirectory']
+    });
+    if (dialogResult.canceled || !dialogResult.filePaths || dialogResult.filePaths.length === 0) {
+      return { success: false, canceled: true };
+    }
+    const safeDir = sanitizeBackupDir(dialogResult.filePaths[0]);
+    if (!safeDir) {
+      return { success: false, error: '드라이브 최상위 대신 하위 폴더를 선택해 주세요.' };
+    }
+    const cfg = readReportServerConfig();
+    cfg.backupDir = safeDir;
+    saveReportServerConfig(cfg);
+    return { success: true, backupDir: safeDir };
+  } catch (err) {
+    return { success: false, error: `백업 폴더 선택 실패: ${err && err.message ? err.message : String(err)}` };
+  }
+});
+
+ipcMain.handle('list-server-reports', (_event, filter = {}) => {
+  const edition = detectAppEdition();
+  if (!edition.isInstalledEdition) {
+    return { success: false, error: '서버 수신 기능은 설치형(Install) 버전에서만 사용할 수 있습니다.' };
+  }
+  const cfg = readReportServerConfig();
+  const entries = readReportIndex();
+  return {
+    success: true,
+    ...queryReportIndex(entries, filter),
+    stats: buildReportServerStats(entries, cfg)
+  };
+});
+
+ipcMain.handle('get-server-report-detail', (_event, id) => {
+  const edition = detectAppEdition();
+  if (!edition.isInstalledEdition) {
+    return { success: false, error: '서버 수신 기능은 설치형(Install) 버전에서만 사용할 수 있습니다.' };
+  }
+  if (!REPORT_ID_REGEX.test(String(id || ''))) {
+    return { success: false, error: '잘못된 보고서 ID입니다.' };
+  }
+  const entries = readReportIndex();
+  const meta = entries.find((e) => e.id === id);
+  if (!meta) return { success: false, error: '보고서를 찾을 수 없습니다.' };
+  const filePath = resolveSafeRecordPath(meta.shard, meta.id);
+  if (!filePath || !fs.existsSync(filePath)) {
+    return { success: false, error: '보고서 데이터 파일이 존재하지 않습니다.' };
+  }
+  try {
+    const rawBuf = fs.readFileSync(filePath);
+    const json = JSON.parse(zlib.gunzipSync(rawBuf).toString('utf8'));
+    return { success: true, record: json };
+  } catch (err) {
+    return { success: false, error: `보고서 복원 실패: ${err.message}` };
+  }
+});
+
+ipcMain.handle('delete-server-report', (_event, id) => {
+  const edition = detectAppEdition();
+  if (!edition.isInstalledEdition) {
+    return { success: false, error: '서버 수신 기능은 설치형(Install) 버전에서만 사용할 수 있습니다.' };
+  }
+  if (!REPORT_ID_REGEX.test(String(id || ''))) {
+    return { success: false, error: '잘못된 보고서 ID입니다.' };
+  }
+  const entries = readReportIndex();
+  const idx = entries.findIndex((e) => e.id === id);
+  if (idx < 0) return { success: false, error: '보고서를 찾을 수 없습니다.' };
+  const meta = entries[idx];
+  const filePath = resolveSafeRecordPath(meta.shard, meta.id);
+  if (filePath && fs.existsSync(filePath)) {
+    try { fs.unlinkSync(filePath); } catch {}
+  }
+  entries.splice(idx, 1);
+  writeReportIndex(entries);
+  return { success: true };
+});
+
 function getPowerShellPath() {
   const paths = [
     'X:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
@@ -2196,7 +3685,8 @@ ${command}
       resolve({ 
         success: succeeded, 
         output: stdout.trim(), 
-        error: errorMsg 
+        error: errorMsg,
+        exitCode: typeof code === 'number' ? code : -1
       });
     });
 

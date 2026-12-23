@@ -2,6 +2,13 @@ import type { FullScanReport } from '@/services/windowsAutoScanner';
 import { SCAN_DOMAINS_META } from '@/services/windowsAutoScanner';
 import type { ScanComparisonDiff } from '@/services/scanIntelligence';
 import type { PolicyLockOverrideEntry } from '@/services/environmentContextService';
+import {
+  type HomeOfficeExclusionPrefs,
+  evaluateHomeOfficeIssueExclusion,
+  getEffectiveHomeOfficeExcludedIds,
+  getHomeOfficeExclusionMeta,
+  loadHomeOfficeExclusionPrefs
+} from '@/services/homeOfficeExclusionService';
 
 const formatOverrideTime = (iso: string): string => {
   try {
@@ -28,8 +35,13 @@ export const formatDiagnosticReportMarkdown = (
   report: FullScanReport,
   isKo: boolean,
   comparisonDiff?: ScanComparisonDiff | null,
-  policyOverrides?: PolicyLockOverrideEntry[]
+  policyOverrides?: PolicyLockOverrideEntry[],
+  homeOfficePrefs: HomeOfficeExclusionPrefs = loadHomeOfficeExclusionPrefs()
 ): string => {
+  const homeOfficeExcludedIds = getEffectiveHomeOfficeExcludedIds(homeOfficePrefs);
+  const benignExcludedIssues = report.issues.filter(
+    (i) => evaluateHomeOfficeIssueExclusion(i, report.issues, homeOfficePrefs, homeOfficeExcludedIds).excluded
+  );
   const lines: string[] = [];
   lines.push(`# ${isKo ? 'AhBi_BaroFix Windows 자동 진단 리포트' : 'AhBi_BaroFix Windows Diagnostic Report'}`);
   lines.push(`- ${isKo ? '진단 시각' : 'Timestamp'}: ${report.timestamp}`);
@@ -114,6 +126,19 @@ export const formatDiagnosticReportMarkdown = (
       }`
     );
   }
+  if (benignExcludedIssues.length > 0) {
+    lines.push(
+      `- ${isKo ? '가정·사무용 무영향 제외' : 'Home/Office Benign Excluded'}: ${benignExcludedIssues.length}${isKo ? '건' : ''} (${
+        homeOfficePrefs.profile === 'home'
+          ? isKo
+            ? '가정용 전용'
+            : 'Home PC'
+          : isKo
+          ? '가정·사무용 권장'
+          : 'Home & Office'
+      })`
+    );
+  }
   if (comparisonDiff) {
     const scoreSign = comparisonDiff.scoreDelta >= 0 ? `+${comparisonDiff.scoreDelta}` : `${comparisonDiff.scoreDelta}`;
     lines.push(
@@ -165,9 +190,24 @@ export const formatDiagnosticReportMarkdown = (
         : issue.policyLocked
         ? ` [POLICY LOCKED]`
         : '';
-      lines.push(`### ${idx + 1}. [${issue.severity.toUpperCase()}]${lockTag} ${isKo ? issue.titleKo : issue.titleEn}`);
+      const isBenignExcluded = evaluateHomeOfficeIssueExclusion(
+        issue,
+        report.issues,
+        homeOfficePrefs,
+        homeOfficeExcludedIds
+      ).excluded;
+      const benignMeta = isBenignExcluded ? getHomeOfficeExclusionMeta(issue.id) : null;
+      const benignTag = isBenignExcluded ? ` [HOME/OFFICE BENIGN]` : '';
+      lines.push(`### ${idx + 1}. [${issue.severity.toUpperCase()}]${lockTag}${benignTag} ${isKo ? issue.titleKo : issue.titleEn}`);
       lines.push(`- ${isKo ? '감지 근거' : 'Evidence'}: ${isKo ? issue.evidenceKo : issue.evidenceEn}`);
       lines.push(`- ${isKo ? '영향' : 'Impact'}: ${isKo ? issue.impactKo : issue.impactEn}`);
+      if (benignMeta) {
+        lines.push(
+          `- ${isKo ? '가정·사무용 제외 사유' : 'Benign Exclusion Reason'}: ${
+            isKo ? benignMeta.reasonKo : benignMeta.reasonEn
+          }`
+        );
+      }
       if (issue.policyLocked && (issue.policyLockReasonKo || issue.policyLockReasonEn)) {
         lines.push(`- ${isKo ? '정책 제외 사유' : 'Policy Lock'}: ${isKo ? issue.policyLockReasonKo : issue.policyLockReasonEn}`);
       }
@@ -243,9 +283,14 @@ export const formatDiagnosticReportHtml = (
   isKo: boolean,
   comparisonDiff?: ScanComparisonDiff | null,
   remediationSummary?: Array<{ title: string; fixKey: string; state: string }>,
-  policyOverrides?: PolicyLockOverrideEntry[]
+  policyOverrides?: PolicyLockOverrideEntry[],
+  homeOfficePrefs: HomeOfficeExclusionPrefs = loadHomeOfficeExclusionPrefs()
 ): string => {
   const overrideMap = getActiveOverrideMap(policyOverrides);
+  const homeOfficeExcludedIds = getEffectiveHomeOfficeExcludedIds(homeOfficePrefs);
+  const benignCount = report.issues.filter(
+    (i) => evaluateHomeOfficeIssueExclusion(i, report.issues, homeOfficePrefs, homeOfficeExcludedIds).excluded
+  ).length;
   const modeLabel = report.isWinPE
     ? `WinPE Offline (${report.targetDrive || 'C:'})`
     : report.isOfflineTarget
@@ -293,6 +338,13 @@ export const formatDiagnosticReportHtml = (
             (i, idx) => {
               const latestOverride = overrideMap.get(i.id);
               const isOverridden = Boolean(i.policyLocked && latestOverride?.action === 'unlocked');
+              const isBenignExcluded = evaluateHomeOfficeIssueExclusion(
+                i,
+                report.issues,
+                homeOfficePrefs,
+                homeOfficeExcludedIds
+              ).excluded;
+              const benignMeta = isBenignExcluded ? getHomeOfficeExclusionMeta(i.id) : null;
               return `
           <tr>
             <td>${idx + 1}</td>
@@ -303,9 +355,23 @@ export const formatDiagnosticReportHtml = (
                     })</div>`
                   : i.policyLocked
                   ? `<div class="sub"><strong>${escapeHtml(isKo ? '정책 잠금 제외' : 'POLICY LOCKED')}</strong></div>`
+                  : isBenignExcluded
+                  ? `<div class="sub"><span class="tag tag-benign">${escapeHtml(
+                      benignMeta?.scope === 'home'
+                        ? isKo
+                          ? '가정용 무영향'
+                          : 'Home Benign'
+                        : isKo
+                        ? '가정·사무용 무영향'
+                        : 'Home/Office Benign'
+                    )}</span></div>`
                   : ''
               }</td>
             <td><strong>${escapeHtml(isKo ? i.titleKo : i.titleEn)}</strong><div class="sub">${escapeHtml(isKo ? i.impactKo : i.impactEn)}</div>${
+                benignMeta
+                  ? `<div class="sub">${escapeHtml(isKo ? `제외 사유: ${benignMeta.reasonKo}` : `Exclusion reason: ${benignMeta.reasonEn}`)}</div>`
+                  : ''
+              }${
                 i.policyLocked && (i.policyLockReasonKo || i.policyLockReasonEn)
                   ? `<div class="sub">${escapeHtml(isKo ? i.policyLockReasonKo : i.policyLockReasonEn)}</div>`
                   : ''
@@ -411,6 +477,7 @@ export const formatDiagnosticReportHtml = (
   .tag-critical { background: #ffe4e6; color: #be123c; }
   .tag-warning { background: #fef3c7; color: #b45309; }
   .tag-info { background: #e0f2fe; color: #0369a1; }
+  .tag-benign { background: #ccfbf1; color: #0f766e; }
   .st-passed { color: #059669; font-weight: 700; }
   .st-warning { color: #d97706; font-weight: 700; }
   .st-failed { color: #dc2626; font-weight: 700; }
@@ -437,7 +504,9 @@ export const formatDiagnosticReportHtml = (
     <div class="meta-box"><div class="meta-label">OS</div><strong>${escapeHtml(report.telemetry.osCaption)}${report.telemetry.osDisplayVersion ? ` ${escapeHtml(report.telemetry.osDisplayVersion)}` : ''}</strong><div>Build ${escapeHtml(report.telemetry.osBuild)}${report.telemetry.osUbr ? `.${escapeHtml(report.telemetry.osUbr)}` : ''}</div></div>
     <div class="meta-box"><div class="meta-label">${escapeHtml(isKo ? '메모리 / 가동' : 'RAM / Uptime')}</div><strong>${report.telemetry.ramTotalGb} GB (${report.telemetry.ramUsedPercent}%)</strong><div>${report.telemetry.uptimeHours}h${report.telemetry.ramSummary ? ` · ${escapeHtml(report.telemetry.ramSummary)}` : ''}</div></div>
     <div class="meta-box"><div class="meta-label">${escapeHtml(isKo ? '시스템 볼륨 여유' : 'OS Volume Free')}</div><strong>${report.telemetry.cFreeGb} / ${report.telemetry.cTotalGb} GB</strong><div>${report.telemetry.cFreePercent}% free</div></div>
-    <div class="meta-box"><div class="meta-label">${escapeHtml(isKo ? '감지 문제 / 재부팅' : 'Issues / Reboot')}</div><strong>${report.issues.length} ${escapeHtml(isKo ? '건' : 'issues')}</strong><div>${report.telemetry.pendingReboot ? (isKo ? '재부팅 대기 중' : 'Pending Reboot') : (isKo ? '대기 없음' : 'Clear')}</div></div>
+    <div class="meta-box"><div class="meta-label">${escapeHtml(isKo ? '감지 문제 / 재부팅' : 'Issues / Reboot')}</div><strong>${report.issues.length} ${escapeHtml(isKo ? '건' : 'issues')}${
+      benignCount > 0 ? ` <span class="sub">(${escapeHtml(isKo ? `무영향 제외 ${benignCount}` : `${benignCount} benign`)})</span>` : ''
+    }</strong><div>${report.telemetry.pendingReboot ? (isKo ? '재부팅 대기 중' : 'Pending Reboot') : (isKo ? '대기 없음' : 'Clear')}</div></div>
   </div>
   ${
     report.telemetry.cpuModel || report.telemetry.gpuSummary || report.telemetry.boardModel || report.telemetry.secureBoot || report.telemetry.tpmSummary || report.telemetry.bitLockerStatus
@@ -554,12 +623,14 @@ const csvEscapeCell = (value: unknown): string => {
 export const formatDiagnosticReportCsv = (
   report: FullScanReport,
   isKo: boolean,
-  policyOverrides?: PolicyLockOverrideEntry[]
+  policyOverrides?: PolicyLockOverrideEntry[],
+  homeOfficePrefs: HomeOfficeExclusionPrefs = loadHomeOfficeExclusionPrefs()
 ): string => {
   const overrideMap = getActiveOverrideMap(policyOverrides);
+  const homeOfficeExcludedIds = getEffectiveHomeOfficeExcludedIds(homeOfficePrefs);
   const headers = isKo
-    ? ['유형', '영역', '심각도/상태', '제목/항목', '근거/측정값', '권장 조치 키', '정책 잠금', '일괄 복구 안전']
-    : ['Type', 'Domain', 'Severity/Status', 'Title/Check', 'Evidence/Measured', 'Fix Key', 'Policy Locked', 'Safe To Batch'];
+    ? ['유형', '영역', '심각도/상태', '제목/항목', '근거/측정값', '권장 조치 키', '정책 잠금', '일괄 복구 안전', '가정·사무용 무영향']
+    : ['Type', 'Domain', 'Severity/Status', 'Title/Check', 'Evidence/Measured', 'Fix Key', 'Policy Locked', 'Safe To Batch', 'Home/Office Benign'];
 
   const rows: string[][] = [headers];
 
@@ -573,6 +644,14 @@ export const formatDiagnosticReportCsv = (
         : issue.policyLocked
         ? 'YES'
         : 'NO';
+    const benignDecision = evaluateHomeOfficeIssueExclusion(
+      issue,
+      report.issues,
+      homeOfficePrefs,
+      homeOfficeExcludedIds
+    );
+    const isBenignExcluded = benignDecision.excluded;
+    const benignMeta = isBenignExcluded ? getHomeOfficeExclusionMeta(issue.id) : null;
     rows.push([
       'ISSUE',
       issue.domain,
@@ -581,7 +660,14 @@ export const formatDiagnosticReportCsv = (
       isKo ? issue.evidenceKo : issue.evidenceEn,
       issue.recommendedFixKey || '',
       policyCell,
-      issue.safeToBatch ? 'YES' : 'NO'
+      issue.safeToBatch ? 'YES' : 'NO',
+      isBenignExcluded
+        ? benignMeta?.scope === 'home'
+          ? 'YES (HOME)'
+          : 'YES'
+        : benignDecision.blockedByGuard
+        ? 'GUARDED'
+        : 'NO'
     ]);
   });
 
@@ -593,6 +679,7 @@ export const formatDiagnosticReportCsv = (
       `${ev.code} (${ev.symbol})`,
       `${ev.source} · ${ev.timestamp}${ev.dumpFile ? ` · ${ev.dumpFile}` : ''}`,
       ev.recommendedFixKey || '',
+      'NO',
       'NO',
       'NO'
     ]);
@@ -606,6 +693,7 @@ export const formatDiagnosticReportCsv = (
       `${ev.code} · ${ev.source}`,
       `${ev.occurrenceCount}x · ${isKo ? ev.detailKo : ev.detailEn}`,
       ev.recommendedFixKey || '',
+      'NO',
       'NO',
       'NO'
     ]);
@@ -621,7 +709,8 @@ export const formatDiagnosticReportCsv = (
         isKo ? chk.measuredKo : chk.measuredEn,
         '',
         'NO',
-        ''
+        '',
+        'NO'
       ]);
     });
   });
@@ -633,8 +722,13 @@ export const formatDiagnosticSummaryText = (
   report: FullScanReport,
   isKo: boolean,
   comparisonDiff?: ScanComparisonDiff | null,
-  policyOverrides?: PolicyLockOverrideEntry[]
+  policyOverrides?: PolicyLockOverrideEntry[],
+  homeOfficePrefs: HomeOfficeExclusionPrefs = loadHomeOfficeExclusionPrefs()
 ): string => {
+  const homeOfficeExcludedIds = getEffectiveHomeOfficeExcludedIds(homeOfficePrefs);
+  const benignCount = report.issues.filter(
+    (i) => evaluateHomeOfficeIssueExclusion(i, report.issues, homeOfficePrefs, homeOfficeExcludedIds).excluded
+  ).length;
   const divider = '==================================================';
   const subDivider = '--------------------------------------------------';
   const healthLabel =
@@ -662,7 +756,13 @@ export const formatDiagnosticSummaryText = (
     `${isKo ? '점검 환경' : 'Mode'}: ${modeLabel} (${report.scanDepth === 'deep' ? (isKo ? '정밀 점검' : 'Deep Audit') : (isKo ? '빠른 점검' : 'Quick Scan')})`,
     `${isKo ? '종합 점수' : 'Health Score'}: ${report.overallHealthScore} / 100 (${healthLabel})`,
     `${isKo ? '정상 항목' : 'Passed Checks'}: ${report.totalHealthy} / ${report.totalChecks}`,
-    `${isKo ? '발견된 문제' : 'Detected Issues'}: ${report.issues.length}${isKo ? '건' : ''}`,
+    `${isKo ? '발견된 문제' : 'Detected Issues'}: ${report.issues.length}${isKo ? '건' : ''}${
+      benignCount > 0
+        ? isKo
+          ? ` (가정·사무용 무영향 제외 ${benignCount}건)`
+          : ` (${benignCount} home/office benign excluded)`
+        : ''
+    }`,
     '',
     isKo ? '[PC 기본 정보]' : '[PC Overview]',
     subDivider,
@@ -735,7 +835,18 @@ export const formatDiagnosticSummaryText = (
           ? (isKo ? ' [정책 수동 해제됨]' : ' [Policy Manually Unlocked]')
           : (isKo ? ' [조직 정책 보호]' : ' [Managed by Policy]')
         : '';
-      lines.push(`${idx + 1}. [${sevLabel}] ${title}${lockSuffix}`);
+      const isBenignExcluded = evaluateHomeOfficeIssueExclusion(
+        issue,
+        report.issues,
+        homeOfficePrefs,
+        homeOfficeExcludedIds
+      ).excluded;
+      const benignSuffix = isBenignExcluded
+        ? isKo
+          ? ' [가정·사무용 무영향]'
+          : ' [Home/Office Benign]'
+        : '';
+      lines.push(`${idx + 1}. [${sevLabel}] ${title}${lockSuffix}${benignSuffix}`);
       lines.push(`   - ${isKo ? '설명' : 'Details'}: ${impact}`);
       const override = overrideMap.get(issue.id);
       if (override?.reasonNote) {

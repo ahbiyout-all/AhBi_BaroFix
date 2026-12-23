@@ -33,6 +33,7 @@ interface RebootGuidanceModalProps {
   lang: Language;
   session: RebootResumeSession | null;
   onCancelReboot?: () => void;
+  initialError?: string | null;
 }
 
 const DEFAULT_COUNTDOWN_SEC = 15;
@@ -42,7 +43,8 @@ export const RebootGuidanceModal: React.FC<RebootGuidanceModalProps> = ({
   onClose,
   lang,
   session,
-  onCancelReboot
+  onCancelReboot,
+  initialError = null
 }) => {
   const isKo = lang === 'KO';
   const {
@@ -84,7 +86,11 @@ export const RebootGuidanceModal: React.FC<RebootGuidanceModalProps> = ({
     () => effectiveSession.autoRebootDelaySec || DEFAULT_COUNTDOWN_SEC
   );
   const [isInitiatingReboot, setIsInitiatingReboot] = useState<boolean>(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(initialError || null);
+  const [rebootStep, setRebootStep] = useState<
+    'idle' | 'saving_session' | 'registering_hook' | 'triggering_reboot' | 'scheduled' | 'failed'
+  >(initialError ? 'failed' : 'idle');
+  const [registeredMethodLabel, setRegisteredMethodLabel] = useState<string | null>(null);
 
   const hasTriggeredRef = useRef<boolean>(false);
 
@@ -93,17 +99,21 @@ export const RebootGuidanceModal: React.FC<RebootGuidanceModalProps> = ({
     hasTriggeredRef.current = false;
     setAutoLaunchEnabled(effectiveSession.autoLaunchEnabled && !isWinPE);
     setAutoRebootCountdownEnabled(!isWinPE);
-    setCountdownPaused(false);
+    setCountdownPaused(Boolean(initialError));
     setSecondsLeft(effectiveSession.autoRebootDelaySec || DEFAULT_COUNTDOWN_SEC);
     setIsInitiatingReboot(false);
-    setErrorMessage(null);
-  }, [isOpen, effectiveSession.sessionId, isWinPE]);
+    setErrorMessage(initialError || null);
+    setRebootStep(initialError ? 'failed' : 'idle');
+    setRegisteredMethodLabel(null);
+  }, [isOpen, effectiveSession.sessionId, isWinPE, initialError]);
 
   const executeRebootSequence = async () => {
     if (hasTriggeredRef.current || isInitiatingReboot) return;
     hasTriggeredRef.current = true;
     setIsInitiatingReboot(true);
     setErrorMessage(null);
+    setRegisteredMethodLabel(null);
+    setRebootStep('saving_session');
 
     const updatedSession: RebootResumeSession = {
       ...effectiveSession,
@@ -112,12 +122,22 @@ export const RebootGuidanceModal: React.FC<RebootGuidanceModalProps> = ({
     };
 
     try {
+      await persistResumeSessionToDisk(updatedSession);
+
       if (updatedSession.autoLaunchEnabled) {
+        setRebootStep('registering_hook');
         const regRes = await registerPostRebootAutoLaunch();
         if (!regRes.success && isDesktopWindowsBridge()) {
+          const revertedReg: RebootResumeSession = {
+            ...effectiveSession,
+            autoLaunchEnabled: updatedSession.autoLaunchEnabled,
+            status: 'pending_reboot'
+          };
+          await persistResumeSessionToDisk(revertedReg);
           hasTriggeredRef.current = false;
           setIsInitiatingReboot(false);
           setCountdownPaused(true);
+          setRebootStep('failed');
           setErrorMessage(
             isKo
               ? `재부팅 후 자동 실행 등록에 실패했습니다: ${regRes.error || '권한 확인 필요'}`
@@ -125,13 +145,32 @@ export const RebootGuidanceModal: React.FC<RebootGuidanceModalProps> = ({
           );
           return;
         }
+        const methodText =
+          regRes.method === 'scheduled_task'
+            ? isKo
+              ? `작업 스케줄러${regRes.backupShimArmed ? ' + 시작프로그램 보조 훅' : ''}`
+              : `Task Scheduler${regRes.backupShimArmed ? ' + Startup Shim' : ''}`
+            : regRes.method === 'schtasks'
+            ? isKo
+              ? `schtasks 최고 권한${regRes.backupShimArmed ? ' + 보조 훅' : ''}`
+              : `schtasks HIGHEST${regRes.backupShimArmed ? ' + Shim' : ''}`
+            : regRes.method === 'startup_shim'
+            ? isKo
+              ? '시작프로그램 자동 재실행 훅'
+              : 'Startup Launcher Shim'
+            : regRes.method === 'web_preview'
+            ? isKo
+              ? '미리보기 전환'
+              : 'Preview Switch'
+            : regRes.method;
+        setRegisteredMethodLabel(methodText);
       } else {
         await unregisterPostRebootAutoLaunch();
+        setRegisteredMethodLabel(isKo ? '자동 재실행 비활성화' : 'Auto-launch skipped');
       }
 
-      await persistResumeSessionToDisk(updatedSession);
-
       if (!isDesktopWindowsBridge()) {
+        setRebootStep('scheduled');
         // Web Preview mode: render clean simulated reboot transition and reload cleanly
         setPendingRebootNotice(null);
         onClose();
@@ -139,8 +178,10 @@ export const RebootGuidanceModal: React.FC<RebootGuidanceModalProps> = ({
         return;
       }
 
-      const rebootRes = await triggerSystemOsReboot(2);
+      setRebootStep('triggering_reboot');
+      const rebootRes = await triggerSystemOsReboot(3);
       if (!rebootRes.success) {
+        await unregisterPostRebootAutoLaunch();
         const revertedSession: RebootResumeSession = {
           ...effectiveSession,
           autoLaunchEnabled: updatedSession.autoLaunchEnabled,
@@ -151,6 +192,7 @@ export const RebootGuidanceModal: React.FC<RebootGuidanceModalProps> = ({
         hasTriggeredRef.current = false;
         setIsInitiatingReboot(false);
         setCountdownPaused(true);
+        setRebootStep('failed');
         setErrorMessage(
           isKo
             ? `시스템 재부팅 명령 실행 실패: ${rebootRes.error || 'shutdown /r 권한 오류'}`
@@ -159,6 +201,7 @@ export const RebootGuidanceModal: React.FC<RebootGuidanceModalProps> = ({
         return;
       }
 
+      setRebootStep('scheduled');
       setPendingRebootNotice(null);
 
       setStatusBanner({
@@ -175,11 +218,13 @@ export const RebootGuidanceModal: React.FC<RebootGuidanceModalProps> = ({
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
         needsReboot: true
       });
+      await new Promise((r) => window.setTimeout(r, 1100));
       onClose();
     } catch (err) {
       hasTriggeredRef.current = false;
       setIsInitiatingReboot(false);
       setCountdownPaused(true);
+      setRebootStep('failed');
       setErrorMessage(err instanceof Error ? err.message : String(err));
     }
   };
@@ -549,6 +594,104 @@ export const RebootGuidanceModal: React.FC<RebootGuidanceModalProps> = ({
                 </div>
               </>
             )}
+          </div>
+        )}
+
+        {rebootStep !== 'idle' && (
+          <div
+            data-testid="reboot-step-progress-rail"
+            role="status"
+            aria-live="polite"
+            className={`p-3.5 rounded-xl border space-y-2.5 ${
+              rebootStep === 'failed'
+                ? isLight
+                  ? 'bg-rose-50/70 border-rose-300 text-rose-950'
+                  : 'bg-rose-950/30 border-rose-500/35 text-rose-100'
+                : isLight
+                ? 'bg-indigo-50/70 border-indigo-300 text-indigo-950'
+                : 'bg-indigo-950/30 border-indigo-500/35 text-indigo-100'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 text-xs font-bold">
+              <span>
+                {rebootStep === 'saving_session'
+                  ? isKo
+                    ? '진행 중 (1/3) · 재부팅 복귀 세션 디스크 저장'
+                    : 'Step 1/3 · Saving resume session to disk'
+                  : rebootStep === 'registering_hook'
+                  ? isKo
+                    ? '진행 중 (2/3) · 자동 재실행 다중 훅 등록'
+                    : 'Step 2/3 · Registering post-reboot auto-launch hooks'
+                  : rebootStep === 'triggering_reboot'
+                  ? isKo
+                    ? '진행 중 (3/3) · Windows OS 재부팅 예약 전송'
+                    : 'Step 3/3 · Scheduling Windows OS reboot'
+                  : rebootStep === 'scheduled'
+                  ? isKo
+                    ? '완료 · 3초 후 시스템 재부팅 시작'
+                    : 'Ready · System rebooting in 3s'
+                  : isKo
+                  ? '재부팅 준비 단계에서 확인 필요'
+                  : 'Action needed during reboot preparation'}
+              </span>
+              {registeredMethodLabel && (
+                <span className="text-[11px] font-mono opacity-85 truncate">{registeredMethodLabel}</span>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {[
+                {
+                  id: 'saving_session',
+                  num: '01',
+                  label: isKo ? '복귀 세션 저장' : 'Save Session',
+                  done:
+                    rebootStep === 'registering_hook' ||
+                    rebootStep === 'triggering_reboot' ||
+                    rebootStep === 'scheduled',
+                  active: rebootStep === 'saving_session'
+                },
+                {
+                  id: 'registering_hook',
+                  num: '02',
+                  label: isKo ? '자동 재실행 등록' : 'Register Auto-Launch',
+                  done: rebootStep === 'triggering_reboot' || rebootStep === 'scheduled',
+                  active: rebootStep === 'registering_hook'
+                },
+                {
+                  id: 'triggering_reboot',
+                  num: '03',
+                  label: isKo ? 'OS 재부팅 실행' : 'Schedule Reboot',
+                  done: rebootStep === 'scheduled',
+                  active: rebootStep === 'triggering_reboot'
+                }
+              ].map((s) => (
+                <div
+                  key={s.id}
+                  className={`px-2.5 py-2 rounded-lg border text-[11px] flex items-center justify-between gap-2 ${
+                    s.active
+                      ? isLight
+                        ? 'bg-white border-indigo-400 text-indigo-950 font-bold'
+                        : 'bg-indigo-950/60 border-indigo-400/50 text-white font-bold'
+                      : s.done
+                      ? isLight
+                        ? 'bg-emerald-50 border-emerald-300 text-emerald-900 font-semibold'
+                        : 'bg-emerald-950/40 border-emerald-500/35 text-emerald-200 font-semibold'
+                      : isLight
+                      ? 'bg-white/60 border-slate-200 text-slate-500'
+                      : 'bg-slate-900/50 border-white/10 text-slate-400'
+                  }`}
+                >
+                  <span className="truncate">{`${s.num}. ${s.label}`}</span>
+                  {s.active ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-indigo-500" />
+                  ) : s.done ? (
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-500" />
+                  ) : (
+                    <Clock className="w-3 h-3 shrink-0 opacity-60" />
+                  )}
+                </div>
+              ))}
+            </div>
           </div>
         )}
 

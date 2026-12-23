@@ -1,7 +1,7 @@
 # 🧪 AhBi_BaroFix 단위 테스트 시나리오 (Unit Test Scenarios)
 
-**문서 식별자**: `DOC-AHBI-TEST-SCENARIOS-v0.31.0`  
-**기준 버전**: AhBi_BaroFix v0.31.0  
+**문서 식별자**: `DOC-AHBI-TEST-SCENARIOS-v0.39.0`  
+**기준 버전**: AhBi_BaroFix v0.39.0 (총 49개 스위트 · 128종 단위 테스트)  
 **테스트 러너**: `npm test` (`scripts/run_unit_tests.mjs` ➔ `esbuild` TS 번들 + Node.js `node:test` / `node:assert/strict`)  
 **테스트 스위트 경로**: `tests/core.unit.test.ts`
 
@@ -50,6 +50,16 @@
 | **TS-37** | `deliveryInspectionService.ts`, `DeliveryReportTab.tsx` | 체크리스트 항목별 자주 쓰는 메모 프리셋(12개×5종 한/영), 자동완성 및 빈 메모 대표값 채우기 검증 | 2 |
 | **TS-38** | `deliveryInspectionService.ts`, `DeliveryReportTab.tsx` | 특이사항 · 무상 보증/A/S 안내 문구 기본 저장(1,000자 확장) 및 재사용 상용구 저장/적용/삭제 검증 | 2 |
 | **TS-39** | `deliveryInspectionService.ts`, `DeliveryReportTab.tsx` | 출고 검수 체크리스트 12개 항목 개별 제외·복원, 판정/A4·TXT 생략 및 기본 제외·프리셋 저장 검증 | 2 |
+| **TS-40** | `main.js`, `preload.js`, `systemApi.ts`, `deliveryInspectionService.ts`, `DeliveryReportTab.tsx` | 출고 검수 보고서 파일명 정제·A4 PDF CSS, 보안 `printToPDF`(`javascript: false`), 폴백 및 `sandbox=""` 미리보기 검증 | 2 |
+| **TS-41** | `reportServerService.ts`, `ServerSyncModal.tsx`, `ServerInboxTab.tsx`, `installer.nsh`, `main.js` | 서버 IP 검증·세션 키 비영구화·대기열·CSV·설치형 전용 게이팅 및 월별 분할 gzip/SHA-256 중복 차단·`scrypt` 인증 검증 | 2 |
+| **TS-42** | `rebootResumeService.ts`, `main.js`, `RebootGuidanceModal.tsx`, `RebootToast.tsx`, `DiagnosticScanProgressPanel.tsx`, `PostRebootCollectionModal.tsx` | Windows 업데이트 재부팅 후 SID 작업 스케줄러·`schtasks.exe`·UTF-16LE 시작프로그램 VBS 보조 훅·1190 타이머 해제·부팅 정리 및 단계별 진행 알림 검증 | 3 |
+| **TS-43** | `rebootResumeService.ts`, `main.js`, `ServerSyncModal.tsx`, `ServerInboxTab.tsx`, `DeliveryReportTab.tsx`, `RebootGuidanceModal.tsx`, `RebootToast.tsx` | 심층 감사 회귀 검증(VBS WMI 순회, 4중 훅 정리, 원자적 임시 파일 삭제, 서버 포트 실시간 재바인딩, 모달 재오픈 동기화·`finally`·`Escape`·재부팅 완료 유예) | 3 |
+| **TS-44** | `homeOfficeExclusionService.ts`, `HomeOfficeExclusionDrawer.tsx`, `DiagnosticResultsSummaryView.tsx`, `DiagnosticIssuesAuditView.tsx`, `diagnosticReportFormatter.ts` | 가정·사무용 무영향 오류 35종 엄선 카탈로그 안전성, 프로필/별칭/개별 토글/`policyLocked` 우선권, 4종 리포트 반영 및 UI 연동 검증 | 3 |
+| **TS-45** | `deliveryInspectionService.ts`, `DeliveryNumberingRulesModal.tsx`, `DeliveryReportTab.tsx`, `reportServerService.ts` | 출고 검수서 매장 도장·사인 사진 보안 검증, 문서·주문번호 규칙 설정 모달 및 담당자용 USB 저장장치 자동 제외 검증 | 4 |
+| **TS-46** | `main.js`, `preload.js`, `systemApi.ts`, `types.ts`, `ServerBackupCard.tsx`, `ServerInboxTab.tsx` | 설치형 전용 보고서 서버 백업·복원 엔진(SHA-256 검증·압축 상한·복원 전 안전 백업·공유 키 제외·7종 IPC 게이팅) 및 UI 안전 연동 검증 | 2 |
+| **TS-47** | `fixFailureDiagnosisService.ts`, `FixFailureDiagnosisCard.tsx`, `main.js`, `useSystem.ts`, `ExtraTab.tsx`, `DiagnosticIssuesAuditView.tsx`, `DiagnosticVerificationSummary.tsx` | 해결 실패 원인 판별(명령어 오류 vs 환경 차단 vs 대체 방법 권장 vs 미확정), `exitCode`/원시 오류 캡처, 대체 키 검증 및 UI 연동 | 3 |
+| **TS-48** | `ShopStampSignatureUploader.tsx`, `SettingsModal.tsx`, `useModalStore.ts`, `ModalRenderer.tsx`, `QuickModalLauncher.tsx`, `EngineerMenuBar.tsx`, `DeliveryReportTab.tsx` | 공용 매장 도장·사인 이미지 업로드/미리보기(MIME·용량·보안·확대 `Escape`), 전역 설정 모달 등록 및 `DeliveryReportTab` 실시간 동기화 검증 | 2 |
+| **TS-49** | `homeOfficeExclusionService.ts`, `HomeOfficeExclusionDrawer.tsx`, `DiagnosticResultsSummaryView.tsx`, `DiagnosticIssuesAuditView.tsx`, `diagnosticReportFormatter.ts` | 고오탐지 9종 규칙 확장(총 44종: 40/44), 연관 실제 오류·용량 부족·`critical` 등급 자동 보호(`Auto-Guard`) 및 4종 리포트/UI 연동 검증 | 3 |
 
 ---
 
@@ -234,3 +244,46 @@
 ### TS-40. 출고 검수 보고서 A4 PDF 내보내기 및 미리보기 모달 (`main.js`, `preload.js`, `systemApi.ts`, `deliveryInspectionService.ts`, `DeliveryReportTab.tsx`)
 - **TS-40-1 (파일명 정제 및 A4 PDF/인쇄 CSS)**: `buildDeliveryPdfFilename`의 특수문자 제거·확장자 보장과 `formatDeliveryCertificateHtml`의 `@page A4 portrait`, `print-color-adjust: exact`, `break-inside: avoid`, `thead` 반복 및 보증 문구 줄바꿈 유지를 검증한다.
 - **TS-40-2 (보안 PDF IPC·폴백·미리보기 UI 연동)**: `main.js` `export-html-to-pdf`(`javascript: false`, `printToPDF`), `preload.js` 브리지, `systemApi.ts` `fallbackToPrint`, `DeliveryReportTab.tsx`의 `delivery-preview-button`, `delivery-export-pdf-button`, `delivery-preview-modal`(`sandbox=""`) 및 `window.open` 미사용을 검증한다.
+
+### TS-41. 보고서 서버 전송·IP 저장 및 설치형(Install) 전용 수신 서버·분할 gzip 저장 (`reportServerService.ts`, `ServerSyncModal.tsx`, `ServerInboxTab.tsx`, `installer.nsh`, `main.js`)
+- **TS-41-1 (IP 검증·세션 키·대기열·CSV)**: `validateServerHost`, `saveServerEndpoint`(공유 키 `localStorage` 미저장), 대기열 중복 제거 및 수식 안전 CSV 내보내기를 검증한다.
+- **TS-41-2 (설치형 전용 차단 및 서버 데이터 엔진)**: `detectAppEdition`·`install.mode`, `ExtraTab`의 조건부 `server_inbox` 탭, `DeliveryReportTab`/`DiagnosticHeaderToolbar` 전송 버튼, `zlib.gzipSync` 분할 저장, SHA-256 중복 차단, 원자적 파일 기록, `scrypt` 인증 및 경로 이탈 방지를 검증한다.
+
+### TS-42. Windows 업데이트 재부팅 후 앱 자동 재실행 다중 안전장치 (`rebootResumeService.ts`, `main.js`, `RebootGuidanceModal.tsx`, `RebootToast.tsx`)
+- **TS-42-1 (SID 작업 스케줄러·`schtasks.exe`·UTF-16LE 시작프로그램 VBS 보조 훅)**: PowerShell 예약 변수 `$args` 미사용, `-WorkingDirectory`, `PT6S` 지연, SID 주체 등록, `schtasks.exe /RL HIGHEST` 폴백, UAC 차단 없는 `wscript.exe`+`runas` 자가 삭제 시작프로그램 VBS 훅 등록 및 4중 정리를 검증한다.
+- **TS-42-2 (커널 인자 보존·1190 타이머 해제·디스크 선기록 순서)**: `main.js` UAC 재실행 시 `--resume-after-reboot` 보존 및 `1190` 충돌 시 `shutdown.exe /a` 재예약, UI 재부팅 전 `persistResumeSessionToDisk` 선기록과 실패 시 훅 롤백 및 오류 전달을 검증한다.
+- **TS-42-3 (단계별 실시간 진행 알림 UI 보강)**: `RebootGuidanceModal`(`reboot-step-progress-rail`), `RebootToast`(`[1/3]`~`[3/3]`), `DiagnosticScanProgressPanel`(`diagnostic-step-progress-rail` 및 `scanStageHint`), `PostRebootCollectionModal`(`post-reboot-step-rail`)의 단계별 상태 표시를 검증한다.
+
+### TS-43. 심층 감사 회귀 검증 — VBS WMI 보호, 서버 실시간 재바인딩 및 모달 UX/접근성 (`rebootResumeService.ts`, `main.js`, `ServerSyncModal.tsx`, `ServerInboxTab.tsx`, `DeliveryReportTab.tsx`, `RebootGuidanceModal.tsx`, `RebootToast.tsx`)
+- **TS-43-1 (따옴표 안전 VBS WMI 순회 및 4중 훅 부팅 정리)**: Tier 3 시작프로그램 VBScript가 WQL 따옴표 결합 대신 `SELECT Name FROM Win32_Process` 전체 순회로 Electron/Tauri 프로세스 중복 실행을 차단하고, `main.js`가 `getTempPath()\AhBiYout\post_reboot_resume.vbs`까지 4중 정리하는지 검증한다.
+- **TS-43-2 (원자적 임시 파일 정리 · 서버 설정 검증 · 포트 실시간 재바인딩)**: `writeAtomicFileSync` 예외 시 `.tmp` 잔여 파일을 삭제하는지, `update-report-server-config`가 `retentionDays`/`maxRecords` 범위를 검증하고 실행 중 서버 포트 변경 시 `startReportServerInstance`로 즉시 재바인딩하는지 검증한다.
+- **TS-43-3 (모달 재오픈 동기화 · `finally` 로딩 해제 · `Escape` · 재부팅 완료 유예)**: `ServerSyncModal` 재오픈 시 대기열/주소 동기화 및 `Escape` 닫기, `ServerInboxTab` `try/finally` 및 상세 모달 `Escape`, `DeliveryReportTab` 미리보기 모달 `Escape`, `RebootGuidanceModal`·`RebootToast`의 `[3/3]` 완료 `1100ms` 유예를 검증한다.
+
+### TS-44. 가정·사무용 무영향 오류 엄선 제외 분류 (`homeOfficeExclusionService.ts`, `HomeOfficeExclusionDrawer.tsx`, `DiagnosticResultsSummaryView.tsx`, `DiagnosticIssuesAuditView.tsx`, `diagnosticReportFormatter.ts`)
+- **TS-44-1 (카탈로그 안전성 · 프로필 구분 · 별칭 · `policyLocked` 우선권)**: 35종 카탈로그 중복 없음 및 치명·보안·BSOD·디스크·OS 손상·인터넷·소리·한글 IME·업데이트 오류·정품 인증·BitLocker·GPU·배터리·앱 충돌·시간 동기화 ID 0건 보장, `home_office`(33종, 인쇄 2종 유지)/`home`(35종, `sim_*` 별칭 포함) 분류, 개별 토글·초기화 및 `policyLocked` 비제외 우선권을 검증한다.
+- **TS-44-2 (4종 리포트 포맷 반영 및 기본 `'off'` 무변경)**: `formatDiagnosticReportMarkdown`, `formatDiagnosticReportHtml`, `formatDiagnosticReportCsv`, `formatDiagnosticSummaryText`가 기본 `'off'`에서는 기존 출력을 유지하고 `home_office` 활성 시 무영향 제외 배지·열·사유를 정확히 표기하는지 검증한다.
+- **TS-44-3 (서랍/요약/상세 UI 연동 및 패널 라인 한도 유지)**: `HomeOfficeExclusionDrawer.tsx`, `DiagnosticResultsSummaryView.tsx`, `DiagnosticIssuesAuditView.tsx` 연동, `window.open` 미사용 및 `AutoDiagnosticsPanel.tsx` 라인 수(`< 3250`) 유지를 검증한다.
+
+### TS-45. 출고 검수서 매장 도장·사인 사진, 문서·주문번호 규칙 설정 및 담당자용 USB 자동 제외 (`deliveryInspectionService.ts`, `DeliveryNumberingRulesModal.tsx`, `DeliveryReportTab.tsx`, `reportServerService.ts`)
+- **TS-45-1 (도장/사인 이미지 보안 검증 · A4 출력 · 텍스트/서버 페이로드 정제)**: `sanitizeShopImageDataUrl`의 PNG/JPEG/WebP Base64 화이트리스트 및 160KB 상한(SVG·JS·외부 URL 차단), `saveShopProfile`/`loadShopProfile` 보존, A4 HTML 서명란 렌더링, 일반 텍스트 요약 원본 Base64 미노출 및 서버 페이로드 정제를 검증한다.
+- **TS-45-2 (문서번호 · 주문번호 규칙 토큰 · 일일 초기화 · 자동 증가)**: `{PREFIX}`, `{YYYY}`, `{YY}`, `{MM}`, `{DD}`, `{HHMM}`, `{SEQ}`, `{RAND}` 치환, 미리보기 비소모, `issueNextNumber` 증가, 날짜 변경 시 1번 초기화, `advanceNumberIfMatches` 일치 증가 및 기본값 복원을 검증한다.
+- **TS-45-3 (번호 규칙 모달 · 업로드 UI 안전 연동)**: `DeliveryNumberingRulesModal.tsx`(`role="dialog"`, `Escape` 닫기), `DeliveryReportTab.tsx`(공용 `ShopStampSignatureUploader` 재사용·규칙 설정 버튼·이미지 정제·`window.open` 미사용), `ShopStampSignatureUploader.tsx`(도장/사인 입력·`window.open` 미사용) 및 `AutoDiagnosticsPanel.tsx` 라인 한도(`< 3250`) 유지를 검증한다.
+- **TS-45-4 (담당자용 USB 저장장치 자동 제외)**: `BusType: 'USB'`, 숫자 `BusType: 7`, USB-NVMe 외장 인클로저, 플래시 드라이브 패턴이 `parseStorageDevicesPayload`, `formatStorageSummaryLine`, `formatDeliveryCertificateHtml`, `formatDeliverySummaryText`에서 자동 제외되고 고객 내장 디스크(OS `C:` 포함)만 남는지 검증한다.
+
+### TS-46. 설치형 전용 보고서 서버 백업 · 복원 엔진 (`main.js`, `preload.js`, `systemApi.ts`, `types.ts`, `ServerBackupCard.tsx`, `ServerInboxTab.tsx`)
+- **TS-46-1 (백업 번들 보안 · 무결성 · 복원 안전 백업 · 설치형 IPC 게이팅)**: `REPORT_BACKUP_FORMAT`, `REPORT_BACKUP_FILE_REGEX`, 압축 해제 용량 상한, `crypto.timingSafeEqual` SHA-256 검증, `pre_restore` 안전 백업 자동 생성, `keySalt`/`keyHash` 제외, 경로 정제 및 7종 백업 IPC의 `isInstalledEdition` 강제와 `will-quit` 스케줄러 정리를 검증한다.
+- **TS-46-2 (브리지 · 타입 · 백업 카드 UI 안전 연동)**: `preload.js`/`systemApi.ts`/`types.ts` 7종 메서드 동기화, `ServerBackupCard.tsx`(`merge`/`replace` 및 인라인 확인 바), `ServerInboxTab.tsx` 마운트, `window.confirm`/`window.alert`/`window.open` 미사용 및 `AutoDiagnosticsPanel.tsx` 라인 한도(`< 3250`) 유지를 검증한다.
+
+### TS-47. 해결 실패 원인 판별 · 판단 근거 엔진 (`fixFailureDiagnosisService.ts`, `FixFailureDiagnosisCard.tsx`, `main.js`, `useSystem.ts`, `ExtraTab.tsx`, `DiagnosticIssuesAuditView.tsx`, `DiagnosticVerificationSummary.tsx`)
+- **TS-47-1 (4단계 판별 정확도 · `still_detected` · 반복 실패 에스컬레이션)**: `ParserError`/`Error 87` → `command_defect`, `0x80070005`/`0x80070bc2` → `environment_blocked`, `0x800f081f`/`still_detected`/2회 연속 실패 → `try_alternative`, 근거 미수집 → `indeterminate` 분류 및 오류 코드 추출을 검증한다.
+- **TS-47-2 (실제 오류 캡처 병합 · 재시도 카운트 · 대체 키 카탈로그 검증)**: `recordRawCommandFailure` → `recordFixExecutionFailure` 병합, 실패 횟수 증가/성공 시 초기화 및 추천 대체 키의 `FIX_COMMAND_CATALOG` 실존 여부를 검증한다.
+- **TS-47-3 (전 계층 안전 연동 및 패널 라인 한도 유지)**: `main.js` `exitCode`, `useSystem`/`ExtraTab` 캡처, `DiagnosticIssuesAuditView` 카드 및 `DiagnosticVerificationSummary` 배지 연동, 안전 렌더링 및 `AutoDiagnosticsPanel.tsx` 라인 수(`< 3250`) 유지를 검증한다.
+
+### TS-48. 전역 설정 모달 및 공용 매장 도장·사인 이미지 업로더 (`ShopStampSignatureUploader.tsx`, `SettingsModal.tsx`, `useModalStore.ts`, `ModalRenderer.tsx`, `QuickModalLauncher.tsx`, `EngineerMenuBar.tsx`, `DeliveryReportTab.tsx`)
+- **TS-48-1 (이미지 허용 형식 · 용량 헬퍼 · 보안 및 확대 미리보기)**: `ALLOWED_SHOP_IMAGE_MIMES`(PNG/JPEG/WebP 허용, SVG 차단), `MAX_UPLOAD_IMAGE_BYTES`(5MB), `estimateDataUrlBytes`/`formatImageSizeKb`, `sanitizeShopImageDataUrl` 연동, 확대 미리보기 `Escape` 닫기 및 `dangerouslySetInnerHTML`/`window.open`/`window.alert`/`window.confirm` 미사용을 검증한다.
+- **TS-48-2 (설정 모달 전역 등록 및 출고 검수서 양방향 동기화)**: `SettingsModal`의 공용 업로더·A4 인쇄 미리보기·저장/이벤트 발행, `useModalStore`/`ModalRenderer`/`QuickModalLauncher`/`EngineerMenuBar` 등록, `DeliveryReportTab` 공용 업로더 재사용 및 `SHOP_PROFILE_CHANGE_EVENT` 동기화와 `AutoDiagnosticsPanel.tsx` 라인 한도(`< 3250`) 유지를 검증한다.
+
+### TS-49. 가정·사무용 고(高)오탐지 자동 필터링 확장 및 연관 오류 자동 보호 (`homeOfficeExclusionService.ts`, `HomeOfficeExclusionDrawer.tsx`, `DiagnosticResultsSummaryView.tsx`, `DiagnosticIssuesAuditView.tsx`, `diagnosticReportFormatter.ts`)
+- **TS-49-1 (신규 9종 고오탐지 규칙 범위 · 보안 검증)**: `wu_cbs_panther_errors`, `int_event_burst`, `svc_bits_errors`(`sim_wu_bits`), `net_hosts_bloat`, `net_winhttp_proxy`, `svc_nlasvc_stopped`, `int_msi_stuck`(`scope: 'both'`)와 `int_vss_disabled`, `int_driver_lke`(`sim_driver_lke`, `scope: 'home'`, `maxSeverity: 'warning'`)의 중복 없음 및 보호 규칙 구성을 검증한다.
+- **TS-49-2 (단독 오탐 제외 vs 연관 실제 오류 동반 자동 유지)**: 단독 발생 시 8종이 cleanly 제외되고, `svc_wu_client_error_codes`·`bsod_code_*`·`int_c_low_space`·`drv_gpu_controller_error`·`critical` 등급 동반 시 자동으로 제외가 중단(`blockedByGuard: true`)되는지 검증한다.
+- **TS-49-3 (리포트 CSV `GUARDED` · UI 배지 연동 및 라인 한도 유지)**: `formatDiagnosticReportCsv`(`"GUARDED"`), `formatDiagnosticSummaryText`, `HomeOfficeExclusionDrawer`, `DiagnosticIssuesAuditView` 연동 및 `AutoDiagnosticsPanel.tsx` 라인 수(`< 3250`) 유지를 검증한다.

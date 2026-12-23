@@ -60,6 +60,12 @@ import { DiagnosticScanProgressPanel } from '@/components/diagnostics/Diagnostic
 import { DiagnosticHeaderToolbar } from '@/components/diagnostics/DiagnosticHeaderToolbar';
 import { DiagnosticStabilizeCard } from '@/components/diagnostics/DiagnosticStabilizeCard';
 import { formatDiagnosticSummaryText } from '@/services/diagnosticReportFormatter';
+import { ServerSyncModal } from '@/components/ServerSyncModal';
+import {
+  buildDiagnosticServerPayload,
+  loadServerEndpoint,
+  submitReportToConfiguredServer
+} from '@/services/reportServerService';
 import {
   DiagnosticVerificationSummary,
   type DiagnosticVerifySummaryData,
@@ -302,6 +308,12 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
   onReportChange
 }) => {
   const isKo = lang === 'KO';
+  const [showServerModal, setShowServerModal] = useState(false);
+  const [isSendingServer, setIsSendingServer] = useState(false);
+  const [isInstalledEdition, setIsInstalledEdition] = useState(false);
+  useEffect(() => {
+    void systemApi.getAppEdition().then((ed) => setIsInstalledEdition(Boolean(ed?.isInstalledEdition)));
+  }, []);
   const {
     setStatusBanner,
     isAdmin,
@@ -1814,6 +1826,29 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     });
   };
 
+  const handleSendReportToServer = async () => {
+    if (!report || isSendingServer) return;
+    const cfg = loadServerEndpoint();
+    const ts = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    if (!cfg.host.trim()) {
+      setShowServerModal(true);
+      setStatusBanner({ id: `autoscan-srv-cfg-${Date.now()}`, title: isKo ? '서버 IP 설정 필요' : 'Server IP Required', message: isKo ? '전송할 서버 IP 주소를 먼저 입력하고 저장해 주세요.' : 'Enter and save a server IP address first.', type: 'warning', timestamp: ts() });
+      return;
+    }
+    setIsSendingServer(true);
+    try {
+      const res = await submitReportToConfiguredServer(buildDiagnosticServerPayload(report, isKo, cfg.senderLabel), cfg);
+      const message = res.success
+        ? res.status === 'duplicate'
+          ? (isKo ? '동일 진단 보고서가 이미 서버에 보관되어 있습니다.' : 'Identical diagnostic report already stored on server.')
+          : (isKo ? `서버(${cfg.host})로 자동 진단 보고서를 전송했습니다.` : `Sent diagnostic report to ${cfg.host}.`)
+        : res.queued ? (isKo ? `대기열에 보관했습니다. (${res.error})` : `Queued for retry. (${res.error})`) : res.error || '';
+      setStatusBanner({ id: `autoscan-srv-${Date.now()}`, title: res.success ? (isKo ? '서버 전송 완료' : 'Sent to Server') : (isKo ? '서버 전송 실패' : 'Server Send Failed'), message, type: res.success ? 'success' : 'warning', timestamp: ts() });
+    } finally {
+      setIsSendingServer(false);
+    }
+  };
+
   const handlePrintReport = () => {
     if (!report) return;
     const remediationSummary = activeReportIssues
@@ -2552,6 +2587,8 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
         onCopySummary={handleCopySummary}
         onSaveEasySummary={handleSaveEasySummary}
         onPrintReport={handlePrintReport}
+        onSendToServer={() => void handleSendReportToServer()}
+        isSendingServer={isSendingServer}
         onExportMarkdown={handleExportMarkdown}
         onExportJson={handleExportJson}
         onExportHtml={handleExportHtml}
@@ -3196,6 +3233,14 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
           }}
         />
       )}
+
+      <ServerSyncModal
+        isOpen={showServerModal}
+        onClose={() => setShowServerModal(false)}
+        isLight={isLight}
+        isKo={isKo}
+        isInstalledEdition={isInstalledEdition}
+      />
     </section>
   );
 };

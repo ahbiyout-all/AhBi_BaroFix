@@ -1,3 +1,223 @@
+# 🛠 AhBi_BaroFix v0.39.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.39.0 (Extended High-False-Positive Home/Office Auto-Filter & Corroborating Guards)
+- **배포일**: 2026년 12월 23일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 오탐지율 높은 진단 항목 9종 추가 및 제외 규칙 확장 (`homeOfficeExclusionService.ts`: 35종 → 44종)
+- **가정·사무 공통 고(高)오탐지 7종 추가 (`home_office` 총 40종)**: `wu_cbs_panther_errors`(정상 업데이트 후 남는 CBS/Panther 로그), `int_event_burst`(DCOM 10016·업데이트 직후 이벤트 급증), `svc_bits_errors`(`sim_wu_bits`, 일시적 BITS 전송 큐), `net_hosts_bloat`(광고 차단·사내망 Hosts), `net_winhttp_proxy`(사내망·VPN WinHTTP 프록시), `svc_nlasvc_stopped`(지연 시작·VPN NlaSvc 일시 중지), `int_msi_stuck`(Office·브라우저 무인 업데이트 유휴 msiexec)를 추가했습니다.
+- **가정용 전용 2종 추가 (`home` 총 44종)**: `int_vss_disabled`(시스템 복원 미사용 가정용 PC), `int_driver_lke`(`sim_driver_lke`, **단발성 경고 1건**에 한해 제외 — 2회 이상 심각 등급은 자동 보호 유지)를 추가했습니다.
+
+### 2. 연관 실제 오류 동반 시 자동 보호 유지(`Auto-Guard`) 엔진 신설 (`evaluateHomeOfficeIssueExclusion`)
+- **거짓 음성 원천 차단**: 제외 대상 항목이라도 연관된 실제 장애가 함께 감지되면 자동으로 제외를 중단하고 `실사용 영향` 목록에 유지합니다.
+  - 업데이트/네트워크 관련(`wu_cbs_panther_errors`, `svc_bits_errors`, `net_hosts_bloat`, `net_winhttp_proxy`, `svc_nlasvc_stopped`, `int_msi_stuck`) → `svc_wu_client_error_codes`, `net_dns_fail`, `svc_dhcp_stopped`, `int_pending_xml`, `int_dism_repairable` 등 동반 시 자동 유지
+  - 이벤트 급증/단발성 드라이버(`int_event_burst`, `int_driver_lke`) → `bsod_code_*`, `int_kernel_power_41`, `bsod_whea_hardware_error`, `drv_gpu_controller_error`, `int_smart_warning` 또는 `critical` 등급 시 자동 유지
+  - 캐시·덤프·용량 항목(`perf_temp_bloat`, `perf_crash_dumps`, `perf_wer_bloat`, `int_recycle_bloat`, `int_windows_old`, `perf_hiberfil_bloat`, `perf_dx_bloat`) → `int_c_low_space` 동반 시 자동 유지
+
+### 3. UI 배지 및 4종 리포트 정합성 연동 (`HomeOfficeExclusionDrawer.tsx`, `DiagnosticResultsSummaryView.tsx`, `DiagnosticIssuesAuditView.tsx`, `diagnosticReportFormatter.ts`)
+- **투명한 판별 안내**: 제외 관리 서랍에 **`오탐지 빈번`** · **`연관 오류 자동 보호`** 배지와 보호 유지 건수를 표시하고, 요약 스트립·상세 감사 카드(`오탐 자동 보호` 사유 문구) 및 MD/HTML/CSV(`GUARDED`)/쉬운 요약 TXT 전 포맷에 동일 규칙을 적용했습니다.
+
+### 4. 단위 테스트 확장 (`tests/core.unit.test.ts`, `docs/TEST_SCENARIOS.md`)
+- **`TS-44` 현행화 + `TS-49` (3종 추가, 총 49개 스위트 · 128종)**: 9종 신규 규칙 범위·보안 검증(`TS-49-1`), 단독 오탐 제외 및 연관 실제 장애·용량 부족·`critical` 등급 자동 보호(`TS-49-2`), CSV/TXT·UI 연동 및 `AutoDiagnosticsPanel.tsx` 라인 한도 유지(`TS-49-3`)를 검증합니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.38.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.38.0 (Settings Modal & Reusable Shop Stamp/Signature Uploader)
+- **배포일**: 2026년 12월 23일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 공용 매장 도장 · 담당자 사인 이미지 업로드/미리보기 컴포넌트 (`ShopStampSignatureUploader.tsx`)
+- **드래그 앤 드롭 & 파일 선택 업로드**: PNG, JPG, WebP 형식(최대 5MB)만 엄격히 허용하고 SVG·기타 위험 형식은 즉시 차단하며, 브라우저 `<canvas>`에서 자동 리사이즈/압축(도장 `240×240px`, 사인 `320×120px`) 및 `sanitizeShopImageDataUrl`(160KB 상한·보안 검증)을 수행합니다.
+- **실시간 미리보기 및 관리 편의성**: 썸네일 미리보기, 용량(KB) 표시, 확대 미리보기 모달(`Escape` 닫기 지원), 삭제/변경 버튼, 그리고 A4 출고 검수서 서명란 인쇄 미리보기(`showPrintPreview`)를 제공합니다.
+
+### 2. 전역 설정 모달(`SettingsModal`) 신설 및 실시간 양방향 동기화 (`useModalStore.ts`, `ModalRenderer.tsx`, `QuickModalLauncher.tsx`, `EngineerMenuBar.tsx`, `DeliveryReportTab.tsx`)
+- **전역 `설정` 모달 추가**: 상단 헤더 톱니바퀴 버튼 및 통합 명령 팔레트(`Ctrl+Shift+P`)에서 언제든 열 수 있는 `SettingsModal`(`매장 · 서명` / `일반` 탭)을 신설했습니다. `매장 · 서명` 탭에서 매장 기본 정보(상호명·담당자·연락처·주소·기본 무상 보증 개월)와 도장/사인 이미지를 관리하며, `일반` 탭에서 언어·테마·간단/전문가 모드를 전환합니다.
+- **출고 검수서 즉시 동기화**: `DeliveryReportTab`의 중복 업로드 로직을 제거하고 공용 `<ShopStampSignatureUploader />`를 재사용하며, `ahbi:shop-profile-change` 커스텀 이벤트를 통해 설정 모달과 출고 검수서 탭 간 변경 사항을 즉시 동기화합니다.
+
+### 3. 단위 테스트 확장 (`tests/core.unit.test.ts`, `docs/TEST_SCENARIOS.md`)
+- **`TS-48` (2종 추가, 총 48개 스위트 · 125종)**: 이미지 MIME 화이트리스트·용량 헬퍼·보안 검증 및 `Escape` 확대 미리보기(`TS-48-1`), `SETTINGS` 모달 전역 등록·`EngineerMenuBar`/`QuickModalLauncher` 진입점·`DeliveryReportTab` 공용 컴포넌트 재사용 및 이벤트 동기화(`TS-48-2`)를 검증합니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.37.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.37.0 (Fix Failure Root-Cause Diagnosis & Evidence Engine)
+- **배포일**: 2026년 12월 23일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 해결 실패 원인 판별 · 판단 근거 엔진 (`fixFailureDiagnosisService.ts`, `main.js`, `systemApi.ts`, `useSystem.ts`, `ExtraTab.tsx`)
+- **실제 실행 근거 자동 수집**: `main.js` `executePowerShell`에 프로세스 `exitCode`를 추가하고, `useSystem.ts`(`recordRawCommandFailure`) 및 `ExtraTab.tsx`(`recordFixExecutionFailure`/`clearFixExecutionFailure`)가 오류 메시지(`stderr`)·출력(`stdout`)·종료 코드·실행 셸(`PS`/`CMD`/`Action`)·명령어·관리자 권한/오프라인 상태·반복 실패 횟수를 자동 수집합니다(성공 시 자동 초기화). 기존 182개 개별 핸들러 수정 없이도 실패 근거가 자동으로 연동됩니다.
+- **4단계 명확한 판별 체계**: 수집된 근거를 분석해 **① `명령어 오류 의심(command_defect)`**(`ParserError`, `CommandNotFound`, `Error 87`/`ParameterNotFound`, 타입/매핑 누락), **② `환경·권한 차단(environment_blocked)`**(`0x80070005`/`Error 740`, GPO/백신 변조 방지, 파일·서비스 잠금, 재부팅 대기, WinPE/오프라인 제약), **③ `다른 해결 방법 권장(try_alternative)`**(`0x800f081f`/`0x80073712` 깊은 손상·원본 누락·네트워크·디스크 I/O 오류, 정상 실행 후 재검증 미해결 `still_detected`, 동일 명령 2회 이상 연속 실패), **④ `원인 미확정(indeterminate)`**(근거 부족 시 수동 확인 안내)로 분류합니다.
+- **카탈로그 검증 대체 해결 방법 매핑**: `FIX_COMMAND_CATALOG`에 실존하는 대체/선행 복구 키만 선별 추천합니다(오프라인 대상 시 오프라인 지원 키만 필터링).
+
+### 2. 실패 진단 근거 카드 및 재검증 리포트 연동 (`FixFailureDiagnosisCard.tsx`, `DiagnosticIssuesAuditView.tsx`, `DiagnosticVerificationSummary.tsx`)
+- **상세 감사 실패 카드**: 실패한 항목 하단에 **`명령어 오류 가능성`**, **`다른 해결 방법 권장 여부`**, 오류 코드 배지(`0x800f081f`, `ParserError`, `Exit 87` 등), **판단 근거 체크리스트**, 원본 오류 스니펫(안전한 평문 렌더링), 원클릭 **`대체 적용`** 버튼을 표시합니다.
+- **재검증 리포트 배지**: `적용 실패` 및 `추가 점검 필요(still_detected)` 항목에도 판별 결과 배지·오류 코드·다음 권장 조치를 함께 표시합니다. (`AutoDiagnosticsPanel.tsx` 라인 수는 `3248줄`로 한도 미만 유지)
+
+### 3. 단위 테스트 확장 (`tests/core.unit.test.ts`, `docs/TEST_SCENARIOS.md`)
+- **`TS-47` (3종 추가, 총 47개 스위트 · 123종)**: 4단계 원인 분류 및 `still_detected`/반복 실패 에스컬레이션(`TS-47-1`), 원시 실패 캡처 병합·재시도 카운팅·대체 키 카탈로그 실존 검증(`TS-47-2`), `main.js`/`useSystem`/`ExtraTab`/UI 안전 연동 및 패널 라인 한도 유지(`TS-47-3`)를 검증합니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.36.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.36.0 (Install-Only Report Server Backup & Restore)
+- **배포일**: 2026년 12월 23일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 설치형(Install) 전용 보고서 수신 서버 백업 · 복원 엔진 (`main.js`, `preload.js`, `systemApi.ts`, `types.ts`)
+- **단일 압축 무결성 번들(`.ahbibak.gz`)**: 월별 분할 `.json.gz` 보고서 파일과 인덱스·운영 정책을 SHA-256 체크섬이 포함된 단일 압축 번들(`ahbi_report_server_backup_v1`)로 원자적 생성하며, 외부 USB/NAS 보관 시 보안을 위해 서버 공유 키 해시(`keySalt`/`keyHash`)는 백업에서 제외합니다.
+- **수동 · 자동 스케줄 백업 & 보관 정책**: `자동 백업 사용`(기본 켜짐), `주기(1~168시간, 기본 24시간)`, `보관 개수(1~100개, 기본 14개)`, `저장 폴더 변경/기본 경로 복원`을 지원하며, 앱 실행 중 주기적 스케줄러(`will-quit` 시 안전 해제)가 보고서가 있을 때만 자동 백업 및 오래된 스냅샷 자동 정리를 수행합니다.
+- **외부 파일 내보내기 · 가져오기 & 2중 안전 복원**: 네이티브 저장/열기 대화상자로 외부 백업 파일 저장 및 가져오기를 지원합니다. 복원 전 항상 SHA-256 상수 시간 검증(`crypto.timingSafeEqual`)과 압축 해제 용량 상한(번들 250MB / 건당 10MB) 검증을 통과해야 하며, 실제 데이터 변경 직전 자동으로 `복원 전 안전 백업(pre_restore)`을 생성합니다. 복원 모드는 `안전 병합(merge, 기본)`과 `전체 교체(replace)`를 지원합니다.
+- **엄격한 설치형 전용 게이팅 및 경로 검증**: 신규 7개 IPC 핸들러 모두 `detectAppEdition().isInstalledEdition`을 강제하며(포터블/WinPE 차단), `sanitizeBackupDir` 및 `resolveSafeBackupPath`로 드라이브 루트·상대 경로·경로 탐색(`..`)을 차단합니다.
+
+### 2. 서버 수신함 백업 · 복원 관리 카드 UI (`ServerBackupCard.tsx`, `ServerInboxTab.tsx`)
+- **원클릭 백업 및 스냅샷 관리**: `서버 수신함` 탭(설치형 전용 분기 내부)에 `서버 자료 보호 · 백업 및 복원` 카드를 추가해 마지막 백업 시각, 보관 스냅샷 수/용량, 저장 폴더, **`지금 백업`**, **`외부 파일로 저장`**, **`백업 파일 복원(안전 병합/전체 교체)`**, 구분 배지(`수동`/`자동`/`복원 전 안전`), 무결성 상태(`정상`/`손상`)를 한눈에 제공합니다.
+- **인라인 2단계 확인 UI**: `병합 복원`, `전체 복원`, `삭제` 작업 시 `window.confirm`/`window.alert`/`window.open` 없이 인라인 확인 바에서 안전하게 재확인합니다.
+
+### 3. 단위 테스트 확장 (`tests/core.unit.test.ts`, `docs/TEST_SCENARIOS.md`)
+- **`TS-46` (2종 추가, 총 46개 스위트 · 120종)**: `main.js` 백업 포맷·SHA-256 상수 시간 검증·압축 해제 상한·복원 전 안전 백업·공유 키 제외·스케줄러 정리·7종 IPC 설치형 게이팅(`TS-46-1`)과 `preload`/`systemApi`/`types`/`ServerBackupCard`/`ServerInboxTab` 안전 연동(`TS-46-2`)을 검증합니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.35.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.35.0 (Shop Stamp/Signature Images, Custom Numbering Rules & Tech USB Exclusion)
+- **배포일**: 2026년 12월 23일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 출고 검수서 매장 도장 · 담당자 사인(사진) 입력 및 A4 출력 연동 (`deliveryInspectionService.ts`, `DeliveryReportTab.tsx`, `reportServerService.ts`)
+- **매장 도장 · 담당자 사인 이미지 등록/미리보기/삭제**: `판매점 · 담당자 정보` 카드에 도장(직인) 및 사인(서명) 사진 업로드 슬롯을 추가했습니다. 업로드 시 자동 리사이즈·WebP/PNG 압축(도장 `240×240`, 사인 `320×120`, 원본 최대 5MB) 후 매장 기본 프로필(`localStorage`)에 즉시 저장됩니다.
+- **보안 검증 및 A4 PDF/HTML/요약 출력**: `sanitizeShopImageDataUrl`로 `data:image/(png|jpeg|webp);base64,...` 형식 및 용량 상한(160KB)만 허용(SVG·HTML·스크립트·외부 URL 원천 차단)하며, 저장·이력 조회·A4 HTML 생성·서버 전송 페이로드 전 구간에 검증을 적용했습니다. A4 출고 검수서 엔지니어 서명란에 사인과 도장을 `multiply` 블렌딩으로 깔끔하게 인쇄하며, 일반 텍스트 요약(`.txt`)에는 원본 Base64 대신 `(서명 등록됨, 도장 등록됨)`만 표기합니다.
+
+### 2. 매장 맞춤 문서번호 · 주문번호 규칙 설정 (`DeliveryNumberingRulesModal.tsx`, `deliveryInspectionService.ts`, `DeliveryReportTab.tsx`)
+- **전용 규칙 설정 모달 및 독립 규칙 저장**: `고객 · 출고 문서 정보` 카드에 `번호 규칙 설정` 버튼과 문서번호/주문번호별 `새 번호 발급` 버튼을 추가했습니다. `{PREFIX}`, `{YYYY}`, `{YY}`, `{MM}`, `{DD}`, `{HHMM}`, `{SEQ}`, `{RAND}` 토큰 조합, 일련번호 자릿수(2~6자리), 다음 일련번호 지정, 발급/저장 시 자동 증가, 매일 1번 초기화, 실시간 미리보기 및 기본 규칙 복원을 지원합니다.
+- **안전한 번호 증가 동작**: 초기 진입/미리보기에서는 번호를 소모하지 않고, `번호 재발급`/`새 번호 발급` 클릭 또는 일치하는 번호로 `이력에 저장`할 때만 순번이 증가해 React 중복 마운트나 취소 시 번호 건너뜀을 방지합니다.
+
+### 3. 저장장치 구성에서 컴퓨터 가게 담당자용 USB 장치 자동 제외 (`deliveryInspectionService.ts`, `DeliveryReportTab.tsx`)
+- **USB 장치 우선 판별 및 자동 제외**: `resolveStorageMediaType`에서 USB 버스(`USB`, 숫자 `7`), USB-NVMe 외장 인클로저, 플래시 드라이브 패턴을 최우선으로 분류하고, `isUsbStorageDevice`/`filterOutUsbStorageDevices`를 추가해 자동 감지·요약·A4 PDF/HTML·텍스트 요약 전 구간에서 담당자용 USB 장치가 고객 출고 검수서에 노출되지 않도록 자동 제외합니다.
+- **UI 안내 및 선택지 정리**: 저장장치 카드에 `(담당자용 USB 자동 제외)` / `(담당자용 USB N개 제외됨)` 안내를 표시하고, 자동 감지/검수 스캔 알림에 제외된 USB 개수를 함께 안내하며 내장 유형 드롭다운에서 `USB`를 제거했습니다.
+
+### 4. 단위 테스트 확장 (`tests/core.unit.test.ts`, `docs/TEST_SCENARIOS.md`)
+- **`TS-45` (4종 추가, 총 118종)**: 도장/사인 이미지 URL 화이트리스트 보안·A4 HTML/텍스트/서버 페이로드 검증(`TS-45-1`), 문서번호/주문번호 규칙 토큰·일일 초기화·자동 증가·초기화(`TS-45-2`), 규칙 모달·업로드 UI 안전 연동(`TS-45-3`), 담당자용 USB 자동 제외(`BusType: 'USB'`/`7`/USB-NVMe/플래시 드라이브) 정합성(`TS-45-4`)을 검증합니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.34.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.34.0 (Home & Office Benign Error Exclusion Classification)
+- **배포일**: 2026년 12월 23일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 일반 가정용 · 사무용 무영향 오류 엄선 제외 분류 (`homeOfficeExclusionService.ts`, `HomeOfficeExclusionDrawer.tsx`)
+- **35종 엄선 카탈로그 및 2단계 환경 프로필**: 일반 가정·사무 PC 실사용에 지장이 없는 항목만 4개 범주(`개발·진단 로그` 8종, `캐시·임시파일 정리` 9종, `성능·전원 미세 설정` 12종, `선택 기능·비필수 환경` 6종)로 엄선했습니다.
+  - **`가정 · 사무용 권장` (33종)**: 인쇄 환경(`svc_spooler_stopped`, `periph_print_admin_errors`)은 사무용 필수 기능으로 유지하고 공통 무영향 항목 33종만 제외 분류합니다.
+  - **`가정용 전용` (35종)**: 프린터 미사용 가정용 PC 환경에 한해 과거 인쇄 오류 로그와 인쇄 스풀러 중지까지 포함해 총 35종을 제외 분류합니다.
+  - **절대 제외 금지 안전장치**: BSOD·하드웨어 전조·디스크 SMART/용량 부족·OS 손상·보안 위험(Defender/방화벽/SMBv1/UAC)·인터넷/DNS 장애·소리·한글 입력기(IME)·업데이트 오류 코드·정품 인증·BitLocker·GPU 오류·배터리 마모·앱 충돌·시간 동기화 오류는 카탈로그에서 원천 배제했습니다.
+- **프리뷰 별칭 및 정책 잠금 우선권**: `sim_temp_bloat`, `sim_icon_cache`, `sim_sleep_tdr`, `sim_dx_cache` 별칭을 함께 매핑하고, `policyLocked` 항목은 항상 실사용 영향 목록에 유지됩니다. 기본값은 하위 호환을 위해 `off`(전체 점검)입니다.
+- **실시간 교차 동기화 및 관리 서랍 UI**: `ahbi:home-office-exclusion-change` 이벤트를 통해 `DiagnosticResultsSummaryView`와 `DiagnosticIssuesAuditView`가 즉시 동기화되며, `HomeOfficeExclusionDrawer`에서 프로필 선택·범주/검색 필터·개별 항목 토글·제외 근거/유지 권장 시점 확인·초기화·감지 항목 일괄 무시 이동을 지원합니다.
+
+### 2. 요약 · 상세 감사 UI 및 4종 리포트 포맷 연동 (`DiagnosticResultsSummaryView.tsx`, `DiagnosticIssuesAuditView.tsx`, `diagnosticReportFormatter.ts`)
+- **요약 뷰(`DiagnosticResultsSummaryView`)**: `가정 · 사무용 무영향 오류 분류` 퀵 스위치 스트립과 관리 버튼을 추가하고, 프로필 활성 시 실사용 영향 오류 수·제외 건수를 구분 표기하며 일괄/클러스터 복구 대상에서 무영향 항목을 자동 제외합니다.
+- **상세 감사 뷰(`DiagnosticIssuesAuditView`)**: `전체 / 실사용 영향 / 무영향 제외됨(후보)` 필터, 항목별 배지(`가정·사무용 무영향`/`가정용 무영향`) 및 제외 근거 안내, 원클릭 `무영향 N건 무시로 이동` 버튼을 추가했습니다.
+- **리포트 4종 표기(`diagnosticReportFormatter.ts`)**: 프로필 활성 시 Markdown(`[HOME/OFFICE BENIGN]`), HTML(`tag-benign` 배지), CSV(`가정·사무용 무영향` 열), 쉬운 요약 `.txt`(` [가정·사무용 무영향]`)에 제외 분류와 사유를 자동 반영합니다.
+
+### 3. 단위 테스트 확장 (`tests/core.unit.test.ts`, `docs/TEST_SCENARIOS.md`)
+- **`TS-44` (3종 추가, 총 114종)**: 35종 카탈로그 안전성 감사(치명·필수 항목 0건)·프로필별 제외/유지 정합성·별칭·개별 토글·초기화·`policyLocked` 우선권, 리포트 4종 반영 및 기본 `'off'` 무변경, UI 연동·`window.open` 미사용·`AutoDiagnosticsPanel.tsx` 라인 한도(`< 3250`) 유지를 검증합니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.33.2 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.33.2 (Deep Self-Audit, Live Server Rebind, VBS WMI Guard & Docs Overhaul)
+- **배포일**: 2026년 12월 22일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 심층 자가 점검 감사(Self-Audit) 기반 런타임·서버·모달 오류 수정
+- **재부팅 보조 VBS 훅 프로세스 판별 및 4중 정리 보강 (`rebootResumeService.ts`, `main.js`)**:
+  - Tier 3 시작프로그램 VBScript(`post_reboot_resume.vbs`)의 WMI 프로세스 중복 실행 검사에서 WQL 문자열 따옴표 결합 대신 `Win32_Process` 전체 순회 + `LCase(Trim(p.Name & ""))` 비교로 전환하고, Electron(`ahbi_barofix.exe`) 및 Tauri(`ahbi_barofix-tauri.exe`) 실행 파일명을 모두 안전하게 보호하도록 수정했습니다.
+  - `--resume-after-reboot` 부팅 시 `cleanupPostRebootStartupHooksOnBoot()`가 기존 3개 경로 외에 `getTempPath()\AhBiYout\post_reboot_resume.vbs`까지 4중 정리하도록 보완했습니다.
+- **수신 서버 설정 검증·포트 실시간 재바인딩 및 원자적 파일 쓰기 보강 (`main.js`)**:
+  - `writeAtomicFileSync`에서 임시 파일 기록/교체 중 예외가 발생할 경우 고아 `.tmp` 파일을 즉시 삭제한 뒤 예외를 전파하도록 개선했습니다.
+  - `update-report-server-config` 핸들러에 `retentionDays`(7~3650일)·`maxRecords`(50~50000건) 범위 검증 오류 응답을 추가하고, 수신 서버가 이미 실행 중인 상태에서 포트를 변경하면 즉시 새 포트로 자동 재바인딩되도록 수정했습니다.
+- **모달·탭 상태 동기화, 접근성 및 재부팅 UI 시인성 개선 (`ServerSyncModal.tsx`, `ServerInboxTab.tsx`, `DeliveryReportTab.tsx`, `RebootGuidanceModal.tsx`, `RebootToast.tsx`)**:
+  - `ServerSyncModal`이 열릴 때마다 저장된 서버 주소·세션 공유 키·오프라인 대기열 및 이전 알림 메시지를 최신 상태로 재동기화하도록 수정해 재오픈 시 전송 대기열 건수가 0으로 보이던 현상을 해결했습니다.
+  - `ServerInboxTab`의 `refreshAll`에 `try/finally`를 적용해 IPC 실패 시 로딩 상태 고착을 방지했고, `ServerSyncModal`, `ServerInboxTab` 상세 모달, `DeliveryReportTab` A4 미리보기 모달에 `Escape` 키 닫기를 일괄 지원했습니다.
+  - `RebootGuidanceModal`과 `RebootToast`가 OS 재부팅 명령 성공 직후 창을 즉시 닫지 않고 `1.1초` 대기하도록 보강해 사용자가 `[3/3]` 완료 단계를 시각적으로 확인할 수 있게 했습니다.
+
+### 2. 단위 테스트 확장 (`tests/core.unit.test.ts`, `docs/TEST_SCENARIOS.md`) 및 문서 현행화
+- **`TS-43` (3종 추가, 총 111종)**: Tier 3 VBS WMI 순회·4중 훅 정리, 원자적 파일 정리·포트 실시간 재바인딩·서버 설정 검증, 모달 재오픈 동기화·`Escape` 접근성·재부팅 완료 단계 유예 시간을 검증합니다.
+- **`docs/` 전수 업데이트 및 SemVer 동기화**: `USER_GUIDE.md`, `GOOGLE_BLOG_POST.md`, `TEST_SCENARIOS.md`, `INDEX.md`, `README.md`를 `v0.23.0`~`v0.33.2` 최신 기능에 맞춰 전면 현행화하고 `v0.33.2` 버전을 일괄 동기화했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.33.1 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.33.1 (Windows Update Post-Reboot Auto-Launch Hardening)
+- **배포일**: 2026년 12월 22일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. Windows 업데이트 재부팅 후 앱 자동 재실행 다중 안전장치 보강 (`rebootResumeService.ts`, `main.js`)
+- **원인 해결 (`$args` 충돌 · MSA/Entra ID 계정 실패 · `RunOnce` UAC 차단)**:
+  - PowerShell 예약 작업 등록 스크립트에서 예약 자동 변수 `$args` 대신 `$launchArgs`를 사용하고 `-WorkingDirectory`, 로그인 안정화 지연(`PT6S`), 시간 제한 해제(`ExecutionTimeLimit 0`), 불변 사용자 **SID** 기반 주체(Principal) 등록으로 Microsoft 계정/Entra ID 환경에서도 작업 스케줄러(`AhBiBaroFixPostRebootResume`)가 정상 등록되도록 수정했습니다.
+  - PowerShell `ScheduledTasks` 모듈이 실패하는 환경에서는 `schtasks.exe /SC ONLOGON /RL HIGHEST /DELAY 0000:06` CLI 폴백을 추가해 최고 권한 예약 작업을 생성하도록 보강했습니다.
+  - 기존 `HKCU\RunOnce`에 `requireAdministrator` 실행 파일을 직접 등록해 Windows UAC가 자동 실행을 차단하거나 Windows Update 다단계 재부팅 중 1차 재부팅에서 소비되던 문제를 제거하고, `wscript.exe`(일반 권한 호스트)로 구동되어 `reboot_resume.json`의 `'rebooting'` 상태와 중복 실행 여부를 확인한 뒤 `ShellExecute(..., "runas")`로 안전하게 재실행 후 자가 삭제되는 **UTF-16LE 시작프로그램 VBScript 보조 훅(`AhBiBaroFix_PostRebootResume.vbs`)**을 추가로 구성했습니다.
+- **UAC 재상승·1190 재부팅 타이머 충돌·초기 훅 정리 (`main.js`)**:
+  - `ensureAdministratorPrivileges()`가 `__COMPAT_LAYER`를 초기화하고 `--resume-after-reboot` 인자를 손실 없이 유지하며, `--resume-after-reboot` 부팅 시 `cleanupPostRebootStartupHooksOnBoot()`로 보조 시작프로그램 훅을 즉시 정리해 중복 실행을 방지합니다.
+  - `system-reboot` 실행 시 기존 지연 종료 타이머(`exit code 1190`)가 남아 있으면 `shutdown.exe /a` 후 즉시 3초 재부팅을 다시 예약해 재부팅 누락을 막았습니다.
+
+### 2. 단계별 실시간 진행 안내 UI 보강 (`RebootGuidanceModal.tsx`, `RebootToast.tsx`, `DiagnosticScanProgressPanel.tsx`, `PostRebootCollectionModal.tsx`, `ModalRenderer.tsx`)
+- **재부팅 시퀀스 3단계 안내**: 재부팅 안내 모달(`reboot-step-progress-rail`)과 상단 재부팅 토스트(`reboot-toast-step-status`)에 `[1/3] 복귀 세션 저장 → [2/3] 자동 재실행 다중 훅 등록(등록 방식 표기) → [3/3] OS 재부팅 예약` 실시간 단계 표시와 실패 시 훅 롤백·오류 전달을 추가했습니다.
+- **스캔·복구·재부팅 수집 파이프라인 표시**: 자동 진단/재검증/일괄 적용 패널(`diagnostic-step-progress-rail`)에 환경 프로브 → 병렬 스캔 → 보고서 집계(및 사전 백업 → 순차 복구 → 검증 준비) 3단계 레일과 단계별 설명 문구를 추가하고, 재부팅 후 오류 수집 모달 4단계 카드에 활성/완료/대기 상태 아이콘과 한국어 라벨을 보강했습니다.
+
+### 3. 단위 테스트 확장 (`tests/core.unit.test.ts`, `docs/TEST_SCENARIOS.md`)
+- **`TS-42` (3종 추가, 총 108종)**: SID 기반 작업 스케줄러·`schtasks.exe` 폴백·UTF-16LE 시작프로그램 VBScript 보조 훅 등록/해제, `main.js` 1190 타이머 해제·인자 보존, 단계별 진행 레일 UI를 검증하고 전체 버전을 `v0.33.1`로 동기화했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.33.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.33.0 (LAN Report Server, IP Settings & Sharded Gzip Storage)
+- **배포일**: 2026년 12월 22일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 보고서 및 기록 서버 전송 · 서버 IP 저장 (`reportServerService.ts`, `ServerSyncModal.tsx`, `DeliveryReportTab.tsx`, `DiagnosticHeaderToolbar.tsx`, `AutoDiagnosticsPanel.tsx`)
+- **서버 IP 입력·저장 및 연결 테스트**: `서버 IP` 설정 창에서 서버 IP 주소, 포트(기본 `47820`), 보내는 PC/담당자명, HTTPS 여부, 선택형 공유 키(세션 전용 메모리 보관)를 입력·저장하고 즉시 연결 테스트를 수행할 수 있습니다.
+- **출고 검수서·자동 진단 원클릭 전송 및 대기열**: 각 탭 상단의 `서버 전송` 버튼으로 보고서를 전송하며, 오프라인이거나 서버 연결이 실패하면 자동으로 로컬 대기열에 보관해 추후 한 번에 재전송할 수 있습니다.
+
+### 2. 설치형(Install) 버전 전용 서버 수신함 (`installer.nsh`, `main.js`, `preload.js`, `ServerInboxTab.tsx`, `ExtraTab.tsx`)
+- **설치형 전용 활성화**: NSIS 설치 스크립트가 기록하는 `install.mode` 표식 및 언인스톨러 존재 여부를 확인해 포터블·WinPE 환경에서는 수신 서버와 `서버 수신함` 탭을 완전히 비활성화(UI·IPC 이중 차단)합니다.
+- **서버 수신함 UI**: 설치형 버전에서만 `서버 수신함` 탭이 노출되며 서버 시작/중지, 앱 실행 시 자동 시작, 사내망 IPv4 원클릭 복사, 압축률·중복 차단 통계, 유형·검색어 필터, 페이지네이션, 상세 조회(JSON) 및 수식 안전 CSV 내보내기를 지원합니다.
+
+### 3. 서버용 데이터 처리방식 개선 (`main.js`)
+- **월별 분할 gzip 압축 저장 및 경량 인덱스**: 단일 파일 적재 대신 `index.json` 경량 인덱스와 `records/YYYY-MM/<id>.json.gz` 분할 압축 저장을 적용해 검색 속도와 디스크 효율을 개선했습니다.
+- **중복 차단·원자적 쓰기·보안 검증**: SHA-256 내용 해시 기반 중복 수신 차단(동일 `recordKey` 개정 업데이트 지원), 임시 파일 후 교체(`writeAtomicFileSync`) 방식의 손상 방지, 보존 일수·최대 건수 자동 정리, IP별 요청 제한(60건/분), `scrypt` 기반 선택형 공유 키 인증 및 경로 이탈 차단을 적용했습니다.
+
+### 4. 단위 테스트 확장 (`tests/core.unit.test.ts`, `docs/TEST_SCENARIOS.md`)
+- **`TS-41` (2종 추가, 총 105종)**: 서버 IP 검증, 공유 키 비영구화, 전송 대기열 중복 정리, CSV 수식 차단, 설치형 전용 게이팅 및 서버 데이터 엔진 구성을 검증하고 전체 버전을 `v0.33.0`으로 동기화했습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.32.0 (MINOR) 노트 (Patch Notes)
 
 ## 📅 패치 개요

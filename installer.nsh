@@ -1,11 +1,11 @@
-; AhBi_BaroFix - Custom NSIS Installation Script (v0.32.0)
+; AhBi_BaroFix - Custom NSIS Installation Script (v0.39.0)
 ; Unpacked Multi-File Deployment | Existing Install Detection | Silent (/S) Support | Dual Firewall Registration
 
 !include "LogicLib.nsh"
 
 !define APP_BASE_NAME "AhBi_BaroFix"
-!define APP_VERSION_TAG "v0.32.0"
-!define APP_VERSIONED_NAME "AhBi_BaroFix v0.32.0"
+!define APP_VERSION_TAG "v0.39.0"
+!define APP_VERSIONED_NAME "AhBi_BaroFix v0.39.0"
 
 !macro customHeader
   ShowInstDetails show
@@ -60,6 +60,9 @@
   CreateDirectory "$INSTDIR\bin"
   CreateDirectory "$INSTDIR\Logs"
   CreateDirectory "$INSTDIR\Backups"
+  FileOpen $R7 "$INSTDIR\install.mode" w
+  FileWrite $R7 "installed"
+  FileClose $R7
 
   ; Remove legacy portable/doc leftovers if upgrading over older version
   RMDir /r "$INSTDIR\modules"
@@ -146,5 +149,6 @@ _ahbi_skip_core_fw:
   RMDir /r "$INSTDIR\Logs"
   RMDir /r "$INSTDIR\Backups"
   RMDir /r "$INSTDIR\modules"
+  Delete "$INSTDIR\install.mode"
   DetailPrint "Uninstall cleanup completed."
 !macroend

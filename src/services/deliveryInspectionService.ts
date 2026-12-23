@@ -8,10 +8,43 @@ export const DELIVERY_CUSTOM_PRESETS_STORAGE_KEY = 'ahbi_delivery_custom_presets
 export const DELIVERY_EXCLUDED_ITEMS_STORAGE_KEY = 'ahbi_delivery_excluded_items_v1';
 export const DELIVERY_DEFAULT_REMARKS_STORAGE_KEY = 'ahbi_delivery_default_remarks_v1';
 export const DELIVERY_TEXT_TEMPLATES_STORAGE_KEY = 'ahbi_delivery_text_templates_v1';
+export const DELIVERY_NUMBERING_RULES_STORAGE_KEY = 'ahbi_delivery_numbering_rules_v1';
+export const MAX_SHOP_IMAGE_DATA_URL_LENGTH = 160_000;
 const MAX_DELIVERY_HISTORY_ENTRIES = 30;
+const MAX_HISTORY_STORAGE_BYTES = 2_000_000;
 const MAX_CUSTOM_CHECKLIST_PRESETS = 12;
 const MAX_TEXT_TEMPLATES_PER_KIND = 15;
 const MAX_REMARKS_OR_WARRANTY_CHARS = 1000;
+const SHOP_IMAGE_DATA_URL_RE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+
+export const DELIVERY_NUMBER_TOKENS = [
+  '{PREFIX}',
+  '{YYYY}',
+  '{YY}',
+  '{MM}',
+  '{DD}',
+  '{HHMM}',
+  '{SEQ}',
+  '{RAND}'
+] as const;
+
+export type DeliveryNumberKind = 'certificate' | 'order';
+
+export interface DeliveryNumberRule {
+  enabled: boolean;
+  prefix: string;
+  pattern: string;
+  nextSeq: number;
+  seqDigits: number;
+  autoIncrement: boolean;
+  resetSeqDaily: boolean;
+  lastSeqDate?: string;
+}
+
+export interface DeliveryNumberingRules {
+  certificate: DeliveryNumberRule;
+  order: DeliveryNumberRule;
+}
 
 export type DeliveryCheckStatus = 'pass' | 'fail' | 'na' | 'pending';
 
@@ -48,6 +81,8 @@ export interface DeliveryShopProfile {
   warrantyMonths: number;
   warrantyTermsKo: string;
   warrantyTermsEn: string;
+  stampImageDataUrl?: string;
+  signatureImageDataUrl?: string;
 }
 
 export interface DeliverySpecsSnapshot {
@@ -181,23 +216,233 @@ export const formatTodayDate = (now: Date = new Date()): string => {
   return `${y}-${m}-${d}`;
 };
 
-export const generateCertificateNo = (now: Date = new Date()): string => {
-  const datePart = formatTodayDate(now).replace(/-/g, '');
-  const timePart = `${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}`;
-  const rand = Math.floor(1000 + Math.random() * 9000);
-  return `BF-${datePart}-${timePart}${rand}`.slice(0, 20);
+export const sanitizeShopImageDataUrl = (raw: unknown): string | undefined => {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > MAX_SHOP_IMAGE_DATA_URL_LENGTH) return undefined;
+  if (!SHOP_IMAGE_DATA_URL_RE.test(trimmed)) return undefined;
+  return trimmed;
 };
 
-export const createDefaultDeliveryOrder = (now: Date = new Date()): DeliveryOrderMeta => ({
-  certificateNo: generateCertificateNo(now),
-  inspectionDate: formatTodayDate(now),
-  customerName: '',
-  customerPhone: '',
-  orderNo: '',
-  buildType: 'new_build',
-  serialOrTag: '',
-  remarks: ''
+export const createDefaultNumberingRules = (): DeliveryNumberingRules => ({
+  certificate: {
+    enabled: true,
+    prefix: 'BF',
+    pattern: '{PREFIX}-{YYYY}{MM}{DD}-{SEQ}',
+    nextSeq: 1,
+    seqDigits: 3,
+    autoIncrement: true,
+    resetSeqDaily: true
+  },
+  order: {
+    enabled: true,
+    prefix: 'ORD',
+    pattern: '{PREFIX}-{YY}{MM}{DD}-{SEQ}',
+    nextSeq: 1,
+    seqDigits: 3,
+    autoIncrement: true,
+    resetSeqDaily: true
+  }
 });
+
+export const sanitizeNumberRulePrefix = (raw: unknown, fallback: string): string => {
+  const cleaned = String(raw ?? '')
+    .trim()
+    .replace(/[^A-Za-z0-9가-힣_\-]/g, '')
+    .slice(0, 16);
+  return cleaned || fallback;
+};
+
+export const sanitizeNumberRulePattern = (raw: unknown, fallback: string): string => {
+  const cleaned = String(raw ?? '')
+    .trim()
+    .replace(/[^A-Za-z0-9_\-./{}:]/g, '')
+    .slice(0, 60);
+  return cleaned || fallback;
+};
+
+const normalizeNumberRule = (
+  input: Partial<DeliveryNumberRule> | undefined,
+  fallback: DeliveryNumberRule
+): DeliveryNumberRule => {
+  const nextSeqRaw = Math.floor(Number(input?.nextSeq));
+  const seqDigitsRaw = Math.floor(Number(input?.seqDigits));
+  const lastSeqDate =
+    typeof input?.lastSeqDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input.lastSeqDate)
+      ? input.lastSeqDate
+      : undefined;
+  return {
+    enabled: typeof input?.enabled === 'boolean' ? input.enabled : fallback.enabled,
+    prefix: sanitizeNumberRulePrefix(input?.prefix, fallback.prefix),
+    pattern: sanitizeNumberRulePattern(input?.pattern, fallback.pattern),
+    nextSeq: Number.isFinite(nextSeqRaw) && nextSeqRaw >= 1 && nextSeqRaw <= 999999 ? nextSeqRaw : fallback.nextSeq,
+    seqDigits: Number.isFinite(seqDigitsRaw) ? Math.min(6, Math.max(2, seqDigitsRaw)) : fallback.seqDigits,
+    autoIncrement:
+      typeof input?.autoIncrement === 'boolean' ? input.autoIncrement : fallback.autoIncrement,
+    resetSeqDaily:
+      typeof input?.resetSeqDaily === 'boolean' ? input.resetSeqDaily : fallback.resetSeqDaily,
+    lastSeqDate
+  };
+};
+
+export const loadDeliveryNumberingRules = (): DeliveryNumberingRules => {
+  const defaults = createDefaultNumberingRules();
+  try {
+    const raw = safeStorage.getItem(DELIVERY_NUMBERING_RULES_STORAGE_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw);
+    return {
+      certificate: normalizeNumberRule(parsed?.certificate, defaults.certificate),
+      order: normalizeNumberRule(parsed?.order, defaults.order)
+    };
+  } catch {
+    return defaults;
+  }
+};
+
+export const saveDeliveryNumberingRules = (
+  rules: DeliveryNumberingRules
+): DeliveryNumberingRules => {
+  const defaults = createDefaultNumberingRules();
+  const sanitized: DeliveryNumberingRules = {
+    certificate: normalizeNumberRule(rules?.certificate, defaults.certificate),
+    order: normalizeNumberRule(rules?.order, defaults.order)
+  };
+  safeStorage.setItem(DELIVERY_NUMBERING_RULES_STORAGE_KEY, JSON.stringify(sanitized));
+  return sanitized;
+};
+
+export const resetDeliveryNumberingRules = (): DeliveryNumberingRules => {
+  const defaults = createDefaultNumberingRules();
+  safeStorage.setItem(DELIVERY_NUMBERING_RULES_STORAGE_KEY, JSON.stringify(defaults));
+  return defaults;
+};
+
+const resolveEffectiveSequence = (rule: DeliveryNumberRule, today: string): number => {
+  if (rule.resetSeqDaily && rule.lastSeqDate !== today) return 1;
+  return Math.max(1, Math.floor(Number(rule.nextSeq) || 1));
+};
+
+export const formatNumberByRule = (
+  rule: DeliveryNumberRule,
+  now: Date = new Date(),
+  seqOverride?: number
+): string => {
+  const today = formatTodayDate(now);
+  const [yyyy, mm, dd] = today.split('-');
+  const yy = yyyy.slice(2);
+  const hhmm = `${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}`;
+  const digits = Math.min(6, Math.max(2, Math.floor(Number(rule.seqDigits) || 3)));
+  const seqVal =
+    typeof seqOverride === 'number' && Number.isFinite(seqOverride) && seqOverride >= 0
+      ? Math.floor(seqOverride)
+      : resolveEffectiveSequence(rule, today);
+  const seqStr = String(seqVal).padStart(digits, '0');
+  const randStr = String(Math.floor(1000 + Math.random() * 9000));
+  const prefix = sanitizeNumberRulePrefix(rule.prefix, '');
+  const pattern = sanitizeNumberRulePattern(rule.pattern, '{PREFIX}-{YYYY}{MM}{DD}-{SEQ}');
+
+  const expanded = pattern
+    .replace(/\{PREFIX\}/g, prefix)
+    .replace(/\{YYYY\}/g, yyyy)
+    .replace(/\{YY\}/g, yy)
+    .replace(/\{MM\}/g, mm)
+    .replace(/\{DD\}/g, dd)
+    .replace(/\{HHMM\}/g, hhmm)
+    .replace(/\{SEQ\}/g, seqStr)
+    .replace(/\{RAND\}/g, randStr);
+
+  return expanded.replace(/^-+|-+$/g, '').slice(0, 48) || `${yyyy}${mm}${dd}-${seqStr}`;
+};
+
+export const previewNextNumber = (
+  kind: DeliveryNumberKind,
+  ruleOverride?: DeliveryNumberRule,
+  now: Date = new Date()
+): string => {
+  const rule = ruleOverride
+    ? normalizeNumberRule(ruleOverride, createDefaultNumberingRules()[kind])
+    : loadDeliveryNumberingRules()[kind];
+  return formatNumberByRule(rule, now);
+};
+
+export const issueNextNumber = (
+  kind: DeliveryNumberKind,
+  now: Date = new Date()
+): string => {
+  const rules = loadDeliveryNumberingRules();
+  const rule = rules[kind];
+  const today = formatTodayDate(now);
+  const effectiveSeq = resolveEffectiveSequence(rule, today);
+  const issued = formatNumberByRule(rule, now, effectiveSeq);
+  if (rule.autoIncrement) {
+    const nextRule: DeliveryNumberRule = {
+      ...rule,
+      nextSeq: effectiveSeq + 1,
+      lastSeqDate: today
+    };
+    saveDeliveryNumberingRules({
+      ...rules,
+      [kind]: nextRule
+    });
+  }
+  return issued;
+};
+
+export const advanceNumberIfMatches = (
+  kind: DeliveryNumberKind,
+  value: string,
+  now: Date = new Date()
+): boolean => {
+  const trimmed = String(value ?? '').trim();
+  if (!trimmed) return false;
+  const rules = loadDeliveryNumberingRules();
+  const rule = rules[kind];
+  if (!rule.enabled || !rule.autoIncrement) return false;
+  if (rule.pattern.includes('{RAND}')) return false;
+  const today = formatTodayDate(now);
+  const effectiveSeq = resolveEffectiveSequence(rule, today);
+  const expected = formatNumberByRule(rule, now, effectiveSeq);
+  if (trimmed !== expected) return false;
+  saveDeliveryNumberingRules({
+    ...rules,
+    [kind]: {
+      ...rule,
+      nextSeq: effectiveSeq + 1,
+      lastSeqDate: today
+    }
+  });
+  return true;
+};
+
+export const generateCertificateNo = (now: Date = new Date()): string =>
+  previewNextNumber('certificate', undefined, now);
+
+export const createDefaultDeliveryOrder = (
+  now: Date = new Date(),
+  options?: { consumeSequence?: boolean }
+): DeliveryOrderMeta => {
+  const rules = loadDeliveryNumberingRules();
+  const consume = Boolean(options?.consumeSequence);
+  const certificateNo = consume
+    ? issueNextNumber('certificate', now)
+    : formatNumberByRule(rules.certificate, now);
+  const orderNo = rules.order.enabled
+    ? consume
+      ? issueNextNumber('order', now)
+      : formatNumberByRule(rules.order, now)
+    : '';
+  return {
+    certificateNo,
+    inspectionDate: formatTodayDate(now),
+    customerName: '',
+    customerPhone: '',
+    orderNo,
+    buildType: 'new_build',
+    serialOrTag: '',
+    remarks: ''
+  };
+};
 
 export const createDefaultDeliveryChecklist = (): DeliveryCheckItem[] => [
   {
@@ -1082,16 +1327,24 @@ const normalizeDriveLetterToken = (value: unknown): string => {
 };
 
 const resolveStorageMediaType = (
-  busType?: string,
+  busType?: string | number,
   mediaType?: string,
   model?: string
 ): DeliveryStorageMediaType => {
-  const bus = String(busType || '').toLowerCase();
-  const media = String(mediaType || '').toLowerCase();
-  const name = String(model || '').toLowerCase();
+  const bus = String(busType ?? '').trim().toLowerCase();
+  const media = String(mediaType ?? '').trim().toLowerCase();
+  const name = String(model ?? '').trim().toLowerCase();
 
+  // Check USB first so USB-to-NVMe enclosures and technician flash drives are not misclassified as internal SSDs
+  if (
+    bus === '7' ||
+    bus.includes('usb') ||
+    media === 'usb' ||
+    /\busb\b|flash\s*drive|flash\s*disk|usb\s*mass/i.test(name)
+  ) {
+    return 'USB';
+  }
   if (bus.includes('nvme') || name.includes('nvme')) return 'NVMe SSD';
-  if (bus.includes('usb')) return 'USB';
   if (media.includes('hdd') || (!media.includes('ssd') && /\b(hdd|barracuda|ironwolf|wd blue|wd red|wd purple)\b/i.test(name) && !name.includes('ssd'))) {
     return 'HDD';
   }
@@ -1100,6 +1353,20 @@ const resolveStorageMediaType = (
   if (bus.includes('sata')) return 'SATA SSD';
   return 'Unknown';
 };
+
+export const isUsbStorageDevice = (
+  device: Pick<DeliveryStorageDevice, 'mediaType' | 'busType' | 'model'>
+): boolean => {
+  if (device.mediaType === 'USB') return true;
+  const bus = String(device.busType ?? '').trim().toLowerCase();
+  if (bus === '7' || bus.includes('usb')) return true;
+  const name = String(device.model ?? '').trim().toLowerCase();
+  return /\busb\b|flash\s*drive|flash\s*disk|usb\s*mass/i.test(name);
+};
+
+export const filterOutUsbStorageDevices = (
+  devices: DeliveryStorageDevice[]
+): DeliveryStorageDevice[] => (devices || []).filter((d) => !isUsbStorageDevice(d));
 
 export const sortStorageDevicesOsFirst = (
   devices: DeliveryStorageDevice[]
@@ -1115,8 +1382,9 @@ export const formatStorageSummaryLine = (
   devices: DeliveryStorageDevice[],
   isKo: boolean = true
 ): string => {
-  if (!devices || devices.length === 0) return '';
-  const sorted = sortStorageDevicesOsFirst(devices);
+  const internalDevices = filterOutUsbStorageDevices(devices);
+  if (internalDevices.length === 0) return '';
+  const sorted = sortStorageDevicesOsFirst(internalDevices);
   const osDisk = sorted.find((d) => d.isOsDisk);
   const extraCount = sorted.filter((d) => !d.isOsDisk).length;
 
@@ -1191,7 +1459,8 @@ const toGb = (bytes: unknown): number => {
 
 export const buildStorageDevicesFromNativeDiskInfo = (
   data: any,
-  targetDrive: string = 'C:'
+  targetDrive: string = 'C:',
+  options?: { includeUsb?: boolean }
 ): DeliveryStorageDevice[] => {
   if (!data || !Array.isArray(data.disks)) return [];
   const osLetter = normalizeDriveLetterToken(targetDrive) || 'C:';
@@ -1212,7 +1481,8 @@ export const buildStorageDevicesFromNativeDiskInfo = (
         ? d.diskNumber
         : idx;
     const model = String(d?.FriendlyName || d?.Model || d?.model || `Disk ${diskNumber}`).trim();
-    const busType = String(d?.BusType || d?.busType || '').trim();
+    const rawBus = d?.BusType ?? d?.busType ?? '';
+    const busType = String(rawBus === 7 || rawBus === '7' ? 'USB' : rawBus).trim();
     const mediaRaw = String(d?.MediaType || d?.mediaType || '').trim();
     const partStyle = String(d?.PartitionStyle || d?.partitionStyle || '').trim();
     const serial = String(d?.SerialNumber || d?.serialNumber || '').trim();
@@ -1268,7 +1538,7 @@ export const buildStorageDevicesFromNativeDiskInfo = (
       id: `disk-${diskNumber}-${model.replace(/[^a-zA-Z0-9]/g, '').slice(0, 12) || idx}`,
       diskNumber,
       model,
-      mediaType: resolveStorageMediaType(busType, mediaRaw, model),
+      mediaType: resolveStorageMediaType(rawBus, mediaRaw, model),
       busType: busType || undefined,
       partitionStyle: partStyle || undefined,
       totalGb,
@@ -1281,12 +1551,15 @@ export const buildStorageDevicesFromNativeDiskInfo = (
     };
   });
 
-  return sortStorageDevicesOsFirst(devices);
+  // Exclude technician USB drives by default so they never appear on the customer's delivery report
+  const filtered = options?.includeUsb ? devices : filterOutUsbStorageDevices(devices);
+  return sortStorageDevicesOsFirst(filtered);
 };
 
 export const parseStorageDevicesPayload = (
   rawJson: string,
-  targetDrive: string = 'C:'
+  targetDrive: string = 'C:',
+  options?: { includeUsb?: boolean }
 ): DeliveryStorageDevice[] => {
   const trimmed = String(rawJson || '').trim();
   if (!trimmed) return [];
@@ -1300,9 +1573,9 @@ export const parseStorageDevicesPayload = (
     if (jsonStart < 0) return [];
     const parsed = JSON.parse(trimmed.slice(jsonStart));
     if (Array.isArray(parsed)) {
-      return buildStorageDevicesFromNativeDiskInfo({ disks: parsed }, targetDrive);
+      return buildStorageDevicesFromNativeDiskInfo({ disks: parsed }, targetDrive, options);
     }
-    return buildStorageDevicesFromNativeDiskInfo(parsed, targetDrive);
+    return buildStorageDevicesFromNativeDiskInfo(parsed, targetDrive, options);
   } catch {
     return [];
   }
@@ -1310,12 +1583,16 @@ export const parseStorageDevicesPayload = (
 
 export const collectStorageDevicesForDelivery = async (
   overrideTargetDrive?: string
-): Promise<{ devices: DeliveryStorageDevice[]; source: 'live_ps' | 'native' | 'preview' }> => {
+): Promise<{
+  devices: DeliveryStorageDevice[];
+  source: 'live_ps' | 'native' | 'preview';
+  excludedUsbCount: number;
+}> => {
   const ctx = getRuntimeScanContext(overrideTargetDrive);
   const osLetter = normalizeDriveLetterToken(ctx.targetDrive || 'C:') || 'C:';
 
   if (!ctx.isLive) {
-    return { devices: buildPreviewStorageDevices(), source: 'preview' };
+    return { devices: buildPreviewStorageDevices(), source: 'preview', excludedUsbCount: 0 };
   }
 
   try {
@@ -1366,9 +1643,14 @@ $volumes = @(Get-Volume | Where-Object { $_.DriveLetter } | ForEach-Object {
 
     const psRes = await systemApi.runPowerShell(psScript);
     if (psRes.success && psRes.output) {
-      const parsed = parseStorageDevicesPayload(psRes.output, osLetter);
-      if (parsed.length > 0) {
-        return { devices: parsed, source: 'live_ps' };
+      const allParsed = parseStorageDevicesPayload(psRes.output, osLetter, { includeUsb: true });
+      const filtered = filterOutUsbStorageDevices(allParsed);
+      if (allParsed.length > 0) {
+        return {
+          devices: filtered,
+          source: 'live_ps',
+          excludedUsbCount: allParsed.length - filtered.length
+        };
       }
     }
   } catch {
@@ -1378,16 +1660,23 @@ $volumes = @(Get-Volume | Where-Object { $_.DriveLetter } | ForEach-Object {
   try {
     const nativeRes = await systemApi.getNativeDiskInfo();
     if (nativeRes.success && nativeRes.data) {
-      const parsed = buildStorageDevicesFromNativeDiskInfo(nativeRes.data, osLetter);
-      if (parsed.length > 0) {
-        return { devices: parsed, source: 'native' };
+      const allParsed = buildStorageDevicesFromNativeDiskInfo(nativeRes.data, osLetter, {
+        includeUsb: true
+      });
+      const filtered = filterOutUsbStorageDevices(allParsed);
+      if (allParsed.length > 0) {
+        return {
+          devices: filtered,
+          source: 'native',
+          excludedUsbCount: allParsed.length - filtered.length
+        };
       }
     }
   } catch {
     // ignore
   }
 
-  return { devices: [], source: 'native' };
+  return { devices: [], source: 'native', excludedUsbCount: 0 };
 };
 
 // ---------------------------------------------------------------------------
@@ -1417,7 +1706,9 @@ export const loadShopProfile = (): DeliveryShopProfile => {
       warrantyTermsEn:
         typeof parsed?.warrantyTermsEn === 'string' && parsed.warrantyTermsEn.trim()
           ? parsed.warrantyTermsEn.slice(0, MAX_REMARKS_OR_WARRANTY_CHARS)
-          : defaults.warrantyTermsEn
+          : defaults.warrantyTermsEn,
+      stampImageDataUrl: sanitizeShopImageDataUrl(parsed?.stampImageDataUrl),
+      signatureImageDataUrl: sanitizeShopImageDataUrl(parsed?.signatureImageDataUrl)
     };
   } catch {
     return createDefaultShopProfile();
@@ -1432,7 +1723,9 @@ export const saveShopProfile = (profile: DeliveryShopProfile): DeliveryShopProfi
     technicianName: profile.technicianName.trim().slice(0, 80),
     warrantyMonths: Math.min(120, Math.max(0, Math.round(Number(profile.warrantyMonths) || 0))),
     warrantyTermsKo: profile.warrantyTermsKo.trim().slice(0, MAX_REMARKS_OR_WARRANTY_CHARS),
-    warrantyTermsEn: profile.warrantyTermsEn.trim().slice(0, MAX_REMARKS_OR_WARRANTY_CHARS)
+    warrantyTermsEn: profile.warrantyTermsEn.trim().slice(0, MAX_REMARKS_OR_WARRANTY_CHARS),
+    stampImageDataUrl: sanitizeShopImageDataUrl(profile.stampImageDataUrl),
+    signatureImageDataUrl: sanitizeShopImageDataUrl(profile.signatureImageDataUrl)
   };
   safeStorage.setItem(DELIVERY_SHOP_PROFILE_STORAGE_KEY, JSON.stringify(sanitized));
   return sanitized;
@@ -1533,16 +1826,27 @@ export const listDeliveryHistory = (): DeliveryInspectionRecord[] => {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is DeliveryInspectionRecord =>
-        Boolean(
-          item &&
-            typeof item.id === 'string' &&
-            item.order &&
-            typeof item.order.certificateNo === 'string' &&
-            Array.isArray(item.checklist)
-        )
-    );
+    return parsed
+      .filter(
+        (item): item is DeliveryInspectionRecord =>
+          Boolean(
+            item &&
+              typeof item.id === 'string' &&
+              item.order &&
+              typeof item.order.certificateNo === 'string' &&
+              Array.isArray(item.checklist)
+          )
+      )
+      .map((item) => ({
+        ...item,
+        shop: item.shop
+          ? {
+              ...item.shop,
+              stampImageDataUrl: sanitizeShopImageDataUrl(item.shop.stampImageDataUrl),
+              signatureImageDataUrl: sanitizeShopImageDataUrl(item.shop.signatureImageDataUrl)
+            }
+          : createDefaultShopProfile()
+      }));
   } catch {
     return [];
   }
@@ -1554,15 +1858,38 @@ export const saveDeliveryRecord = (
     savedAt?: string;
   }
 ): DeliveryInspectionRecord => {
+  const cleanShop: DeliveryShopProfile = {
+    ...record.shop,
+    stampImageDataUrl: sanitizeShopImageDataUrl(record.shop?.stampImageDataUrl),
+    signatureImageDataUrl: sanitizeShopImageDataUrl(record.shop?.signatureImageDataUrl)
+  };
   const full: DeliveryInspectionRecord = {
     ...record,
+    shop: cleanShop,
     id: record.id || `deliv-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
     savedAt: record.savedAt || new Date().toISOString(),
     verdict: computeDeliveryVerdict(record.checklist)
   };
   const existing = listDeliveryHistory().filter((r) => r.id !== full.id);
-  const next = [full, ...existing].slice(0, MAX_DELIVERY_HISTORY_ENTRIES);
-  safeStorage.setItem(DELIVERY_HISTORY_STORAGE_KEY, JSON.stringify(next));
+  let next = [full, ...existing].slice(0, MAX_DELIVERY_HISTORY_ENTRIES);
+  let serialized = JSON.stringify(next);
+  if (serialized.length > MAX_HISTORY_STORAGE_BYTES) {
+    // Protect localStorage quota by stripping embedded stamp/signature images from older entries
+    next = next.map((item, idx) =>
+      idx === 0
+        ? item
+        : {
+            ...item,
+            shop: {
+              ...item.shop,
+              stampImageDataUrl: undefined,
+              signatureImageDataUrl: undefined
+            }
+          }
+    );
+    serialized = JSON.stringify(next);
+  }
+  safeStorage.setItem(DELIVERY_HISTORY_STORAGE_KEY, serialized);
   return full;
 };
 
@@ -1630,7 +1957,9 @@ export const formatDeliveryCertificateHtml = (
   isKo: boolean = true
 ): string => {
   const { shop, order, specs, storageDevices, checklist, verdict, linkedScan } = record;
-  const sortedDevices = sortStorageDevicesOsFirst(storageDevices || []);
+  const safeStampUrl = sanitizeShopImageDataUrl(shop?.stampImageDataUrl);
+  const safeSignatureUrl = sanitizeShopImageDataUrl(shop?.signatureImageDataUrl);
+  const sortedDevices = sortStorageDevicesOsFirst(filterOutUsbStorageDevices(storageDevices || []));
   const osDevices = sortedDevices.filter((d) => d.isOsDisk);
   const extraDevices = sortedDevices.filter((d) => !d.isOsDisk);
   const buildLabel = DELIVERY_BUILD_TYPE_META[order.buildType]
@@ -1944,9 +2273,13 @@ export const formatDeliveryCertificateHtml = (
       break-inside: avoid;
       page-break-inside: avoid;
     }
-    .sig-box { border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px 11px; height: 64px; display: flex; flex-direction: column; justify-content: space-between; }
+    .sig-box { border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px 11px; min-height: 76px; display: flex; flex-direction: column; justify-content: space-between; position: relative; }
     .sig-label { font-size: 10px; font-weight: 700; color: #475569; }
-    .sig-line { display: flex; justify-content: space-between; align-items: flex-end; font-size: 10.5px; color: #0f172a; }
+    .sig-line { display: flex; justify-content: space-between; align-items: flex-end; gap: 8px; font-size: 10.5px; color: #0f172a; min-height: 44px; }
+    .sig-marks { display: inline-flex; align-items: flex-end; justify-content: flex-end; gap: 6px; position: relative; }
+    .sig-image { max-width: 112px; max-height: 42px; object-fit: contain; display: block; mix-blend-mode: multiply; }
+    .stamp-image { width: 48px; height: 48px; object-fit: contain; display: block; opacity: 0.92; mix-blend-mode: multiply; }
+    .sig-placeholder { color: #64748b; }
     .footer-note { margin-top: 9px; font-size: 9.5px; color: #64748b; text-align: center; border-top: 1px solid #e2e8f0; padding-top: 6px; }
     @media print {
       html, body { padding: 0; background: #ffffff; }
@@ -2043,14 +2376,18 @@ export const formatDeliveryCertificateHtml = (
         <div class="sig-label">${escapeHtml(isKo ? '점검 및 출고 확인 (판매점 엔지니어)' : 'Inspected By (Technician)')}</div>
         <div class="sig-line">
           <span>${escapeHtml(shop.technicianName || (isKo ? '담당자 성명:' : 'Name:'))}</span>
-          <span style="color:#64748b;">${escapeHtml(isKo ? '(서명 / 인)' : '(Signature)')}</span>
+          <span class="sig-marks">
+            ${safeSignatureUrl ? `<img class="sig-image" src="${escapeHtml(safeSignatureUrl)}" alt="${escapeHtml(isKo ? '담당자 사인' : 'Signature')}" />` : ''}
+            ${safeStampUrl ? `<img class="stamp-image" src="${escapeHtml(safeStampUrl)}" alt="${escapeHtml(isKo ? '매장 도장' : 'Shop Stamp')}" />` : ''}
+            ${!safeSignatureUrl && !safeStampUrl ? `<span class="sig-placeholder">${escapeHtml(isKo ? '(서명 / 인)' : '(Signature)')}</span>` : ''}
+          </span>
         </div>
       </div>
       <div class="sig-box">
         <div class="sig-label">${escapeHtml(isKo ? '제품 수령 및 상태 확인 (고객)' : 'Received In Good Condition (Customer)')}</div>
         <div class="sig-line">
           <span>${escapeHtml(order.customerName || (isKo ? '수령인 성명:' : 'Name:'))}</span>
-          <span style="color:#64748b;">${escapeHtml(isKo ? '(서명 / 인)' : '(Signature)')}</span>
+          <span class="sig-placeholder">${escapeHtml(isKo ? '(서명 / 인)' : '(Signature)')}</span>
         </div>
       </div>
     </div>
@@ -2075,7 +2412,7 @@ export const formatDeliverySummaryText = (
   isKo: boolean = true
 ): string => {
   const { shop, order, specs, storageDevices, checklist, verdict, linkedScan } = record;
-  const sortedDevices = sortStorageDevicesOsFirst(storageDevices || []);
+  const sortedDevices = sortStorageDevicesOsFirst(filterOutUsbStorageDevices(storageDevices || []));
   const line = '==================================================';
   const sub = '--------------------------------------------------';
   const verdictLabel =
@@ -2096,9 +2433,40 @@ export const formatDeliverySummaryText = (
     isKo ? 'PC 조립 · 설치 출고 검수 확인서 (요약본)' : 'PC Assembly & OS Delivery Certificate Summary',
     line,
     `${isKo ? '문서번호' : 'Cert No'}: ${order.certificateNo}`,
+    ...(order.orderNo ? [`${isKo ? '주문번호' : 'Order No'}: ${order.orderNo}`] : []),
     `${isKo ? '검수일자' : 'Date'}: ${order.inspectionDate}`,
     `${isKo ? '판매점' : 'Shop'}: ${shop.shopName || '-'}${shop.contactPhone ? ` (${shop.contactPhone})` : ''}`,
-    `${isKo ? '담당자' : 'Technician'}: ${shop.technicianName || '-'}`,
+    `${isKo ? '담당자' : 'Technician'}: ${shop.technicianName || '-'}${
+      [
+        sanitizeShopImageDataUrl(shop?.signatureImageDataUrl)
+          ? isKo
+            ? '서명 등록됨'
+            : 'Signature attached'
+          : '',
+        sanitizeShopImageDataUrl(shop?.stampImageDataUrl)
+          ? isKo
+            ? '도장 등록됨'
+            : 'Stamp attached'
+          : ''
+      ]
+        .filter(Boolean)
+        .length > 0
+        ? ` (${[
+            sanitizeShopImageDataUrl(shop?.signatureImageDataUrl)
+              ? isKo
+                ? '서명 등록됨'
+                : 'Signature attached'
+              : '',
+            sanitizeShopImageDataUrl(shop?.stampImageDataUrl)
+              ? isKo
+                ? '도장 등록됨'
+                : 'Stamp attached'
+              : ''
+          ]
+            .filter(Boolean)
+            .join(', ')})`
+        : ''
+    }`,
     `${isKo ? '고객명' : 'Customer'}: ${order.customerName || '-'}${order.customerPhone ? ` (${order.customerPhone})` : ''}`,
     `${isKo ? '최종 판정' : 'Verdict'}: ${verdictLabel}`,
     `${isKo ? '항목 집계' : 'Summary'}: ${isKo ? `정상 ${verdict.passCount} / 불량 ${verdict.failCount} / 해당없음 ${verdict.naCount} / 미확인 ${verdict.pendingCount}` : `Pass ${verdict.passCount} / Fail ${verdict.failCount} / N/A ${verdict.naCount} / Pending ${verdict.pendingCount}`}`,

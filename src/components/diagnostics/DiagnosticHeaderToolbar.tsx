@@ -11,6 +11,7 @@ import {
   Printer,
   RotateCcw,
   ScanSearch,
+  Send,
   ShieldAlert,
   Square,
   Upload,
@@ -55,6 +56,8 @@ interface DiagnosticHeaderToolbarProps {
   onCopySummary: () => void;
   onSaveEasySummary: () => void;
   onPrintReport: () => void;
+  onSendToServer?: () => void;
+  isSendingServer?: boolean;
   onExportMarkdown: () => void;
   onExportJson: () => void;
   onExportHtml: () => void;
@@ -97,6 +100,8 @@ export const DiagnosticHeaderToolbar: React.FC<DiagnosticHeaderToolbarProps> = (
   onCopySummary,
   onSaveEasySummary,
   onPrintReport,
+  onSendToServer,
+  isSendingServer = false,
   onExportMarkdown,
   onExportJson,
   onExportHtml,
@@ -371,6 +376,22 @@ export const DiagnosticHeaderToolbar: React.FC<DiagnosticHeaderToolbarProps> = (
               <Printer className="w-3.5 h-3.5 text-indigo-400" />
               <span>{isKo ? '인쇄' : 'Print'}</span>
             </button>
+            {onSendToServer && (
+              <button
+                type="button"
+                disabled={isSendingServer}
+                onClick={onSendToServer}
+                data-testid="diagnostics-send-server-button"
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[38px] rounded-xl border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50 ${neutralBtnClass}`}
+              >
+                {isSendingServer ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-violet-400" />
+                ) : (
+                  <Send className="w-3.5 h-3.5 text-violet-400" />
+                )}
+                <span>{isKo ? '서버 전송' : 'Send'}</span>
+              </button>
+            )}
             {isExpertMode && (
               <>
                 <button

@@ -1,6 +1,11 @@
 import React from 'react';
 import { AlertCircle, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import type { ScanDomainId } from '@/services/windowsAutoScanner';
+import {
+  diagnoseFixFailure,
+  getFixExecutionFailure,
+  getFixFailureVerdictMeta
+} from '@/services/fixFailureDiagnosisService';
 
 export interface VerificationFixAuditItem {
   id: string;
@@ -110,6 +115,26 @@ export const DiagnosticVerificationSummary: React.FC<DiagnosticVerificationSumma
             {verifySummary.itemAudits.map((audit) => {
               const isResolved = audit.outcome === 'resolved';
               const isFailed = audit.outcome === 'failed';
+              const diagnosis = !isResolved
+                ? (() => {
+                    const lastRec = getFixExecutionFailure(audit.fixKey);
+                    return diagnoseFixFailure({
+                      fixKey: audit.fixKey,
+                      outcome: isFailed ? 'failed' : 'still_detected',
+                      error: lastRec?.error,
+                      output: lastRec?.output,
+                      exitCode: lastRec?.exitCode,
+                      commandText: lastRec?.commandText,
+                      shell: lastRec?.shell,
+                      isAdmin: lastRec?.isAdmin,
+                      isWinPE: lastRec?.isWinPE,
+                      isOfflineTarget: lastRec?.isOfflineTarget,
+                      targetDrive: lastRec?.targetDrive,
+                      attemptCount: lastRec?.attemptCount
+                    });
+                  })()
+                : null;
+              const verdictMeta = diagnosis ? getFixFailureVerdictMeta(diagnosis.verdict) : null;
               return (
                 <div
                   key={`${audit.id}-${audit.fixKey}`}
@@ -135,13 +160,39 @@ export const DiagnosticVerificationSummary: React.FC<DiagnosticVerificationSumma
                     ) : (
                       <AlertCircle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
                     )}
-                    <div className="min-w-0 space-y-0.5">
+                    <div className="min-w-0 space-y-1">
                       <div className="font-bold truncate">
                         {isKo ? audit.titleKo : audit.titleEn}
                       </div>
                       <div className={`text-[11px] leading-snug ${isLight ? 'text-slate-600' : 'text-slate-300'}`}>
                         {isKo ? audit.detailKo : audit.detailEn}
                       </div>
+                      {diagnosis && verdictMeta && (
+                        <div className="flex flex-wrap items-center gap-1 pt-0.5 text-[10px]">
+                          <span
+                            data-testid="verify-item-diagnosis-badge"
+                            className={`px-1.5 py-0.5 rounded font-bold border ${
+                              verdictMeta.tone === 'rose'
+                                ? 'bg-rose-500/15 border-rose-500/35 text-rose-600 dark:text-rose-300'
+                                : verdictMeta.tone === 'amber'
+                                ? 'bg-amber-500/15 border-amber-500/35 text-amber-700 dark:text-amber-300'
+                                : verdictMeta.tone === 'indigo'
+                                ? 'bg-indigo-500/15 border-indigo-500/35 text-indigo-700 dark:text-indigo-300'
+                                : 'bg-slate-500/15 border-slate-500/30 text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {isKo ? verdictMeta.labelKo : verdictMeta.labelEn}
+                          </span>
+                          {diagnosis.matchedCode && (
+                            <span className="px-1.5 py-0.5 rounded bg-black/10 dark:bg-white/10 font-mono font-semibold">
+                              {diagnosis.matchedCode}
+                            </span>
+                          )}
+                          <span className={`font-medium ${isLight ? 'text-slate-700' : 'text-slate-200'}`}>
+                            {isKo ? diagnosis.nextActionKo : diagnosis.nextActionEn}
+                          </span>
+                        </div>
+                      )}
                     </div>
                   </div>
                   <span

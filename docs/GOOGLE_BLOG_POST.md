@@ -1,4 +1,4 @@
-# 📝 AhBi_BaroFix - 구글 블로거(Blogger) 공식 배포 문서 (`v0.32.0`)
+# 📝 AhBi_BaroFix - 구글 블로거(Blogger) 공식 배포 문서 (`v0.39.0`)
 
 > 이 문서는 구글 블로그([https://ahbiyoutvibe.blogspot.com/](https://ahbiyoutvibe.blogspot.com/)) 게시 시 그대로 복사하여 사용할 수 있도록 **[작성 모드 (서식 있는 텍스트)]**와 **[HTML 편집 모드]** 두 가지 형식으로 구성되어 있습니다.  
 > 구성 순서: **제목 → 본문 → 업데이트 → 앱 그림 → 다운로드 → 버전정보 → 시스템 요구 사항 → 제작자 및 공식 채널 안내 → 전체 업데이트 → 추천 태그**
@@ -8,7 +8,7 @@
 ## 1️⃣ [작성 모드 (서식 있는 텍스트)]
 
 ### 1. 제목
-`[공식 배포] AhBi_BaroFix v0.32.0 - Windows 자동 오류 진단 및 182개 원클릭 시스템 복구 스위트 (WinPE · 멀티부팅 지원)`
+`[공식 배포] AhBi_BaroFix v0.39.0 - Windows 자동 오류 진단 및 182개 원클릭 시스템 복구 스위트 (WinPE · 멀티부팅 지원)`
 
 ---
 
@@ -21,7 +21,26 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 
 ---
 
-### 3. 업데이트 (`v0.32.0` 최신 주요 변경 사항)
+### 3. 업데이트 (`v0.39.0` 최신 주요 변경 사항)
+- **가정·사무용 고(高)오탐지 자동 필터링 확장 & 연관 오류 자동 보호(`Auto-Guard`) (`v0.39.0`)**: 오탐지율이 높은 9종(CBS/Panther 로그, DCOM 등 이벤트 급증, 일시적 BITS 오류, 광고 차단·사내망 Hosts, WinHTTP 프록시, NlaSvc 일시 중지, 유휴 msiexec, 가정용 VSS/단발성 드라이버 경고)을 추가해 총 **44종**(`가정·사무용 권장` 40종 / `가정용 전용` 44종)으로 확장하고, 실제 WU 오류·DNS 실패·BSOD·용량 부족·`critical` 등급 동반 시 자동으로 보호 유지합니다. (`TS-49`, 총 128종)
+- **전역 설정 모달 & 공용 매장 도장·담당자 사인 업로드/미리보기 컴포넌트 (`v0.38.0`)**: 상단 헤더 **설정** 버튼 및 `Ctrl+Shift+P`에서 열 수 있는 설정 모달(`매장 · 서명` / `일반`)을 신설하고, 드래그 앤 드롭·PNG/JPG/WebP(최대 5MB) 검증·자동 압축·용량(KB) 표시·확대 미리보기(`Escape` 닫기)·A4 서명란 인쇄 미리보기를 지원하는 공용 업로더를 출고 검수서와 실시간 양방향 동기화했습니다. (`TS-48`, 총 125종)
+- **해결 실패 원인 판별 · 판단 근거 엔진 & 대체 복구 추천 (`v0.37.0`)**: 복구 명령이 실패하거나 재검증에서 증상이 남았을 때 실제 오류 메시지(`stderr`)·출력·종료 코드(`exitCode`)·권한/오프라인 상태·반복 실패 이력을 자동 분석해 **① 명령어 오류 의심**, **② 환경·권한 차단(명령어 정상)**, **③ 다른 해결 방법 권장(원클릭 대체 적용)**, **④ 원인 미확정(수동 확인)**으로 근거와 함께 판별합니다. (`TS-47`, 총 123종)
+- **설치형(Install) 전용 보고서 수신 서버 자료 보호 · 백업 및 복원 (`v0.36.0`)**: `서버 수신함`에서 **`지금 백업`**, **자동 백업(주기 1~168시간 · 보관 개수 1~100개 · 외장/다른 드라이브 폴더 지정)**, **`외부 파일로 저장`** 및 **`백업 파일 복원`**을 지원합니다. 모든 백업은 SHA-256 무결성 검증(`.ahbibak.gz`)을 포함하며 공유 키 해시는 제외됩니다. 복원 직전에는 항상 **복원 전 안전 백업(`pre_restore`)**이 자동 생성되어 `안전 병합(merge)` / `전체 교체(replace)` 시 자료 유실을 방지하며, `TS-46`(총 120종) 단위 테스트를 추가했습니다.
+- **출고 검수서 매장 도장·사인 사진, 문서·주문번호 규칙 설정 & 담당자용 USB 자동 제외 (`v0.35.0`)**: 매장 도장(직인)·담당자 사인 사진을 업로드(PNG·JPG·WebP, 자동 압축·보안 검증)해 A4 PDF/인쇄물 서명란에 깔끔하게 출력하며, 문서번호·주문번호 생성 규칙(`{PREFIX}`, `{YYYY}`, `{YY}`, `{MM}`, `{DD}`, `{HHMM}`, `{SEQ}`, `{RAND}`, 자릿수·자동 증가·매일 초기화)을 매장 기준으로 수정할 수 있습니다. 또한 저장장치 구성 및 OS 설치 디스크 별도 표시에서 컴퓨터 가게 담당자용 USB 장치(`USB`/`BusType 7`/외장 USB-NVMe/플래시 드라이브)를 자동 제외하고 `TS-45`(총 118종) 단위 테스트를 추가했습니다.
+- **가정용 · 사무용 무영향 오류 엄선 제외 분류 (`v0.34.0`)**: 일반 PC 실사용에 지장이 없는 35종(개발·진단 로그 8, 캐시 정리 9, 성능·전원 미세 설정 12, 선택 기능 6)을 엄선해 `전체 보기` / `가정·사무용 권장`(33종, 인쇄 2종 유지) / `가정용 전용`(35종) 프로필을 신설했습니다. 보안·BSOD·디스크·인터넷·소리·한글 입력·업데이트 오류는 절대 제외하지 않으며, 요약·상세 감사 필터·원클릭 무시 이동·전용 관리 서랍 및 MD/HTML/CSV/쉬운 요약 `.txt` 리포트와 `TS-44`(총 114종) 단위 테스트를 추가했습니다.
+- **심층 자가 점검 감사 · 서버 실시간 재바인딩 · VBS WMI 보호 & 문서 전수 현행화 (`v0.33.2`)**: Tier 3 시작프로그램 VBScript의 WMI 프로세스 중복 검사를 따옴표 안전 전체 순회(Electron/Tauri 모두 보호)로 보강하고 부팅 시 Temp 포함 4중 훅 정리를 적용했으며, 수신 서버 설정 검증·실행 중 포트 변경 즉시 재바인딩·원자적 `.tmp` 정리, `ServerSyncModal` 재오픈 시 대기열 실시간 동기화·`Escape` 접근성·재부팅 완료 유예 및 `TS-43`(총 111종) 단위 테스트를 추가했습니다.
+- **Windows Update 재부팅 후 앱 자동 재실행 다중 안전장치 & 단계별 진행 알림 (`v0.33.1`)**: 예약 변수 `$args` 충돌·MSA/Entra ID 계정 실패를 해결한 **SID 기반 작업 스케줄러(`PT6S`)**, `schtasks.exe /RL HIGHEST` 폴백, UAC 차단을 회피하는 UTF-16LE 시작프로그램 **VBScript 보조 훅** 및 `shutdown 1190` 타이머 자동 해제를 구축하고, 재부팅·스캔·복구·수집 전 과정의 단계별 진행 레일(`TS-42`, 총 108종)을 보강했습니다.
+- **보고서 서버 전송 · IP 저장 & 설치형(Install) 전용 수신 서버 (`v0.33.0`)**: 출고 검수서·자동 진단 보고서를 사내 서버로 원클릭 전송(IP 저장·세션 공유 키·오프라인 대기열 지원)하고, `AhBi_BaroFix` **설치형(Setup) 전용** `서버 수신함`에서 월별 분할 `.json.gz` gzip 압축·SHA-256 중복 차단·`scrypt` 인증·CSV 내보내기를 지원합니다. (`TS-41`, 총 105종)
+- **출고 검수 보고서 A4 PDF 즉시 내보내기 & 샌드박스 미리보기 모달 (`v0.32.0`)**: 외부 라이브러리 없이 Electron `printToPDF`(`javascript: false` 샌드박스 창)로 선명한 A4 PDF 파일을 즉시 저장하고, 웹/Tauri 안전 인쇄 폴백·`sandbox=""` 미리보기 창·PDF 인쇄 CSS를 제공합니다. (`TS-40`, 총 103종)
+- **출고 검수 체크리스트 12개 항목 개별 제외·복원 (`v0.31.0`)**: 각 체크리스트 항목의 `제외` 버튼과 상단 복원 바를 추가해 제외 항목을 최종 판정·일괄 처리·A4 PDF/HTML·요약 TXT에서 자동 생략하고 기본 제외 목록·프리셋에 함께 저장합니다. (`TS-39`, 총 101종)
+- **특이사항 · 무상 보증/A/S 안내 문구 기본 저장 & 상용구 관리 (`v0.30.0`)**: 특이사항 및 무상 보증/A/S 안내 문구(1,000자 확장)의 `기본 문구 저장`과 재사용 상용구(각 15개) 저장·적용·삭제를 추가했습니다. (`TS-38`, 총 99종)
+- **출고 검수 체크리스트 항목별 자주 쓰는 메모 프리셋 (`v0.29.0`)**: 12개 전 항목에 실무용 한/영 메모 프리셋 5종씩(드롭다운+`<datalist>` 자동완성)과 기존 수동 메모/`불량` 항목을 보호하는 `빈 메모 대표값 채우기`를 추가했습니다. (`TS-37`, 총 97종)
+- **출고 검수 체크리스트 프리셋 & 다중 상태 일괄 처리 (`v0.28.0`)**: 내장 프리셋 6종·사용자 맞춤 프리셋 저장과 함께 `정상`/`해당없음`/`불량`/`대기` × `미확인만`/`전체` 일괄 변경 도구를 추가했습니다. (`TS-36`, 총 95종)
+- **출고 검수 다중 저장장치 & Windows OS 설치 디스크 별도 구분 (`v0.27.0`)**: 연결된 모든 NVMe SSD/SATA SSD/HDD를 수집해 `Windows 설치됨` 디스크와 `보조 / 데이터` 디스크를 UI와 A4/TXT 보고서에 분리 표기합니다. (`TS-35`, 총 93종)
+- **PC 판매점 전용 `출고 검수서` 탭 신설 (`v0.26.0`)**: 자동 스캔 사양·점수 원클릭 기입, 매장/고객 정보, 12개 검수 체크리스트, 최종 출고 판정 및 A4 확인서 출력을 지원합니다. (`TS-34`, 총 91종)
+- **12종 교차 PC 환경 관계 판정 엔진 & 요약 UI/리포트 반영 (`v0.25.0`)**: 복수 백신 충돌·관리 PC+BitLocker·디스크 부족↔업데이트 연쇄·노트북 배터리·VM 게스트 등 12종 교차 환경 관계(`evaluateEnvironmentRelationships`)를 분석해 요약 카드와 MD/HTML/쉬운 요약에 반영했습니다. (`TS-33`, 총 89종)
+- **원클릭 인쇄 · 쉬운 요약(`.txt`) 저장 & 상단 툴바/안정화 카드 분리 (`v0.24.0`)**: 간단·전문가 모드 모두에서 바로 인쇄/PDF 저장 및 마크다운 기호 없는 쉬운 요약(`.txt`) 저장을 지원하며 `DiagnosticHeaderToolbar`·`DiagnosticStabilizeCard`를 분리했습니다. (`TS-32`, 총 87종)
+- **간단 모드(기본) / 전문가 모드 토글 신설 (`v0.23.0`)**: 최초 실행 시 필수 진단 중심의 `간단` 모드로 시작하고 상단 토글로 `전문가` 모드의 고급 도구를 즉시 전환합니다. (`TS-31`, 총 85종)
 - **하이브 포매터·스캔 진행 매트릭스 분리 · 하이브 검색/상태 필터 & 정책 해제 사유 메모 (`v0.22.0`)**: 오프라인 하이브 리포트 포매터/파서를 `offlineHiveReportFormatter.ts`로, 병렬 스캔 진행 매트릭스·일괄 적용 바를 `DiagnosticScanProgressPanel.tsx`로 분리하고, 하이브 결과 검색·상태 필터·이상 항목만 보기 토글과 정책 잠금 수동 해제 시 선택형 사유 메모(최대 200자, 전 리포트 포맷 반영)를 추가했습니다. (`TS-29`~`TS-30`, 총 83종 단위 테스트)
 - **대형 진단 패널 추가 분리 · 정책 해제 감사 이력 패널 · 오프라인 하이브 CSV/HTML & 이력 관리 (`v0.21.0`)**: `DiagnosticPreFlightBar`와 `DiagnosticVerificationSummary`를 분리해 자동 진단 패널을 경량화하고, 로컬·불러온 리포트의 정책 잠금 수동 해제 이력을 조회·필터·검색·CSV 내보내기·2단계 비우기할 수 있는 `DiagnosticPolicyOverrideDrawer`를 추가했습니다. 또한 오프라인 하이브 진단 리포트에 CSV(수식 인젝션 방어)·HTML 내보내기와 이력 개별 삭제·2단계 비우기를 지원하고 `TS-27`~`TS-28`(총 79종) 단위 테스트를 추가했습니다.
 - **오프라인 하이브 JSON 불러오기 · 비교 연동 · 정책 해제 감사 이력 & 복구 탭/모달 분리 (`v0.20.0`)**: 저장된 오프라인 하이브 진단 JSON 리포트를 불러와 현재 점검 결과와 자동 비교하거나 원본 조회할 수 있으며, 정책 잠금 수동 해제·재잠금 감사 이력(`ahbi_policy_override_log_v1`)을 Markdown·HTML·CSV·JSON 리포트 전 포맷에 표기합니다. 또한 복구 도구 탭(`DiagnosticRecoveryTab`)과 명령 미리보기 모달(`DiagnosticCommandPreviewModal`)을 분리하고 `TS-25`~`TS-26`(총 75종) 단위 테스트를 추가했습니다.
@@ -77,18 +96,18 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 - **공식 GitHub Releases 최신 설치 · 포터블 파일 다운로드**:  
   [https://github.com/AhBiYout-all/AhBi_BaroFix/releases/latest](https://github.com/AhBiYout-all/AhBi_BaroFix/releases/latest)
 - **배포 파일명 (설치판 & 포터블)**:
-  - Electron 설치판: `AhBi_BaroFix-Setup-v0.32.0.exe` *(Windows NSIS Unpacked Multi-File 인스톨러)*
-  - Electron 포터블: `AhBi_BaroFix-Portable-v0.32.0.exe` *(무설치 단일 실행 파일)*
-  - Tauri v2 설치판: `AhBi_BaroFix-Tauri-Setup-v0.32.0.exe` *(WebView2 기반 초경량 NSIS 인스톨러)*
-  - Tauri v2 포터블: `AhBi_BaroFix-Tauri-Portable-v0.32.0.exe` *(WebView2 기반 초경량 단일 실행 파일)*
+  - Electron 설치판: `AhBi_BaroFix-Setup-v0.39.0.exe` *(Windows NSIS Unpacked Multi-File 인스톨러)*
+  - Electron 포터블: `AhBi_BaroFix-Portable-v0.39.0.exe` *(무설치 단일 실행 파일)*
+  - Tauri v2 설치판: `AhBi_BaroFix-Tauri-Setup-v0.39.0.exe` *(WebView2 기반 초경량 NSIS 인스톨러)*
+  - Tauri v2 포터블: `AhBi_BaroFix-Tauri-Portable-v0.39.0.exe` *(WebView2 기반 초경량 단일 실행 파일)*
 - **무인(자동) 설치 명령 옵션**:  
-  `AhBi_BaroFix-Setup-v0.32.0.exe /S` 또는 `AhBi_BaroFix-Tauri-Setup-v0.32.0.exe /S`
+  `AhBi_BaroFix-Setup-v0.39.0.exe /S` 또는 `AhBi_BaroFix-Tauri-Setup-v0.39.0.exe /S`
 
 ---
 
 ### 6. 버전정보
 - **앱 이름**: AhBi_BaroFix
-- **최신 버전**: `v0.32.0` (Semantic Versioning 2.0.0)
+- **최신 버전**: `v0.39.0` (Semantic Versioning 2.0.0)
 - **배포 형태**: Windows NSIS Setup 2종 + Single-File Portable 2종 (Electron / Tauri v2)
 - **자동 업데이트**: GitHub Releases API 실시간 SemVer 비교, 환경별(Setup/Portable) 자동 추천 및 데스크톱 인앱 PE 검증 자동 다운로드·설치 지원
 
@@ -114,6 +133,25 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 ---
 
 ### 9. 전체 업데이트 (이전 기록 포함 · 기능 개선 내역)
+- **v0.39.0**: 가정·사무용 고(高)오탐지 자동 필터링 확장(35종 → 44종: CBS/Panther 로그, 이벤트 급증, 일시적 BITS, Hosts, WinHTTP 프록시, NlaSvc, 유휴 msiexec, 가정용 VSS/단발성 드라이버 경고), 연관 실제 오류·용량 부족·`critical` 등급 동반 시 자동 유지 보호(`Auto-Guard`), UI 배지·4종 리포트(CSV `GUARDED`) 연동 및 `TS-49`(총 128종) 단위 테스트 확장
+- **v0.38.0**: 전역 설정 모달(`SettingsModal`, 헤더·`Ctrl+Shift+P` 진입) 및 공용 매장 도장·담당자 사인 이미지 업로드/미리보기 컴포넌트(드래그 앤 드롭·PNG/JPG/WebP 검증·자동 압축·확대 `Escape`·A4 서명란 미리보기·출고 검수서 실시간 동기화) 신설 및 `TS-48`(총 125종) 단위 테스트 확장
+- **v0.37.0**: 해결 실패 원인 판별 · 판단 근거 엔진(실제 `exitCode`/`stderr`/`stdout`/반복 실패 수집 기반 명령어 오류 vs 환경·권한 차단 vs 다른 해결 방법 권장 4단계 분류 및 원클릭 대체 복구 추천) 및 `TS-47`(총 123종) 단위 테스트 확장
+- **v0.36.0**: **설치형(Install) 전용** 보고서 수신 서버 자료 보호 백업·복원 엔진(`.ahbibak.gz` 단일 압축 번들 · SHA-256 상수 시간 검증 · 공유 키 해시 제외 · 자동/수동 백업 · 외부 저장/복원 · 복원 전 안전 백업 `pre_restore` · 안전 병합/전체 교체 · 인라인 2단계 확인) 및 `TS-46`(총 120종) 단위 테스트 확장
+- **v0.35.0**: 출고 검수서 매장 도장·담당자 사인 사진 입력/보안 검증 및 A4 인쇄 출력, 매장 맞춤 문서번호·주문번호 규칙 설정 모달, 저장장치 구성·OS 설치 디스크 표시에서 담당자용 USB 장치 자동 제외 및 `TS-45`(총 118종) 단위 테스트 확장
+- **v0.34.0**: 일반 가정·사무용 무영향 Windows 오류 35종 엄선 제외 분류(`가정·사무용 권장` 33종 / `가정용 전용` 35종), 전용 관리 서랍·요약/상세 필터·원클릭 무시 이동·4종 리포트 반영 및 `TS-44`(총 114종) 단위 테스트 확장
+- **v0.33.2**: 심층 자가 점검 감사 기반 Tier 3 VBS WMI 따옴표 안전 순회·4중 훅 정리, 원자적 `.tmp` 삭제·서버 설정 검증 및 실행 중 포트 실시간 재바인딩, `ServerSyncModal` 재오픈 동기화·`Escape` 접근성·재부팅 완료 유예 및 `TS-43`(총 111종) 단위 테스트 확장
+- **v0.33.1**: Windows 업데이트 재부팅 후 SID 작업 스케줄러(`PT6S`)·`schtasks.exe /RL HIGHEST`·UTF-16LE 시작프로그램 VBScript 보조 훅 다중 등록·`shutdown 1190` 타이머 해제 및 재부팅/스캔/복구/수집 단계별 진행 레일·`TS-42`(총 108종) 단위 테스트 확장
+- **v0.33.0**: 출고 검수서·자동 진단 보고서 LAN 서버 전송(IP 설정·세션 공유 키·오프라인 대기열), **설치형(Setup) 전용** `서버 수신함`(월별 분할 `.json.gz`·SHA-256 중복 차단·원자적 쓰기·`scrypt` 인증·CSV 내보내기) 및 `TS-41`(총 105종) 단위 테스트 확장
+- **v0.32.0**: 출고 검수 보고서 Electron 네이티브 `printToPDF`(`javascript: false` 샌드박스 창) A4 PDF 즉시 내보내기, 웹/Tauri 안전 인쇄 폴백, `sandbox=""` 미리보기 모달, A4 인쇄 CSS 및 `TS-40`(총 103종) 단위 테스트 확장
+- **v0.31.0**: 출고 검수 체크리스트 12개 항목 개별 제외·복원(최종 판정·일괄 처리·A4/TXT 자동 생략, 기본 제외 저장·프리셋 연동) 및 `TS-39`(총 101종) 단위 테스트 확장
+- **v0.30.0**: 출고 검수 특이사항 · 무상 보증/A/S 안내 문구(1,000자) 기본 문구 저장·재사용 상용구(항목별 15개) 관리 및 `TS-38`(총 99종) 단위 테스트 확장
+- **v0.29.0**: 출고 검수 체크리스트 12개 전 항목 한/영 자주 쓰는 메모 프리셋 5종(드롭다운+`<datalist>` 자동완성), 수동 메모/`fail` 보호 기반 `빈 메모 대표값 채우기` 및 `TS-37`(총 97종) 단위 테스트 확장
+- **v0.28.0**: 출고 검수 체크리스트 내장 프리셋 6종·사용자 맞춤 프리셋 저장/삭제, `정상`/`해당없음`/`불량`/`대기` 다중 상태 일괄 변경 및 `TS-36`(총 95종) 단위 테스트 확장
+- **v0.27.0**: 다중 저장장치(NVMe/SATA/HDD) 자동 감지 및 `Windows 설치됨` OS 디스크 우선 정렬·별도 분리 표기(UI·A4/TXT) 및 `TS-35`(총 93종) 단위 테스트 확장
+- **v0.26.0**: PC 판매점 전용 `출고 검수서` 탭 신설(자동 스캔 사양·점수 기입, 매장/고객 정보, 12개 체크리스트, 최종 출고 판정, A4 확인서 인쇄) 및 `TS-34`(총 91종) 단위 테스트 확장
+- **v0.25.0**: 12종 다중 교차 PC 환경 관계 판정 엔진(`evaluateEnvironmentRelationships`·환경 위험 등급) 및 요약 뷰·MD/HTML/쉬운 요약 반영·`TS-33`(총 89종) 단위 테스트 확장
+- **v0.24.0**: 진단 결과 원클릭 인쇄·쉬운 요약(`.txt`) 저장, `DiagnosticHeaderToolbar`·`DiagnosticStabilizeCard` 안전 분리 및 `TS-32`(총 87종) 단위 테스트 확장
+- **v0.23.0**: 상단 `간단` / `전문가` 모드 전환 토글 신설(최초 실행 `간단` 모드 기본) 및 `TS-31`(총 85종) 단위 테스트 확장
 - **v0.22.0**: `offlineHiveReportFormatter.ts`·`DiagnosticScanProgressPanel.tsx` 분리, 오프라인 하이브 검색·상태 필터·이상 항목만 보기 토글, 정책 잠금 수동 해제 선택형 사유 메모(200자·전 리포트 반영) 및 `TS-29`~`TS-30`(총 83종) 단위 테스트 확장
 - **v0.21.0**: `DiagnosticPreFlightBar`·`DiagnosticVerificationSummary` 분리 경량화, `DiagnosticPolicyOverrideDrawer`(필터·검색·CSV·2단계 비우기) 및 불러온 JSON 리포트 `policyOverrides` 연동, 오프라인 하이브 CSV/HTML 내보내기·이력 개별 삭제/2단계 비우기 및 `TS-27`~`TS-28`(총 79종) 단위 테스트 확장
 - **v0.20.0**: 오프라인 하이브 진단 JSON 불러오기·기준선 비교/원본 전환, 정책 잠금 수동 해제 감사 이력 저장 및 MD/HTML/CSV/JSON 리포트 표기, `DiagnosticRecoveryTab`·`DiagnosticCommandPreviewModal` 안전 분리 및 `TS-25`~`TS-26`(총 75종) 단위 테스트 확장
@@ -180,7 +218,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 ## 2️⃣ [HTML 편집 모드]
 
 > 구글 블로거 글쓰기 화면 상단 좌측의 **연필 아이콘 ➔ HTML 보기**로 전환한 뒤 아래 코드를 전체 복사하여 붙여넣기 하세요.  
-> **제목 입력란**에는 `[공식 배포] AhBi_BaroFix v0.32.0 - Windows 자동 오류 진단 및 182개 원클릭 복구 스위트` 를 입력하세요.
+> **제목 입력란**에는 `[공식 배포] AhBi_BaroFix v0.39.0 - Windows 자동 오류 진단 및 182개 원클릭 복구 스위트` 를 입력하세요.
 
 ```html
 <div style="font-family:'Pretendard','Malgun Gothic',-apple-system,BlinkMacSystemFont,sans-serif;max-width:860px;margin:0 auto;color:#1e293b;line-height:1.75;font-size:15px;">
@@ -188,10 +226,10 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   <!-- 1. 제목 배너 -->
   <div style="background:linear-gradient(135deg,#0f172a 0%,#1e1b4b 55%,#312e81 100%);color:#f8fafc;padding:28px 26px;border-radius:16px;margin-bottom:24px;box-shadow:0 12px 30px rgba(15,23,42,0.18);">
     <div style="display:inline-block;background:rgba(99,102,241,0.28);border:1px solid rgba(129,140,248,0.45);color:#c7d2fe;font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;letter-spacing:0.6px;margin-bottom:10px;">
-      OFFICIAL RELEASE · v0.32.0
+      OFFICIAL RELEASE · v0.39.0
     </div>
     <h1 style="margin:0 0 8px 0;font-size:24px;line-height:1.35;color:#ffffff;font-weight:800;">
-      AhBi_BaroFix v0.32.0 — Windows 자동 오류 진단 &amp; 182개 원클릭 복구 스위트
+      AhBi_BaroFix v0.39.0 — Windows 자동 오류 진단 &amp; 182개 원클릭 복구 스위트
     </h1>
     <p style="margin:0;color:#cbd5e1;font-size:14px;">
       Windows 10/11 실시간 환경과 WinPE · 멀티부팅 오프라인 환경까지 완벽 지원하는 통합 진단 및 자동 복구 도구
@@ -209,12 +247,29 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
     일반 부팅 상태뿐 아니라 <strong>WinPE 응급 복구 환경 및 멀티부팅 보조 OS 드라이브</strong>까지 자동으로 식별해 오프라인 DISM/이벤트 로그 진단을 수행하며, 명령어 미리보기 및 레지스트리 자동 <code>.reg</code> 백업을 통해 안전하게 복구할 수 있습니다.
   </p>
 
-  <!-- 3. 업데이트 (최신 v0.10.0 하이라이트) -->
+  <!-- 3. 업데이트 (최신 하이라이트) -->
   <h2 style="font-size:19px;color:#0f172a;border-left:4px solid #4f46e5;padding-left:12px;margin:26px 0 12px 0;">
-    2. 최신 업데이트 핵심 요약 (v0.32.0)
+    2. 최신 업데이트 핵심 요약 (v0.39.0)
   </h2>
   <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:18px 20px;margin-bottom:20px;">
     <ul style="margin:0;padding-left:20px;">
+      <li style="margin-bottom:8px;"><strong>가정·사무용 고(高)오탐지 자동 필터링 확장 &amp; 연관 오류 자동 보호(<code>Auto-Guard</code>) (v0.39.0)</strong>: 오탐지율이 높은 9종(CBS/Panther 로그, DCOM 등 이벤트 급증, 일시적 BITS, 광고 차단·사내망 Hosts, WinHTTP 프록시, NlaSvc 일시 중지, 유휴 msiexec, 가정용 VSS/단발성 드라이버 경고)을 추가해 총 <strong>44종</strong>(<code>가정·사무용 권장</code> 40종 / <code>가정용 전용</code> 44종)으로 확장하고, 실제 WU 오류·DNS 실패·BSOD·용량 부족·<code>critical</code> 등급 동반 시 자동으로 보호 유지합니다(<code>TS-49</code>, 총 128종).</li>
+      <li style="margin-bottom:8px;"><strong>전역 설정 모달 &amp; 공용 매장 도장·담당자 사인 업로드/미리보기 컴포넌트 (v0.38.0)</strong>: 상단 헤더 <strong>설정</strong> 버튼 및 <code>Ctrl+Shift+P</code>에서 열 수 있는 설정 모달(<code>매장 · 서명</code> / <code>일반</code>)을 신설하고, 드래그 앤 드롭·PNG/JPG/WebP(최대 5MB) 검증·자동 압축·용량(KB) 표시·확대 미리보기(<code>Escape</code> 닫기)·A4 서명란 인쇄 미리보기를 지원하는 공용 업로더를 출고 검수서와 실시간 양방향 동기화했습니다(<code>TS-48</code>, 총 125종).</li>
+      <li style="margin-bottom:8px;"><strong>해결 실패 원인 판별 · 판단 근거 엔진 &amp; 대체 복구 추천 (v0.37.0)</strong>: 복구 명령 실패 또는 재검증 미해결 시 실제 <code>exitCode</code>·<code>stderr</code>·출력·권한/오프라인 상태·반복 실패 횟수를 분석해 <strong>명령어 오류 의심</strong> / <strong>환경·권한 차단</strong> / <strong>다른 해결 방법 권장(원클릭 대체 적용)</strong> / <strong>원인 미확정</strong>으로 근거와 함께 판별합니다(<code>TS-47</code>, 총 123종).</li>
+      <li style="margin-bottom:8px;"><strong>설치형(Install) 전용 보고서 수신 서버 자료 보호 · 백업 및 복원 (v0.36.0)</strong>: <code>서버 수신함</code>에서 <strong>지금 백업</strong>, 자동 백업(주기 1~168시간 · 보관 개수 1~100개 · 외장/다른 드라이브 폴더 지정), 외부 파일 저장 및 복원을 지원합니다. 모든 백업은 SHA-256 무결성 검증(<code>.ahbibak.gz</code>)을 포함하며 공유 키 해시는 제외됩니다. 복원 직전 자동 <strong>안전 백업(<code>pre_restore</code>)</strong>을 생성해 <code>안전 병합</code> / <code>전체 교체</code> 시 자료 유실을 방지하고 <code>TS-46</code>(총 120종)을 반영했습니다.</li>
+      <li style="margin-bottom:8px;"><strong>출고 검수서 매장 도장·사인 사진, 문서·주문번호 규칙 설정 &amp; 담당자용 USB 자동 제외 (v0.35.0)</strong>: 매장 도장·담당자 사인 사진을 업로드(PNG·JPG·WebP, 자동 압축·보안 검증)해 A4 PDF/인쇄물 서명란에 출력하고, 문서번호·주문번호 규칙(<code>{PREFIX}</code>, <code>{YYYY}</code>, <code>{YY}</code>, <code>{MM}</code>, <code>{DD}</code>, <code>{HHMM}</code>, <code>{SEQ}</code>, <code>{RAND}</code>, 자릿수·자동 증가·매일 초기화)을 매장 기준으로 설정할 수 있습니다. 또한 저장장치 구성에서 담당자용 USB 장치를 자동 제외하고 <code>TS-45</code>(총 118종)를 반영했습니다.</li>
+      <li style="margin-bottom:8px;"><strong>가정용 · 사무용 무영향 오류 엄선 제외 분류 (v0.34.0)</strong>: 일반 PC 사용에 지장이 없는 35종(개발·진단 로그 8, 캐시 정리 9, 성능·전원 미세 설정 12, 선택 기능 6)을 엄선해 <code>가정·사무용 권장</code>(33종, 인쇄 2종 유지)·<code>가정용 전용</code>(35종) 프로필을 제공합니다. 보안·BSOD·디스크·인터넷·소리·한글 입력·업데이트 오류는 절대 제외하지 않으며, 요약/상세 필터·관리 서랍·4종 리포트 및 <code>TS-44</code>(총 114종)를 반영했습니다.</li>
+      <li style="margin-bottom:8px;"><strong>심층 자가 점검 감사 · 서버 실시간 재바인딩 · VBS WMI 보호 &amp; 문서 전수 현행화 (v0.33.2)</strong>: Tier 3 VBScript의 WMI 프로세스 검사를 따옴표 안전 전체 순회로 보강하고 부팅 시 4중 훅 정리·원자적 <code>.tmp</code> 삭제·실행 중 서버 포트 실시간 재바인딩·<code>ServerSyncModal</code> 재오픈 대기열 동기화·<code>Escape</code> 접근성·재부팅 완료 유예 및 <code>TS-43</code>(총 111종)을 반영했습니다.</li>
+      <li style="margin-bottom:8px;"><strong>Windows Update 재부팅 후 자동 재실행 다중 안전장치 &amp; 단계별 진행 알림 (v0.33.1)</strong>: <code>$args</code> 충돌·MSA/Entra ID 계정 실패를 해결한 SID 작업 스케줄러(<code>PT6S</code>), <code>schtasks.exe /RL HIGHEST</code> 폴백, UTF-16LE 시작프로그램 VBScript 보조 훅(UAC 회피), <code>shutdown 1190</code> 타이머 해제 및 전 과정 단계별 진행 레일(<code>TS-42</code>, 총 108종)을 적용했습니다.</li>
+      <li style="margin-bottom:8px;"><strong>보고서 서버 전송 · IP 저장 &amp; 설치형(Install) 전용 수신 서버 (v0.33.0)</strong>: 출고 검수서·자동 진단 보고서를 사내 서버로 전송(IP 저장·세션 키·오프라인 대기열)하고, <strong>설치형(Setup) 전용</strong> <code>서버 수신함</code>에서 월별 분할 <code>.json.gz</code> gzip 저장·SHA-256 중복 차단·<code>scrypt</code> 인증·CSV 내보내기를 지원합니다(<code>TS-41</code>, 총 105종).</li>
+      <li style="margin-bottom:8px;"><strong>출고 검수 보고서 A4 PDF 내보내기 &amp; 샌드박스 미리보기 (v0.32.0)</strong>: Electron 네이티브 <code>printToPDF</code>(<code>javascript: false</code> 샌드박스 창) 기반 A4 PDF 즉시 저장, 웹/Tauri 안전 인쇄 폴백, <code>sandbox=""</code> 미리보기 모달 및 PDF 인쇄 CSS를 추가했습니다(<code>TS-40</code>, 총 103종).</li>
+      <li style="margin-bottom:8px;"><strong>출고 검수 체크리스트 12개 항목 개별 제외·복원 (v0.31.0)</strong>: 각 항목의 <code>제외</code>/복원 바로 불필요한 항목을 판정·일괄 처리·A4 PDF/HTML·TXT 출력에서 생략하고 기본 제외 목록·프리셋에 함께 저장합니다(<code>TS-39</code>, 총 101종).</li>
+      <li style="margin-bottom:8px;"><strong>특이사항 · 무상 보증/A/S 안내 문구 저장 &amp; 상용구 관리 (v0.30.0)</strong>: 특이사항 및 보증/A/S 문구(1,000자 확장)의 <code>기본 문구 저장</code>과 재사용 상용구(항목별 15개) 저장·적용·삭제를 추가했습니다(<code>TS-38</code>, 총 99종).</li>
+      <li style="margin-bottom:8px;"><strong>출고 검수 체크리스트 항목별 자주 쓰는 메모 프리셋 (v0.29.0)</strong>: 12개 전 항목 한/영 메모 프리셋 5종(드롭다운+<code>&lt;datalist&gt;</code>)과 수동 메모/<code>fail</code> 보호 <code>빈 메모 대표값 채우기</code>를 추가했습니다(<code>TS-37</code>, 총 97종).</li>
+      <li style="margin-bottom:8px;"><strong>출고 검수 체크리스트 프리셋 &amp; 다중 상태 일괄 처리 (v0.28.0)</strong>: 내장 프리셋 6종·사용자 맞춤 프리셋 저장과 <code>정상</code>/<code>해당없음</code>/<code>불량</code>/<code>대기</code> × <code>미확인만</code>/<code>전체</code> 일괄 적용을 추가했습니다(<code>TS-36</code>, 총 95종).</li>
+      <li style="margin-bottom:8px;"><strong>출고 검수 다중 저장장치 &amp; Windows 설치 디스크 별도 표시 (v0.27.0)</strong>: NVMe/SATA/HDD 전체 디스크와 <code>Windows 설치됨</code> 디스크를 UI와 A4/TXT 보고서에 분리 표기합니다(<code>TS-35</code>, 총 93종).</li>
+      <li style="margin-bottom:8px;"><strong>PC 판매점 전용 출고 검수서 탭 신설 (v0.26.0)</strong>: 자동 스캔 사양·점수 기입, 매장/고객 정보, 12개 체크리스트, 최종 출고 판정 및 A4 확인서 인쇄를 추가했습니다(<code>TS-34</code>, 총 91종).</li>
+      <li style="margin-bottom:8px;"><strong>12종 교차 PC 환경 관계 판정 &amp; 원클릭 인쇄·쉬운 요약·간단/전문가 모드 (v0.23.0~v0.25.0)</strong>: 상단 <code>간단</code>/<code>전문가</code> 모드 토글(간단 기본), 원클릭 인쇄·쉬운 요약(<code>.txt</code>) 저장, 12종 교차 PC 환경 관계 분석(<code>TS-31</code>~<code>TS-33</code>, 총 89종)을 도입했습니다.</li>
       <li style="margin-bottom:8px;"><strong>하이브 포매터·스캔 진행 매트릭스 분리 · 하이브 검색/상태 필터 &amp; 정책 해제 사유 메모 (v0.22.0)</strong>: <code>offlineHiveReportFormatter.ts</code>·<code>DiagnosticScanProgressPanel.tsx</code>를 분리하고, 하이브 결과 검색·상태 필터·이상 항목만 보기 토글 및 정책 잠금 수동 해제 선택형 사유 메모(전 리포트 포맷 반영·총 83종 단위 테스트)를 추가했습니다.</li>
       <li style="margin-bottom:8px;"><strong>대형 진단 패널 추가 분리 · 정책 해제 감사 이력 패널 · 오프라인 하이브 CSV/HTML &amp; 이력 관리 (v0.21.0)</strong>: <code>DiagnosticPreFlightBar</code>·<code>DiagnosticVerificationSummary</code>를 분리하고, 로컬/불러온 리포트의 정책 수동 해제 이력을 조회·필터·CSV 내보내기·비우기할 수 있는 <code>DiagnosticPolicyOverrideDrawer</code>, 오프라인 하이브 CSV/HTML 내보내기·개별 이력 삭제·2단계 비우기 및 총 79종 단위 테스트를 추가했습니다.</li>
       <li style="margin-bottom:8px;"><strong>오프라인 하이브 JSON 불러오기 · 비교 연동 · 정책 해제 감사 이력 &amp; 복구 탭/모달 분리 (v0.20.0)</strong>: 저장된 하이브 진단 JSON 리포트를 불러와 현재 결과와 비교하거나 원본 조회할 수 있으며, 정책 잠금 수동 해제 감사 이력을 Markdown/HTML/CSV/JSON 리포트에 모두 표기하고 <code>DiagnosticRecoveryTab</code>·<code>DiagnosticCommandPreviewModal</code> 분리 및 총 75종 단위 테스트를 추가했습니다.</li>
@@ -261,7 +316,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   </h2>
   <div style="background:#0f172a;border:1px solid #334155;border-radius:14px;padding:18px;color:#e2e8f0;margin-bottom:20px;">
     <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1e293b;padding-bottom:10px;margin-bottom:14px;font-size:12px;">
-      <span style="font-weight:800;color:#ffffff;">AhBi_BaroFix v0.32.0 — Auto-Diagnostics &amp; One-Click Fix Suite</span>
+      <span style="font-weight:800;color:#ffffff;">AhBi_BaroFix v0.39.0 — Auto-Diagnostics &amp; One-Click Fix Suite</span>
       <span style="background:#10b981;color:#022c22;font-weight:700;padding:2px 8px;border-radius:6px;font-size:11px;">ADMIN READY · WinPE/Live</span>
     </div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;font-size:12px;">
@@ -296,8 +351,8 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
       AhBi_BaroFix Setup &amp; Portable 다운로드 (GitHub Releases)
     </a>
     <p style="margin:12px 0 0 0;font-size:12px;color:#475569;">
-      설치판: <code>AhBi_BaroFix-Setup-v0.32.0.exe</code> · <code>AhBi_BaroFix-Tauri-Setup-v0.32.0.exe</code> (무인 설치 <code>/S</code>)<br/>
-      포터블: <code>AhBi_BaroFix-Portable-v0.32.0.exe</code> · <code>AhBi_BaroFix-Tauri-Portable-v0.32.0.exe</code>
+      설치판: <code>AhBi_BaroFix-Setup-v0.39.0.exe</code> · <code>AhBi_BaroFix-Tauri-Setup-v0.39.0.exe</code> (무인 설치 <code>/S</code>)<br/>
+      포터블: <code>AhBi_BaroFix-Portable-v0.39.0.exe</code> · <code>AhBi_BaroFix-Tauri-Portable-v0.39.0.exe</code>
     </p>
   </div>
 
@@ -313,7 +368,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
       </tr>
       <tr>
         <th style="text-align:left;padding:10px 12px;border:1px solid #e2e8f0;">현재 버전</th>
-        <td style="padding:10px 12px;border:1px solid #e2e8f0;"><strong>v0.32.0</strong> (SemVer 2.0.0)</td>
+        <td style="padding:10px 12px;border:1px solid #e2e8f0;"><strong>v0.39.0</strong> (SemVer 2.0.0)</td>
       </tr>
       <tr style="background:#f8fafc;">
         <th style="text-align:left;padding:10px 12px;border:1px solid #e2e8f0;">패키징 방식</th>
@@ -358,6 +413,26 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   </h2>
   <div style="border:1px solid #e2e8f0;border-radius:12px;padding:16px 20px;margin-bottom:22px;font-size:14px;">
     <ul style="margin:0;padding-left:20px;">
+      <li style="margin-bottom:8px;"><strong>v0.39.0</strong> — 가정·사무용 고(高)오탐지 자동 필터링 확장(35종 → 44종: CBS/Panther 로그, 이벤트 급증, 일시적 BITS, Hosts, WinHTTP 프록시, NlaSvc, 유휴 msiexec, 가정용 VSS/단발성 드라이버 경고), 연관 실제 오류·용량 부족·<code>critical</code> 등급 동반 시 자동 유지 보호(<code>Auto-Guard</code>), UI 배지·4종 리포트(CSV <code>GUARDED</code>) 연동 및 <code>TS-49</code>(총 128종) 단위 테스트 확장</li>
+      <li style="margin-bottom:8px;"><strong>v0.38.0</strong> — 전역 설정 모달(<code>SettingsModal</code>, 헤더·<code>Ctrl+Shift+P</code> 진입) 및 공용 매장 도장·담당자 사인 이미지 업로드/미리보기 컴포넌트(드래그 앤 드롭·PNG/JPG/WebP 검증·자동 압축·확대 <code>Escape</code>·A4 서명란 미리보기·출고 검수서 실시간 동기화) 신설 및 <code>TS-48</code>(총 125종) 단위 테스트 확장</li>
+      <li style="margin-bottom:8px;"><strong>v0.37.0</strong> — 해결 실패 원인 판별 · 판단 근거 엔진(실제 <code>exitCode</code>/<code>stderr</code>/<code>stdout</code>/반복 실패 수집 기반 명령어 오류 vs 환경·권한 차단 vs 다른 해결 방법 권장 4단계 분류 및 원클릭 대체 복구 추천) 및 <code>TS-47</code>(총 123종) 단위 테스트 확장</li>
+      <li style="margin-bottom:8px;"><strong>v0.36.0</strong> — <strong>설치형(Install) 전용</strong> 보고서 수신 서버 자료 보호 백업·복원 엔진(<code>.ahbibak.gz</code> 단일 압축 번들 · SHA-256 상수 시간 검증 · 공유 키 해시 제외 · 자동/수동 백업 · 외부 저장/복원 · 복원 전 안전 백업 <code>pre_restore</code> · 안전 병합/전체 교체) 및 <code>TS-46</code>(총 120종) 단위 테스트 확장</li>
+      <li style="margin-bottom:8px;"><strong>v0.35.0</strong> — 출고 검수서 매장 도장·담당자 사인 사진 입력/보안 검증 및 A4 출력, 매장 맞춤 문서번호·주문번호 규칙 설정, 저장장치 구성·OS 설치 디스크 표시에서 담당자용 USB 장치 자동 제외 및 <code>TS-45</code>(총 118종) 단위 테스트 확장</li>
+      <li style="margin-bottom:8px;"><strong>v0.34.0</strong> — 일반 가정·사무용 무영향 Windows 오류 35종 엄선 제외 분류(<code>가정·사무용 권장</code> 33종 / <code>가정용 전용</code> 35종), 전용 관리 서랍·요약/상세 필터·원클릭 무시 이동·4종 리포트 반영 및 <code>TS-44</code>(총 114종) 단위 테스트 확장</li>
+      <li style="margin-bottom:8px;"><strong>v0.33.2</strong> — 심층 자가 점검 감사 기반 Tier 3 VBS WMI 따옴표 안전 순회·4중 훅 정리, 원자적 <code>.tmp</code> 삭제·서버 설정 검증 및 실행 중 포트 실시간 재바인딩, <code>ServerSyncModal</code> 재오픈 동기화·<code>Escape</code> 접근성·재부팅 완료 유예 및 <code>TS-43</code>(총 111종) 단위 테스트 확장</li>
+      <li style="margin-bottom:8px;"><strong>v0.33.1</strong> — Windows Update 재부팅 후 SID 작업 스케줄러(<code>PT6S</code>)·<code>schtasks.exe /RL HIGHEST</code>·UTF-16LE 시작프로그램 VBScript 보조 훅·<code>shutdown 1190</code> 타이머 해제 및 전 과정 단계별 진행 레일·<code>TS-42</code>(총 108종) 단위 테스트 확장</li>
+      <li style="margin-bottom:8px;"><strong>v0.33.0</strong> — 출고 검수서·자동 진단 보고서 LAN 서버 전송(IP 설정·세션 공유 키·오프라인 대기열), <strong>설치형(Setup) 전용</strong> <code>서버 수신함</code>(월별 분할 <code>.json.gz</code>·SHA-256 중복 차단·원자적 쓰기·<code>scrypt</code> 인증·CSV 내보내기) 및 <code>TS-41</code>(총 105종) 확장</li>
+      <li style="margin-bottom:8px;"><strong>v0.32.0</strong> — 출고 검수 보고서 Electron 네이티브 <code>printToPDF</code> A4 PDF 즉시 내보내기, 웹/Tauri 안전 인쇄 폴백, <code>sandbox=""</code> 미리보기 모달 및 <code>TS-40</code>(총 103종) 확장</li>
+      <li style="margin-bottom:8px;"><strong>v0.31.0</strong> — 출고 검수 체크리스트 12개 항목 개별 제외·복원(최종 판정·일괄 처리·A4/TXT 자동 생략·기본 제외 저장·프리셋 연동) 및 <code>TS-39</code>(총 101종) 확장</li>
+      <li style="margin-bottom:8px;"><strong>v0.30.0</strong> — 출고 검수 특이사항·무상 보증/A/S 안내 문구(1,000자) 기본 저장 및 재사용 상용구 관리·<code>TS-38</code>(총 99종) 확장</li>
+      <li style="margin-bottom:8px;"><strong>v0.29.0</strong> — 출고 검수 체크리스트 12개 전 항목 한/영 자주 쓰는 메모 프리셋 5종(드롭다운+자동완성)·<code>빈 메모 대표값 채우기</code> 및 <code>TS-37</code>(총 97종) 확장</li>
+      <li style="margin-bottom:8px;"><strong>v0.28.0</strong> — 출고 검수 체크리스트 내장 프리셋 6종·사용자 맞춤 프리셋 저장, <code>정상</code>/<code>해당없음</code>/<code>불량</code>/<code>대기</code> 다중 상태 일괄 변경 및 <code>TS-36</code>(총 95종) 확장</li>
+      <li style="margin-bottom:8px;"><strong>v0.27.0</strong> — 다중 저장장치(NVMe/SATA/HDD) 자동 감지 및 <code>Windows 설치됨</code> OS 디스크 우선 정렬·별도 분리 표기(UI·A4/TXT)·<code>TS-35</code>(총 93종) 확장</li>
+      <li style="margin-bottom:8px;"><strong>v0.26.0</strong> — PC 판매점 전용 <code>출고 검수서</code> 탭 신설(자동 스캔 사양·점수 기입, 매장/고객 정보, 12개 체크리스트, 최종 출고 판정, A4 확인서 인쇄)·<code>TS-34</code>(총 91종) 확장</li>
+      <li style="margin-bottom:8px;"><strong>v0.25.0</strong> — 12종 다중 교차 PC 환경 관계 판정 엔진(<code>evaluateEnvironmentRelationships</code>) 및 요약 뷰·MD/HTML/쉬운 요약 반영·<code>TS-33</code>(총 89종) 확장</li>
+      <li style="margin-bottom:8px;"><strong>v0.24.0</strong> — 진단 결과 원클릭 인쇄·쉬운 요약(<code>.txt</code>) 저장, <code>DiagnosticHeaderToolbar</code>·<code>DiagnosticStabilizeCard</code> 분리 및 <code>TS-32</code>(총 87종) 확장</li>
+      <li style="margin-bottom:8px;"><strong>v0.23.0</strong> — 상단 <code>간단</code> / <code>전문가</code> 모드 전환 토글 신설(간단 모드 기본) 및 <code>TS-31</code>(총 85종) 단위 테스트 확장</li>
+      <li style="margin-bottom:8px;"><strong>v0.14.0~v0.22.0</strong> — PC 환경 맞춤 오진 방지(타사 백신/Code 45), 일괄 복구 전 자동 백업·원클릭 롤백, WinPE EFI/BCD 재구축 및 타사 드라이버 백업/일괄 제거/원클릭 복원, BSOD↔드라이버 매칭, GPO/MDM/Intune/Entra ID 정책 잠금(2단계 개별 해제·사유 메모·감사 이력), 이동식/하이브 JSON·CSV·HTML 입출력·비교 및 요약 우선 뷰·패널 모듈 분리(<code>TS-12</code>~<code>TS-30</code>, 83종 단위 테스트)</li>
       <li style="margin-bottom:8px;"><strong>v0.13.0</strong> — 오류 처리 후 자동 재부팅 시작 시 <strong>"앱 오류 수집 중" 전용 팝업 창(<code>POST_REBOOT_COLLECTION</code>)</strong> 신설(부팅 동기 감지, 실시간 4단계 진행률·8대 영역 수집 현황, 대기 건너뛰기, 백그라운드 숨기기/재열기, 전후 비교 요약 및 36종 단위 테스트)</li>
       <li style="margin-bottom:8px;"><strong>v0.12.6</strong> — <code>REBOOT_GUIDANCE</code> 모달 모듈 로딩 오류 해결(핵심 셸 모달 정적 번들링 전환, <code>normalizeRebootResumeSession</code> 세션 안전 정규화 및 34종 단위 테스트)</li>
       <li style="margin-bottom:8px;"><strong>v0.12.5</strong> — WinPE 자동 스캔 즉시 종료 및 거짓 정상 표시 수정(쓰기 가능 RAMDisk Temp 실측, Tauri 네이티브 <code>run_cmd</code>, CMD OS 드라이브 탐색, 8대 영역 CMD 오프라인 진단 엔진, 부트스트랩 선대기·프로브 실패 경고 표출)</li>

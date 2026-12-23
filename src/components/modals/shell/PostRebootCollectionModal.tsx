@@ -292,13 +292,17 @@ export const PostRebootCollectionModal: React.FC<PostRebootCollectionModalProps>
       {/* Body */}
       <div className="p-6 space-y-4 overflow-y-auto custom-scrollbar flex-1">
         {/* 4-Step Progress Rail */}
-        <div className="grid grid-cols-4 gap-2">
+        <div data-testid="post-reboot-step-rail" className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           {steps.map((step, idx) => (
             <div
               key={step.id}
               className={`px-3 py-2 rounded-xl border text-xs transition-colors ${
                 step.active
-                  ? isLight
+                  ? state.stage === 'error'
+                    ? isLight
+                      ? 'bg-rose-50 border-rose-400 text-rose-950 font-bold'
+                      : 'bg-rose-950/45 border-rose-500/50 text-rose-100 font-bold'
+                    : isLight
                     ? 'bg-indigo-50 border-indigo-400 text-indigo-950 font-bold'
                     : 'bg-indigo-950/45 border-indigo-500/50 text-indigo-100 font-bold'
                   : step.done
@@ -310,8 +314,37 @@ export const PostRebootCollectionModal: React.FC<PostRebootCollectionModalProps>
                   : 'bg-slate-950/40 border-white/10 text-slate-400'
               }`}
             >
-              <div className="font-mono tabular-nums text-[10px] opacity-75">
-                {`0${idx + 1}`}
+              <div className="flex items-center justify-between gap-1.5 font-mono tabular-nums text-[10px] opacity-85">
+                <span>
+                  {`0${idx + 1} · ${
+                    step.active
+                      ? state.stage === 'error'
+                        ? isKo
+                          ? '확인 필요'
+                          : 'Attention'
+                        : isKo
+                        ? '진행 중'
+                        : 'Active'
+                      : step.done
+                      ? isKo
+                        ? '완료'
+                        : 'Done'
+                      : isKo
+                      ? '대기'
+                      : 'Queued'
+                  }`}
+                </span>
+                {step.active ? (
+                  state.stage === 'error' ? (
+                    <AlertTriangle className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+                  ) : (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-500 shrink-0" />
+                  )
+                ) : step.done ? (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                ) : (
+                  <Clock className="w-3 h-3 opacity-60 shrink-0" />
+                )}
               </div>
               <div className="truncate mt-0.5">{step.label}</div>
             </div>

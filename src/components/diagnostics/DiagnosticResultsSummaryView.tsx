@@ -9,7 +9,9 @@ import {
   ShieldCheck,
   XCircle,
   AlertTriangle,
-  History
+  History,
+  Home,
+  SlidersHorizontal
 } from 'lucide-react';
 import {
   FullScanReport,
@@ -18,6 +20,16 @@ import {
   ScanIssue
 } from '@/services/windowsAutoScanner';
 import { ScanComparisonDiff } from '@/services/scanIntelligence';
+import {
+  HOME_OFFICE_EXCLUSION_CATALOG,
+  HomeOfficeExclusionPrefs,
+  HomeOfficeExclusionProfile,
+  classifyIssuesForHomeOffice,
+  loadHomeOfficeExclusionPrefs,
+  setHomeOfficeProfile,
+  subscribeHomeOfficeExclusionChange
+} from '@/services/homeOfficeExclusionService';
+import { HomeOfficeExclusionDrawer } from '@/components/diagnostics/HomeOfficeExclusionDrawer';
 
 interface FixHelpItem {
   title: string;
@@ -84,7 +96,34 @@ export const DiagnosticResultsSummaryView: React.FC<DiagnosticResultsSummaryView
   onOpenRollbackModal
 }) => {
   const env = report.environmentContext;
-  const safeBatchIssues = activeReportIssues.filter((i) => i.safeToBatch);
+  const [homeOfficePrefs, setHomeOfficePrefs] = React.useState<HomeOfficeExclusionPrefs>(() =>
+    loadHomeOfficeExclusionPrefs()
+  );
+  const [showExclusionDrawer, setShowExclusionDrawer] = React.useState(false);
+
+  React.useEffect(() => subscribeHomeOfficeExclusionChange(setHomeOfficePrefs), []);
+
+  const homeOfficeResult = React.useMemo(
+    () => classifyIssuesForHomeOffice(activeReportIssues, homeOfficePrefs),
+    [activeReportIssues, homeOfficePrefs]
+  );
+  const homeOfficeExcludedIdSet = React.useMemo(
+    () => new Set(homeOfficeResult.excluded.map((i) => i.id)),
+    [homeOfficeResult.excluded]
+  );
+  const isHomeOfficeActive =
+    homeOfficePrefs.profile !== 'off' || homeOfficeResult.excluded.length > 0;
+  const effectiveSelectedIssues = React.useMemo(
+    () =>
+      isHomeOfficeActive
+        ? selectedIssues.filter((i) => !homeOfficeExcludedIdSet.has(i.id))
+        : selectedIssues,
+    [isHomeOfficeActive, selectedIssues, homeOfficeExcludedIdSet]
+  );
+  const safeBatchIssues = homeOfficeResult.actionable.filter((i) => i.safeToBatch);
+  const displayedIssueCount = isHomeOfficeActive
+    ? homeOfficeResult.actionable.length
+    : activeReportIssues.length;
 
   return (
     <div className="space-y-4">
@@ -274,10 +313,18 @@ export const DiagnosticResultsSummaryView: React.FC<DiagnosticResultsSummaryView
           </div>
         </div>
         <div className={`p-3 rounded-xl border ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/50 border-white/10'}`}>
-          <div className={`text-[11px] ${mutedText}`}>{isKo ? '발견된 오류' : 'Active Issues'}</div>
+          <div className={`text-[11px] ${mutedText}`}>
+            {isKo
+              ? isHomeOfficeActive && homeOfficeResult.excluded.length > 0
+                ? '실사용 영향 오류'
+                : '발견된 오류'
+              : isHomeOfficeActive && homeOfficeResult.excluded.length > 0
+              ? 'Actionable Issues'
+              : 'Active Issues'}
+          </div>
           <div
             className={`text-lg font-bold font-mono tabular-nums mt-0.5 ${
-              activeReportIssues.length === 0
+              displayedIssueCount === 0
                 ? isLight
                   ? 'text-emerald-700'
                   : 'text-emerald-400'
@@ -286,13 +333,20 @@ export const DiagnosticResultsSummaryView: React.FC<DiagnosticResultsSummaryView
                 : 'text-rose-400'
             }`}
           >
-            {activeReportIssues.length}
+            {displayedIssueCount}
           </div>
+          {isHomeOfficeActive && homeOfficeResult.excluded.length > 0 && (
+            <div className={`text-[10px] font-mono tabular-nums ${mutedText}`}>
+              {isKo
+                ? `전체 ${activeReportIssues.length} · 제외 ${homeOfficeResult.excluded.length}`
+                : `${activeReportIssues.length} total · ${homeOfficeResult.excluded.length} excl.`}
+            </div>
+          )}
         </div>
         <div className={`p-3 rounded-xl border col-span-2 sm:col-span-1 ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/50 border-white/10'}`}>
           <div className={`text-[11px] ${mutedText}`}>{isKo ? '적용 선택됨' : 'Selected'}</div>
           <div className={`text-lg font-bold font-mono tabular-nums mt-0.5 ${isLight ? 'text-indigo-700' : 'text-indigo-400'}`}>
-            {selectedIssues.length}
+            {effectiveSelectedIssues.length}
           </div>
         </div>
       </div>
@@ -502,6 +556,105 @@ export const DiagnosticResultsSummaryView: React.FC<DiagnosticResultsSummaryView
           )}
         </div>
       )}
+
+      {/* Home & Office Benign Exclusion Quick-Switch Strip */}
+      <div
+        data-testid="home-office-exclusion-strip"
+        className={`p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-2.5 ${
+          isHomeOfficeActive
+            ? isLight
+              ? 'bg-teal-50/55 border-teal-200'
+              : 'bg-teal-950/25 border-teal-500/30'
+            : isLight
+            ? 'bg-slate-50 border-slate-200'
+            : 'bg-slate-950/45 border-white/10'
+        }`}
+      >
+        <div className="flex flex-wrap items-center gap-2 text-xs min-w-0">
+          <Home className={`w-4 h-4 shrink-0 ${isLight ? 'text-teal-700' : 'text-teal-400'}`} />
+          <span className="font-bold">
+            {isKo ? '가정 · 사무용 무영향 오류 분류' : 'Home & Office Benign Filter'}
+          </span>
+          <span
+            className={`px-1.5 py-0.5 rounded text-[11px] font-bold font-mono tabular-nums ${
+              homeOfficeResult.excluded.length > 0
+                ? isLight
+                  ? 'bg-teal-100 text-teal-800'
+                  : 'bg-teal-900/60 text-teal-300'
+                : homeOfficeResult.candidatesInReport.length > 0
+                ? isLight
+                  ? 'bg-indigo-100 text-indigo-800'
+                  : 'bg-indigo-900/50 text-indigo-300'
+                : isLight
+                ? 'bg-slate-200 text-slate-700'
+                : 'bg-white/10 text-slate-300'
+            }`}
+          >
+            {isHomeOfficeActive
+              ? isKo
+                ? `무영향 제외 ${homeOfficeResult.excluded.length}건 · 실사용 영향 ${homeOfficeResult.actionable.length}건${
+                    homeOfficeResult.guarded.length > 0
+                      ? ` (연관 오류 보호 ${homeOfficeResult.guarded.length}건)`
+                      : ''
+                  }`
+                : `${homeOfficeResult.excluded.length} benign · ${homeOfficeResult.actionable.length} actionable${
+                    homeOfficeResult.guarded.length > 0
+                      ? ` (${homeOfficeResult.guarded.length} guarded)`
+                      : ''
+                  }`
+              : homeOfficeResult.candidatesInReport.length > 0
+              ? isKo
+                ? `제외 후보 ${homeOfficeResult.candidatesInReport.length}건 감지됨`
+                : `${homeOfficeResult.candidatesInReport.length} candidate(s) detected`
+              : isKo
+              ? `엄선 ${HOME_OFFICE_EXCLUSION_CATALOG.length}종`
+              : `${HOME_OFFICE_EXCLUSION_CATALOG.length} curated rules`}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(
+            [
+              { id: 'off', labelKo: '전체 보기', labelEn: 'All' },
+              { id: 'home_office', labelKo: '가정·사무용 권장', labelEn: 'Home & Office' },
+              { id: 'home', labelKo: '가정용 전용', labelEn: 'Home PC' }
+            ] as Array<{ id: HomeOfficeExclusionProfile; labelKo: string; labelEn: string }>
+          ).map((opt) => {
+            const active = homeOfficePrefs.profile === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={active}
+                data-testid={`summary-ho-profile-${opt.id}`}
+                onClick={() => setHomeOfficeProfile(opt.id)}
+                className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${
+                  active
+                    ? 'bg-teal-600 border-teal-600 text-white'
+                    : isLight
+                    ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                    : 'bg-white/5 border-white/15 text-slate-300 hover:bg-white/10'
+                }`}
+              >
+                {isKo ? opt.labelKo : opt.labelEn}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            data-testid="open-home-office-drawer-btn"
+            onClick={() => setShowExclusionDrawer(true)}
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${
+              isLight
+                ? 'bg-white border-teal-300 text-teal-800 hover:bg-teal-50'
+                : 'bg-teal-950/40 border-teal-500/35 text-teal-200 hover:bg-teal-900/40'
+            }`}
+          >
+            <SlidersHorizontal className="w-3 h-3" />
+            <span>{isKo ? '제외 항목 관리' : 'Manage'}</span>
+          </button>
+        </div>
+      </div>
 
       {/* Before/After Scan Comparison Diff Strip */}
       {activeComparisonDiff && (
@@ -721,7 +874,11 @@ export const DiagnosticResultsSummaryView: React.FC<DiagnosticResultsSummaryView
                 <Layers className={`w-4 h-4 shrink-0 ${isLight ? 'text-indigo-700' : 'text-indigo-400'}`} />
                 <h3 className="text-xs font-bold">
                   {isKo
-                    ? `우선 요약: 감지된 문제 ${activeReportIssues.length}건 (자동 안전 복구 가능 ${safeBatchIssues.length}건)`
+                    ? isHomeOfficeActive && homeOfficeResult.excluded.length > 0
+                      ? `우선 요약: 실사용 영향 ${homeOfficeResult.actionable.length}건 · 가정·사무용 무영향 제외 ${homeOfficeResult.excluded.length}건 (자동 안전 복구 가능 ${safeBatchIssues.length}건)`
+                      : `우선 요약: 감지된 문제 ${activeReportIssues.length}건 (자동 안전 복구 가능 ${safeBatchIssues.length}건)`
+                    : isHomeOfficeActive && homeOfficeResult.excluded.length > 0
+                    ? `Executive Summary: ${homeOfficeResult.actionable.length} Actionable · ${homeOfficeResult.excluded.length} Benign Excluded (${safeBatchIssues.length} Safe to Batch)`
                     : `Executive Summary: ${activeReportIssues.length} Active Issue(s) (${safeBatchIssues.length} Safe to Batch)`}
                 </h3>
               </div>
@@ -755,18 +912,18 @@ export const DiagnosticResultsSummaryView: React.FC<DiagnosticResultsSummaryView
                 <ListChecks className="w-3.5 h-3.5" />
                 <span>{isKo ? '상세 문제 · 8대 영역 전체 보기' : 'Inspect All Details'}</span>
               </button>
-              {selectedIssues.length > 0 && (
+              {effectiveSelectedIssues.length > 0 && (
                 <button
                   type="button"
                   disabled={isBusy || isExecuting}
-                  onClick={() => onApplyAndVerify(selectedIssues)}
+                  onClick={() => onApplyAndVerify(effectiveSelectedIssues)}
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 min-h-[36px] rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   <span>
                     {isKo
-                      ? `안전 백업 후 선택 ${selectedIssues.length}개 복구`
-                      : `Backup & Apply ${selectedIssues.length} Fix(es)`}
+                      ? `안전 백업 후 선택 ${effectiveSelectedIssues.length}개 복구`
+                      : `Backup & Apply ${effectiveSelectedIssues.length} Fix(es)`}
                   </span>
                 </button>
               )}
@@ -778,7 +935,11 @@ export const DiagnosticResultsSummaryView: React.FC<DiagnosticResultsSummaryView
             <div className="space-y-2 pt-1">
               {report.rootCauseClusters.map((cluster) => {
                 const clusterBatchIssues = activeReportIssues
-                  .filter((iss) => cluster.safeBatchIssueIds.includes(iss.id))
+                  .filter(
+                    (iss) =>
+                      cluster.safeBatchIssueIds.includes(iss.id) &&
+                      (!isHomeOfficeActive || !homeOfficeExcludedIdSet.has(iss.id))
+                  )
                   .sort((a, b) => cluster.safeBatchIssueIds.indexOf(a.id) - cluster.safeBatchIssueIds.indexOf(b.id));
 
                 return (
@@ -903,6 +1064,15 @@ export const DiagnosticResultsSummaryView: React.FC<DiagnosticResultsSummaryView
           </div>
         </div>
       )}
+
+      <HomeOfficeExclusionDrawer
+        isOpen={showExclusionDrawer}
+        onClose={() => setShowExclusionDrawer(false)}
+        isLight={isLight}
+        isKo={isKo}
+        prefs={homeOfficePrefs}
+        reportIssues={activeReportIssues}
+      />
     </div>
   );
 };

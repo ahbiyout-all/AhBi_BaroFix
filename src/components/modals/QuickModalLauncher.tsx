@@ -13,7 +13,8 @@ import {
   Wrench,
   BookOpen,
   Play,
-  HelpCircle
+  HelpCircle,
+  Settings
 } from 'lucide-react';
 
 interface QuickModalLauncherProps {
@@ -76,6 +77,17 @@ const MODAL_ITEMS: ModalItem[] = [
     badgeEn: 'UPDATER',
     color: 'text-indigo-400 bg-indigo-500/10 border-indigo-500/30',
     icon: <RotateCcw className="w-4 h-4" />
+  },
+  {
+    id: 'SETTINGS',
+    titleKo: '환경 설정 · 매장 도장/사인 이미지 관리',
+    titleEn: 'Settings & Shop Stamp/Signature',
+    descKo: '컴퓨터 가게 도장(직인)·담당자 사인 사진 업로드/미리보기 및 매장 기본 정보·언어·테마 설정',
+    descEn: 'Upload and preview shop stamp/signature images, shop profile defaults, and app preferences',
+    badgeKo: '설정',
+    badgeEn: 'SETTINGS',
+    color: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30',
+    icon: <Settings className="w-4 h-4" />
   }
 ];
 

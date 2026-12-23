@@ -41,16 +41,70 @@ export const DiagnosticScanProgressPanel: React.FC<DiagnosticScanProgressPanelPr
   if (phase === 'applying') {
     if (!applyProgress) return null;
     const pct = Math.round((applyProgress.currentIndex / Math.max(1, applyProgress.totalCount)) * 100);
+    const applySteps = [
+      {
+        id: 'backup',
+        num: '01',
+        label: isKo ? '사전 복원 백업' : 'Pre-Fix Backup',
+        done: applyProgress.currentIndex >= 1,
+        active: applyProgress.currentIndex === 0
+      },
+      {
+        id: 'apply',
+        num: '02',
+        label: isKo
+          ? `순차 복구 적용 (${applyProgress.currentIndex}/${applyProgress.totalCount})`
+          : `Applying (${applyProgress.currentIndex}/${applyProgress.totalCount})`,
+        done: applyProgress.currentIndex >= applyProgress.totalCount,
+        active: applyProgress.currentIndex >= 1 && applyProgress.currentIndex < applyProgress.totalCount
+      },
+      {
+        id: 'finalize',
+        num: '03',
+        label: isKo ? '반영 · 검증 준비' : 'Finalize & Verify',
+        done: false,
+        active: applyProgress.currentIndex >= applyProgress.totalCount
+      }
+    ];
     return (
       <div
         role="status"
         aria-live="polite"
-        className={`p-4 rounded-xl border space-y-2.5 ${
+        className={`p-4 rounded-xl border space-y-3 ${
           isLight
             ? 'bg-indigo-50/70 border-indigo-300 text-indigo-950'
             : 'bg-indigo-950/35 border-indigo-500/35 text-indigo-100'
         }`}
       >
+        <div data-testid="diagnostic-step-progress-rail" className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          {applySteps.map((st) => (
+            <div
+              key={st.id}
+              className={`px-3 py-2 rounded-lg border text-[11px] flex items-center justify-between gap-2 ${
+                st.active
+                  ? isLight
+                    ? 'bg-white border-indigo-400 text-indigo-950 font-bold'
+                    : 'bg-indigo-950/60 border-indigo-400/50 text-white font-bold'
+                  : st.done
+                  ? isLight
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-900 font-semibold'
+                    : 'bg-emerald-950/40 border-emerald-500/35 text-emerald-200 font-semibold'
+                  : isLight
+                  ? 'bg-white/60 border-slate-200 text-slate-500'
+                  : 'bg-slate-900/50 border-white/10 text-slate-400'
+              }`}
+            >
+              <span className="truncate">{`${st.num}. ${st.label}`}</span>
+              {st.active ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-500 shrink-0" />
+              ) : st.done ? (
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+              ) : (
+                <Clock className="w-3.5 h-3.5 opacity-55 shrink-0" />
+              )}
+            </div>
+          ))}
+        </div>
         <div className="flex items-center justify-between gap-2 text-xs font-semibold">
           <span className="inline-flex items-center gap-2 min-w-0">
             <Loader2 className="w-4 h-4 animate-spin text-indigo-500 shrink-0" />
@@ -59,15 +113,20 @@ export const DiagnosticScanProgressPanel: React.FC<DiagnosticScanProgressPanelPr
             </span>
           </span>
           <span className="font-mono tabular-nums shrink-0">
-            {applyProgress.currentIndex}/{applyProgress.totalCount}
+            {`${pct}% · ${applyProgress.currentIndex}/${applyProgress.totalCount}`}
           </span>
         </div>
         <div className={`w-full h-2 rounded-full overflow-hidden ${isLight ? 'bg-indigo-200' : 'bg-white/10'}`}>
           <div
             className="h-full bg-indigo-500 transition-all duration-150"
-            style={{ width: `${pct}%` }}
+            style={{ width: `${Math.max(6, pct)}%` }}
           />
         </div>
+        <p className={`text-[11px] ${mutedText}`}>
+          {isKo
+            ? '선택된 복구 명령을 순서대로 실행하고 있습니다. 완료 전까지 창을 닫거나 전원을 끄지 마세요.'
+            : 'Applying selected fixes sequentially. Keep this window open until completion.'}
+        </p>
       </div>
     );
   }
@@ -87,6 +146,75 @@ export const DiagnosticScanProgressPanel: React.FC<DiagnosticScanProgressPanelPr
   const orderedTargets = scanningDomainsOrder.length > 0 ? scanningDomainsOrder : selectedDomains;
   const completedByDomain = new Map(streamingDomains.map((sd) => [sd.domain, sd]));
 
+  const allDomainsCompleted =
+    scanProgress.totalCount > 0 && scanProgress.completedCount >= scanProgress.totalCount;
+  const hasDomainProgress = streamingDomains.length > 0 || scanProgress.percent >= 12;
+
+  const scanSteps =
+    phase === 'verifying'
+      ? [
+          {
+            id: 'baseline',
+            num: '01',
+            label: isKo ? '기준선 · 서비스 준비' : 'Load Baseline',
+            done: hasDomainProgress,
+            active: !hasDomainProgress
+          },
+          {
+            id: 'rescan',
+            num: '02',
+            label: isKo
+              ? `영역 재검증 (${scanProgress.completedCount}/${scanProgress.totalCount})`
+              : `Rescan (${scanProgress.completedCount}/${scanProgress.totalCount})`,
+            done: allDomainsCompleted,
+            active: hasDomainProgress && !allDomainsCompleted
+          },
+          {
+            id: 'compare',
+            num: '03',
+            label: isKo ? '전후 비교 확정' : 'Compare & Finalize',
+            done: false,
+            active: allDomainsCompleted
+          }
+        ]
+      : [
+          {
+            id: 'probe',
+            num: '01',
+            label: isKo ? '환경 · OS 프로브' : 'OS & Env Probe',
+            done: hasDomainProgress,
+            active: !hasDomainProgress
+          },
+          {
+            id: 'domains',
+            num: '02',
+            label: isKo
+              ? `영역 병렬 스캔 (${scanProgress.completedCount}/${scanProgress.totalCount})`
+              : `Scan (${scanProgress.completedCount}/${scanProgress.totalCount})`,
+            done: allDomainsCompleted,
+            active: hasDomainProgress && !allDomainsCompleted
+          },
+          {
+            id: 'cluster',
+            num: '03',
+            label: isKo ? '관계 · 보고서 집계' : 'Analyze & Report',
+            done: false,
+            active: allDomainsCompleted
+          }
+        ];
+
+  const scanStageHint = !hasDomainProgress
+    ? isKo
+      ? 'OS 빌드, 대상 드라이브, 타사 보안 제품 및 재부팅 대기 상태를 확인하고 있습니다.'
+      : 'Probing OS build, target drive, security suite, and pending reboot flags.'
+    : !allDomainsCompleted
+    ? isKo
+      ? `현재 ${activeNames || '선택 영역'} 점검을 진행 중이며, 완료된 영역은 아래 카드에 실시간으로 표시됩니다.`
+      : `Scanning ${activeNames || 'selected domains'}; completed areas stream below in real time.`
+    : isKo
+    ? '영역별 교차 관계·근본 원인 클러스터링 및 최종 진단 보고서를 생성하고 있습니다.'
+    : 'Correlating environment relationships and assembling the diagnostic report.';
+
   return (
     <div
       role="status"
@@ -95,6 +223,36 @@ export const DiagnosticScanProgressPanel: React.FC<DiagnosticScanProgressPanelPr
         isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/70 border-white/10'
       }`}
     >
+      <div data-testid="diagnostic-step-progress-rail" className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        {scanSteps.map((st) => (
+          <div
+            key={st.id}
+            className={`px-3 py-2 rounded-lg border text-[11px] flex items-center justify-between gap-2 ${
+              st.active
+                ? isLight
+                  ? 'bg-white border-emerald-400 text-slate-950 font-bold'
+                  : 'bg-emerald-950/40 border-emerald-400/50 text-white font-bold'
+                : st.done
+                ? isLight
+                  ? 'bg-emerald-50 border-emerald-300 text-emerald-900 font-semibold'
+                  : 'bg-emerald-950/30 border-emerald-500/35 text-emerald-200 font-semibold'
+                : isLight
+                ? 'bg-white/70 border-slate-200 text-slate-500'
+                : 'bg-slate-900/50 border-white/10 text-slate-400'
+            }`}
+          >
+            <span className="truncate">{`${st.num}. ${st.label}`}</span>
+            {st.active ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-500 shrink-0" />
+            ) : st.done ? (
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+            ) : (
+              <Clock className="w-3.5 h-3.5 opacity-55 shrink-0" />
+            )}
+          </div>
+        ))}
+      </div>
+
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <span className="inline-flex items-center gap-2 font-semibold min-w-0">
           <Loader2 className="w-4 h-4 animate-spin text-emerald-500 shrink-0" />
@@ -126,6 +284,8 @@ export const DiagnosticScanProgressPanel: React.FC<DiagnosticScanProgressPanelPr
           style={{ width: `${Math.max(8, scanProgress.percent)}%` }}
         />
       </div>
+
+      <p className={`text-[11px] ${mutedText}`}>{scanStageHint}</p>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-1">
         {orderedTargets.map((domId) => {

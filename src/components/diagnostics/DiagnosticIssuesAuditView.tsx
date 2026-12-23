@@ -9,6 +9,7 @@ import {
   Copy,
   EyeOff,
   HelpCircle,
+  Home,
   Info,
   Loader2,
   Lock,
@@ -17,6 +18,7 @@ import {
   RotateCcw,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
   Terminal,
   Unlock,
   X
@@ -41,7 +43,21 @@ import {
   WizardIssueRecord
 } from '@/services/wizardKnowledgeService';
 import type { HelpItem } from '@/constants/helpData';
+import {
+  diagnoseFixFailure,
+  getFixExecutionFailure
+} from '@/services/fixFailureDiagnosisService';
+import FixFailureDiagnosisCard from '@/components/diagnostics/FixFailureDiagnosisCard';
 import type { PolicyLockOverrideEntry } from '@/services/environmentContextService';
+import {
+  HomeOfficeExclusionPrefs,
+  evaluateHomeOfficeIssueExclusion,
+  getEffectiveHomeOfficeExcludedIds,
+  getHomeOfficeExclusionMeta,
+  loadHomeOfficeExclusionPrefs,
+  subscribeHomeOfficeExclusionChange
+} from '@/services/homeOfficeExclusionService';
+import { HomeOfficeExclusionDrawer } from '@/components/diagnostics/HomeOfficeExclusionDrawer';
 
 export type IssueApplyState = 'pending' | 'applying' | 'applied' | 'failed';
 export type WizardIssueMatch = WizardIssueRecord;
@@ -181,6 +197,80 @@ export const DiagnosticIssuesAuditView: React.FC<DiagnosticIssuesAuditViewProps>
 }) => {
   const [confirmUnlockIssueId, setConfirmUnlockIssueId] = React.useState<string | null>(null);
   const [unlockReasonNote, setUnlockReasonNote] = React.useState<string>('');
+  const [homeOfficePrefs, setHomeOfficePrefs] = React.useState<HomeOfficeExclusionPrefs>(() =>
+    loadHomeOfficeExclusionPrefs()
+  );
+  const [homeOfficeFilter, setHomeOfficeFilter] = React.useState<'all' | 'actionable' | 'benign'>('all');
+  const [showExclusionDrawer, setShowExclusionDrawer] = React.useState(false);
+
+  React.useEffect(() => subscribeHomeOfficeExclusionChange(setHomeOfficePrefs), []);
+
+  const homeOfficeExcludedIds = React.useMemo(
+    () => getEffectiveHomeOfficeExcludedIds(homeOfficePrefs),
+    [homeOfficePrefs]
+  );
+  const isHomeOfficeActive =
+    homeOfficePrefs.profile !== 'off' || homeOfficePrefs.enabledIds.length > 0;
+
+  const benignPoolCount = React.useMemo(
+    () =>
+      visiblePool.filter((i) =>
+        isHomeOfficeActive
+          ? evaluateHomeOfficeIssueExclusion(i, activeReportIssues, homeOfficePrefs, homeOfficeExcludedIds).excluded
+          : !i.policyLocked && Boolean(getHomeOfficeExclusionMeta(i.id))
+      ).length,
+    [visiblePool, activeReportIssues, isHomeOfficeActive, homeOfficePrefs, homeOfficeExcludedIds]
+  );
+
+  const actionablePoolCount = React.useMemo(
+    () =>
+      visiblePool.filter((i) =>
+        isHomeOfficeActive
+          ? !evaluateHomeOfficeIssueExclusion(i, activeReportIssues, homeOfficePrefs, homeOfficeExcludedIds).excluded
+          : true
+      ).length,
+    [visiblePool, activeReportIssues, isHomeOfficeActive, homeOfficePrefs, homeOfficeExcludedIds]
+  );
+
+  const unignoredBenignIds = React.useMemo(() => {
+    const ignoredSet = new Set(ignoredIssueIds);
+    return activeReportIssues
+      .filter(
+        (i) =>
+          !ignoredSet.has(i.id) &&
+          evaluateHomeOfficeIssueExclusion(i, activeReportIssues, homeOfficePrefs, homeOfficeExcludedIds).excluded
+      )
+      .map((i) => i.id);
+  }, [activeReportIssues, homeOfficePrefs, homeOfficeExcludedIds, ignoredIssueIds]);
+
+  const displayIssues = React.useMemo(() => {
+    if (homeOfficeFilter === 'all') return filteredIssues;
+    if (homeOfficeFilter === 'benign') {
+      return filteredIssues.filter((i) =>
+        isHomeOfficeActive
+          ? evaluateHomeOfficeIssueExclusion(i, activeReportIssues, homeOfficePrefs, homeOfficeExcludedIds).excluded
+          : !i.policyLocked && Boolean(getHomeOfficeExclusionMeta(i.id))
+      );
+    }
+    return filteredIssues.filter((i) =>
+      isHomeOfficeActive
+        ? !evaluateHomeOfficeIssueExclusion(i, activeReportIssues, homeOfficePrefs, homeOfficeExcludedIds).excluded
+        : true
+    );
+  }, [filteredIssues, activeReportIssues, homeOfficeFilter, isHomeOfficeActive, homeOfficePrefs, homeOfficeExcludedIds]);
+
+  const handleApplyToIgnored = React.useCallback(
+    (issueIds: string[]) => {
+      const ignoredSet = new Set(ignoredIssueIds);
+      for (const id of issueIds) {
+        if (!ignoredSet.has(id)) {
+          onToggleIgnore(id);
+        }
+      }
+    },
+    [ignoredIssueIds, onToggleIgnore]
+  );
+
   return (
     <div className="space-y-4">
       {/* BSOD BugCheck Stop Codes & Extracted Event Error Codes Panel */}
@@ -719,11 +809,88 @@ export const DiagnosticIssuesAuditView: React.FC<DiagnosticIssuesAuditViewProps>
                 })}
               </div>
             </div>
+            <div
+              data-testid="home-office-audit-filter"
+              className="flex flex-wrap items-center justify-between gap-2 pt-1"
+            >
+              <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={isKo ? '가정·사무용 무영향 분류 필터' : 'Home/Office Benign Filter'}>
+                <span className={`inline-flex items-center gap-1 text-[11px] font-semibold mr-1 ${mutedText}`}>
+                  <Home className="w-3.5 h-3.5 text-teal-500" />
+                  <span>{isKo ? '가정·사무용 분류' : 'Home/Office'}</span>
+                </span>
+                {(
+                  [
+                    { id: 'all', labelKo: '전체', labelEn: 'All', count: visiblePool.length },
+                    { id: 'actionable', labelKo: '실사용 영향', labelEn: 'Actionable', count: actionablePoolCount },
+                    {
+                      id: 'benign',
+                      labelKo: isHomeOfficeActive ? '무영향 제외됨' : '무영향 후보',
+                      labelEn: isHomeOfficeActive ? 'Benign Excluded' : 'Benign Candidates',
+                      count: benignPoolCount
+                    }
+                  ] as const
+                ).map((item) => {
+                  const active = homeOfficeFilter === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setHomeOfficeFilter(item.id)}
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-teal-600 border-teal-600 text-white'
+                          : isLight
+                          ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                          : 'bg-white/5 border-white/15 text-slate-300 hover:bg-white/10'
+                      }`}
+                    >
+                      <span>{isKo ? item.labelKo : item.labelEn}</span>
+                      <span className="ml-1 opacity-75 font-mono tabular-nums">{item.count}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {!showIgnored && unignoredBenignIds.length > 0 && (
+                  <button
+                    type="button"
+                    data-testid="audit-move-benign-ignored-btn"
+                    onClick={() => handleApplyToIgnored(unignoredBenignIds)}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                      isLight
+                        ? 'bg-teal-50 border-teal-300 text-teal-800 hover:bg-teal-100'
+                        : 'bg-teal-950/45 border-teal-500/35 text-teal-200 hover:bg-teal-900/50'
+                    }`}
+                  >
+                    <EyeOff className="w-3 h-3" />
+                    <span>
+                      {isKo
+                        ? `무영향 ${unignoredBenignIds.length}건 무시로 이동`
+                        : `Ignore ${unignoredBenignIds.length} benign`}
+                    </span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowExclusionDrawer(true)}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                    isLight
+                      ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                      : 'bg-white/5 border-white/15 text-slate-300 hover:bg-white/10'
+                  }`}
+                >
+                  <SlidersHorizontal className="w-3 h-3" />
+                  <span>{isKo ? '제외 항목 관리' : 'Manage'}</span>
+                </button>
+              </div>
+            </div>
           </div>
 
           {/* Detected Issues List */}
           <div className="space-y-2.5">
-            {filteredIssues.length === 0 ? (
+            {displayIssues.length === 0 ? (
               <div
                 className={`p-6 rounded-xl border text-center text-xs ${
                   isLight ? 'bg-slate-50 border-slate-200 text-slate-600' : 'bg-slate-950/40 border-white/10 text-slate-400'
@@ -732,9 +899,17 @@ export const DiagnosticIssuesAuditView: React.FC<DiagnosticIssuesAuditViewProps>
                 {isKo ? '현재 필터 조건에 해당하는 항목이 없습니다.' : 'No issues match the current filters.'}
               </div>
             ) : (
-              filteredIssues.map((issue) => {
+              displayIssues.map((issue) => {
                 const isIgnored = ignoredIssueIds.includes(issue.id);
                 const isChecked = !isIgnored && selectedIssueIds.includes(issue.id);
+                const benignMeta = !issue.policyLocked ? getHomeOfficeExclusionMeta(issue.id) : null;
+                const benignDecision = evaluateHomeOfficeIssueExclusion(
+                  issue,
+                  activeReportIssues,
+                  homeOfficePrefs,
+                  homeOfficeExcludedIds
+                );
+                const isBenignExcluded = benignDecision.excluded;
                 const isPolicyUnlocked = Boolean(
                   issue.policyLocked && unlockedPolicyIssueIds.includes(issue.id)
                 );
@@ -860,6 +1035,33 @@ export const DiagnosticIssuesAuditView: React.FC<DiagnosticIssuesAuditViewProps>
                                 </span>
                               </>
                             )}
+                            {benignMeta && isBenignExcluded && (
+                              <>
+                                <span aria-hidden="true" className={mutedText}>·</span>
+                                <span
+                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                                    benignMeta.scope === 'home'
+                                      ? isLight
+                                        ? 'bg-amber-50 border-amber-200 text-amber-800'
+                                        : 'bg-amber-950/40 border-amber-500/35 text-amber-300'
+                                      : isLight
+                                      ? 'bg-teal-50 border-teal-200 text-teal-800'
+                                      : 'bg-teal-950/40 border-teal-500/35 text-teal-300'
+                                  }`}
+                                >
+                                  <Home className="w-2.5 h-2.5" />
+                                  <span>
+                                    {benignMeta.scope === 'home'
+                                      ? isKo
+                                        ? '가정용 무영향'
+                                        : 'Home Benign'
+                                      : isKo
+                                      ? '가정·사무용 무영향'
+                                      : 'Home/Office Benign'}
+                                  </span>
+                                </span>
+                              </>
+                            )}
                             <span aria-hidden="true" className={mutedText}>·</span>
                             <span className={mutedText}>
                               {domainMeta ? (isKo ? domainMeta.titleKo : domainMeta.titleEn) : issue.domain}
@@ -899,6 +1101,22 @@ export const DiagnosticIssuesAuditView: React.FC<DiagnosticIssuesAuditViewProps>
                           <p className={`text-xs leading-relaxed ${mutedText}`}>
                             {isKo ? `영향 분석: ${issue.impactKo}` : `Impact: ${issue.impactEn}`}
                           </p>
+
+                          {benignMeta && isBenignExcluded && (
+                            <p className={`text-xs font-medium ${isLight ? 'text-teal-800' : 'text-teal-300'}`}>
+                              {isKo
+                                ? `무영향 제외 사유: ${benignMeta.reasonKo}`
+                                : `Benign exclusion: ${benignMeta.reasonEn}`}
+                            </p>
+                          )}
+
+                          {benignDecision.blockedByGuard && (
+                            <p className={`text-xs font-medium ${isLight ? 'text-sky-800' : 'text-sky-300'}`}>
+                              {isKo
+                                ? `오탐 자동 보호: ${benignDecision.guardReasonKo}`
+                                : `Auto-guard active: ${benignDecision.guardReasonEn}`}
+                            </p>
+                          )}
 
                           {fixInfo && (
                             <p className={`text-xs font-medium ${isLight ? 'text-indigo-700' : 'text-indigo-300'}`}>
@@ -1112,26 +1330,50 @@ export const DiagnosticIssuesAuditView: React.FC<DiagnosticIssuesAuditViewProps>
                     {itemState === 'failed' &&
                       (() => {
                         const cmdSpec = getContextualFixCommandSpec(issue.recommendedFixKey, activeSpecCtx);
+                        const lastRec = getFixExecutionFailure(issue.recommendedFixKey);
+                        const diagnosis = diagnoseFixFailure({
+                          fixKey: issue.recommendedFixKey,
+                          outcome: 'failed',
+                          error: lastRec?.error,
+                          output: lastRec?.output,
+                          exitCode: lastRec?.exitCode,
+                          commandText: lastRec?.commandText || cmdSpec?.cmd,
+                          shell: lastRec?.shell,
+                          isAdmin: lastRec?.isAdmin,
+                          isWinPE: activeSpecCtx.isWinPE,
+                          isOfflineTarget: activeSpecCtx.isOfflineTarget,
+                          targetDrive: activeSpecCtx.targetDrive,
+                          attemptCount: lastRec?.attemptCount,
+                          fallbackReason: failedReasons[issue.id] || getFailureGuidanceReason(activeSpecCtx)
+                        });
                         return (
                           <div
                             role="alert"
-                            className={`p-3 rounded-lg border text-xs space-y-2 ${
+                            className={`p-3 rounded-lg border text-xs space-y-2.5 ${
                               isLight
-                                ? 'bg-rose-50/80 border-rose-200 text-rose-950'
-                                : 'bg-rose-950/30 border-rose-500/35 text-rose-100'
+                                ? 'bg-rose-50/70 border-rose-200 text-rose-950'
+                                : 'bg-rose-950/25 border-rose-500/35 text-rose-100'
                             }`}
                           >
                             <div className="flex items-start gap-2">
                               <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
-                              <div className="space-y-1 flex-1 min-w-0">
+                              <div className="space-y-0.5 flex-1 min-w-0">
                                 <div className="font-bold">
-                                  {isKo ? '자동 복구 실패 안내 및 수동 대처 방법' : 'Remediation Failed — Recommended Next Steps'}
+                                  {isKo ? '자동 복구 실패 진단 및 권장 조치' : 'Remediation Failed — Root-Cause Diagnosis'}
                                 </div>
-                                <p className={isLight ? 'text-rose-900' : 'text-rose-200/90'}>
+                                <p className={`text-[11px] ${isLight ? 'text-rose-900' : 'text-rose-200/90'}`}>
                                   {failedReasons[issue.id] || getFailureGuidanceReason(activeSpecCtx)}
                                 </p>
                               </div>
                             </div>
+                            <FixFailureDiagnosisCard
+                              diagnosis={diagnosis}
+                              isLight={isLight}
+                              isKo={isKo}
+                              onApplyAlternative={(altFixKey) => {
+                                void onExecuteBuiltinFix(altFixKey);
+                              }}
+                            />
                             <div className="flex flex-wrap items-center gap-1.5 pl-6">
                               {matchedGuides.length > 0 && (
                                 <button
@@ -1425,6 +1667,16 @@ export const DiagnosticIssuesAuditView: React.FC<DiagnosticIssuesAuditViewProps>
           );
         })}
       </div>
+
+      <HomeOfficeExclusionDrawer
+        isOpen={showExclusionDrawer}
+        onClose={() => setShowExclusionDrawer(false)}
+        isLight={isLight}
+        isKo={isKo}
+        prefs={homeOfficePrefs}
+        reportIssues={activeReportIssues}
+        onApplyToIgnored={handleApplyToIgnored}
+      />
     </div>
   );
 };

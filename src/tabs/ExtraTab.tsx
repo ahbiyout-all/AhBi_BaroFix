@@ -12,8 +12,10 @@ import { useModalStore } from '@/store/useModalStore';
 import { searchWizardIssues } from '@/services/wizardKnowledgeService';
 import { FIX_COMMAND_CATALOG, getContextualFixCommandSpec } from '@/services/fixCommandCatalog';
 import { getRuntimeScanContext, type FullScanReport } from '@/services/windowsAutoScanner';
-import { Columns2, Columns3, Star, History, Globe, HelpCircle, Contrast, ScanSearch, Compass, Wrench, BookOpen, RefreshCw, Play, RotateCcw, CheckCircle2, Loader2, X, ClipboardCheck } from 'lucide-react';
+import { Columns2, Columns3, Star, History, Globe, HelpCircle, Contrast, ScanSearch, Compass, Wrench, BookOpen, RefreshCw, Play, RotateCcw, CheckCircle2, Loader2, X, ClipboardCheck, Server } from 'lucide-react';
 import DeliveryReportTab from '@/tabs/DeliveryReportTab';
+import ServerInboxTab from '@/tabs/ServerInboxTab';
+import { systemApi } from '@/services/systemApi';
 import {
   RebootResumeSource,
   clearDiskResumeSession,
@@ -26,8 +28,12 @@ import {
   getAffectedDomainsForFix,
   recordFixAppliedBaseline
 } from '@/services/remediationBaselineService';
+import {
+  clearFixExecutionFailure,
+  recordFixExecutionFailure
+} from '@/services/fixFailureDiagnosisService';
 
-type ExtraFeatureTab = 'auto_scan' | 'wizard' | 'catalog' | 'favorites' | 'delivery';
+type ExtraFeatureTab = 'auto_scan' | 'wizard' | 'catalog' | 'favorites' | 'delivery' | 'server_inbox';
 type CatalogSourceFilter = 'all' | 'builtin' | 'wizard';
 
 export interface ExecuteFixOptions {
@@ -159,6 +165,7 @@ const ExtraTab: React.FC<MiscTabProps> = ({
 
   const [activeActionKey, setActiveActionKey] = React.useState<string | null>(null);
   const [latestScanReport, setLatestScanReport] = React.useState<FullScanReport | null>(null);
+  const [isInstalledEdition, setIsInstalledEdition] = React.useState<boolean>(false);
   const [featureTab, setFeatureTab] = React.useState<ExtraFeatureTab>(() => {
     const saved = safeStorage.getItem('ahbiyout_extra_feature_tab');
     if (
@@ -166,7 +173,8 @@ const ExtraTab: React.FC<MiscTabProps> = ({
       saved === 'wizard' ||
       saved === 'catalog' ||
       saved === 'favorites' ||
-      saved === 'delivery'
+      saved === 'delivery' ||
+      saved === 'server_inbox'
     ) {
       return saved;
     }
@@ -176,6 +184,21 @@ const ExtraTab: React.FC<MiscTabProps> = ({
     setFeatureTab(tab);
     safeStorage.setItem('ahbiyout_extra_feature_tab', tab);
   }, []);
+
+  React.useEffect(() => {
+    let alive = true;
+    void systemApi.getAppEdition().then((ed) => {
+      if (!alive) return;
+      const installed = Boolean(ed?.isInstalledEdition);
+      setIsInstalledEdition(installed);
+      if (!installed && featureTab === 'server_inbox') {
+        handleSelectFeatureTab('auto_scan');
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, [featureTab, handleSelectFeatureTab]);
 
   React.useEffect(() => {
     if (!postRebootContinueRequest) return;
@@ -2004,6 +2027,16 @@ const ExtraTab: React.FC<MiscTabProps> = ({
           ? `${runtimeCtx.targetDrive} 오프라인/WinPE 대상에서는 실행 중인 서비스·레지스트리·시스템 정책 변경('${itemTitle}')이 제한됩니다. 해당 Windows(${runtimeCtx.targetDrive})로 부팅한 뒤 실행해 주세요.`
           : `'${itemTitle}' requires a booted Windows OS and is blocked on offline target ${runtimeCtx.targetDrive} (WinPE/Multi-Boot) to protect the active host.`;
       setFixStatus(key, { status: 'error', timestamp: endTime, message: offlineBlockMsg });
+      recordFixExecutionFailure({
+        fixKey: key,
+        error: offlineBlockMsg,
+        commandText: contextualSpec?.cmd,
+        shell: 'action',
+        isAdmin: useAppStore.getState().isAdmin,
+        isWinPE: runtimeCtx.isWinPE,
+        isOfflineTarget: runtimeCtx.isOfflineTarget,
+        targetDrive: runtimeCtx.targetDrive
+      });
       setStatusBanner({
         id: `${key}-${Date.now()}`,
         fixKey: key,
@@ -2067,6 +2100,7 @@ const ExtraTab: React.FC<MiscTabProps> = ({
           window.dispatchEvent(new CustomEvent('ahbi-network-restored', { detail: { fixKey: key } }));
         }
         const needsReboot = doesFixRequireReboot(key, resOutput);
+        clearFixExecutionFailure(key);
         recordFixAppliedBaseline(key);
         setFixStatus(key, { status: 'success', timestamp: endTime });
         setStatusBanner({
@@ -2088,14 +2122,13 @@ const ExtraTab: React.FC<MiscTabProps> = ({
         if (needsReboot && !options?.skipAutoRebootPrompt) {
           const titles = getFixDisplayTitles(key);
           const source: RebootResumeSource =
-            options?.sourceOverride || (featureTab === 'delivery' ? 'manual' : featureTab);
+            options?.sourceOverride ||
+            (featureTab === 'delivery' || featureTab === 'server_inbox' ? 'manual' : featureTab);
           const affectedDomains = getAffectedDomainsForFix(key);
           const session = createRebootResumeSession({
             source,
             featureTab:
-              affectedDomains.length > 0
-                ? 'auto_scan'
-                : featureTab === 'delivery'
+              affectedDomains.length > 0 || featureTab === 'delivery' || featureTab === 'server_inbox'
                 ? 'auto_scan'
                 : featureTab,
             targetDrive,
@@ -2136,6 +2169,17 @@ const ExtraTab: React.FC<MiscTabProps> = ({
         return true;
       } else {
         const errMsg = res?.error || (lang === 'KO' ? '권한 부족 또는 시스템 정책으로 인해 실패했습니다.' : 'Action failed due to permissions or policy.');
+        recordFixExecutionFailure({
+          fixKey: key,
+          error: hasResultObj ? res.error : undefined,
+          output: resOutput,
+          exitCode: hasResultObj && typeof (res as any).exitCode === 'number' ? (res as any).exitCode : null,
+          commandText: contextualSpec?.cmd || catalogFallback?.cmd,
+          isAdmin: useAppStore.getState().isAdmin,
+          isWinPE: runtimeCtx.isWinPE,
+          isOfflineTarget: runtimeCtx.isOfflineTarget,
+          targetDrive: runtimeCtx.targetDrive
+        });
         setFixStatus(key, { status: 'error', timestamp: endTime, message: errMsg });
         setStatusBanner({
           id: `${key}-${Date.now()}`,
@@ -2150,6 +2194,15 @@ const ExtraTab: React.FC<MiscTabProps> = ({
     } catch (err) {
       const endTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
       const errMsg = err instanceof Error ? err.message : String(err);
+      recordFixExecutionFailure({
+        fixKey: key,
+        error: errMsg,
+        commandText: contextualSpec?.cmd || catalogFallback?.cmd,
+        isAdmin: useAppStore.getState().isAdmin,
+        isWinPE: runtimeCtx.isWinPE,
+        isOfflineTarget: runtimeCtx.isOfflineTarget,
+        targetDrive: runtimeCtx.targetDrive
+      });
       setFixStatus(key, { status: 'error', timestamp: endTime, message: errMsg });
       setStatusBanner({
         id: `${key}-${Date.now()}`,
@@ -2343,7 +2396,17 @@ const ExtraTab: React.FC<MiscTabProps> = ({
       labelKo: '출고 검수서',
       labelEn: 'Delivery Report',
       icon: <ClipboardCheck className="w-4 h-4 shrink-0" />
-    }
+    },
+    ...(isInstalledEdition
+      ? [
+          {
+            id: 'server_inbox' as ExtraFeatureTab,
+            labelKo: '서버 수신함',
+            labelEn: 'Server Inbox',
+            icon: <Server className="w-4 h-4 shrink-0" />
+          }
+        ]
+      : [])
   ];
 
   return (
@@ -3314,6 +3377,17 @@ const ExtraTab: React.FC<MiscTabProps> = ({
           latestScanReport={latestScanReport}
         />
       </div>
+
+      {/* Tab 6 (Install Edition ONLY): LAN Report Server Receiver & Inbox */}
+      {isInstalledEdition && featureTab === 'server_inbox' && (
+        <div
+          role="tabpanel"
+          id="feature-panel-server_inbox"
+          aria-labelledby="feature-tab-server_inbox"
+        >
+          <ServerInboxTab lang={lang} isLight={isLight} />
+        </div>
+      )}
     </div>
   );
 };

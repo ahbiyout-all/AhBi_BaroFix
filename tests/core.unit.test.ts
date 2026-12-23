@@ -8,6 +8,16 @@ import path from 'node:path';
 
 import { escapePsString, getPowerShellCommandForAction } from '@/services/powerShellCommands';
 import {
+  clearFixExecutionFailure,
+  diagnoseFixFailure,
+  extractDiagnosticErrorCode,
+  getAlternativeFixesForKey,
+  getFixExecutionFailure,
+  recordFixExecutionFailure,
+  recordRawCommandFailure,
+  resetFixExecutionFailures
+} from '@/services/fixFailureDiagnosisService';
+import {
   getEffectiveDomainEventCutoff,
   hydrateRemediationBaselineFromDisk,
   readRemediationBaseline,
@@ -57,11 +67,16 @@ import {
   refreshDetectedWindowsDrives
 } from '@/services/systemBootstrapper';
 import {
+  REBOOT_RESUME_RUNONCE_NAME,
+  REBOOT_RESUME_STARTUP_SHIM_NAME,
   REBOOT_RESUME_STORAGE_KEY,
+  REBOOT_RESUME_TASK_NAME,
   createFallbackPostRebootResumeSession,
   getStartupPostRebootCandidate,
   normalizeRebootResumeSession,
-  readLocalResumeSession
+  readLocalResumeSession,
+  registerPostRebootAutoLaunch,
+  unregisterPostRebootAutoLaunch
 } from '@/services/rebootResumeService';
 import { useAppStore } from '@/store/useAppStore';
 import { useModalStore } from '@/store/useModalStore';
@@ -146,7 +161,20 @@ import {
   formatDiagnosticSummaryText
 } from '@/services/diagnosticReportFormatter';
 import {
+  HOME_OFFICE_EXCLUSION_CATALOG,
+  classifyIssuesForHomeOffice,
+  evaluateHomeOfficeIssueExclusion,
+  getEffectiveHomeOfficeExcludedIds,
+  getHomeOfficeExclusionMeta,
+  loadHomeOfficeExclusionPrefs,
+  resetHomeOfficeExclusionPrefs,
+  setHomeOfficeProfile,
+  toggleHomeOfficeRule
+} from '@/services/homeOfficeExclusionService';
+import {
   DELIVERY_CHECKLIST_PRESETS,
+  DeliveryNumberRule,
+  advanceNumberIfMatches,
   applyBulkChecklistStatus,
   applyChecklistPreset,
   applyExcludedIdsToChecklist,
@@ -157,32 +185,57 @@ import {
   computeDeliveryVerdict,
   createDefaultDeliveryChecklist,
   createDefaultDeliveryOrder,
+  createDefaultNumberingRules,
   createDefaultShopProfile,
   deleteCustomChecklistPreset,
   deleteDeliveryRecord,
   deleteDeliveryTextTemplate,
   fillDefaultChecklistNotes,
+  filterOutUsbStorageDevices,
   formatDeliveryCertificateHtml,
   formatDeliverySummaryText,
+  formatNumberByRule,
   formatStorageSummaryLine,
   getActiveChecklistItems,
   getChecklistItemNotePresets,
+  isUsbStorageDevice,
+  issueNextNumber,
   listCustomChecklistPresets,
   listDeliveryHistory,
   listDeliveryTextTemplates,
   loadDefaultRemarks,
+  loadDeliveryNumberingRules,
   loadExcludedChecklistItemIds,
   loadShopProfile,
   parseStorageDevicesPayload,
+  previewNextNumber,
+  resetDeliveryNumberingRules,
   restoreAllExcludedChecklistItems,
+  sanitizeShopImageDataUrl,
   saveCustomChecklistPreset,
   saveDefaultRemarks,
+  saveDeliveryNumberingRules,
   saveDeliveryRecord,
   saveDeliveryTextTemplate,
   saveExcludedChecklistItemIds,
   saveShopProfile,
   toggleChecklistItemExcluded
 } from '@/services/deliveryInspectionService';
+import {
+  buildDeliveryServerPayload,
+  buildDiagnosticServerPayload,
+  buildServerBaseUrl,
+  clearPendingServerQueue,
+  enqueuePendingServerReport,
+  formatServerRecordsCsv,
+  getSessionPairingKey,
+  loadPendingServerQueue,
+  loadServerEndpoint,
+  removePendingServerQueueItem,
+  saveServerEndpoint,
+  setSessionPairingKey,
+  validateServerHost
+} from '@/services/reportServerService';
 
 const ROOT_DIR = process.cwd();
 
@@ -4159,5 +4212,1471 @@ describe('TS-40: Delivery certificate PDF export, A4 print CSS & sandboxed previ
   });
 });
 
+describe('TS-41: Report server IP settings, client sender queue & install-only sharded gzip receiver', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+    clearPendingServerQueue();
+    setSessionPairingKey('');
+  });
+
+  it('TS-41-1: validates server IP/host, persists endpoint without storing pairing key in localStorage, manages queue, and builds formula-safe CSV', () => {
+    assert.equal(validateServerHost('192.168.0.10').valid, true);
+    assert.equal(validateServerHost('shop-server.local').valid, true);
+    assert.equal(validateServerHost('http://192.168.0.10').valid, false);
+    assert.equal(validateServerHost('169.254.169.254').valid, false);
+    assert.equal(validateServerHost('999.0.0.1').valid, false);
+
+    const saved = saveServerEndpoint({ host: '192.168.10.25', port: 47820, senderLabel: 'Bench 1' });
+    assert.equal(buildServerBaseUrl(saved), 'http://192.168.10.25:47820');
+    assert.equal(loadServerEndpoint().host, '192.168.10.25');
+
+    setSessionPairingKey('shop-secret-key');
+    assert.equal(getSessionPairingKey(), 'shop-secret-key');
+    const rawStored = safeStorage.getItem('ahbi_report_server_endpoint_v1') || '';
+    assert.ok(!rawStored.includes('shop-secret-key'));
+
+    const checklist = createDefaultDeliveryChecklist();
+    const deliveryPayload = buildDeliveryServerPayload(
+      {
+        shop: createDefaultShopProfile(),
+        order: { ...createDefaultDeliveryOrder(), certificateNo: 'BF-SRV-01', customerName: '김고객' },
+        specs: {
+          osLabel: 'Win 11',
+          cpuModel: 'i5-14600K',
+          ramSummary: '32GB',
+          gpuSummary: 'RTX 4070',
+          boardModel: 'B760',
+          biosVersion: 'F2',
+          storageSummary: '1TB NVMe',
+          securityPosture: 'TPM 2.0'
+        },
+        checklist,
+        verdict: computeDeliveryVerdict(checklist)
+      },
+      true,
+      'Bench 1'
+    );
+    assert.equal(deliveryPayload.kind, 'delivery');
+    assert.equal(deliveryPayload.recordKey, 'delivery:BF-SRV-01');
+
+    // Enqueue deduplicates by kind+recordKey
+    enqueuePendingServerReport(deliveryPayload, 'offline');
+    const q = enqueuePendingServerReport(deliveryPayload, 'timeout');
+    assert.equal(q.length, 1);
+    assert.equal(q[0].attempts, 2);
+    assert.equal(removePendingServerQueueItem(q[0].queueId).length, 0);
+    assert.equal(loadPendingServerQueue().length, 0);
+
+    const diagPayload = buildDiagnosticServerPayload(
+      {
+        id: 'scan_srv_1',
+        timestamp: '2026-12-22T00:00:00.000Z',
+        scanDepth: 'quick',
+        selectedDomains: ['update_store'],
+        isLiveRuntime: false,
+        overallHealthScore: 92,
+        totalChecks: 10,
+        totalHealthy: 9,
+        durationMs: 250,
+        telemetry: {
+          osCaption: 'Windows 11 Pro',
+          osBuild: '26100',
+          uptimeHours: 2,
+          ramTotalGb: 32,
+          ramUsedPercent: 30,
+          cFreeGb: 200,
+          cTotalGb: 500,
+          cFreePercent: 40,
+          pendingReboot: false
+        },
+        domainSummaries: [],
+        bsodEvents: [],
+        diagnosticEvents: [],
+        rootCauseClusters: [],
+        issues: []
+      },
+      true
+    );
+    assert.equal(diagPayload.kind, 'diagnostic');
+    assert.equal(diagPayload.verdict, 'pass');
+
+    const csv = formatServerRecordsCsv(
+      [
+        {
+          id: 'r_1',
+          shard: '2026-12',
+          kind: 'delivery',
+          recordKey: 'delivery:BF-1',
+          revision: 1,
+          receivedAt: '2026-12-22T02:00:00.000Z',
+          sourceIp: '192.168.0.5',
+          title: '=SUM(A1:A2)',
+          verdict: 'pass',
+          score: 95,
+          summaryLine: 'ok',
+          rawBytes: 1000,
+          compressedBytes: 250
+        }
+      ],
+      true
+    );
+    assert.ok(csv.startsWith('\uFEFF'));
+    assert.ok(csv.includes('"\'=SUM(A1:A2)"'));
+  });
+
+  it('TS-41-2: gates report receiver server strictly to install edition and uses sharded gzip + scrypt auth + atomic writes', () => {
+    const mainCode = fs.readFileSync(path.join(ROOT_DIR, 'main.js'), 'utf8');
+    assert.ok(mainCode.includes('function detectAppEdition()'));
+    assert.ok(mainCode.includes('install.mode'));
+    assert.ok(mainCode.includes('zlib.gzipSync'));
+    assert.ok(mainCode.includes('writeAtomicFileSync'));
+    assert.ok(mainCode.includes('crypto.scryptSync'));
+    assert.ok(mainCode.includes('crypto.timingSafeEqual'));
+    assert.ok(mainCode.includes("status: 'duplicate'"));
+    assert.ok(mainCode.includes('resolveSafeRecordPath'));
+    assert.ok(mainCode.includes('startsWith(baseResolved + path.sep)'));
+
+    const nshCode = fs.readFileSync(path.join(ROOT_DIR, 'installer.nsh'), 'utf8');
+    assert.ok(nshCode.includes('$INSTDIR\\install.mode'));
+
+    const extraCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'tabs', 'ExtraTab.tsx'), 'utf8');
+    assert.ok(extraCode.includes('isInstalledEdition'));
+    assert.ok(extraCode.includes('server_inbox'));
+
+    const deliveryCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'tabs', 'DeliveryReportTab.tsx'), 'utf8');
+    assert.ok(deliveryCode.includes('delivery-send-server-button'));
+    assert.ok(deliveryCode.includes('delivery-server-settings-button'));
+
+    const toolbarCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticHeaderToolbar.tsx'), 'utf8');
+    assert.ok(toolbarCode.includes('diagnostics-send-server-button'));
+  });
+});
+
+describe('TS-42: Multi-tier post-reboot auto-launch hardening across Windows Update restarts', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+  });
+
+  it('TS-42-1: registers SID-based ScheduledTask + WorkingDirectory + PT6S delay, schtasks.exe fallback, UTF-16LE UAC Startup VBS shim, and cleans up all hooks', async () => {
+    const scriptsExecuted: string[] = [];
+    let mockMode: 'task' | 'schtasks' | 'shim' = 'task';
+
+    (globalThis as any).window.electron = {
+      getPath: async (name: string) =>
+        name === 'portable-file' ? '' : 'C:\\Program Files\\AhBi_BaroFix\\AhBi_BaroFix.exe',
+      runPowerShell: async (script: string) => {
+        scriptsExecuted.push(script);
+        if (script.includes('REGISTERED:ScheduledTask')) {
+          if (mockMode === 'task') return { success: true, output: 'REGISTERED:ScheduledTask|SHIM=1' };
+          if (mockMode === 'schtasks') return { success: true, output: 'REGISTERED:Schtasks|SHIM=1' };
+          return { success: true, output: 'REGISTERED:StartupShim|SHIM=1' };
+        }
+        return { success: true, output: '' };
+      }
+    };
+
+    const resTask = await registerPostRebootAutoLaunch();
+    assert.equal(resTask.success, true);
+    assert.equal(resTask.method, 'scheduled_task');
+    assert.equal(resTask.backupShimArmed, true);
+    assert.equal(resTask.exePath, 'C:\\Program Files\\AhBi_BaroFix\\AhBi_BaroFix.exe');
+
+    const regScript = scriptsExecuted[0];
+    assert.ok(!regScript.includes('$args ='), 'must not shadow PowerShell automatic $args variable');
+    assert.ok(regScript.includes('$launchArgs = "--resume-after-reboot"'));
+    assert.ok(regScript.includes('-WorkingDirectory $workDir'));
+    assert.ok(regScript.includes("Delay = 'PT6S'"));
+    assert.ok(regScript.includes('[System.Security.Principal.WindowsIdentity]::GetCurrent()'));
+    assert.ok(regScript.includes('$identity.User.Value'));
+    assert.ok(regScript.includes('schtasks.exe /Create /F /TN'));
+    assert.ok(regScript.includes('/RL HIGHEST'));
+    assert.ok(regScript.includes('[System.Text.Encoding]::Unicode'));
+    assert.ok(regScript.includes('sh.ShellExecute exePath, "--resume-after-reboot", workDir, "runas", 1'));
+    assert.ok(regScript.includes('wscript.exe //B'));
+    assert.ok(!regScript.includes('? $taskError :'), 'must remain PowerShell 5.1 compatible');
+
+    mockMode = 'schtasks';
+    const resSchtasks = await registerPostRebootAutoLaunch();
+    assert.equal(resSchtasks.success, true);
+    assert.equal(resSchtasks.method, 'schtasks');
+    assert.equal(resSchtasks.backupShimArmed, true);
+
+    mockMode = 'shim';
+    const resShim = await registerPostRebootAutoLaunch();
+    assert.equal(resShim.success, true);
+    assert.equal(resShim.method, 'startup_shim');
+    assert.equal(resShim.backupShimArmed, true);
+
+    await unregisterPostRebootAutoLaunch();
+    const unregScript = scriptsExecuted[scriptsExecuted.length - 1];
+    assert.ok(unregScript.includes(REBOOT_RESUME_TASK_NAME));
+    assert.ok(unregScript.includes(REBOOT_RESUME_RUNONCE_NAME));
+    assert.ok(unregScript.includes(REBOOT_RESUME_STARTUP_SHIM_NAME));
+    assert.ok(unregScript.includes('schtasks.exe /Delete /TN'));
+  });
+
+  it('TS-42-2: preserves resume args across UAC elevation, clears 1190 shutdown timer, persists disk state before hooks, and wires failure cleanup', () => {
+    const mainCode = fs.readFileSync(path.join(ROOT_DIR, 'main.js'), 'utf8');
+    assert.ok(mainCode.includes('cleanupPostRebootStartupHooksOnBoot'));
+    assert.ok(mainCode.includes("process.argv.includes('--resume-after-reboot')"));
+    assert.ok(mainCode.includes('$env:__COMPAT_LAYER = $null'));
+    assert.ok(mainCode.includes('if ($sdCode -eq 1190) { & shutdown.exe /a'));
+
+    const guidanceCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'modals', 'shell', 'RebootGuidanceModal.tsx'),
+      'utf8'
+    );
+    const guidancePersistIdx = guidanceCode.indexOf('await persistResumeSessionToDisk(updatedSession)');
+    const guidanceRegisterIdx = guidanceCode.indexOf('await registerPostRebootAutoLaunch()');
+    assert.ok(guidancePersistIdx > 0 && guidanceRegisterIdx > guidancePersistIdx);
+    assert.ok(guidanceCode.includes('await triggerSystemOsReboot(3)'));
+    assert.ok(guidanceCode.includes('await unregisterPostRebootAutoLaunch()'));
+    assert.ok(guidanceCode.includes('initialError'));
+
+    const toastCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'RebootToast.tsx'), 'utf8');
+    const toastPersistIdx = toastCode.indexOf('await persistResumeSessionToDisk(session)');
+    const toastRegisterIdx = toastCode.indexOf('await registerPostRebootAutoLaunch()');
+    assert.ok(toastPersistIdx > 0 && toastRegisterIdx > toastPersistIdx);
+    assert.ok(toastCode.includes('await triggerSystemOsReboot(3)'));
+    assert.ok(toastCode.includes('await unregisterPostRebootAutoLaunch()'));
+
+    const rendererCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'modals', 'ModalRenderer.tsx'),
+      'utf8'
+    );
+    assert.ok(rendererCode.includes('initialError={modalData?.initialError || null}'));
+  });
+
+  it('TS-42-3: exposes per-step progress rails and live status messages across reboot, scan, remediation, and post-reboot collection UIs', () => {
+    const guidanceCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'modals', 'shell', 'RebootGuidanceModal.tsx'),
+      'utf8'
+    );
+    assert.ok(guidanceCode.includes('reboot-step-progress-rail'));
+    assert.ok(guidanceCode.includes("setRebootStep('saving_session')"));
+    assert.ok(guidanceCode.includes("setRebootStep('registering_hook')"));
+    assert.ok(guidanceCode.includes("setRebootStep('triggering_reboot')"));
+
+    const toastCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'RebootToast.tsx'), 'utf8');
+    assert.ok(toastCode.includes('reboot-toast-step-status'));
+    assert.ok(toastCode.includes('[1/3]'));
+    assert.ok(toastCode.includes('[2/3]'));
+    assert.ok(toastCode.includes('[3/3]'));
+
+    const progressPanelCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticScanProgressPanel.tsx'),
+      'utf8'
+    );
+    assert.ok(progressPanelCode.includes('diagnostic-step-progress-rail'));
+    assert.ok(progressPanelCode.includes('scanStageHint'));
+    assert.ok(progressPanelCode.includes('applySteps'));
+
+    const collectionCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'modals', 'shell', 'PostRebootCollectionModal.tsx'),
+      'utf8'
+    );
+    assert.ok(collectionCode.includes('post-reboot-step-rail'));
+    assert.ok(collectionCode.includes('확인 필요'));
+  });
+});
+
+describe('TS-43: Deep audit hardening (VBS WMI guard, atomic/live port server fixes & modal UX/A11y)', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+  });
+
+  it('TS-43-1: uses quote-safe Win32_Process iteration in Tier 3 VBS and cleans all 4 post-reboot shim paths on boot', () => {
+    const rebootCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'rebootResumeService.ts'), 'utf8');
+    assert.ok(rebootCode.includes('wmi.ExecQuery("SELECT Name FROM Win32_Process")'));
+    assert.ok(rebootCode.includes('procName = LCase(Trim(p.Name & ""))'));
+    assert.ok(rebootCode.includes('procName = LCase(exeLeaf) Or procName = "ahbi_barofix.exe" Or procName = "ahbi_barofix-tauri.exe"'));
+    assert.ok(!rebootCode.includes("SELECT ProcessId FROM Win32_Process WHERE Name = ''"));
+
+    const mainCode = fs.readFileSync(path.join(ROOT_DIR, 'main.js'), 'utf8');
+    assert.ok(mainCode.includes("path.join(getTempPath(), 'AhBiYout', 'post_reboot_resume.vbs')"));
+  });
+
+  it('TS-43-2: cleans failed atomic temp files and validates retention/maxRecords with live server port rebind', () => {
+    const mainCode = fs.readFileSync(path.join(ROOT_DIR, 'main.js'), 'utf8');
+    assert.ok(mainCode.includes('writeAtomicFileSync'));
+    assert.ok(mainCode.includes('if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);'));
+    assert.ok(mainCode.includes("ipcMain.handle('update-report-server-config', async"));
+    assert.ok(mainCode.includes('보존 일수는 7~3650일 사이여야 합니다.'));
+    assert.ok(mainCode.includes('최대 보관 건수는 50~50000건 사이여야 합니다.'));
+    assert.ok(mainCode.includes('if (reportServerHttp && reportServerPort !== cfg.port)'));
+    assert.ok(mainCode.includes('await startReportServerInstance(cfg.port)'));
+  });
+
+  it('TS-43-3: syncs ServerSyncModal on open, protects ServerInboxTab refresh with finally, handles Escape, and pauses briefly before closing reboot UI', () => {
+    const syncModalCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'ServerSyncModal.tsx'), 'utf8');
+    assert.ok(syncModalCode.includes('setQueue(loadPendingServerQueue())'));
+    assert.ok(syncModalCode.includes("if (e.key === 'Escape') onClose()"));
+
+    const inboxCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'tabs', 'ServerInboxTab.tsx'), 'utf8');
+    assert.ok(inboxCode.includes('} finally {\n      setLoading(false);'));
+    assert.ok(inboxCode.includes("if (e.key === 'Escape') setSelectedRecord(null)"));
+
+    const deliveryCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'tabs', 'DeliveryReportTab.tsx'), 'utf8');
+    assert.ok(deliveryCode.includes('if (!showPreviewModal) return;'));
+    assert.ok(deliveryCode.includes("if (e.key === 'Escape') setShowPreviewModal(false)"));
+
+    const guidanceCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'modals', 'shell', 'RebootGuidanceModal.tsx'),
+      'utf8'
+    );
+    assert.ok(guidanceCode.includes('setTimeout(r, 1100)'));
+
+    const toastCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'RebootToast.tsx'), 'utf8');
+    assert.ok(toastCode.includes('setTimeout(r, 1100)'));
+  });
+});
+
+describe('TS-44: Home & Office benign Windows error exclusion classification', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+  });
+
+  it('TS-44-1: curates 44 unique benign items with zero critical/essential IDs, separates office printing/home-only guards, and respects policyLocked', () => {
+    assert.equal(HOME_OFFICE_EXCLUSION_CATALOG.length, 44);
+    const seenIds = new Set<string>();
+    for (const entry of HOME_OFFICE_EXCLUSION_CATALOG) {
+      assert.equal(seenIds.has(entry.id), false, `Duplicate catalog id: ${entry.id}`);
+      seenIds.add(entry.id);
+      if (entry.aliases) {
+        for (const alias of entry.aliases) {
+          assert.equal(seenIds.has(alias), false, `Duplicate catalog alias: ${alias}`);
+          seenIds.add(alias);
+        }
+      }
+    }
+
+    const forbiddenCriticalIds = [
+      'bsod_bugcheck',
+      'bsod_kp41',
+      'bsod_whea_hw',
+      'sec_defender_stopped',
+      'sec_firewall_stopped',
+      'sec_smb1_enabled',
+      'sec_uac_disabled',
+      'sec_taskmgr_locked',
+      'sec_testsigning_on',
+      'disk_smart_fail',
+      'disk_c_low_space',
+      'int_ntfs_dirty',
+      'int_winre_disabled',
+      'net_dns_fail',
+      'net_no_internet',
+      'svc_audio_stopped',
+      'periph_ime_disabled',
+      'svc_wu_client_error_codes',
+      'wu_time_desync',
+      'svc_time_disabled',
+      'perf_battery_wear',
+      'perf_startup_pressure',
+      'perf_app_crashes',
+      'sim_app_crashes',
+      'sim_wu_client_error_codes'
+    ];
+    for (const badId of forbiddenCriticalIds) {
+      assert.equal(getHomeOfficeExclusionMeta(badId), null, `Critical/essential id must never be excluded: ${badId}`);
+    }
+
+    // Default profile is 'off' for backward compatibility
+    assert.equal(loadHomeOfficeExclusionPrefs().profile, 'off');
+    assert.equal(getEffectiveHomeOfficeExcludedIds().size, 0);
+
+    // Home & Office keeps printing & home-only items active (40 canonical excluded)
+    const hoPrefs = setHomeOfficeProfile('home_office');
+    const hoIds = getEffectiveHomeOfficeExcludedIds(hoPrefs);
+    assert.equal(HOME_OFFICE_EXCLUSION_CATALOG.filter((e) => hoIds.has(e.id)).length, 40);
+    assert.equal(hoIds.has('svc_spooler_stopped'), false);
+    assert.equal(hoIds.has('periph_print_admin_errors'), false);
+    assert.equal(hoIds.has('int_vss_disabled'), false);
+    assert.equal(hoIds.has('int_driver_lke'), false);
+    assert.equal(hoIds.has('perf_temp_bloat'), true);
+    assert.equal(hoIds.has('sim_temp_bloat'), true);
+
+    // Home PC excludes all 44 canonical entries including print & home-only items
+    const homePrefs = setHomeOfficeProfile('home');
+    const homeIds = getEffectiveHomeOfficeExcludedIds(homePrefs);
+    assert.equal(HOME_OFFICE_EXCLUSION_CATALOG.filter((e) => homeIds.has(e.id)).length, 44);
+    assert.equal(homeIds.has('svc_spooler_stopped'), true);
+    assert.equal(homeIds.has('periph_print_admin_errors'), true);
+    assert.equal(homeIds.has('int_vss_disabled'), true);
+    assert.equal(homeIds.has('int_driver_lke'), true);
+
+    // Per-item toggle & policyLocked precedence
+    const toggled = toggleHomeOfficeRule('perf_temp_bloat');
+    assert.equal(getEffectiveHomeOfficeExcludedIds(toggled).has('perf_temp_bloat'), false);
+    assert.equal(getEffectiveHomeOfficeExcludedIds(toggled).has('sim_temp_bloat'), false);
+
+    const sampleIssues: ScanIssue[] = [
+      {
+        id: 'svc_spooler_stopped',
+        domain: 'peripherals_audio',
+        severity: 'warning',
+        titleKo: '인쇄 스풀러 중지',
+        titleEn: 'Print Spooler stopped',
+        evidenceKo: 'Stopped',
+        evidenceEn: 'Stopped',
+        impactKo: '인쇄 불가',
+        impactEn: 'Cannot print',
+        recommendedFixKey: 'repairServices',
+        safeToBatch: true,
+        needsReboot: false
+      },
+      {
+        id: 'perf_wer_bloat',
+        domain: 'apps_runtime',
+        severity: 'info',
+        titleKo: 'WER 누적',
+        titleEn: 'WER logs',
+        evidenceKo: '1.2GB',
+        evidenceEn: '1.2GB',
+        impactKo: '로그 보관',
+        impactEn: 'Log storage',
+        recommendedFixKey: 'cleanTemp',
+        safeToBatch: true,
+        needsReboot: false,
+        policyLocked: true
+      },
+      {
+        id: 'sec_defender_stopped',
+        domain: 'security_shell',
+        severity: 'critical',
+        titleKo: 'Defender 중지',
+        titleEn: 'Defender stopped',
+        evidenceKo: 'Stopped',
+        evidenceEn: 'Stopped',
+        impactKo: '보안 위험',
+        impactEn: 'Security risk',
+        recommendedFixKey: 'fixDefender',
+        safeToBatch: false,
+        needsReboot: false
+      }
+    ];
+
+    const classified = classifyIssuesForHomeOffice(sampleIssues, homePrefs);
+    assert.deepEqual(classified.excluded.map((i) => i.id), ['svc_spooler_stopped']);
+    assert.deepEqual(
+      classified.actionable.map((i) => i.id).sort(),
+      ['perf_wer_bloat', 'sec_defender_stopped']
+    );
+
+    const resetPrefs = resetHomeOfficeExclusionPrefs();
+    assert.equal(resetPrefs.profile, 'off');
+  });
+
+  it('TS-44-2: annotates MD, HTML, CSV, and Easy Summary exports only when home/office exclusion is enabled', () => {
+    const report: FullScanReport = {
+      id: 'scan_ts44_2',
+      timestamp: '2026-12-23 10:00:00',
+      scanDepth: 'quick',
+      selectedDomains: ['peripherals_audio', 'perf_power'],
+      durationMs: 1200,
+      isLiveRuntime: false,
+      targetDrive: 'C:',
+      isOfflineTarget: false,
+      isWinPE: false,
+      overallHealthScore: 84,
+      totalChecks: 10,
+      totalHealthy: 8,
+      telemetry: {
+        osCaption: 'Windows 11 Pro',
+        osBuild: '26100',
+        uptimeHours: 5,
+        ramTotalGb: 16,
+        ramUsedPercent: 40,
+        cFreeGb: 200,
+        cTotalGb: 500,
+        cFreePercent: 40,
+        pendingReboot: false
+      },
+      domainSummaries: [],
+      rootCauseClusters: [],
+      diagnosticEvents: [],
+      bsodEvents: [],
+      issues: [
+        {
+          id: 'perf_temp_bloat',
+          domain: 'perf_power',
+          severity: 'info',
+          titleKo: '임시 파일 누적',
+          titleEn: 'Temp bloat',
+          evidenceKo: '3GB',
+          evidenceEn: '3GB',
+          impactKo: '디스크 공간 점유',
+          impactEn: 'Uses disk space',
+          recommendedFixKey: 'cleanTemp',
+          safeToBatch: true,
+          needsReboot: false
+        },
+        {
+          id: 'svc_spooler_stopped',
+          domain: 'peripherals_audio',
+          severity: 'warning',
+          titleKo: '인쇄 스풀러 중지',
+          titleEn: 'Print Spooler stopped',
+          evidenceKo: 'Stopped',
+          evidenceEn: 'Stopped',
+          impactKo: '사무용 인쇄 불가',
+          impactEn: 'Printing unavailable',
+          recommendedFixKey: 'repairServices',
+          safeToBatch: true,
+          needsReboot: false
+        }
+      ]
+    };
+
+    // Default 'off' preserves clean unmodified output
+    const mdOff = formatDiagnosticReportMarkdown(report, true);
+    assert.equal(mdOff.includes('[HOME/OFFICE BENIGN]'), false);
+    const htmlOff = formatDiagnosticReportHtml(report, true);
+    assert.equal(htmlOff.includes('class="tag tag-benign"'), false);
+    const txtOff = formatDiagnosticSummaryText(report, true);
+    assert.equal(txtOff.includes('[가정·사무용 무영향]'), false);
+
+    // Home & Office marks temp bloat benign, keeps spooler active
+    const hoPrefs = setHomeOfficeProfile('home_office');
+    const mdHo = formatDiagnosticReportMarkdown(report, true, null, undefined, hoPrefs);
+    assert.ok(mdHo.includes('가정·사무용 무영향 제외: 1건'));
+    assert.ok(mdHo.includes('[HOME/OFFICE BENIGN]'));
+
+    const htmlHo = formatDiagnosticReportHtml(report, true, null, undefined, undefined, hoPrefs);
+    assert.ok(htmlHo.includes('class="tag tag-benign"'));
+    assert.ok(htmlHo.includes('가정·사무용 무영향'));
+
+    const csvHo = formatDiagnosticReportCsv(report, true, undefined, hoPrefs);
+    assert.ok(csvHo.includes('"가정·사무용 무영향"'));
+    assert.ok(csvHo.includes('"YES"'));
+
+    const txtHo = formatDiagnosticSummaryText(report, true, null, undefined, hoPrefs);
+    assert.ok(txtHo.includes('[가정·사무용 무영향]'));
+  });
+
+  it('TS-44-3: wires HomeOfficeExclusionDrawer into summary/audit views with zero window.open and keeps AutoDiagnosticsPanel under 3250 lines', () => {
+    const drawerCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'HomeOfficeExclusionDrawer.tsx'),
+      'utf8'
+    );
+    assert.ok(drawerCode.includes('role="dialog"'));
+    assert.ok(drawerCode.includes("if (e.key === 'Escape') onClose()"));
+    assert.equal(drawerCode.includes('window.open'), false);
+
+    const summaryCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticResultsSummaryView.tsx'),
+      'utf8'
+    );
+    assert.ok(summaryCode.includes('home-office-exclusion-strip'));
+    assert.ok(summaryCode.includes('open-home-office-drawer-btn'));
+    assert.ok(summaryCode.includes('HomeOfficeExclusionDrawer'));
+    assert.equal(summaryCode.includes('window.open'), false);
+
+    const auditCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticIssuesAuditView.tsx'),
+      'utf8'
+    );
+    assert.ok(auditCode.includes('home-office-audit-filter'));
+    assert.ok(auditCode.includes('audit-move-benign-ignored-btn'));
+    assert.ok(auditCode.includes('HomeOfficeExclusionDrawer'));
+    assert.equal(auditCode.includes('window.open'), false);
+
+    const panelCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'),
+      'utf8'
+    );
+    assert.ok(panelCode.split('\n').length < 3250);
+  });
+});
+
+describe('TS-45: Delivery Shop Stamp/Signature Images & Custom Document/Order Numbering Rules', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+  });
+
+  it('TS-45-1: validates stamp/signature image data URLs, persists safely, renders in A4 HTML, and omits raw base64 in plain text', () => {
+    const validPng =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const validWebp = 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=';
+
+    assert.equal(sanitizeShopImageDataUrl(validPng), validPng);
+    assert.equal(sanitizeShopImageDataUrl(validWebp), validWebp);
+    assert.equal(sanitizeShopImageDataUrl('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4='), undefined);
+    assert.equal(sanitizeShopImageDataUrl('javascript:alert(1)'), undefined);
+    assert.equal(sanitizeShopImageDataUrl('https://evil.example/stamp.png'), undefined);
+    assert.equal(
+      sanitizeShopImageDataUrl(`data:image/png;base64,${'A'.repeat(170_000)}`),
+      undefined
+    );
+
+    const saved = saveShopProfile({
+      ...createDefaultShopProfile(),
+      shopName: '성수컴퓨터',
+      technicianName: '이엔지',
+      stampImageDataUrl: validPng,
+      signatureImageDataUrl: 'data:image/svg+xml;base64,PHNjcmlwdD48L3NjcmlwdD4='
+    });
+    assert.equal(saved.stampImageDataUrl, validPng);
+    assert.equal(saved.signatureImageDataUrl, undefined);
+
+    const loaded = loadShopProfile();
+    assert.equal(loaded.stampImageDataUrl, validPng);
+    assert.equal(loaded.signatureImageDataUrl, undefined);
+
+    const html = formatDeliveryCertificateHtml(
+      {
+        shop: { ...loaded, signatureImageDataUrl: validWebp },
+        order: { ...createDefaultDeliveryOrder(), certificateNo: 'SS-20261223-001', orderNo: 'PO-261223-001' },
+        specs: {
+          osLabel: 'Windows 11 Pro',
+          cpuModel: 'Ryzen 5',
+          ramSummary: '32GB',
+          gpuSummary: 'RTX',
+          boardModel: 'B650',
+          biosVersion: '1.0',
+          storageSummary: '1TB NVMe',
+          securityPosture: 'OK'
+        },
+        checklist: createDefaultDeliveryChecklist(),
+        verdict: computeDeliveryVerdict(createDefaultDeliveryChecklist())
+      },
+      true
+    );
+    assert.ok(html.includes('class="stamp-image"'));
+    assert.ok(html.includes('class="sig-image"'));
+    assert.ok(html.includes(validPng));
+    assert.ok(html.includes(validWebp));
+    assert.equal(html.includes('image/svg+xml'), false);
+
+    // Reject malicious image URL even if passed straight to HTML formatter
+    const xssHtml = formatDeliveryCertificateHtml(
+      {
+        shop: { ...loaded, stampImageDataUrl: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=' },
+        order: { ...createDefaultDeliveryOrder(), certificateNo: 'SS-XSS-01' },
+        specs: {
+          osLabel: 'Win11',
+          cpuModel: 'CPU',
+          ramSummary: '16GB',
+          gpuSummary: 'GPU',
+          boardModel: 'MB',
+          biosVersion: '1.0',
+          storageSummary: 'SSD',
+          securityPosture: 'OK'
+        },
+        checklist: createDefaultDeliveryChecklist(),
+        verdict: computeDeliveryVerdict(createDefaultDeliveryChecklist())
+      },
+      true
+    );
+    assert.equal(xssHtml.includes('class="stamp-image"'), false);
+
+    const summary = formatDeliverySummaryText(
+      {
+        shop: { ...loaded, signatureImageDataUrl: validWebp },
+        order: { ...createDefaultDeliveryOrder(), certificateNo: 'SS-20261223-001', orderNo: 'PO-261223-001' },
+        specs: {
+          osLabel: 'Win11',
+          cpuModel: 'CPU',
+          ramSummary: '16GB',
+          gpuSummary: 'GPU',
+          boardModel: 'MB',
+          biosVersion: '1.0',
+          storageSummary: 'SSD',
+          securityPosture: 'OK'
+        },
+        checklist: createDefaultDeliveryChecklist(),
+        verdict: computeDeliveryVerdict(createDefaultDeliveryChecklist())
+      },
+      true
+    );
+    assert.ok(summary.includes('주문번호: PO-261223-001'));
+    assert.ok(summary.includes('서명 등록됨'));
+    assert.ok(summary.includes('도장 등록됨'));
+    assert.equal(summary.includes('data:image/'), false);
+
+    // Server payload also sanitizes image URLs
+    const serverPayload = buildDeliveryServerPayload(
+      {
+        shop: {
+          ...loaded,
+          stampImageDataUrl: validPng,
+          signatureImageDataUrl: 'data:image/svg+xml;base64,PHN2Zz4='
+        },
+        order: { ...createDefaultDeliveryOrder(), certificateNo: 'SS-SRV-01' },
+        specs: {
+          osLabel: 'Win11',
+          cpuModel: 'CPU',
+          ramSummary: '16GB',
+          gpuSummary: 'GPU',
+          boardModel: 'MB',
+          biosVersion: '1.0',
+          storageSummary: 'SSD',
+          securityPosture: 'OK'
+        },
+        checklist: createDefaultDeliveryChecklist(),
+        verdict: computeDeliveryVerdict(createDefaultDeliveryChecklist())
+      },
+      true
+    );
+    const serverShop = (serverPayload.payload as { shop: { stampImageDataUrl?: string; signatureImageDataUrl?: string } }).shop;
+    assert.equal(serverShop.stampImageDataUrl, validPng);
+    assert.equal(serverShop.signatureImageDataUrl, undefined);
+  });
+
+  it('TS-45-2: supports shop-customizable certificate & order numbering rules, tokens, daily reset, and sequence auto-increment', () => {
+    const fixedNow = new Date(2026, 11, 23, 14, 35, 0); // 2026-12-23 14:35
+    const defaults = createDefaultNumberingRules();
+    assert.equal(formatNumberByRule(defaults.certificate, fixedNow, 1), 'BF-20261223-001');
+    assert.equal(formatNumberByRule(defaults.order, fixedNow, 7), 'ORD-261223-007');
+
+    const customCert: DeliveryNumberRule = {
+      enabled: true,
+      prefix: 'HS<PC>!',
+      pattern: '{PREFIX}/{YYYY}-{MM}-{DD}/{HHMM}-{SEQ}',
+      nextSeq: 12,
+      seqDigits: 4,
+      autoIncrement: true,
+      resetSeqDaily: false
+    };
+    const customOrder: DeliveryNumberRule = {
+      enabled: true,
+      prefix: 'SO',
+      pattern: '{PREFIX}-{YY}{MM}{DD}-{SEQ}',
+      nextSeq: 5,
+      seqDigits: 3,
+      autoIncrement: true,
+      resetSeqDaily: true,
+      lastSeqDate: '2026-12-22'
+    };
+    const saved = saveDeliveryNumberingRules({ certificate: customCert, order: customOrder });
+    assert.equal(saved.certificate.prefix, 'HSPC');
+
+    // Preview does not mutate nextSeq
+    assert.equal(previewNextNumber('certificate', undefined, fixedNow), 'HSPC/2026-12-23/1435-0012');
+    assert.equal(loadDeliveryNumberingRules().certificate.nextSeq, 12);
+
+    // Issue advances certificate sequence
+    const issuedCert1 = issueNextNumber('certificate', fixedNow);
+    assert.equal(issuedCert1, 'HSPC/2026-12-23/1435-0012');
+    assert.equal(loadDeliveryNumberingRules().certificate.nextSeq, 13);
+
+    // Daily reset rolls order sequence back to 1 when date changes
+    const issuedOrder1 = issueNextNumber('order', fixedNow);
+    assert.equal(issuedOrder1, 'SO-261223-001');
+    assert.equal(loadDeliveryNumberingRules().order.nextSeq, 2);
+    assert.equal(loadDeliveryNumberingRules().order.lastSeqDate, '2026-12-23');
+
+    // advanceNumberIfMatches only advances when matching expected next number
+    assert.equal(advanceNumberIfMatches('order', 'MANUAL-999', fixedNow), false);
+    assert.equal(loadDeliveryNumberingRules().order.nextSeq, 2);
+    assert.equal(advanceNumberIfMatches('order', 'SO-261223-002', fixedNow), true);
+    assert.equal(loadDeliveryNumberingRules().order.nextSeq, 3);
+
+    // Reset restores factory defaults
+    const restored = resetDeliveryNumberingRules();
+    assert.equal(restored.certificate.prefix, 'BF');
+    assert.equal(restored.order.prefix, 'ORD');
+    assert.equal(restored.order.nextSeq, 1);
+
+    // Random token emits 4-digit suffix
+    const withRand = formatNumberByRule(
+      { ...restored.certificate, pattern: '{PREFIX}-{RAND}' },
+      fixedNow,
+      1
+    );
+    assert.match(withRand, /^BF-\d{4}$/);
+  });
+
+  it('TS-45-3: wires DeliveryNumberingRulesModal and stamp/signature upload UI safely in DeliveryReportTab', () => {
+    const modalCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'delivery', 'DeliveryNumberingRulesModal.tsx'),
+      'utf8'
+    );
+    assert.ok(modalCode.includes('role="dialog"'));
+    assert.ok(modalCode.includes("if (e.key === 'Escape') onClose()"));
+    assert.equal(modalCode.includes('window.open'), false);
+
+    const tabCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'tabs', 'DeliveryReportTab.tsx'),
+      'utf8'
+    );
+    const uploaderCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'delivery', 'ShopStampSignatureUploader.tsx'),
+      'utf8'
+    );
+    assert.ok(tabCode.includes('ShopStampSignatureUploader'));
+    assert.ok(uploaderCode.includes('shop-stamp-input'));
+    assert.ok(uploaderCode.includes('shop-signature-input'));
+    assert.ok(tabCode.includes('open-numbering-rules-btn'));
+    assert.ok(tabCode.includes('DeliveryNumberingRulesModal'));
+    assert.ok(tabCode.includes('sanitizeShopImageDataUrl'));
+    assert.equal(tabCode.includes('window.open'), false);
+    assert.equal(uploaderCode.includes('window.open'), false);
+
+    const panelCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'),
+      'utf8'
+    );
+    assert.ok(panelCode.split('\n').length < 3250);
+  });
+
+  it('TS-45-4: automatically excludes technician USB storage devices (BusType USB/7, USB-NVMe enclosure, flash drive) from detection and reports', () => {
+    const rawPsOutput = JSON.stringify({
+      disks: [
+        {
+          Number: 0,
+          FriendlyName: 'Samsung SSD 990 PRO 1TB',
+          BusType: 'NVMe',
+          MediaType: 'SSD',
+          PartitionStyle: 'GPT',
+          Size: 1000204886016,
+          IsBoot: true,
+          HealthStatus: 'Healthy'
+        },
+        {
+          Number: 1,
+          FriendlyName: 'SanDisk Ultra USB 3.2',
+          BusType: 'USB',
+          MediaType: 'Unspecified',
+          PartitionStyle: 'MBR',
+          Size: 64000000000,
+          IsBoot: false,
+          HealthStatus: 'Healthy'
+        },
+        {
+          Number: 2,
+          FriendlyName: 'Samsung 990 PRO Portable NVMe',
+          BusType: 7,
+          MediaType: 'SSD',
+          PartitionStyle: 'GPT',
+          Size: 2000000000000,
+          IsBoot: false,
+          HealthStatus: 'Healthy'
+        },
+        {
+          Number: 3,
+          FriendlyName: 'Generic Flash Disk',
+          BusType: '',
+          MediaType: 'Unspecified',
+          PartitionStyle: 'MBR',
+          Size: 32000000000,
+          IsBoot: false,
+          HealthStatus: 'Healthy'
+        },
+        {
+          Number: 4,
+          FriendlyName: 'WD Blue 2TB',
+          BusType: 'SATA',
+          MediaType: 'HDD',
+          PartitionStyle: 'GPT',
+          Size: 2000398934016,
+          IsBoot: false,
+          HealthStatus: 'Healthy'
+        }
+      ],
+      partitions: [
+        { DiskNumber: 0, DriveLetter: 'C', Type: 'Basic', IsBoot: true },
+        { DiskNumber: 1, DriveLetter: 'E', Type: 'Basic', IsBoot: false },
+        { DiskNumber: 2, DriveLetter: 'F', Type: 'Basic', IsBoot: false },
+        { DiskNumber: 3, DriveLetter: 'G', Type: 'Basic', IsBoot: false },
+        { DiskNumber: 4, DriveLetter: 'D', Type: 'Basic', IsBoot: false }
+      ],
+      volumes: []
+    });
+
+    const filtered = parseStorageDevicesPayload(rawPsOutput, 'C:');
+    assert.equal(filtered.length, 2);
+    assert.deepEqual(
+      filtered.map((d) => d.model),
+      ['Samsung SSD 990 PRO 1TB', 'WD Blue 2TB']
+    );
+
+    const allWithUsb = parseStorageDevicesPayload(rawPsOutput, 'C:', { includeUsb: true });
+    assert.equal(allWithUsb.length, 5);
+    assert.equal(allWithUsb.filter((d) => isUsbStorageDevice(d)).length, 3);
+    assert.equal(filterOutUsbStorageDevices(allWithUsb).length, 2);
+
+    // Even if legacy records contain USB entries, formatters omit them cleanly
+    const summaryLine = formatStorageSummaryLine(allWithUsb, true);
+    assert.ok(summaryLine.includes('Samsung SSD 990 PRO 1TB'));
+    assert.ok(summaryLine.includes('추가 저장장치 1개'));
+    assert.equal(summaryLine.includes('SanDisk'), false);
+
+    const html = formatDeliveryCertificateHtml(
+      {
+        shop: createDefaultShopProfile(),
+        order: { ...createDefaultDeliveryOrder(), certificateNo: 'BF-NOUSB-01' },
+        specs: {
+          osLabel: 'Win11',
+          cpuModel: 'CPU',
+          ramSummary: '16GB',
+          gpuSummary: 'GPU',
+          boardModel: 'MB',
+          biosVersion: '1.0',
+          storageSummary: summaryLine,
+          securityPosture: 'OK'
+        },
+        storageDevices: allWithUsb,
+        checklist: createDefaultDeliveryChecklist(),
+        verdict: computeDeliveryVerdict(createDefaultDeliveryChecklist())
+      },
+      true
+    );
+    assert.ok(html.includes('2개 연결'));
+    assert.equal(html.includes('SanDisk Ultra USB'), false);
+    assert.equal(html.includes('Generic Flash Disk'), false);
+    assert.equal(html.includes('Portable NVMe'), false);
+
+    const txt = formatDeliverySummaryText(
+      {
+        shop: createDefaultShopProfile(),
+        order: { ...createDefaultDeliveryOrder(), certificateNo: 'BF-NOUSB-01' },
+        specs: {
+          osLabel: 'Win11',
+          cpuModel: 'CPU',
+          ramSummary: '16GB',
+          gpuSummary: 'GPU',
+          boardModel: 'MB',
+          biosVersion: '1.0',
+          storageSummary: summaryLine,
+          securityPosture: 'OK'
+        },
+        storageDevices: allWithUsb,
+        checklist: createDefaultDeliveryChecklist(),
+        verdict: computeDeliveryVerdict(createDefaultDeliveryChecklist())
+      },
+      true
+    );
+    assert.ok(txt.includes('(2개 · Windows 설치 디스크 별도 표시)'));
+    assert.equal(txt.includes('SanDisk'), false);
+
+    const tabCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'tabs', 'DeliveryReportTab.tsx'),
+      'utf8'
+    );
+    assert.ok(tabCode.includes('filterOutUsbStorageDevices'));
+    assert.ok(tabCode.includes('delivery-usb-excluded-badge'));
+  });
+});
+
+describe('TS-46. Install-Only Report Server Backup & Restore Engine', () => {
+  it('TS-46-1: main.js enforces format, SHA-256 timingSafeEqual, gzip limits, pre-restore snapshot, key exclusion, and install-only IPC gates', () => {
+    const mainCode = fs.readFileSync(path.join(ROOT_DIR, 'main.js'), 'utf8');
+
+    // Bundle format, strict filename regex, decompression caps
+    assert.ok(mainCode.includes("const REPORT_BACKUP_FORMAT = 'ahbi_report_server_backup_v1'"));
+    assert.ok(mainCode.includes('REPORT_BACKUP_FILE_REGEX'));
+    assert.ok(mainCode.includes('REPORT_BACKUP_MAX_UNCOMPRESSED_BYTES'));
+    assert.ok(mainCode.includes('REPORT_BACKUP_MAX_RECORD_BYTES'));
+    assert.ok(mainCode.includes('maxOutputLength: REPORT_BACKUP_MAX_UNCOMPRESSED_BYTES'));
+    assert.ok(mainCode.includes('maxOutputLength: REPORT_BACKUP_MAX_RECORD_BYTES'));
+
+    // Integrity check via constant-time comparison before mutating live data
+    assert.ok(mainCode.includes('crypto.timingSafeEqual'));
+    assert.ok(mainCode.includes("createReportServerBackup('pre_restore')"));
+
+    // Pairing key hash/salt excluded from backup bundle payload
+    const buildIdx = mainCode.indexOf('function buildReportServerBackupPayload');
+    const buildEnd = mainCode.indexOf('function createReportServerBackup');
+    assert.ok(buildIdx > 0 && buildEnd > buildIdx);
+    const buildSnippet = mainCode.slice(buildIdx, buildEnd);
+    assert.equal(buildSnippet.includes('keySalt'), false);
+    assert.equal(buildSnippet.includes('keyHash'), false);
+
+    // Safe backup dir sanitization & path resolution
+    assert.ok(mainCode.includes('function sanitizeBackupDir'));
+    assert.ok(mainCode.includes('function resolveSafeBackupPath'));
+
+    // Scheduler lifecycle wired cleanly
+    assert.ok(mainCode.includes('startReportServerBackupScheduler()'));
+    assert.ok(mainCode.includes('stopReportServerBackupScheduler()'));
+
+    // All 7 backup IPC handlers registered and gated by isInstalledEdition
+    const backupChannels = [
+      'create-server-backup',
+      'list-server-backups',
+      'restore-server-backup',
+      'delete-server-backup',
+      'export-server-backup-file',
+      'import-server-backup-file',
+      'choose-server-backup-dir'
+    ];
+    for (const ch of backupChannels) {
+      const handlerIdx = mainCode.indexOf(`ipcMain.handle('${ch}'`);
+      assert.ok(handlerIdx > 0, `Missing IPC handler: ${ch}`);
+      const slice = mainCode.slice(handlerIdx, handlerIdx + 500);
+      const isGatedDirectly = slice.includes('isInstalledEdition');
+      const delegatesToGated = ch === 'create-server-backup' && slice.includes('createReportServerBackup(');
+      assert.ok(isGatedDirectly || delegatesToGated, `IPC handler ${ch} must enforce isInstalledEdition`);
+    }
+  });
+
+  it('TS-46-2: preload, systemApi, types, ServerBackupCard, and ServerInboxTab wiring stay safe with zero native alert/confirm/open', () => {
+    const preloadCode = fs.readFileSync(path.join(ROOT_DIR, 'preload.js'), 'utf8');
+    const apiCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'systemApi.ts'), 'utf8');
+    const typesCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'types.ts'), 'utf8');
+    const cardCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'server', 'ServerBackupCard.tsx'),
+      'utf8'
+    );
+    const inboxCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'tabs', 'ServerInboxTab.tsx'),
+      'utf8'
+    );
+
+    const methods = [
+      'createServerBackup',
+      'listServerBackups',
+      'restoreServerBackup',
+      'deleteServerBackup',
+      'exportServerBackupFile',
+      'importServerBackupFile',
+      'chooseServerBackupDir'
+    ];
+    for (const m of methods) {
+      assert.ok(preloadCode.includes(`${m}:`), `preload missing ${m}`);
+      assert.ok(apiCode.includes(`${m}:`), `systemApi missing ${m}`);
+      assert.ok(typesCode.includes(`${m}?:`), `types missing ${m}`);
+    }
+
+    assert.ok(cardCode.includes('server-backup-card'));
+    assert.ok(cardCode.includes('server-backup-now-btn'));
+    assert.ok(cardCode.includes('server-backup-confirm-bar'));
+    assert.ok(cardCode.includes("'merge'") && cardCode.includes("'replace'"));
+    assert.equal(cardCode.includes('window.confirm'), false);
+    assert.equal(cardCode.includes('window.alert'), false);
+    assert.equal(cardCode.includes('window.open'), false);
+
+    assert.ok(inboxCode.includes('<ServerBackupCard'));
+    assert.ok(inboxCode.includes('backupStatus={status.backup}'));
+    assert.equal(inboxCode.includes('window.confirm'), false);
+    assert.equal(inboxCode.includes('window.alert'), false);
+    assert.equal(inboxCode.includes('window.open'), false);
+
+    // Ensure AutoDiagnosticsPanel stays below its line limit
+    const diagLines = fs
+      .readFileSync(path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'), 'utf8')
+      .split(/\r?\n/).length;
+    assert.ok(diagLines < 3250, `AutoDiagnosticsPanel exceeded limit: ${diagLines}`);
+  });
+});
+
+describe('TS-47. Fix Failure Root-Cause Diagnosis & Evidence Engine', () => {
+  beforeEach(() => {
+    resetFixExecutionFailures();
+  });
+
+  it('TS-47-1: accurately separates command_defect, environment_blocked, try_alternative (including still_detected), repeat failures, and indeterminate', () => {
+    // 1. Command syntax / unknown cmdlet / invalid parameter -> command_defect
+    const syntax = diagnoseFixFailure({
+      fixKey: 'fixWindowsUpdate',
+      error: "ParserError: Unexpected token '}' in expression or statement",
+      exitCode: 1,
+      shell: 'ps'
+    });
+    assert.equal(syntax.verdict, 'command_defect');
+    assert.equal(syntax.commandFaultLikelihood, 'high');
+    assert.equal(syntax.alternativeRecommended, true);
+    assert.equal(syntax.matchedCode, 'ParserError');
+
+    const badParam = diagnoseFixFailure({
+      fixKey: 'dism',
+      error: 'Error: 87 The parameter is incorrect.',
+      exitCode: 87,
+      shell: 'cmd'
+    });
+    assert.equal(badParam.verdict, 'command_defect');
+    assert.equal(badParam.matchedCode, 'Error 87');
+
+    // 2. Access denied / GPO / lock / pending reboot / offline -> environment_blocked
+    const accessDenied = diagnoseFixFailure({
+      fixKey: 'fixDefender',
+      error: '0x80070005 Access is denied.',
+      exitCode: 5,
+      isAdmin: false
+    });
+    assert.equal(accessDenied.verdict, 'environment_blocked');
+    assert.equal(accessDenied.commandFaultLikelihood, 'low');
+    assert.equal(accessDenied.matchedCode, '0x80070005');
+
+    const pendingLock = diagnoseFixFailure({
+      fixKey: 'clearWUDataStore',
+      error: '0x80070bc2 pending reboot required'
+    });
+    assert.equal(pendingLock.verdict, 'environment_blocked');
+
+    // 3. Deeper source / store / disk failure -> try_alternative
+    const sourceMissing = diagnoseFixFailure({
+      fixKey: 'dism',
+      error: 'Error: 0x800f081f The source files could not be found.'
+    });
+    assert.equal(sourceMissing.verdict, 'try_alternative');
+    assert.equal(sourceMissing.commandFaultLikelihood, 'low');
+    assert.equal(sourceMissing.alternativeRecommended, true);
+    assert.equal(sourceMissing.matchedCode, '0x800f081f');
+    assert.ok(sourceMissing.alternativeFixKeys.length > 0);
+
+    // 4. Clean run but symptom still detected on rescan -> try_alternative
+    const stillDetected = diagnoseFixFailure({
+      fixKey: 'flushDNS',
+      outcome: 'still_detected'
+    });
+    assert.equal(stillDetected.verdict, 'try_alternative');
+    assert.equal(stillDetected.commandFaultLikelihood, 'low');
+    assert.equal(stillDetected.alternativeRecommended, true);
+    assert.ok(stillDetected.alternativeFixKeys.some((a) => a.fixKey === 'resetNetwork'));
+
+    // 5. Repeat failure with no clear env blocker -> escalates to try_alternative
+    const repeated = diagnoseFixFailure({
+      fixKey: 'sfc',
+      error: 'Generic failure occurred',
+      attemptCount: 2
+    });
+    assert.equal(repeated.verdict, 'try_alternative');
+    assert.equal(repeated.alternativeRecommended, true);
+
+    // 6. Single unexplained failure without error details -> indeterminate
+    const unknown = diagnoseFixFailure({
+      fixKey: 'fixIconCache'
+    });
+    assert.equal(unknown.verdict, 'indeterminate');
+    assert.equal(unknown.confidence, 'low');
+    assert.equal(extractDiagnosticErrorCode('Process exited with code 2'), 'Exit 2');
+  });
+
+  it('TS-47-2: verifies raw failure capture bridge, per-fix attempt counting, clear-on-success, and catalog-valid alternative suggestions', () => {
+    // Capture raw error inside useSystem, then merge when ExtraTab records the fix key failure
+    recordRawCommandFailure({
+      commandText: 'DISM /Online /Cleanup-Image /RestoreHealth',
+      error: 'Error: 0x800f081f source files could not be found',
+      output: 'DISM failed',
+      exitCode: 0x800f081f,
+      shell: 'ps'
+    });
+    const rec1 = recordFixExecutionFailure({
+      fixKey: 'dism',
+      isAdmin: true
+    });
+    assert.equal(rec1.attemptCount, 1);
+    assert.equal(rec1.exitCode, 0x800f081f);
+    assert.ok(rec1.error?.includes('0x800f081f'));
+    assert.equal(getFixExecutionFailure('dism')?.attemptCount, 1);
+
+    const rec2 = recordFixExecutionFailure({ fixKey: 'dism', error: 'Still failing' });
+    assert.equal(rec2.attemptCount, 2);
+
+    clearFixExecutionFailure('dism');
+    assert.equal(getFixExecutionFailure('dism'), null);
+
+    // Ensure every suggested alternative key actually exists in FIX_COMMAND_CATALOG
+    for (const key of Object.keys(FIX_COMMAND_CATALOG)) {
+      const alts = getAlternativeFixesForKey(key, false);
+      for (const alt of alts) {
+        assert.ok(Boolean(FIX_COMMAND_CATALOG[alt.fixKey]), `Missing catalog key for alt: ${alt.fixKey}`);
+      }
+      const offlineAlts = getAlternativeFixesForKey(key, true);
+      assert.ok(offlineAlts.length <= alts.length);
+    }
+  });
+
+  it('TS-47-3: wires exitCode in main.js, raw/key failure capture in useSystem/ExtraTab, and diagnosis UI without bloating AutoDiagnosticsPanel', () => {
+    const mainCode = fs.readFileSync(path.join(ROOT_DIR, 'main.js'), 'utf8');
+    const useSysCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'hooks', 'useSystem.ts'), 'utf8');
+    const extraCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'tabs', 'ExtraTab.tsx'), 'utf8');
+    const auditCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticIssuesAuditView.tsx'),
+      'utf8'
+    );
+    const verifyCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticVerificationSummary.tsx'),
+      'utf8'
+    );
+    const cardCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'FixFailureDiagnosisCard.tsx'),
+      'utf8'
+    );
+
+    assert.ok(mainCode.includes("exitCode: typeof code === 'number' ? code : -1"));
+    assert.ok(useSysCode.includes('recordRawCommandFailure('));
+    assert.ok(extraCode.includes('recordFixExecutionFailure('));
+    assert.ok(extraCode.includes('clearFixExecutionFailure('));
+    assert.ok(auditCode.includes('<FixFailureDiagnosisCard'));
+    assert.ok(verifyCode.includes('verify-item-diagnosis-badge'));
+    assert.ok(cardCode.includes('fix-failure-diagnosis-card'));
+    assert.equal(cardCode.includes('dangerouslySetInnerHTML'), false);
+    assert.equal(cardCode.includes('window.open'), false);
+
+    const diagLines = fs
+      .readFileSync(path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'), 'utf8')
+      .split(/\r?\n/).length;
+    assert.ok(diagLines < 3250, `AutoDiagnosticsPanel exceeded limit: ${diagLines}`);
+  });
+});
+
+describe('TS-48. Settings Modal & Reusable Shop Stamp/Signature Uploader', () => {
+  it('TS-48-1: validates image MIME allowlist, size limit, data URL byte helpers, and uploader security', async () => {
+    const mod = await import('../src/components/delivery/ShopStampSignatureUploader');
+    assert.equal(mod.ALLOWED_SHOP_IMAGE_MIMES.has('image/png'), true);
+    assert.equal(mod.ALLOWED_SHOP_IMAGE_MIMES.has('image/jpeg'), true);
+    assert.equal(mod.ALLOWED_SHOP_IMAGE_MIMES.has('image/webp'), true);
+    assert.equal(mod.ALLOWED_SHOP_IMAGE_MIMES.has('image/svg+xml'), false);
+    assert.equal(mod.MAX_UPLOAD_IMAGE_BYTES, 5 * 1024 * 1024);
+    assert.equal(mod.SHOP_PROFILE_CHANGE_EVENT, 'ahbi:shop-profile-change');
+
+    assert.equal(mod.estimateDataUrlBytes(''), 0);
+    assert.equal(mod.estimateDataUrlBytes('invalid'), 0);
+    const tinyPng = 'data:image/png;base64,AAAA';
+    assert.equal(mod.estimateDataUrlBytes(tinyPng), 3);
+    assert.equal(mod.formatImageSizeKb(tinyPng), '3 B');
+    const kbPng = `data:image/png;base64,${'A'.repeat(2048)}`;
+    assert.equal(mod.formatImageSizeKb(kbPng), '1.5 KB');
+
+    const uploaderCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'delivery', 'ShopStampSignatureUploader.tsx'),
+      'utf8'
+    );
+    assert.ok(uploaderCode.includes('sanitizeShopImageDataUrl'));
+    assert.ok(uploaderCode.includes('shop-stamp-input'));
+    assert.ok(uploaderCode.includes('shop-signature-input'));
+    assert.ok(uploaderCode.includes('shop-print-signature-preview'));
+    assert.ok(uploaderCode.includes("e.key === 'Escape'"));
+    assert.equal(uploaderCode.includes('dangerouslySetInnerHTML'), false);
+    assert.equal(uploaderCode.includes('window.open'), false);
+    assert.equal(uploaderCode.includes('window.alert'), false);
+    assert.equal(uploaderCode.includes('window.confirm'), false);
+  });
+
+  it('TS-48-2: registers SETTINGS modal across store/renderer/launcher/header and syncs with DeliveryReportTab', () => {
+    const settingsCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'modals', 'shell', 'SettingsModal.tsx'),
+      'utf8'
+    );
+    const storeCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'store', 'useModalStore.ts'),
+      'utf8'
+    );
+    const rendererCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'modals', 'ModalRenderer.tsx'),
+      'utf8'
+    );
+    const launcherCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'modals', 'QuickModalLauncher.tsx'),
+      'utf8'
+    );
+    const menuBarCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'EngineerMenuBar.tsx'),
+      'utf8'
+    );
+    const deliveryCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'tabs', 'DeliveryReportTab.tsx'),
+      'utf8'
+    );
+
+    assert.ok(settingsCode.includes('<ShopStampSignatureUploader'));
+    assert.ok(settingsCode.includes('showPrintPreview={true}'));
+    assert.ok(settingsCode.includes('saveShopProfile('));
+    assert.ok(settingsCode.includes('emitShopProfileChange('));
+    assert.ok(settingsCode.includes('settings-save-shop-btn'));
+    assert.equal(settingsCode.includes('dangerouslySetInnerHTML'), false);
+    assert.equal(settingsCode.includes('window.open'), false);
+    assert.equal(settingsCode.includes('window.alert'), false);
+    assert.equal(settingsCode.includes('window.confirm'), false);
+
+    assert.ok(storeCode.includes("'SETTINGS'"));
+    assert.ok(rendererCode.includes('SettingsModal'));
+    assert.ok(rendererCode.includes("case 'SETTINGS':") || rendererCode.includes("'SETTINGS'"));
+    assert.ok(launcherCode.includes("'SETTINGS'"));
+    assert.ok(menuBarCode.includes('open-settings-modal-btn'));
+    assert.ok(menuBarCode.includes("openModal('SETTINGS'"));
+
+    assert.ok(deliveryCode.includes('<ShopStampSignatureUploader'));
+    assert.ok(deliveryCode.includes('SHOP_PROFILE_CHANGE_EVENT'));
+    assert.ok(deliveryCode.includes('emitShopProfileChange('));
+
+    const diagLines = fs
+      .readFileSync(path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'), 'utf8')
+      .split(/\r?\n/).length;
+    assert.ok(diagLines < 3250, `AutoDiagnosticsPanel exceeded limit: ${diagLines}`);
+  });
+});
+
+describe('TS-49. Extended High-False-Positive Home/Office Auto-Filter & Corroborating Guards', () => {
+  const mkIssue = (
+    id: string,
+    severity: 'critical' | 'warning' | 'info' = 'warning',
+    domain: ScanIssue['domain'] = 'update_store'
+  ): ScanIssue => ({
+    id,
+    domain,
+    severity,
+    titleKo: id,
+    titleEn: id,
+    evidenceKo: 'evidence',
+    evidenceEn: 'evidence',
+    impactKo: 'impact',
+    impactEn: 'impact',
+    recommendedFixKey: 'cleanTemp',
+    safeToBatch: true,
+    needsReboot: false
+  });
+
+  beforeEach(() => {
+    resetTestEnvironment();
+  });
+
+  it('TS-49-1: includes 9 new high-false-positive rules with proper scopes and zero critical leaks', () => {
+    const newBothIds = [
+      'wu_cbs_panther_errors',
+      'int_event_burst',
+      'svc_bits_errors',
+      'net_hosts_bloat',
+      'net_winhttp_proxy',
+      'svc_nlasvc_stopped',
+      'int_msi_stuck'
+    ];
+    for (const id of newBothIds) {
+      const meta = getHomeOfficeExclusionMeta(id);
+      assert.ok(meta, `Missing catalog entry: ${id}`);
+      assert.equal(meta.scope, 'both');
+      assert.equal(meta.isHighFalsePositive, true);
+      assert.ok(meta.guard && (meta.guard.keepWhenPresent?.length || meta.guard.keepWhenPrefixPresent?.length));
+    }
+
+    assert.equal(getHomeOfficeExclusionMeta('sim_wu_bits')?.id, 'svc_bits_errors');
+    assert.equal(getHomeOfficeExclusionMeta('sim_driver_lke')?.id, 'int_driver_lke');
+    assert.equal(getHomeOfficeExclusionMeta('int_vss_disabled')?.scope, 'home');
+    assert.equal(getHomeOfficeExclusionMeta('int_driver_lke')?.scope, 'home');
+    assert.equal(getHomeOfficeExclusionMeta('int_driver_lke')?.guard?.maxSeverity, 'warning');
+  });
+
+  it('TS-49-2: auto-excludes isolated false positives and automatically keeps them visible when real corroborating faults exist', () => {
+    const hoPrefs = setHomeOfficeProfile('home_office');
+    const homePrefs = setHomeOfficeProfile('home');
+
+    // 1. Isolated high-FP items are cleanly excluded
+    const isolatedIssues: ScanIssue[] = [
+      mkIssue('wu_cbs_panther_errors', 'warning', 'update_store'),
+      mkIssue('int_event_burst', 'warning', 'bsod_driver'),
+      mkIssue('svc_bits_errors', 'warning', 'update_store'),
+      mkIssue('net_hosts_bloat', 'warning', 'network_dns'),
+      mkIssue('net_winhttp_proxy', 'warning', 'network_dns'),
+      mkIssue('svc_nlasvc_stopped', 'warning', 'network_dns'),
+      mkIssue('int_msi_stuck', 'warning', 'update_store'),
+      mkIssue('perf_temp_bloat', 'info', 'perf_power')
+    ];
+    const isoRes = classifyIssuesForHomeOffice(isolatedIssues, hoPrefs);
+    assert.equal(isoRes.excluded.length, 8);
+    assert.equal(isoRes.actionable.length, 0);
+    assert.equal(isoRes.guarded.length, 0);
+
+    // 2. Real corroborating WU error keeps CBS/BITS/hosts/proxy/msiexec visible
+    const wuCorroborated: ScanIssue[] = [
+      mkIssue('svc_wu_client_error_codes', 'warning', 'update_store'),
+      mkIssue('wu_cbs_panther_errors', 'warning', 'update_store'),
+      mkIssue('svc_bits_errors', 'warning', 'update_store'),
+      mkIssue('net_hosts_bloat', 'warning', 'network_dns'),
+      mkIssue('net_winhttp_proxy', 'warning', 'network_dns'),
+      mkIssue('int_msi_stuck', 'warning', 'update_store')
+    ];
+    const wuRes = classifyIssuesForHomeOffice(wuCorroborated, hoPrefs);
+    assert.equal(wuRes.excluded.length, 0);
+    assert.equal(wuRes.guarded.length, 5);
+
+    // 3. Real BSOD keeps int_event_burst visible
+    const bsodCorroborated: ScanIssue[] = [
+      mkIssue('bsod_code_0x00000116', 'critical', 'bsod_driver'),
+      mkIssue('int_event_burst', 'warning', 'bsod_driver')
+    ];
+    const eventEval = evaluateHomeOfficeIssueExclusion(bsodCorroborated[1], bsodCorroborated, hoPrefs);
+    assert.equal(eventEval.excluded, false);
+    assert.equal(eventEval.blockedByGuard, true);
+
+    // 4. Low C: space keeps bloat/cache/dump items visible
+    const diskCorroborated: ScanIssue[] = [
+      mkIssue('int_c_low_space', 'critical', 'integrity_disk'),
+      mkIssue('perf_temp_bloat', 'info', 'perf_power'),
+      mkIssue('perf_crash_dumps', 'info', 'bsod_driver'),
+      mkIssue('int_windows_old', 'info', 'integrity_disk')
+    ];
+    const diskRes = classifyIssuesForHomeOffice(diskCorroborated, hoPrefs);
+    assert.equal(diskRes.excluded.length, 0);
+    assert.equal(diskRes.guarded.length, 3);
+
+    // 5. int_driver_lke: excluded at isolated warning in home mode, kept when critical or GPU error exists
+    const singleLke = [mkIssue('int_driver_lke', 'warning', 'bsod_driver')];
+    assert.equal(evaluateHomeOfficeIssueExclusion(singleLke[0], singleLke, homePrefs).excluded, true);
+
+    const repeatedLke = [mkIssue('int_driver_lke', 'critical', 'bsod_driver')];
+    const critEval = evaluateHomeOfficeIssueExclusion(repeatedLke[0], repeatedLke, homePrefs);
+    assert.equal(critEval.excluded, false);
+    assert.equal(critEval.blockedByGuard, true);
+
+    const gpuLke = [
+      mkIssue('int_driver_lke', 'warning', 'bsod_driver'),
+      mkIssue('drv_gpu_controller_error', 'warning', 'bsod_driver')
+    ];
+    assert.equal(evaluateHomeOfficeIssueExclusion(gpuLke[0], gpuLke, homePrefs).blockedByGuard, true);
+  });
+
+  it('TS-49-3: wires guard-aware evaluation into CSV/MD/HTML/TXT formatters and UI without bloating AutoDiagnosticsPanel', () => {
+    const hoPrefs = setHomeOfficeProfile('home_office');
+    const report: FullScanReport = {
+      id: 'scan_ts49_3',
+      timestamp: '2026-12-23 11:00:00',
+      scanDepth: 'deep',
+      selectedDomains: ['network_dns'],
+      durationMs: 900,
+      isLiveRuntime: false,
+      targetDrive: 'C:',
+      isOfflineTarget: false,
+      isWinPE: false,
+      overallHealthScore: 70,
+      totalChecks: 20,
+      totalHealthy: 18,
+      telemetry: {
+        osCaption: 'Windows 11 Pro',
+        osBuild: '26100',
+        uptimeHours: 4,
+        ramTotalGb: 16,
+        ramUsedPercent: 35,
+        cFreeGb: 180,
+        cTotalGb: 500,
+        cFreePercent: 36,
+        pendingReboot: false
+      },
+      domainSummaries: [],
+      rootCauseClusters: [],
+      diagnosticEvents: [],
+      bsodEvents: [],
+      issues: [
+        mkIssue('net_dns_fail', 'critical', 'network_dns'),
+        mkIssue('svc_nlasvc_stopped', 'warning', 'network_dns')
+      ]
+    };
+
+    const csv = formatDiagnosticReportCsv(report, true, undefined, hoPrefs);
+    assert.ok(csv.includes('"GUARDED"'));
+    const txt = formatDiagnosticSummaryText(report, true, null, undefined, hoPrefs);
+    assert.equal(txt.includes('[가정·사무용 무영향]'), false);
+
+    const drawerCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'HomeOfficeExclusionDrawer.tsx'),
+      'utf8'
+    );
+    const auditCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticIssuesAuditView.tsx'),
+      'utf8'
+    );
+    assert.ok(drawerCode.includes('evaluateHomeOfficeIssueExclusion'));
+    assert.ok(drawerCode.includes('연관 오류 자동 보호'));
+    assert.ok(auditCode.includes('evaluateHomeOfficeIssueExclusion'));
+    assert.ok(auditCode.includes('blockedByGuard'));
+
+    const diagLines = fs
+      .readFileSync(path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'), 'utf8')
+      .split(/\r?\n/).length;
+    assert.ok(diagLines < 3250, `AutoDiagnosticsPanel exceeded limit: ${diagLines}`);
+  });
+});
 
 

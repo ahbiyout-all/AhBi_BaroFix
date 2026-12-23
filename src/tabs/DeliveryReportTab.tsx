@@ -9,6 +9,7 @@ import {
   FileDown,
   FileText,
   HardDrive,
+  Hash,
   History,
   Loader2,
   Plus,
@@ -17,6 +18,8 @@ import {
   RotateCcw,
   Save,
   ScanSearch,
+  Send,
+  Server,
   SlidersHorizontal,
   Store,
   Trash2,
@@ -40,6 +43,8 @@ import {
   DeliveryChecklistPreset,
   DeliveryInspectionRecord,
   DeliveryLinkedScanSummary,
+  DeliveryNumberKind,
+  DeliveryNumberingRules,
   DeliveryOrderMeta,
   DeliveryShopProfile,
   DeliverySpecsSnapshot,
@@ -47,6 +52,7 @@ import {
   DeliveryStorageMediaType,
   DeliveryTextTemplate,
   DeliveryTextTemplateKind,
+  advanceNumberIfMatches,
   applyBulkChecklistStatus,
   applyChecklistPreset,
   applyExcludedIdsToChecklist,
@@ -64,19 +70,23 @@ import {
   deleteDeliveryRecord,
   deleteDeliveryTextTemplate,
   fillDefaultChecklistNotes,
+  filterOutUsbStorageDevices,
   formatDeliveryCertificateHtml,
   formatDeliverySummaryText,
   formatStorageSummaryLine,
-  generateCertificateNo,
   getActiveChecklistItems,
   getChecklistItemNotePresets,
+  issueNextNumber,
   listCustomChecklistPresets,
   listDeliveryHistory,
   listDeliveryTextTemplates,
   loadDefaultRemarks,
+  loadDeliveryNumberingRules,
   loadExcludedChecklistItemIds,
   loadShopProfile,
+  previewNextNumber,
   restoreAllExcludedChecklistItems,
+  sanitizeShopImageDataUrl,
   saveCustomChecklistPreset,
   saveDefaultRemarks,
   saveDeliveryRecord,
@@ -87,6 +97,19 @@ import {
   toggleChecklistItemExcluded
 } from '@/services/deliveryInspectionService';
 import { systemApi } from '@/services/systemApi';
+import {
+  buildDeliveryServerPayload,
+  loadServerEndpoint,
+  submitReportToConfiguredServer,
+  type ServerEndpointConfig
+} from '@/services/reportServerService';
+import { ServerSyncModal } from '@/components/ServerSyncModal';
+import { DeliveryNumberingRulesModal } from '@/components/delivery/DeliveryNumberingRulesModal';
+import {
+  SHOP_PROFILE_CHANGE_EVENT,
+  ShopStampSignatureUploader,
+  emitShopProfileChange
+} from '@/components/delivery/ShopStampSignatureUploader';
 import { useAppStore } from '@/store/useAppStore';
 
 interface DeliveryReportTabProps {
@@ -132,6 +155,7 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
   }));
   const [specs, setSpecs] = useState<DeliverySpecsSnapshot>(() => createDefaultDeliverySpecs());
   const [storageDevices, setStorageDevices] = useState<DeliveryStorageDevice[]>([]);
+  const [excludedUsbCount, setExcludedUsbCount] = useState(0);
   const [isDetectingStorage, setIsDetectingStorage] = useState(false);
   const [checklist, setChecklist] = useState<DeliveryCheckItem[]>(() =>
     applyExcludedIdsToChecklist(createDefaultDeliveryChecklist(), loadExcludedChecklistItemIds())
@@ -163,6 +187,33 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [showPreviewModal, setShowPreviewModal] = useState(false);
   const [previewHtml, setPreviewHtml] = useState('');
+  const [isSendingServer, setIsSendingServer] = useState(false);
+  const [showServerModal, setShowServerModal] = useState(false);
+  const [serverConfig, setServerConfig] = useState<ServerEndpointConfig>(() => loadServerEndpoint());
+  const [isInstalledEdition, setIsInstalledEdition] = useState(false);
+  const [numberingRules, setNumberingRules] = useState<DeliveryNumberingRules>(() =>
+    loadDeliveryNumberingRules()
+  );
+  const [showNumberingModal, setShowNumberingModal] = useState(false);
+
+  React.useEffect(() => {
+    void systemApi.getAppEdition().then((ed) => setIsInstalledEdition(Boolean(ed?.isInstalledEdition)));
+  }, []);
+
+  React.useEffect(() => {
+    const onProfileChange = () => setShop(loadShopProfile());
+    window.addEventListener(SHOP_PROFILE_CHANGE_EVENT, onProfileChange);
+    return () => window.removeEventListener(SHOP_PROFILE_CHANGE_EVENT, onProfileChange);
+  }, []);
+
+  React.useEffect(() => {
+    if (!showPreviewModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowPreviewModal(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showPreviewModal]);
 
   const verdict = useMemo(() => computeDeliveryVerdict(checklist), [checklist]);
   const activeChecklist = useMemo(() => getActiveChecklistItems(checklist), [checklist]);
@@ -171,7 +222,7 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
     [checklist]
   );
   const sortedStorageDevices = useMemo(
-    () => sortStorageDevicesOsFirst(storageDevices),
+    () => sortStorageDevicesOsFirst(filterOutUsbStorageDevices(storageDevices)),
     [storageDevices]
   );
   const osStorageDevices = useMemo(
@@ -204,9 +255,105 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
   const handleSaveShop = () => {
     const saved = saveShopProfile(shop);
     setShop(saved);
+    emitShopProfileChange(saved);
     flashNotice(
       'ok',
       isKo ? '판매점 기본 정보가 저장되었습니다.' : 'Shop profile saved for future reports.'
+    );
+  };
+
+  const handleShopImageChange = (kind: 'stamp' | 'signature', nextDataUrl: string | undefined) => {
+    const nextShop: DeliveryShopProfile =
+      kind === 'stamp'
+        ? { ...shop, stampImageDataUrl: nextDataUrl }
+        : { ...shop, signatureImageDataUrl: nextDataUrl };
+    const saved = saveShopProfile(nextShop);
+    setShop(saved);
+    emitShopProfileChange(saved);
+    flashNotice(
+      'ok',
+      nextDataUrl
+        ? kind === 'stamp'
+          ? isKo
+            ? '매장 도장 이미지를 등록하고 기본값으로 저장했습니다.'
+            : 'Shop stamp image saved.'
+          : isKo
+          ? '담당자 사인 이미지를 등록하고 기본값으로 저장했습니다.'
+          : 'Signature image saved.'
+        : kind === 'stamp'
+        ? isKo
+          ? '등록된 매장 도장 이미지를 삭제했습니다.'
+          : 'Removed shop stamp image.'
+        : isKo
+        ? '등록된 담당자 사인 이미지를 삭제했습니다.'
+        : 'Removed signature image.'
+    );
+  };
+
+  const handleIssueNumber = (kind: DeliveryNumberKind) => {
+    const issued = issueNextNumber(kind);
+    const updatedRules = loadDeliveryNumberingRules();
+    setNumberingRules(updatedRules);
+    setOrder((prev) =>
+      kind === 'certificate' ? { ...prev, certificateNo: issued } : { ...prev, orderNo: issued }
+    );
+    flashNotice(
+      'ok',
+      kind === 'certificate'
+        ? isKo
+          ? `새 문서번호(${issued})를 발급했습니다.`
+          : `Issued new certificate no. (${issued}).`
+        : isKo
+        ? `새 주문번호(${issued})를 발급했습니다.`
+        : `Issued new order no. (${issued}).`
+    );
+  };
+
+  const handleIssueAllNumbers = () => {
+    const certNo = issueNextNumber('certificate');
+    const latestRules = loadDeliveryNumberingRules();
+    const orderNo = latestRules.order.enabled ? issueNextNumber('order') : order.orderNo;
+    setNumberingRules(loadDeliveryNumberingRules());
+    setOrder((prev) => ({
+      ...prev,
+      certificateNo: certNo,
+      orderNo
+    }));
+    flashNotice(
+      'ok',
+      latestRules.order.enabled
+        ? isKo
+          ? `매장 규칙에 따라 문서번호(${certNo}) · 주문번호(${orderNo})를 재발급했습니다.`
+          : `Issued certificate (${certNo}) & order (${orderNo}).`
+        : isKo
+        ? `매장 규칙에 따라 새 문서번호(${certNo})를 재발급했습니다.`
+        : `Issued new certificate no. (${certNo}).`
+    );
+  };
+
+  const handleNumberingRulesSaved = (
+    savedRules: DeliveryNumberingRules,
+    options?: { applyNow?: boolean }
+  ) => {
+    setNumberingRules(savedRules);
+    if (options?.applyNow) {
+      setOrder((prev) => ({
+        ...prev,
+        certificateNo: previewNextNumber('certificate', savedRules.certificate),
+        orderNo: savedRules.order.enabled
+          ? previewNextNumber('order', savedRules.order)
+          : prev.orderNo
+      }));
+    }
+    flashNotice(
+      'ok',
+      options?.applyNow
+        ? isKo
+          ? '문서번호 · 주문번호 규칙을 저장하고 현재 검수서에 적용했습니다.'
+          : 'Saved numbering rules and applied them to the current draft.'
+        : isKo
+        ? '문서번호 · 주문번호 규칙을 저장했습니다.'
+        : 'Saved numbering rules.'
     );
   };
 
@@ -239,19 +386,23 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
     if (isDetectingStorage) return;
     setIsDetectingStorage(true);
     try {
-      const { devices, source } = await collectStorageDevicesForDelivery(targetDrive);
+      const { devices, source, excludedUsbCount: skippedUsb } =
+        await collectStorageDevicesForDelivery(targetDrive);
+      setExcludedUsbCount(skippedUsb);
       if (devices.length > 0) {
         setStorageDevices(devices);
         syncStorageDerivedFields(devices);
         if (!silent) {
           const osCount = devices.filter((d) => d.isOsDisk).length;
+          const usbNoteKo = skippedUsb > 0 ? ` · 담당자용 USB ${skippedUsb}개 제외` : '';
+          const usbNoteEn = skippedUsb > 0 ? ` · ${skippedUsb} USB excluded` : '';
           flashNotice(
             'ok',
             isKo
-              ? `저장장치 ${devices.length}개 감지 완료 (Windows 설치 디스크 ${osCount}개 구분${
+              ? `저장장치 ${devices.length}개 감지 완료 (Windows 설치 디스크 ${osCount}개 구분${usbNoteKo}${
                   source === 'preview' ? ' · 미리보기' : ''
                 }).`
-              : `Detected ${devices.length} storage device(s) (${osCount} OS disk${
+              : `Detected ${devices.length} storage device(s) (${osCount} OS disk${usbNoteEn}${
                   source === 'preview' ? ' · preview' : ''
                 }).`
           );
@@ -260,8 +411,10 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
         flashNotice(
           'err',
           isKo
-            ? '저장장치를 자동 감지하지 못했습니다. [저장장치 추가]로 직접 입력해 주세요.'
-            : 'No storage devices detected. Add drives manually.'
+            ? skippedUsb > 0
+              ? `내장 저장장치를 감지하지 못했습니다. (담당자용 USB ${skippedUsb}개 제외됨) [저장장치 추가]로 직접 입력해 주세요.`
+              : '저장장치를 자동 감지하지 못했습니다. [저장장치 추가]로 직접 입력해 주세요.'
+            : 'No internal storage devices detected. Add drives manually.'
         );
       }
     } finally {
@@ -369,6 +522,7 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
       const applied = applyScanReportToDeliveryDraft(checklist, result);
       let nextSpecs = applied.specs;
       let nextChecklist = applied.checklist;
+      setExcludedUsbCount(diskRes.excludedUsbCount);
       if (diskRes.devices.length > 0) {
         setStorageDevices(diskRes.devices);
         nextSpecs = {
@@ -400,7 +554,9 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
       flashNotice(
         'ok',
         isKo
-          ? `출고 검수 스캔(${result.overallHealthScore}/100점) 및 저장장치 ${diskRes.devices.length}개 감지를 반영했습니다.`
+          ? `출고 검수 스캔(${result.overallHealthScore}/100점) 및 저장장치 ${diskRes.devices.length}개 감지를 반영했습니다.${
+              diskRes.excludedUsbCount > 0 ? ` (담당자용 USB ${diskRes.excludedUsbCount}개 제외)` : ''
+            }`
           : `Completed inspection scan (${result.overallHealthScore}/100) and detected ${diskRes.devices.length} drive(s).`
       );
     } catch {
@@ -664,6 +820,8 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
   };
 
   const handleResetDraft = () => {
+    const rules = loadDeliveryNumberingRules();
+    setNumberingRules(rules);
     setOrder({
       ...createDefaultDeliveryOrder(),
       remarks: loadDefaultRemarks()
@@ -696,6 +854,11 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
       checklist,
       linkedScan
     });
+    const advancedCert = advanceNumberIfMatches('certificate', order.certificateNo);
+    const advancedOrder = advanceNumberIfMatches('order', order.orderNo);
+    if (advancedCert || advancedOrder) {
+      setNumberingRules(loadDeliveryNumberingRules());
+    }
     setHistory(listDeliveryHistory());
     flashNotice(
       'ok',
@@ -706,7 +869,11 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
   };
 
   const handleLoadHistoryRecord = (rec: DeliveryInspectionRecord) => {
-    setShop(rec.shop);
+    setShop({
+      ...rec.shop,
+      stampImageDataUrl: sanitizeShopImageDataUrl(rec.shop?.stampImageDataUrl),
+      signatureImageDataUrl: sanitizeShopImageDataUrl(rec.shop?.signatureImageDataUrl)
+    });
     setOrder(rec.order);
     setSpecs(rec.specs);
     setStorageDevices(rec.storageDevices || []);
@@ -853,6 +1020,51 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
       );
     } finally {
       setIsExportingPdf(false);
+    }
+  };
+
+  const handleSendToServer = async () => {
+    const cfg = loadServerEndpoint();
+    setServerConfig(cfg);
+    if (!cfg.host.trim()) {
+      setShowServerModal(true);
+      flashNotice(
+        'err',
+        isKo ? '먼저 전송할 서버 IP 주소를 입력하고 저장해 주세요.' : 'Please configure and save the server IP first.'
+      );
+      return;
+    }
+    if (isSendingServer) return;
+    setIsSendingServer(true);
+    try {
+      const payload = buildDeliveryServerPayload(buildCurrentPayload(), isKo, cfg.senderLabel);
+      const res = await submitReportToConfiguredServer(payload, cfg);
+      if (res.success) {
+        const statusTxt =
+          res.status === 'duplicate'
+            ? isKo
+              ? '동일 보고서가 이미 서버에 보관되어 있습니다. (중복 방지)'
+              : 'Identical report already exists on server.'
+            : res.status === 'updated'
+            ? isKo
+              ? `서버 보고서를 개정(r${res.revision ?? 2})하여 업데이트했습니다.`
+              : `Updated existing report on server (r${res.revision ?? 2}).`
+            : isKo
+            ? `서버(${cfg.host})로 출고 검수서를 전송했습니다.`
+            : `Sent delivery report to server (${cfg.host}).`;
+        flashNotice('ok', statusTxt);
+      } else {
+        flashNotice(
+          'err',
+          res.queued
+            ? isKo
+              ? `전송 실패 — 대기열에 보관했습니다. (${res.error})`
+              : `Send failed — saved to retry queue. (${res.error})`
+            : res.error || (isKo ? '서버 전송에 실패했습니다.' : 'Failed to send to server.')
+        );
+      }
+    } finally {
+      setIsSendingServer(false);
     }
   };
 
@@ -1007,6 +1219,40 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
                   ? 'PDF 내보내기'
                   : 'Export PDF'}
               </span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isSendingServer}
+              onClick={() => void handleSendToServer()}
+              data-testid="delivery-send-server-button"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold cursor-pointer transition-colors disabled:opacity-55 disabled:cursor-not-allowed"
+            >
+              {isSendingServer ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Send className="w-3.5 h-3.5" />
+              )}
+              <span>{isKo ? '서버 전송' : 'Send to Server'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowServerModal(true)}
+              data-testid="delivery-server-settings-button"
+              title={
+                serverConfig.host
+                  ? isKo
+                    ? `서버 설정 (${serverConfig.host}:${serverConfig.port})`
+                    : `Server (${serverConfig.host}:${serverConfig.port})`
+                  : isKo
+                  ? '서버 IP 주소 설정'
+                  : 'Configure Server IP'
+              }
+              className={secondaryBtnClass}
+            >
+              <Server className="w-3.5 h-3.5 text-violet-500" />
+              <span>{serverConfig.host || (isKo ? '서버 IP' : 'Server IP')}</span>
             </button>
 
             <button
@@ -1250,37 +1496,74 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
               />
             </label>
           </div>
+
+          {/* Shop Stamp & Signature Photo Upload (shared component) */}
+          <div className={`pt-2.5 border-t ${isLight ? 'border-slate-200' : 'border-white/10'}`}>
+            <ShopStampSignatureUploader
+              isLight={isLight}
+              isKo={isKo}
+              stampImageDataUrl={shop.stampImageDataUrl}
+              signatureImageDataUrl={shop.signatureImageDataUrl}
+              shopName={shop.shopName}
+              engineerName={shop.technicianName}
+              onChange={handleShopImageChange}
+              onError={(msg) => flashNotice('err', msg)}
+            />
+          </div>
         </div>
 
         {/* Customer & Order Meta Card */}
         <div className={`p-4 rounded-2xl border space-y-3 ${cardClass}`}>
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <UserCheck className={`w-4 h-4 ${isLight ? 'text-slate-700' : 'text-slate-300'}`} />
               <h3 className="text-sm font-bold">{isKo ? '고객 · 출고 문서 정보' : 'Customer & Order Details'}</h3>
             </div>
-            <button
-              type="button"
-              onClick={() => setOrder({ ...order, certificateNo: generateCertificateNo() })}
-              className={secondaryBtnClass}
-            >
-              <RefreshCw className="w-3 h-3" />
-              <span>{isKo ? '번호 재발급' : 'New No.'}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setShowNumberingModal(true)}
+                data-testid="open-numbering-rules-btn"
+                className={secondaryBtnClass}
+              >
+                <Hash className="w-3 h-3" />
+                <span>{isKo ? '번호 규칙 설정' : 'Rules'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleIssueAllNumbers}
+                className={secondaryBtnClass}
+              >
+                <RefreshCw className="w-3 h-3" />
+                <span>{isKo ? '번호 재발급' : 'New No.'}</span>
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <label className="space-y-1">
-              <span className={`text-[11px] font-semibold ${mutedText}`}>
-                {isKo ? '문서번호' : 'Certificate No.'}
-              </span>
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-1">
+                <span className={`text-[11px] font-semibold ${mutedText}`}>
+                  {isKo ? '문서번호' : 'Certificate No.'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleIssueNumber('certificate')}
+                  className={`text-[10px] font-semibold hover:underline cursor-pointer ${
+                    isLight ? 'text-indigo-600' : 'text-indigo-300'
+                  }`}
+                >
+                  {isKo ? '새 번호 발급' : 'Next'}
+                </button>
+              </div>
               <input
                 type="text"
                 className={`${inputClass} font-mono`}
                 value={order.certificateNo}
+                placeholder={numberingRules.certificate.pattern}
                 onChange={(e) => setOrder({ ...order, certificateNo: e.target.value })}
               />
-            </label>
+            </div>
             <label className="space-y-1">
               <span className={`text-[11px] font-semibold ${mutedText}`}>
                 {isKo ? '검수일자' : 'Inspection Date'}
@@ -1336,18 +1619,35 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
                 ))}
               </select>
             </label>
-            <label className="space-y-1">
-              <span className={`text-[11px] font-semibold ${mutedText}`}>
-                {isKo ? '주문번호 / 시리얼' : 'Order / Serial No.'}
-              </span>
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-1">
+                <span className={`text-[11px] font-semibold ${mutedText}`}>
+                  {isKo ? '주문번호' : 'Order No.'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleIssueNumber('order')}
+                  className={`text-[10px] font-semibold hover:underline cursor-pointer ${
+                    isLight ? 'text-indigo-600' : 'text-indigo-300'
+                  }`}
+                >
+                  {isKo ? '새 번호 발급' : 'Next'}
+                </button>
+              </div>
               <input
                 type="text"
-                className={inputClass}
+                className={`${inputClass} font-mono`}
                 value={order.orderNo}
-                placeholder={isKo ? '선택 입력' : 'Optional'}
+                placeholder={
+                  numberingRules.order.enabled
+                    ? numberingRules.order.pattern
+                    : isKo
+                    ? '선택 입력'
+                    : 'Optional'
+                }
                 onChange={(e) => setOrder({ ...order, orderNo: e.target.value })}
               />
-            </label>
+            </div>
           </div>
         </div>
       </div>
@@ -1412,6 +1712,18 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
                   : `${sortedStorageDevices.length} total · ${osStorageDevices.length} OS · ${extraStorageDevices.length} extra`}
               </span>
             )}
+            <span
+              data-testid="delivery-usb-excluded-badge"
+              className={`text-[10px] font-semibold ${mutedText}`}
+            >
+              {isKo
+                ? excludedUsbCount > 0
+                  ? `(담당자용 USB ${excludedUsbCount}개 제외됨)`
+                  : '(담당자용 USB 자동 제외)'
+                : excludedUsbCount > 0
+                ? `(${excludedUsbCount} tech USB excluded)`
+                : '(Tech USB excluded)'}
+            </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
@@ -1520,7 +1832,7 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
                             })
                           }
                         >
-                          {(['NVMe SSD', 'SATA SSD', 'SSD', 'HDD', 'USB', 'Unknown'] as DeliveryStorageMediaType[]).map((mt) => (
+                          {(['NVMe SSD', 'SATA SSD', 'SSD', 'HDD', 'Unknown'] as DeliveryStorageMediaType[]).map((mt) => (
                             <option key={mt} value={mt}>{mt}</option>
                           ))}
                         </select>
@@ -1661,7 +1973,7 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
                             })
                           }
                         >
-                          {(['NVMe SSD', 'SATA SSD', 'SSD', 'HDD', 'USB', 'Unknown'] as DeliveryStorageMediaType[]).map((mt) => (
+                          {(['NVMe SSD', 'SATA SSD', 'SSD', 'HDD', 'Unknown'] as DeliveryStorageMediaType[]).map((mt) => (
                             <option key={mt} value={mt}>{mt}</option>
                           ))}
                         </select>
@@ -2580,6 +2892,24 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
           </div>
         </div>
       )}
+
+      <ServerSyncModal
+        isOpen={showServerModal}
+        onClose={() => setShowServerModal(false)}
+        isLight={isLight}
+        isKo={isKo}
+        isInstalledEdition={isInstalledEdition}
+        onConfigSaved={(cfg) => setServerConfig(cfg)}
+      />
+
+      <DeliveryNumberingRulesModal
+        isOpen={showNumberingModal}
+        onClose={() => setShowNumberingModal(false)}
+        isLight={isLight}
+        isKo={isKo}
+        rules={numberingRules}
+        onSaved={handleNumberingRulesSaved}
+      />
     </div>
   );
 };

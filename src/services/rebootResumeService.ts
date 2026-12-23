@@ -12,6 +12,8 @@ import {
 export const REBOOT_RESUME_STORAGE_KEY = 'ahbi_barofix_reboot_resume_v1';
 export const REBOOT_RESUME_TASK_NAME = 'AhBiBaroFixPostRebootResume';
 export const REBOOT_RESUME_RUNONCE_NAME = 'AhBi_BaroFix_Resume';
+export const REBOOT_RESUME_STARTUP_SHIM_NAME = 'AhBiBaroFix_PostRebootResume.vbs';
+export const REBOOT_RESUME_DATA_VBS_NAME = 'post_reboot_resume.vbs';
 
 export type ResumeFeatureTab = 'auto_scan' | 'wizard' | 'catalog' | 'favorites';
 export type RebootResumeSource = 'auto_scan' | 'catalog' | 'wizard' | 'favorites' | 'manual';
@@ -365,8 +367,8 @@ export const clearDiskResumeSession = async (): Promise<void> => {
 
 export const readDiskResumeSession = async (): Promise<RebootResumeSession | null> => {
   const local = readLocalResumeSession();
-  if (local) return local;
-  if (!isDesktopWindowsBridge()) return null;
+  if (local && local.status === 'rebooting') return local;
+  if (!isDesktopWindowsBridge()) return local;
 
   try {
     const ps = `
@@ -382,14 +384,16 @@ export const readDiskResumeSession = async (): Promise<RebootResumeSession | nul
       const parsed = JSON.parse(res.output.trim()) as Partial<RebootResumeSession>;
       if (parsed && parsed.sessionId) {
         const normalized = normalizeRebootResumeSession(parsed);
-        saveLocalResumeSession(normalized);
-        return normalized;
+        if (!local || normalized.status === 'rebooting') {
+          saveLocalResumeSession(normalized);
+          return normalized;
+        }
       }
     }
   } catch {
     // ignore read failure
   }
-  return null;
+  return local;
 };
 
 export const resolveAppExecutablePath = async (): Promise<string> => {
@@ -411,7 +415,8 @@ export const resolveAppExecutablePath = async (): Promise<string> => {
 
 export const registerPostRebootAutoLaunch = async (): Promise<{
   success: boolean;
-  method: 'scheduled_task' | 'run_once' | 'web_preview' | 'failed';
+  method: 'scheduled_task' | 'schtasks' | 'startup_shim' | 'run_once' | 'web_preview' | 'failed';
+  backupShimArmed?: boolean;
   exePath?: string;
   error?: string;
 }> => {
@@ -430,43 +435,184 @@ export const registerPostRebootAutoLaunch = async (): Promise<{
 
   const safeExe = escapePsString(exePath);
   const ps = `
-    $ErrorActionPreference = 'Stop'
+    $ErrorActionPreference = 'Continue'
     $exe = "${safeExe}"
-    $args = "--resume-after-reboot"
+    $launchArgs = "--resume-after-reboot"
     $taskName = "${REBOOT_RESUME_TASK_NAME}"
+    $workDir = Split-Path -Path $exe -Parent
+    if (-not $workDir -or -not (Test-Path $workDir)) { $workDir = $env:SystemRoot }
+
+    $taskMethod = $null
+    $taskError = $null
+
+    # Tier 1: PowerShell ScheduledTasks cmdlets (SID-based principal + logon delay + WorkingDirectory)
     try {
       Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
-      $action = New-ScheduledTaskAction -Execute $exe -Argument $args
-      $userId = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
-      $trigger = New-ScheduledTaskTrigger -AtLogOn -User $userId
-      $principal = New-ScheduledTaskPrincipal -UserId $userId -LogonType Interactive -RunLevel Highest
-      $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
-      Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
-      Write-Output "REGISTERED:ScheduledTask"
-    } catch {
+      $action = New-ScheduledTaskAction -Execute $exe -Argument $launchArgs -WorkingDirectory $workDir
+      $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+      $userSid = if ($identity -and $identity.User) { $identity.User.Value } else { $null }
+      $userName = if ($identity) { $identity.Name } else { "$env:USERDOMAIN\\$env:USERNAME" }
+      $principalId = if ($userSid) { $userSid } else { $userName }
+
+      $trigger = $null
       try {
+        $trigger = New-ScheduledTaskTrigger -AtLogOn -User $principalId -ErrorAction Stop
+      } catch {
+        $trigger = New-ScheduledTaskTrigger -AtLogOn
+      }
+      try { $trigger.Delay = 'PT6S' } catch {}
+
+      $principal = New-ScheduledTaskPrincipal -UserId $principalId -LogonType Interactive -RunLevel Highest
+      $settings = $null
+      try {
+        $noLimit = New-TimeSpan -Seconds 0
+        $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit $noLimit -MultipleInstances IgnoreNew -ErrorAction Stop
+      } catch {
+        $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+      }
+
+      Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force -ErrorAction Stop | Out-Null
+      $verified = Get-ScheduledTask -TaskName $taskName -ErrorAction Stop
+      if ($verified) {
+        $taskMethod = "ScheduledTask"
+      }
+    } catch {
+      $taskError = $_.Exception.Message
+    }
+
+    # Tier 2: schtasks.exe CLI fallback (resilient on MSA / Entra ID / Home / stripped Windows)
+    if (-not $taskMethod) {
+      try {
+        & schtasks.exe /Delete /TN $taskName /F 2>&1 | Out-Null
+        $quotedCmd = '"' + $exe + '" ' + $launchArgs
+        $stOut = & schtasks.exe /Create /F /TN $taskName /TR $quotedCmd /SC ONLOGON /RL HIGHEST /DELAY 0000:06 2>&1
+        if ($LASTEXITCODE -ne 0) {
+          $stOut = & schtasks.exe /Create /F /TN $taskName /TR $quotedCmd /SC ONLOGON /RL HIGHEST 2>&1
+        }
+        if ($LASTEXITCODE -eq 0) {
+          & schtasks.exe /Query /TN $taskName 2>&1 | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            $taskMethod = "Schtasks"
+          }
+        } elseif (-not $taskError) {
+          $taskError = ($stOut -join ' ')
+        }
+      } catch {
+        if (-not $taskError) { $taskError = $_.Exception.Message }
+      }
+    }
+
+    # Tier 3: Elevated-capable self-cleaning VBScript shim (runs asInvoker via wscript.exe so UAC requireAdministrator never blocks RunOnce/Startup,
+    # and survives Windows Update multi-phase reboots until Explorer desktop finally opens)
+    $shimArmed = $false
+    $shimPath = $null
+    $startupVbsPath = $null
+    try {
+      $dataBase = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'AhBiYout' } elseif ($env:ProgramData) { Join-Path $env:ProgramData 'AhBiYout' } else { Join-Path $env:TEMP 'AhBiYout' }
+      if (-not (Test-Path $dataBase)) { New-Item -Path $dataBase -ItemType Directory -Force | Out-Null }
+      $shimPath = Join-Path $dataBase '${REBOOT_RESUME_DATA_VBS_NAME}'
+      $resumeJsonPath = Join-Path $dataBase 'reboot_resume.json'
+
+      $startupDir = [Environment]::GetFolderPath('Startup')
+      if ($startupDir -and (Test-Path $startupDir)) {
+        $startupVbsPath = Join-Path $startupDir '${REBOOT_RESUME_STARTUP_SHIM_NAME}'
+      }
+
+      $exeVbs = $exe.Replace('"', '""')
+      $dirVbs = $workDir.Replace('"', '""')
+      $jsonVbs = $resumeJsonPath.Replace('"', '""')
+      $exeLeaf = ([System.IO.Path]::GetFileName($exe)).Replace('"', '""')
+      $startupVbsEsc = if ($startupVbsPath) { $startupVbsPath.Replace('"', '""') } else { "" }
+
+      $vbsLines = @(
+        'On Error Resume Next',
+        'Dim fso, sh, wmi, procs, p, exePath, workDir, resumeJson, exeLeaf, startupCopy, text, alreadyRunning, shouldRun, procName',
+        ('exePath = "' + $exeVbs + '"'),
+        ('workDir = "' + $dirVbs + '"'),
+        ('resumeJson = "' + $jsonVbs + '"'),
+        ('exeLeaf = "' + $exeLeaf + '"'),
+        ('startupCopy = "' + $startupVbsEsc + '"'),
+        'Set fso = CreateObject("Scripting.FileSystemObject")',
+        'WScript.Sleep 10000',
+        'shouldRun = False',
+        'If fso.FileExists(resumeJson) Then',
+        '  Dim ts',
+        '  Set ts = fso.OpenTextFile(resumeJson, 1, False, -2)',
+        '  If Not ts Is Nothing Then',
+        '    text = ts.ReadAll',
+        '    ts.Close',
+        '    If InStr(1, text, """status"":""rebooting""", 1) > 0 Or InStr(1, text, """status"": ""rebooting""", 1) > 0 Then shouldRun = True',
+        '  End If',
+        'End If',
+        'alreadyRunning = False',
+        'If shouldRun Then',
+        '  Set wmi = GetObject("winmgmts://./root/cimv2")',
+        '  If Not wmi Is Nothing Then',
+        '    Set procs = wmi.ExecQuery("SELECT Name FROM Win32_Process")',
+        '    For Each p In procs',
+        '      procName = LCase(Trim(p.Name & ""))',
+        '      If procName = LCase(exeLeaf) Or procName = "ahbi_barofix.exe" Or procName = "ahbi_barofix-tauri.exe" Then',
+        '        alreadyRunning = True',
+        '        Exit For',
+        '      End If',
+        '    Next',
+        '  End If',
+        'End If',
+        'If startupCopy <> "" And fso.FileExists(startupCopy) Then fso.DeleteFile startupCopy, True',
+        'If fso.FileExists(WScript.ScriptFullName) And InStr(1, WScript.ScriptFullName, "Startup", 1) > 0 Then fso.DeleteFile WScript.ScriptFullName, True',
+        'If shouldRun And (Not alreadyRunning) And fso.FileExists(exePath) Then',
+        '  Set sh = CreateObject("Shell.Application")',
+        '  sh.ShellExecute exePath, "--resume-after-reboot", workDir, "runas", 1',
+        'End If'
+      )
+      $vbsContent = ($vbsLines -join "\`r\`n")
+      [System.IO.File]::WriteAllText($shimPath, $vbsContent, [System.Text.Encoding]::Unicode)
+      if ($startupVbsPath) {
+        [System.IO.File]::WriteAllText($startupVbsPath, $vbsContent, [System.Text.Encoding]::Unicode)
+        $shimArmed = $true
+      }
+      if (-not $taskMethod -and $shimPath) {
         $runOncePath = "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce"
         if (!(Test-Path $runOncePath)) { New-Item -Path $runOncePath -Force | Out-Null }
-        Set-ItemProperty -Path $runOncePath -Name "${REBOOT_RESUME_RUNONCE_NAME}" -Value ('"' + $exe + '" ' + $args) -Force
-        Write-Output "REGISTERED:RunOnce"
-      } catch {
-        Write-Output ("::ERROR::" + $_.Exception.Message)
+        Set-ItemProperty -Path $runOncePath -Name "${REBOOT_RESUME_RUNONCE_NAME}" -Value ('wscript.exe //B "' + $shimPath + '"') -Force
+        $shimArmed = $true
       }
+    } catch {
+      if (-not $taskError) { $taskError = $_.Exception.Message }
+    }
+
+    if ($taskMethod -eq "ScheduledTask") {
+      Write-Output ("REGISTERED:ScheduledTask|SHIM=" + [int]$shimArmed)
+    } elseif ($taskMethod -eq "Schtasks") {
+      Write-Output ("REGISTERED:Schtasks|SHIM=" + [int]$shimArmed)
+    } elseif ($shimArmed) {
+      Write-Output "REGISTERED:StartupShim|SHIM=1"
+    } else {
+      $errMsg = if ($taskError) { $taskError } else { "Failed to register any post-reboot auto-launch hook" }
+      Write-Output ("::ERROR::" + $errMsg)
     }
   `.trim();
 
   const res = await systemApi.runPowerShell(ps, 'RebootResume:RegisterAutoLaunch');
-  if (res.success && res.output?.includes('REGISTERED:ScheduledTask')) {
-    return { success: true, method: 'scheduled_task', exePath };
+  const out = res.output || '';
+  const backupShimArmed = /SHIM=1/i.test(out);
+  if (res.success && out.includes('REGISTERED:ScheduledTask')) {
+    return { success: true, method: 'scheduled_task', backupShimArmed, exePath };
   }
-  if (res.success && res.output?.includes('REGISTERED:RunOnce')) {
-    return { success: true, method: 'run_once', exePath };
+  if (res.success && out.includes('REGISTERED:Schtasks')) {
+    return { success: true, method: 'schtasks', backupShimArmed, exePath };
+  }
+  if (res.success && out.includes('REGISTERED:StartupShim')) {
+    return { success: true, method: 'startup_shim', backupShimArmed: true, exePath };
+  }
+  if (res.success && out.includes('REGISTERED:RunOnce')) {
+    return { success: true, method: 'run_once', backupShimArmed, exePath };
   }
   return {
     success: false,
     method: 'failed',
     exePath,
-    error: res.error || res.output || 'Failed to register post-reboot auto-launch.'
+    error: res.error || out || 'Failed to register post-reboot auto-launch.'
   };
 };
 
@@ -476,9 +622,21 @@ export const unregisterPostRebootAutoLaunch = async (): Promise<void> => {
     const ps = `
       $ErrorActionPreference = 'SilentlyContinue'
       Unregister-ScheduledTask -TaskName "${REBOOT_RESUME_TASK_NAME}" -Confirm:$false -ErrorAction SilentlyContinue
+      & schtasks.exe /Delete /TN "${REBOOT_RESUME_TASK_NAME}" /F 2>&1 | Out-Null
       $runOncePath = "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce"
       if (Test-Path $runOncePath) {
         Remove-ItemProperty -Path $runOncePath -Name "${REBOOT_RESUME_RUNONCE_NAME}" -Force -ErrorAction SilentlyContinue
+      }
+      $startupDir = [Environment]::GetFolderPath('Startup')
+      if ($startupDir) {
+        $startupVbs = Join-Path $startupDir '${REBOOT_RESUME_STARTUP_SHIM_NAME}'
+        if (Test-Path $startupVbs) { Remove-Item -Path $startupVbs -Force -ErrorAction SilentlyContinue }
+      }
+      foreach ($root in @($env:LOCALAPPDATA, $env:ProgramData, $env:TEMP)) {
+        if ($root) {
+          $p = Join-Path $root 'AhBiYout\\${REBOOT_RESUME_DATA_VBS_NAME}'
+          if (Test-Path $p) { Remove-Item -Path $p -Force -ErrorAction SilentlyContinue }
+        }
       }
     `.trim();
     await systemApi.runPowerShell(ps, 'RebootResume:UnregisterAutoLaunch');
@@ -533,7 +691,7 @@ export const detectAndConsumeRebootResumeSession = async (): Promise<RebootResum
   return resumedSession;
 };
 
-export const triggerSystemOsReboot = async (delaySec = 2): Promise<{ success: boolean; error?: string }> => {
+export const triggerSystemOsReboot = async (delaySec = 3): Promise<{ success: boolean; error?: string }> => {
   if (!isDesktopWindowsBridge()) {
     return { success: true };
   }

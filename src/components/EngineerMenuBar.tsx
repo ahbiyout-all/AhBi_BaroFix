@@ -15,7 +15,8 @@ import {
   X,
   Download,
   Sparkles,
-  SlidersHorizontal
+  SlidersHorizontal,
+  Settings
 } from 'lucide-react';
 
 interface EngineerMenuBarProps {
@@ -263,6 +264,20 @@ export const EngineerMenuBar: React.FC<EngineerMenuBarProps> = ({ lang, onQuit }
           <span className="hidden md:inline">
             {isLight ? (isKo ? '라이트' : 'Light') : (isKo ? '다크' : 'Dark')}
           </span>
+        </button>
+
+        {/* Settings / Shop Stamp & Signature Modal Trigger */}
+        <button
+          type="button"
+          onClick={() => openModal('SETTINGS', { initialTab: 'shop' })}
+          disabled={isActionLocked}
+          data-testid="open-settings-modal-btn"
+          aria-label={isKo ? '환경 설정 및 매장 도장/사인 관리' : 'Open Settings'}
+          title={isKo ? '환경 설정 · 매장 도장/사인 관리' : 'Settings & Shop Stamp/Signature'}
+          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 border whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${menuControlClass}`}
+        >
+          <Settings className="w-3.5 h-3.5 text-indigo-400" />
+          <span className="hidden md:inline">{isKo ? '설정' : 'Settings'}</span>
         </button>
 
         {/* Electron Native Window Controls (Minimize / Maximize / Close) */}
