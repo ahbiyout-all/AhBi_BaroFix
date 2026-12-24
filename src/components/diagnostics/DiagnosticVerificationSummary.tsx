@@ -1,11 +1,13 @@
-import React from 'react';
-import { AlertCircle, AlertTriangle, CheckCircle2 } from 'lucide-react';
+import React, { useState } from 'react';
+import { AlertCircle, AlertTriangle, CheckCircle2, Play, Shield } from 'lucide-react';
 import type { ScanDomainId } from '@/services/windowsAutoScanner';
 import {
   diagnoseFixFailure,
+  getAlternativeFixPlan,
   getFixExecutionFailure,
   getFixFailureVerdictMeta
 } from '@/services/fixFailureDiagnosisService';
+import { systemApi } from '@/services/systemApi';
 
 export interface VerificationFixAuditItem {
   id: string;
@@ -37,17 +39,43 @@ interface DiagnosticVerificationSummaryProps {
   isLight: boolean;
   isKo: boolean;
   verifySummary: DiagnosticVerifySummaryData;
+  onApplyAlternative?: (fixKey: string) => void;
+  onRestartAsAdmin?: () => void;
 }
 
 export const DiagnosticVerificationSummary: React.FC<DiagnosticVerificationSummaryProps> = ({
   isLight,
   isKo,
-  verifySummary
+  verifySummary,
+  onApplyAlternative,
+  onRestartAsAdmin
 }) => {
+  const [adminNotice, setAdminNotice] = useState<string | null>(null);
   const allClean =
     verifySummary.afterCount === 0 &&
     verifySummary.itemAudits.every((a) => a.outcome === 'resolved');
   const scoreDelta = verifySummary.afterScore - verifySummary.beforeScore;
+
+  const handleElevateClick = async () => {
+    if (onRestartAsAdmin) {
+      onRestartAsAdmin();
+      return;
+    }
+    try {
+      await systemApi.restartAsAdmin();
+      setAdminNotice(
+        isKo
+          ? '관리자 권한 재실행을 요청했습니다. UAC 창을 허용해 주세요.'
+          : 'Requested Administrator restart. Approve the UAC prompt.'
+      );
+    } catch {
+      setAdminNotice(
+        isKo
+          ? '현재 환경에서 자동 승격이 불가합니다. 앱을 관리자 권한으로 실행해 주세요.'
+          : 'Auto-elevation unavailable. Please run the app as Administrator.'
+      );
+    }
+  };
 
   return (
     <div
@@ -96,6 +124,9 @@ export const DiagnosticVerificationSummary: React.FC<DiagnosticVerificationSumma
                   : `Baseline cutoff applied (evaluating events after ${new Date(verifySummary.baselineCutoffIso!).toLocaleString()})`}
               </p>
             )}
+            {adminNotice && (
+              <p className="text-[11px] font-semibold">{adminNotice}</p>
+            )}
           </div>
         </div>
       </div>
@@ -135,6 +166,11 @@ export const DiagnosticVerificationSummary: React.FC<DiagnosticVerificationSumma
                   })()
                 : null;
               const verdictMeta = diagnosis ? getFixFailureVerdictMeta(diagnosis.verdict) : null;
+              const altStep = diagnosis?.recommendedNextFixKey
+                ? getAlternativeFixPlan(audit.fixKey).find(
+                    (s) => s.fixKey === diagnosis.recommendedNextFixKey
+                  ) || null
+                : null;
               return (
                 <div
                   key={`${audit.id}-${audit.fixKey}`}
@@ -168,29 +204,61 @@ export const DiagnosticVerificationSummary: React.FC<DiagnosticVerificationSumma
                         {isKo ? audit.detailKo : audit.detailEn}
                       </div>
                       {diagnosis && verdictMeta && (
-                        <div className="flex flex-wrap items-center gap-1 pt-0.5 text-[10px]">
-                          <span
-                            data-testid="verify-item-diagnosis-badge"
-                            className={`px-1.5 py-0.5 rounded font-bold border ${
-                              verdictMeta.tone === 'rose'
-                                ? 'bg-rose-500/15 border-rose-500/35 text-rose-600 dark:text-rose-300'
-                                : verdictMeta.tone === 'amber'
-                                ? 'bg-amber-500/15 border-amber-500/35 text-amber-700 dark:text-amber-300'
-                                : verdictMeta.tone === 'indigo'
-                                ? 'bg-indigo-500/15 border-indigo-500/35 text-indigo-700 dark:text-indigo-300'
-                                : 'bg-slate-500/15 border-slate-500/30 text-slate-600 dark:text-slate-300'
-                            }`}
-                          >
-                            {isKo ? verdictMeta.labelKo : verdictMeta.labelEn}
-                          </span>
-                          {diagnosis.matchedCode && (
-                            <span className="px-1.5 py-0.5 rounded bg-black/10 dark:bg-white/10 font-mono font-semibold">
-                              {diagnosis.matchedCode}
+                        <div className="space-y-1.5 pt-0.5">
+                          <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                            <span
+                              data-testid="verify-item-diagnosis-badge"
+                              className={`px-1.5 py-0.5 rounded font-bold border ${
+                                verdictMeta.tone === 'rose'
+                                  ? 'bg-rose-500/15 border-rose-500/35 text-rose-600 dark:text-rose-300'
+                                  : verdictMeta.tone === 'amber'
+                                  ? 'bg-amber-500/15 border-amber-500/35 text-amber-700 dark:text-amber-300'
+                                  : verdictMeta.tone === 'indigo'
+                                  ? 'bg-indigo-500/15 border-indigo-500/35 text-indigo-700 dark:text-indigo-300'
+                                  : 'bg-slate-500/15 border-slate-500/30 text-slate-600 dark:text-slate-300'
+                              }`}
+                            >
+                              {isKo ? verdictMeta.labelKo : verdictMeta.labelEn}
                             </span>
+                            {diagnosis.matchedCode && (
+                              <span className="px-1.5 py-0.5 rounded bg-black/10 dark:bg-white/10 font-mono font-semibold">
+                                {diagnosis.matchedCode}
+                              </span>
+                            )}
+                            <span className={`font-medium ${isLight ? 'text-slate-700' : 'text-slate-200'}`}>
+                              {isKo ? diagnosis.nextActionKo : diagnosis.nextActionEn}
+                            </span>
+                          </div>
+                          {(diagnosis.elevationRecommended || (altStep && onApplyAlternative)) && (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {diagnosis.elevationRecommended && (
+                                <button
+                                  type="button"
+                                  data-testid="verify-item-elevate-btn"
+                                  onClick={() => void handleElevateClick()}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded bg-amber-600 hover:bg-amber-500 text-white text-[10px] font-bold cursor-pointer whitespace-nowrap"
+                                >
+                                  <Shield className="w-3 h-3" />
+                                  <span>{isKo ? '관리자 권한 재실행' : 'Restart Admin'}</span>
+                                </button>
+                              )}
+                              {altStep && onApplyAlternative && (
+                                <button
+                                  type="button"
+                                  data-testid="verify-item-alt-btn"
+                                  onClick={() => onApplyAlternative(altStep.fixKey)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-bold cursor-pointer whitespace-nowrap"
+                                >
+                                  <Play className="w-3 h-3" />
+                                  <span>
+                                    {isKo
+                                      ? `대안 실행: ${altStep.labelKo}`
+                                      : `Run: ${altStep.labelEn}`}
+                                  </span>
+                                </button>
+                              )}
+                            </div>
                           )}
-                          <span className={`font-medium ${isLight ? 'text-slate-700' : 'text-slate-200'}`}>
-                            {isKo ? diagnosis.nextActionKo : diagnosis.nextActionEn}
-                          </span>
                         </div>
                       )}
                     </div>

@@ -5415,6 +5415,36 @@ export const estimateScanDurationRange = (
   return { minSec, maxSec, probeCount };
 };
 
+export interface HeavyCheckTimeImpact {
+  affectedDomainSelected: boolean;
+  fullEstimate: ScanDurationEstimate;
+  fastEstimate: ScanDurationEstimate;
+  savedMinSec: number;
+  savedMaxSec: number;
+  skippedProbeCount: number;
+}
+
+/**
+ * Compares full deep-scan duration vs skipping heavy DISM/WMI integrity checks
+ * using the exact domain weights and probe definitions.
+ */
+export const estimateHeavyCheckTimeImpact = (
+  domains: ScanDomainId[],
+  isLive: boolean,
+  isOfflineTarget: boolean
+): HeavyCheckTimeImpact => {
+  const fullEstimate = estimateScanDurationRange(domains, 'deep', isLive, isOfflineTarget, false);
+  const fastEstimate = estimateScanDurationRange(domains, 'deep', isLive, isOfflineTarget, true);
+  return {
+    affectedDomainSelected: domains.includes('integrity_disk'),
+    fullEstimate,
+    fastEstimate,
+    savedMinSec: Math.max(0, fullEstimate.minSec - fastEstimate.minSec),
+    savedMaxSec: Math.max(0, fullEstimate.maxSec - fastEstimate.maxSec),
+    skippedProbeCount: Math.max(0, fullEstimate.probeCount - fastEstimate.probeCount)
+  };
+};
+
 const scanDomainPreview = async (
   domain: ScanDomainId,
   depth: ScanDepth,
@@ -8244,6 +8274,10 @@ export interface ScanProgressPayload {
   domainStates: Partial<Record<ScanDomainId, DomainProgressState>>;
   completedCount: number;
   totalCount: number;
+  skipHeavyChecks?: boolean;
+  scanDepth?: ScanDepth;
+  estimatedMinSec?: number;
+  estimatedMaxSec?: number;
 }
 
 export const scanWindowsDomain = async (
@@ -8530,6 +8564,14 @@ export const runWindowsAutoScan = async (
     domainStates[dom] = 'pending';
   }
 
+  const progressEstimate = estimateScanDurationRange(
+    selectedDomains,
+    depth,
+    isLive,
+    ctx.isOfflineTarget,
+    skipHeavyChecks
+  );
+
   const emitProgress = (fallbackDomain: ScanDomainId | null) => {
     const activeList = Array.from(activeDomainsSet);
     onProgress?.({
@@ -8538,7 +8580,11 @@ export const runWindowsAutoScan = async (
       activeDomains: activeList,
       domainStates: { ...domainStates },
       completedCount,
-      totalCount: total
+      totalCount: total,
+      skipHeavyChecks,
+      scanDepth: depth,
+      estimatedMinSec: progressEstimate.minSec,
+      estimatedMaxSec: progressEstimate.maxSec
     });
   };
 

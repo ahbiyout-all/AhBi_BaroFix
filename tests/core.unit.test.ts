@@ -8,11 +8,15 @@ import path from 'node:path';
 
 import { escapePsString, getPowerShellCommandForAction } from '@/services/powerShellCommands';
 import {
+  ALTERNATIVE_FIX_MAP,
+  buildOneClickRecoveryGuide,
   clearFixExecutionFailure,
   diagnoseFixFailure,
   extractDiagnosticErrorCode,
+  getAlternativeFixPlan,
   getAlternativeFixesForKey,
   getFixExecutionFailure,
+  getLatestFixExecutionFailure,
   recordFixExecutionFailure,
   recordRawCommandFailure,
   resetFixExecutionFailures
@@ -27,6 +31,7 @@ import {
 import {
   ALL_SCAN_DOMAIN_IDS,
   buildFullScanReport,
+  estimateHeavyCheckTimeImpact,
   estimateScanDurationRange,
   formatDiagnosticReportCsv,
   formatDiagnosticReportMarkdown,
@@ -162,12 +167,31 @@ import {
 } from '@/services/diagnosticReportFormatter';
 import {
   HOME_OFFICE_EXCLUSION_CATALOG,
+  MAX_FILTER_STATS_HISTORY,
+  addCustomExclusionEntry,
+  autoRegisterFalsePositiveExceptions,
+  buildCategoryRuleBreakdownChartData,
+  buildCumulativeFilterTrendChartData,
+  buildTopFilteredItemsChartData,
   classifyIssuesForHomeOffice,
+  clearAutoRegisteredExceptions,
+  clearCustomExclusionEntries,
+  clearFilteredExclusionStats,
   evaluateHomeOfficeIssueExclusion,
+  exportHomeOfficeSyncBundle,
+  filterStatsByRange,
+  formatExceptionStatsCsv,
   getEffectiveHomeOfficeExcludedIds,
+  getHomeOfficeExclusionDisplayMeta,
   getHomeOfficeExclusionMeta,
+  isProtectedCriticalIssueId,
   loadHomeOfficeExclusionPrefs,
+  mergeSyncedHomeOfficePayload,
+  recordFilteredExclusionStats,
+  removeAutoRegisteredException,
+  removeCustomExclusionEntry,
   resetHomeOfficeExclusionPrefs,
+  setAutoRegisterHighFp,
   setHomeOfficeProfile,
   toggleHomeOfficeRule
 } from '@/services/homeOfficeExclusionService';
@@ -225,15 +249,22 @@ import {
   buildDeliveryServerPayload,
   buildDiagnosticServerPayload,
   buildServerBaseUrl,
+  clearExceptionSyncStatus,
   clearPendingServerQueue,
   enqueuePendingServerReport,
+  EXCEPTION_SYNC_STATUS_KEY,
   formatServerRecordsCsv,
   getSessionPairingKey,
+  loadExceptionSyncStatus,
   loadPendingServerQueue,
   loadServerEndpoint,
+  pullHomeOfficeExceptionsFromServer,
+  pushHomeOfficeExceptionsToServer,
   removePendingServerQueueItem,
+  saveExceptionSyncStatus,
   saveServerEndpoint,
   setSessionPairingKey,
+  testReportServerEndpoint,
   validateServerHost
 } from '@/services/reportServerService';
 
@@ -4536,8 +4567,8 @@ describe('TS-44: Home & Office benign Windows error exclusion classification', (
     resetTestEnvironment();
   });
 
-  it('TS-44-1: curates 44 unique benign items with zero critical/essential IDs, separates office printing/home-only guards, and respects policyLocked', () => {
-    assert.equal(HOME_OFFICE_EXCLUSION_CATALOG.length, 44);
+  it('TS-44-1: curates 50 unique benign items with zero critical/essential IDs, separates office printing/home-only guards, and respects policyLocked', () => {
+    assert.equal(HOME_OFFICE_EXCLUSION_CATALOG.length, 50);
     const seenIds = new Set<string>();
     for (const entry of HOME_OFFICE_EXCLUSION_CATALOG) {
       assert.equal(seenIds.has(entry.id), false, `Duplicate catalog id: ${entry.id}`);
@@ -4585,25 +4616,29 @@ describe('TS-44: Home & Office benign Windows error exclusion classification', (
     assert.equal(loadHomeOfficeExclusionPrefs().profile, 'off');
     assert.equal(getEffectiveHomeOfficeExcludedIds().size, 0);
 
-    // Home & Office keeps printing & home-only items active (40 canonical excluded)
+    // Home & Office keeps printing & home-only items active (44 canonical excluded)
     const hoPrefs = setHomeOfficeProfile('home_office');
     const hoIds = getEffectiveHomeOfficeExcludedIds(hoPrefs);
-    assert.equal(HOME_OFFICE_EXCLUSION_CATALOG.filter((e) => hoIds.has(e.id)).length, 40);
+    assert.equal(HOME_OFFICE_EXCLUSION_CATALOG.filter((e) => hoIds.has(e.id)).length, 44);
     assert.equal(hoIds.has('svc_spooler_stopped'), false);
     assert.equal(hoIds.has('periph_print_admin_errors'), false);
     assert.equal(hoIds.has('int_vss_disabled'), false);
     assert.equal(hoIds.has('int_driver_lke'), false);
+    assert.equal(hoIds.has('sec_wscsvc_stopped'), false);
+    assert.equal(hoIds.has('sim_dns_stale'), false);
     assert.equal(hoIds.has('perf_temp_bloat'), true);
     assert.equal(hoIds.has('sim_temp_bloat'), true);
 
-    // Home PC excludes all 44 canonical entries including print & home-only items
+    // Home PC excludes all 50 canonical entries including print & home-only items
     const homePrefs = setHomeOfficeProfile('home');
     const homeIds = getEffectiveHomeOfficeExcludedIds(homePrefs);
-    assert.equal(HOME_OFFICE_EXCLUSION_CATALOG.filter((e) => homeIds.has(e.id)).length, 44);
+    assert.equal(HOME_OFFICE_EXCLUSION_CATALOG.filter((e) => homeIds.has(e.id)).length, 50);
     assert.equal(homeIds.has('svc_spooler_stopped'), true);
     assert.equal(homeIds.has('periph_print_admin_errors'), true);
     assert.equal(homeIds.has('int_vss_disabled'), true);
     assert.equal(homeIds.has('int_driver_lke'), true);
+    assert.equal(homeIds.has('sec_wscsvc_stopped'), true);
+    assert.equal(homeIds.has('sim_dns_stale'), true);
 
     // Per-item toggle & policyLocked precedence
     const toggled = toggleHomeOfficeRule('perf_temp_bloat');
@@ -5671,6 +5706,1251 @@ describe('TS-49. Extended High-False-Positive Home/Office Auto-Filter & Corrobor
     assert.ok(drawerCode.includes('연관 오류 자동 보호'));
     assert.ok(auditCode.includes('evaluateHomeOfficeIssueExclusion'));
     assert.ok(auditCode.includes('blockedByGuard'));
+
+    const diagLines = fs
+      .readFileSync(path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'), 'utf8')
+      .split(/\r?\n/).length;
+    assert.ok(diagLines < 3250, `AutoDiagnosticsPanel exceeded limit: ${diagLines}`);
+  });
+});
+
+describe('TS-50: v0.39.1 deep audit fixes (failure diagnosis isolation, backup shard integrity, settings/backup modal hardening)', () => {
+  it('TS-50-1: clears stale raw command failure on fix success and extracts single-digit Win32 error codes', () => {
+    resetFixExecutionFailures();
+
+    // Single-digit Win32 codes (Access Denied, File Not Found, Path Not Found) are captured; Error 0 is skipped
+    assert.equal(extractDiagnosticErrorCode('DISM failed: Error 5 Access denied'), 'Error 5');
+    assert.equal(extractDiagnosticErrorCode('System Error: 2 cannot find file'), 'Error 2');
+    assert.equal(extractDiagnosticErrorCode('작업 실패 오류: 3'), 'Error 3');
+    assert.equal(extractDiagnosticErrorCode('Operation completed with Error 0'), null);
+
+    // Fix A captures a raw failure then succeeds (clearFixExecutionFailure must also clear lastRawCommandFailure)
+    recordRawCommandFailure({
+      commandText: 'Get-BrokenCmdlet -BadFlag',
+      error: 'ParserError: Unexpected token',
+      output: '',
+      exitCode: 1,
+      shell: 'ps'
+    });
+    clearFixExecutionFailure('fixA');
+
+    // Fix B fails immediately without its own stderr; it must NOT inherit Fix A's ParserError
+    const recB = recordFixExecutionFailure({
+      fixKey: 'fixB',
+      isAdmin: true,
+      isWinPE: false,
+      isOfflineTarget: false
+    });
+    assert.equal(recB.error, undefined);
+    assert.equal(recB.commandText, undefined);
+    assert.equal(recB.exitCode, null);
+    resetFixExecutionFailures();
+  });
+
+  it('TS-50-2: computes padded base64 sizes accurately and hardens main.js backup restore deduplication/shard cleanup', async () => {
+    const uploader = await import('../src/components/delivery/ShopStampSignatureUploader');
+    assert.equal(uploader.estimateDataUrlBytes('data:image/png;base64,AAAA'), 3);
+    assert.equal(uploader.estimateDataUrlBytes('data:image/png;base64,AAA='), 2);
+    assert.equal(uploader.estimateDataUrlBytes('data:image/png;base64,AA=='), 1);
+
+    const mainCode = fs.readFileSync(path.join(ROOT_DIR, 'main.js'), 'utf8');
+    assert.ok(mainCode.includes('dedupIncomingMap'));
+    assert.ok(mainCode.includes('incomingShardById'));
+    assert.ok(mainCode.includes('incomingRev > existingRev'));
+    assert.ok(mainCode.includes('existing.shard !== meta.shard'));
+  });
+
+  it('TS-50-3: verifies SettingsModal and ServerBackupCard audit hardening and AutoDiagnosticsPanel line guard', () => {
+    const settingsCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'modals', 'shell', 'SettingsModal.tsx'),
+      'utf8'
+    );
+    assert.ok(settingsCode.includes('SHOP_PROFILE_CHANGE_EVENT'));
+    assert.ok(settingsCode.includes('noticeTimerRef'));
+    assert.ok(settingsCode.includes('<AlertCircle'));
+    assert.ok(settingsCode.includes("role={notice.ok ? 'status' : 'alert'}"));
+    assert.ok(settingsCode.includes('Math.min(120, Math.max(0,'));
+    assert.equal(settingsCode.includes('window.open('), false);
+    assert.equal(settingsCode.includes('window.alert('), false);
+    assert.equal(settingsCode.includes('window.confirm('), false);
+
+    const backupCardCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'server', 'ServerBackupCard.tsx'),
+      'utf8'
+    );
+    assert.ok(backupCardCode.includes('onNoticeRef'));
+    assert.ok(backupCardCode.includes('mountedRef'));
+    assert.ok(backupCardCode.includes('clampedBadgeInterval'));
+    assert.ok(backupCardCode.includes("e.key === 'Escape'"));
+    assert.ok(backupCardCode.includes('setIntervalHours(nextInterval)'));
+    assert.ok(backupCardCode.includes('setKeepCount(nextKeep)'));
+    assert.ok(backupCardCode.includes('res && res.success === false'));
+    assert.equal(backupCardCode.includes('window.open('), false);
+    assert.equal(backupCardCode.includes('window.alert('), false);
+    assert.equal(backupCardCode.includes('window.confirm('), false);
+
+    const diagLines = fs
+      .readFileSync(path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'), 'utf8')
+      .split(/\r?\n/).length;
+    assert.ok(diagLines < 3250, `AutoDiagnosticsPanel exceeded limit: ${diagLines}`);
+  });
+});
+
+describe('TS-51. Expanded High-FP Auto-Registration & Evidence-Aware Auto-Guard (v0.40.0)', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+  });
+
+  const mkIssue = (
+    id: string,
+    severity: 'info' | 'warning' | 'critical',
+    domain: ScanIssue['domain'],
+    overrides: Partial<ScanIssue> = {}
+  ): ScanIssue => ({
+    id,
+    domain,
+    severity,
+    titleKo: id,
+    titleEn: id,
+    evidenceKo: id,
+    evidenceEn: id,
+    impactKo: id,
+    impactEn: id,
+    recommendedFixKey: 'cleanTemp',
+    safeToBatch: true,
+    needsReboot: false,
+    ...overrides
+  });
+
+  it('TS-51-1: registers 6 new verified high-FP entries (total 50: 44 home_office / 50 home) with zero critical leaks', () => {
+    const newBoth = [
+      'sec_defender_stale',
+      'net_adapter_driver_errors',
+      'hive_crashcontrol_disabled',
+      'hive_tdr_delay'
+    ];
+    const newHomeOnly = ['sec_wscsvc_stopped', 'sim_dns_stale'];
+    for (const id of newBoth) {
+      const meta = getHomeOfficeExclusionMeta(id);
+      assert.ok(meta, `Missing rule: ${id}`);
+      assert.equal(meta.scope, 'both');
+      assert.equal(meta.isHighFalsePositive, true);
+      assert.ok(meta.guard);
+    }
+    for (const id of newHomeOnly) {
+      const meta = getHomeOfficeExclusionMeta(id);
+      assert.ok(meta, `Missing rule: ${id}`);
+      assert.equal(meta.scope, 'home');
+      assert.equal(meta.isHighFalsePositive, true);
+      assert.ok(meta.guard);
+    }
+    assert.equal(HOME_OFFICE_EXCLUSION_CATALOG.length, 50);
+    assert.equal(getHomeOfficeExclusionMeta('sec_defender_stopped'), null);
+    assert.equal(getHomeOfficeExclusionMeta('sec_suspicious_scheduled_tasks'), null);
+    assert.equal(getHomeOfficeExclusionMeta('int_bcd_security_relaxed'), null);
+  });
+
+  it('TS-51-2: protects RealTime=false via evidence guard and keeps real corroborating faults visible', () => {
+    const hoPrefs = setHomeOfficeProfile('home_office');
+    const homePrefs = setHomeOfficeProfile('home');
+
+    // Defender stale with RealTime=true alone is excluded
+    const staleRtOn = mkIssue('sec_defender_stale', 'warning', 'security_shell', {
+      evidenceKo: 'RealTime=true · SignatureAge=10일',
+      evidenceEn: 'RealTime=true · SignatureAge=10d'
+    });
+    assert.equal(evaluateHomeOfficeIssueExclusion(staleRtOn, [staleRtOn], hoPrefs).excluded, true);
+
+    // Defender stale with RealTime=false MUST stay visible (evidence guard)
+    const staleRtOff = mkIssue('sec_defender_stale', 'warning', 'security_shell', {
+      evidenceKo: 'RealTime=false · SignatureAge=10일',
+      evidenceEn: 'RealTime=false · SignatureAge=10d'
+    });
+    const rtOffEval = evaluateHomeOfficeIssueExclusion(staleRtOff, [staleRtOff], hoPrefs);
+    assert.equal(rtOffEval.excluded, false);
+    assert.equal(rtOffEval.blockedByGuard, true);
+
+    // Network adapter warnings kept when real DNS outage exists
+    const netPair = [
+      mkIssue('net_adapter_driver_errors', 'warning', 'network_dns'),
+      mkIssue('net_dns_fail', 'critical', 'network_dns')
+    ];
+    assert.equal(evaluateHomeOfficeIssueExclusion(netPair[0], netPair, hoPrefs).blockedByGuard, true);
+
+    // Offline hive crashcontrol kept when BSOD exists, excluded alone
+    const hiveOnly = [mkIssue('hive_crashcontrol_disabled', 'warning', 'bsod_driver')];
+    assert.equal(evaluateHomeOfficeIssueExclusion(hiveOnly[0], hiveOnly, hoPrefs).excluded, true);
+    const hiveWithBsod = [
+      hiveOnly[0],
+      mkIssue('bsod_code_0x000000ef', 'critical', 'bsod_driver')
+    ];
+    assert.equal(
+      evaluateHomeOfficeIssueExclusion(hiveWithBsod[0], hiveWithBsod, hoPrefs).blockedByGuard,
+      true
+    );
+
+    // hive_tdr_delay info excluded alone, warning kept visible
+    assert.equal(
+      evaluateHomeOfficeIssueExclusion(
+        mkIssue('hive_tdr_delay', 'info', 'perf_power'),
+        [],
+        hoPrefs
+      ).excluded,
+      true
+    );
+    assert.equal(
+      evaluateHomeOfficeIssueExclusion(
+        mkIssue('hive_tdr_delay', 'warning', 'perf_power'),
+        [],
+        hoPrefs
+      ).blockedByGuard,
+      true
+    );
+
+    // Home-only sec_wscsvc_stopped & sim_dns_stale excluded alone in home mode, guarded when real fault exists
+    const wscAlone = [mkIssue('sec_wscsvc_stopped', 'warning', 'security_shell')];
+    assert.equal(evaluateHomeOfficeIssueExclusion(wscAlone[0], wscAlone, homePrefs).excluded, true);
+    const wscGuarded = [
+      wscAlone[0],
+      mkIssue('sec_firewall_stopped', 'critical', 'security_shell')
+    ];
+    assert.equal(
+      evaluateHomeOfficeIssueExclusion(wscGuarded[0], wscGuarded, homePrefs).blockedByGuard,
+      true
+    );
+
+    const dnsStale = [mkIssue('sim_dns_stale', 'warning', 'network_dns')];
+    assert.equal(evaluateHomeOfficeIssueExclusion(dnsStale[0], dnsStale, homePrefs).excluded, true);
+  });
+
+  it('TS-51-3: auto-registers safe high-FP detections into persisted exception list while skipping guarded/disabled/policyLocked items', () => {
+    // Off profile must NOT auto-register anything
+    const offRes = autoRegisterFalsePositiveExceptions([
+      mkIssue('net_adapter_driver_errors', 'warning', 'network_dns')
+    ]);
+    assert.equal(offRes.newlyRegisteredIds.length, 0);
+
+    // Home & Office profile auto-registers unguarded both-scope high-FP items only
+    let prefs = setHomeOfficeProfile('home_office');
+    // Manually opt out of wu_cbs_panther_errors
+    prefs = toggleHomeOfficeRule('wu_cbs_panther_errors');
+    const scanIssues: ScanIssue[] = [
+      mkIssue('net_adapter_driver_errors', 'warning', 'network_dns'),
+      mkIssue('sec_defender_stale', 'warning', 'security_shell', {
+        evidenceKo: 'RealTime=false · SignatureAge=12일'
+      }),
+      mkIssue('wu_cbs_panther_errors', 'info', 'update_store'),
+      mkIssue('sec_wscsvc_stopped', 'warning', 'security_shell'),
+      mkIssue('int_msi_stuck', 'info', 'update_store', { policyLocked: true })
+    ];
+
+    const res = autoRegisterFalsePositiveExceptions(scanIssues, prefs);
+    assert.deepEqual(res.newlyRegisteredIds, ['net_adapter_driver_errors']);
+    assert.ok(res.skippedGuardedIds.includes('sec_defender_stale'));
+    assert.equal(res.prefs.autoRegisteredIds?.includes('net_adapter_driver_errors'), true);
+    assert.equal(res.prefs.autoRegisteredIds?.includes('wu_cbs_panther_errors'), false);
+    assert.equal(res.prefs.autoRegisteredIds?.includes('sec_wscsvc_stopped'), false);
+    assert.equal(res.prefs.autoRegisteredIds?.includes('int_msi_stuck'), false);
+    assert.ok(res.prefs.autoRegisteredMeta?.net_adapter_driver_errors?.registeredAt);
+
+    // Toggle off auto-registration and clear records
+    const disabledAuto = setAutoRegisterHighFp(false);
+    assert.equal(disabledAuto.autoRegisterHighFp, false);
+    const blockedRes = autoRegisterFalsePositiveExceptions(
+      [mkIssue('hive_crashcontrol_disabled', 'warning', 'bsod_driver')],
+      disabledAuto
+    );
+    assert.equal(blockedRes.newlyRegisteredIds.length, 0);
+
+    const cleared = clearAutoRegisteredExceptions();
+    assert.deepEqual(cleared.autoRegisteredIds, []);
+
+    const drawerCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'HomeOfficeExclusionDrawer.tsx'),
+      'utf8'
+    );
+    const summaryCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticResultsSummaryView.tsx'),
+      'utf8'
+    );
+    assert.ok(drawerCode.includes('home-office-auto-register-toggle'));
+    assert.ok(drawerCode.includes('home-office-clear-auto-btn'));
+    assert.ok(drawerCode.includes('자동 등록됨'));
+    assert.ok(summaryCode.includes('autoRegisterFalsePositiveExceptions'));
+
+    const diagLines = fs
+      .readFileSync(path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'), 'utf8')
+      .split(/\r?\n/).length;
+    assert.ok(diagLines < 3250, `AutoDiagnosticsPanel exceeded limit: ${diagLines}`);
+  });
+});
+
+describe('TS-52. Manual False-Positive Exception Manager Dialog & CRUD Service (v0.41.0)', () => {
+  const mkCustomIssue = (
+    id: string,
+    severity: ScanIssue['severity'],
+    domain: ScanIssue['domain'],
+    overrides: Partial<ScanIssue> = {}
+  ): ScanIssue => ({
+    id,
+    domain,
+    severity,
+    titleKo: `테스트 ${id}`,
+    titleEn: `Test ${id}`,
+    evidenceKo: '테스트 근거',
+    evidenceEn: 'Test evidence',
+    impactKo: '테스트 영향',
+    impactEn: 'Test impact',
+    recommendedFixKey: '',
+    safeToBatch: false,
+    needsReboot: false,
+    ...overrides
+  });
+
+  beforeEach(() => {
+    resetHomeOfficeExclusionPrefs();
+  });
+
+  it('TS-52-1: supports manual add/remove/clear with ID validation, duplicate rejection, and protected critical ID blocking', () => {
+    // Reject invalid ID & empty title
+    assert.equal(addCustomExclusionEntry({ id: 'a', title: 'Too short' }).errorCode, 'invalid_id');
+    assert.equal(addCustomExclusionEntry({ id: 'bad id!', title: 'Invalid chars' }).errorCode, 'invalid_id');
+    assert.equal(addCustomExclusionEntry({ id: 'custom_ok', title: '   ' }).errorCode, 'empty_title');
+
+    // Block protected critical hardware/security/BSOD IDs
+    assert.equal(isProtectedCriticalIssueId('int_smart_warning'), true);
+    assert.equal(isProtectedCriticalIssueId('sec_defender_stopped'), true);
+    assert.equal(isProtectedCriticalIssueId('bsod_code_0x0000007e'), true);
+    assert.equal(
+      addCustomExclusionEntry({ id: 'sec_defender_stopped', title: 'Hide defender' }).errorCode,
+      'protected_critical'
+    );
+    assert.equal(
+      addCustomExclusionEntry({ id: 'bsod_code_0x000000ef', title: 'Hide bsod' }).errorCode,
+      'protected_critical'
+    );
+
+    // Block duplicates against built-in catalog
+    assert.equal(
+      addCustomExclusionEntry({ id: 'perf_temp_bloat', title: 'Temp' }).errorCode,
+      'duplicate_builtin'
+    );
+
+    // Add valid manual entry
+    const added = addCustomExclusionEntry({
+      id: 'custom_pos_agent_notice',
+      title: '매장 POS 에이전트 지연 안내',
+      category: 'optional_service',
+      scope: 'both',
+      domain: 'apps_runtime',
+      reason: '매장 전용 프로그램 상시 실행으로 정상'
+    });
+    assert.equal(added.ok, true);
+    assert.equal(added.prefs.customEntries?.length, 1);
+    assert.equal(loadHomeOfficeExclusionPrefs().customEntries?.[0].id, 'custom_pos_agent_notice');
+
+    // Duplicate custom ID rejected case-insensitively
+    assert.equal(
+      addCustomExclusionEntry({ id: 'CUSTOM_POS_AGENT_NOTICE', title: 'Dup' }).errorCode,
+      'duplicate_custom'
+    );
+
+    // Display metadata resolves custom entry
+    const meta = getHomeOfficeExclusionDisplayMeta('custom_pos_agent_notice', added.prefs);
+    assert.ok(meta);
+    assert.equal(meta?.titleKo, '매장 POS 에이전트 지연 안내');
+    assert.equal(meta?.reasonKo, '매장 전용 프로그램 상시 실행으로 정상');
+
+    // Remove single & clear all
+    const afterRemove = removeCustomExclusionEntry('custom_pos_agent_notice');
+    assert.equal(afterRemove.customEntries?.length, 0);
+
+    addCustomExclusionEntry({ id: 'custom_item_1', title: 'One' });
+    addCustomExclusionEntry({ id: 'custom_item_2', title: 'Two' });
+    const cleared = clearCustomExclusionEntries();
+    assert.equal(cleared.customEntries?.length, 0);
+  });
+
+  it('TS-52-2: opts out single auto-registered item, applies custom entries even when profile is off, and annotates reports', () => {
+    // 1. Single auto-registered removal opts out so it does not immediately re-register
+    let prefs = setHomeOfficeProfile('home_office');
+    const autoScan = [mkCustomIssue('net_adapter_driver_errors', 'warning', 'network_dns')];
+    const autoRes = autoRegisterFalsePositiveExceptions(autoScan, prefs);
+    assert.deepEqual(autoRes.newlyRegisteredIds, ['net_adapter_driver_errors']);
+
+    const afterSingleRemove = removeAutoRegisteredException('net_adapter_driver_errors');
+    assert.equal(afterSingleRemove.autoRegisteredIds?.includes('net_adapter_driver_errors'), false);
+    assert.equal(afterSingleRemove.disabledIds.includes('net_adapter_driver_errors'), true);
+
+    const retryAuto = autoRegisterFalsePositiveExceptions(autoScan, afterSingleRemove);
+    assert.equal(retryAuto.newlyRegisteredIds.length, 0);
+
+    // 2. Manual custom entry excludes matching issue even when profile === 'off', but respects policyLocked
+    resetHomeOfficeExclusionPrefs();
+    const added = addCustomExclusionEntry({
+      id: 'custom_intranet_proxy_warn',
+      title: '사내 인트라넷 프록시 경고',
+      reason: '사내망 정상 구성'
+    });
+    assert.equal(added.prefs.profile, 'off');
+    assert.equal(getEffectiveHomeOfficeExcludedIds(added.prefs).has('custom_intranet_proxy_warn'), true);
+
+    const normalIssue = mkCustomIssue('custom_intranet_proxy_warn', 'warning', 'network_dns');
+    const lockedIssue = mkCustomIssue('custom_intranet_proxy_warn', 'warning', 'network_dns', {
+      policyLocked: true
+    });
+    assert.equal(evaluateHomeOfficeIssueExclusion(normalIssue, [normalIssue], added.prefs).excluded, true);
+    assert.equal(evaluateHomeOfficeIssueExclusion(lockedIssue, [lockedIssue], added.prefs).excluded, false);
+
+    // 3. Report formatters render custom entry reason
+    const report: FullScanReport = {
+      id: 'ts52-report',
+      timestamp: '2026-12-24 00:00:00',
+      scanDepth: 'deep',
+      selectedDomains: ['network_dns'],
+      durationMs: 10000,
+      isLiveRuntime: false,
+      targetDrive: 'C:',
+      isOfflineTarget: false,
+      isWinPE: false,
+      overallHealthScore: 95,
+      totalChecks: 11,
+      totalHealthy: 10,
+      telemetry: {
+        osCaption: 'Windows 11 Pro',
+        osBuild: '26100',
+        uptimeHours: 3,
+        ramTotalGb: 16,
+        ramUsedPercent: 35,
+        cFreeGb: 200,
+        cTotalGb: 500,
+        cFreePercent: 40,
+        pendingReboot: false
+      },
+      domainSummaries: [],
+      rootCauseClusters: [],
+      diagnosticEvents: [],
+      bsodEvents: [],
+      issues: [normalIssue]
+    };
+    const md = formatDiagnosticReportMarkdown(report, true, null, [], added.prefs);
+    const html = formatDiagnosticReportHtml(report, true, null, undefined, [], added.prefs);
+    const csv = formatDiagnosticReportCsv(report, true, [], added.prefs);
+    assert.ok(md.includes('사내망 정상 구성'));
+    assert.ok(html.includes('HOME/OFFICE') || html.includes('무영향'));
+    assert.ok(csv.includes('"YES"'));
+  });
+
+  it('TS-52-3: wires FalsePositiveExceptionManagerModal safely across summary, drawer, audit, and settings with zero native popups', () => {
+    const modalCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'FalsePositiveExceptionManagerModal.tsx'),
+      'utf8'
+    );
+    const summaryCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticResultsSummaryView.tsx'),
+      'utf8'
+    );
+    const drawerCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'HomeOfficeExclusionDrawer.tsx'),
+      'utf8'
+    );
+    const auditCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticIssuesAuditView.tsx'),
+      'utf8'
+    );
+    const settingsCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'modals', 'shell', 'SettingsModal.tsx'),
+      'utf8'
+    );
+
+    // Zero unsafe browser popups / raw HTML injection
+    assert.ok(!/\bwindow\.(open|alert|confirm)\s*\(/.test(modalCode));
+    assert.ok(!modalCode.includes('dangerouslySetInnerHTML'));
+    assert.ok(modalCode.includes("e.key !== 'Escape'"));
+    assert.ok(modalCode.includes('fp-exception-manager-modal'));
+    assert.ok(modalCode.includes('fp-manager-add-form'));
+    assert.ok(modalCode.includes('fp-manager-delete-'));
+    assert.ok(modalCode.includes('removeAutoRegisteredException'));
+
+    // Wired entry points
+    assert.ok(summaryCode.includes('FalsePositiveExceptionManagerModal'));
+    assert.ok(summaryCode.includes('open-fp-manager-modal-btn'));
+    assert.ok(drawerCode.includes('open-fp-manager-from-drawer-btn'));
+    assert.ok(auditCode.includes('getHomeOfficeExclusionDisplayMeta'));
+    assert.ok(settingsCode.includes('settings-open-fp-manager-btn'));
+    assert.ok(settingsCode.includes('FalsePositiveExceptionManagerModal'));
+
+    // AutoDiagnosticsPanel strictly remains under 3250 lines
+    const diagLines = fs
+      .readFileSync(path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'), 'utf8')
+      .split(/\r?\n/).length;
+    assert.ok(diagLines < 3250, `AutoDiagnosticsPanel exceeded limit: ${diagLines}`);
+  });
+});
+
+describe('TS-53: Cumulative false-positive category statistics & Recharts visualization', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+  });
+
+  const makeIssue = (
+    id: string,
+    severity: ScanIssue['severity'] = 'warning',
+    domain: ScanIssue['domain'] = 'perf_power',
+    overrides: Partial<ScanIssue> = {}
+  ): ScanIssue => ({
+    id,
+    domain,
+    severity,
+    titleKo: id,
+    titleEn: id,
+    evidenceKo: 'RealTime=true',
+    evidenceEn: 'RealTime=true',
+    impactKo: 'impact',
+    impactEn: 'impact',
+    recommendedFixKey: 'cleanTemp',
+    safeToBatch: true,
+    needsReboot: false,
+    ...overrides
+  });
+
+  it('TS-53-1: records only excluded items per category, deduplicates by scanId, caps history at 30, and clears cleanly', () => {
+    let prefs = setHomeOfficeProfile('home_office');
+    const devEntry = HOME_OFFICE_EXCLUSION_CATALOG.find(
+      (e) => e.category === 'dev_diag' && e.scope === 'both'
+    );
+    const cacheEntry = HOME_OFFICE_EXCLUSION_CATALOG.find(
+      (e) => e.category === 'cache_cleanup' && e.scope === 'both'
+    );
+    assert.ok(devEntry && cacheEntry);
+
+    const added = addCustomExclusionEntry(
+      {
+        id: 'custom_ts53_opt',
+        title: 'TS53 optional service',
+        category: 'optional_service',
+        scope: 'both'
+      },
+      prefs
+    );
+    assert.equal(added.ok, true);
+    prefs = added.prefs;
+
+    const issues: ScanIssue[] = [
+      makeIssue(devEntry.id, 'info', 'apps_runtime'),
+      makeIssue(cacheEntry.id, 'info', 'perf_power'),
+      makeIssue('custom_ts53_opt', 'warning', 'apps_runtime'),
+      makeIssue('sec_defender_stopped', 'critical', 'security_shell')
+    ];
+
+    // Record first scan
+    prefs = recordFilteredExclusionStats('scan-ts53-1', issues, prefs, '2026-12-24T01:00:00Z');
+    assert.equal(prefs.filterStatsHistory?.length, 1);
+    const first = prefs.filterStatsHistory![0];
+    assert.equal(first.scanId, 'scan-ts53-1');
+    assert.equal(first.counts.dev_diag, 1);
+    assert.equal(first.counts.cache_cleanup, 1);
+    assert.equal(first.counts.optional_service, 1);
+    assert.equal(first.counts.perf_tuning, 0);
+    assert.equal(first.totalFiltered, 3);
+
+    // Duplicate scanId must not double-record
+    const dedup = recordFilteredExclusionStats('scan-ts53-1', issues, prefs, '2026-12-24T01:05:00Z');
+    assert.equal(dedup.filterStatsHistory?.length, 1);
+
+    // Zero-filtered scan must be skipped
+    const zeroSkipped = recordFilteredExclusionStats(
+      'scan-ts53-zero',
+      [makeIssue('sec_defender_stopped', 'critical', 'security_shell')],
+      prefs,
+      '2026-12-24T01:10:00Z'
+    );
+    assert.equal(zeroSkipped.filterStatsHistory?.length, 1);
+
+    // History cap enforcement (MAX_FILTER_STATS_HISTORY = 30)
+    assert.equal(MAX_FILTER_STATS_HISTORY, 30);
+    let capped = prefs;
+    for (let i = 2; i <= 35; i++) {
+      capped = recordFilteredExclusionStats(
+        `scan-ts53-${i}`,
+        [makeIssue(devEntry.id, 'info', 'apps_runtime')],
+        capped,
+        `2026-12-24T02:${String(i).padStart(2, '0')}:00Z`
+      );
+    }
+    assert.equal(capped.filterStatsHistory?.length, 30);
+    assert.equal(capped.filterStatsHistory?.[0].scanId, 'scan-ts53-6');
+    assert.equal(capped.filterStatsHistory?.[29].scanId, 'scan-ts53-35');
+
+    // Persisted reload & clear
+    const reloaded = loadHomeOfficeExclusionPrefs();
+    assert.equal(reloaded.filterStatsHistory?.length, 30);
+    const cleared = clearFilteredExclusionStats();
+    assert.equal(cleared.filterStatsHistory?.length, 0);
+    assert.equal(loadHomeOfficeExclusionPrefs().filterStatsHistory?.length, 0);
+  });
+
+  it('TS-53-2: builds accurate rule source breakdowns and running cumulative area trend totals', () => {
+    let prefs = setHomeOfficeProfile('home_office');
+    const devEntry = HOME_OFFICE_EXCLUSION_CATALOG.find(
+      (e) => e.category === 'dev_diag' && e.scope === 'both'
+    )!;
+    const perfEntry = HOME_OFFICE_EXCLUSION_CATALOG.find(
+      (e) => e.category === 'perf_tuning' && e.scope === 'both'
+    )!;
+
+    // Auto-register one safe high-FP item
+    const autoRes = autoRegisterFalsePositiveExceptions(
+      [makeIssue('net_adapter_driver_errors', 'warning', 'network_dns')],
+      prefs
+    );
+    prefs = autoRes.prefs;
+
+    // Add one manual custom entry
+    const manualRes = addCustomExclusionEntry(
+      {
+        id: 'custom_ts53_trend_item',
+        title: 'Trend item',
+        category: 'cache_cleanup',
+        scope: 'both'
+      },
+      prefs
+    );
+    prefs = manualRes.prefs;
+
+    const scan1 = [
+      makeIssue(devEntry.id, 'info', 'apps_runtime'),
+      makeIssue('custom_ts53_trend_item', 'info', 'perf_power')
+    ];
+    const scan2 = [
+      makeIssue(devEntry.id, 'info', 'apps_runtime'),
+      makeIssue(perfEntry.id, 'info', 'perf_power')
+    ];
+
+    prefs = recordFilteredExclusionStats('trend-1', scan1, prefs, '2026-12-24T03:00:00Z');
+    prefs = recordFilteredExclusionStats('trend-2', scan2, prefs, '2026-12-24T04:00:00Z');
+
+    const breakdown = buildCategoryRuleBreakdownChartData(prefs, scan2);
+    assert.equal(breakdown.length, 4);
+
+    const devRow = breakdown.find((d) => d.category === 'dev_diag')!;
+    const cacheRow = breakdown.find((d) => d.category === 'cache_cleanup')!;
+    const perfRow = breakdown.find((d) => d.category === 'perf_tuning')!;
+    assert.equal(devRow.cumulativeFiltered, 2);
+    assert.equal(devRow.filteredNow, 1);
+    assert.equal(cacheRow.manual, 1);
+    assert.equal(cacheRow.cumulativeFiltered, 1);
+    assert.equal(cacheRow.filteredNow, 0);
+    assert.equal(perfRow.cumulativeFiltered, 1);
+    assert.equal(perfRow.filteredNow, 1);
+
+    const totalAuto = breakdown.reduce((sum, r) => sum + r.auto, 0);
+    assert.equal(totalAuto, 1);
+
+    const trend = buildCumulativeFilterTrendChartData(prefs);
+    assert.equal(trend.length, 2);
+    assert.equal(trend[0].dev_diag, 1);
+    assert.equal(trend[0].cache_cleanup, 1);
+    assert.equal(trend[0].perf_tuning, 0);
+    assert.equal(trend[0].totalCumulative, 2);
+    assert.equal(trend[1].dev_diag, 2);
+    assert.equal(trend[1].cache_cleanup, 1);
+    assert.equal(trend[1].perf_tuning, 1);
+    assert.equal(trend[1].totalCumulative, 4);
+  });
+
+  it('TS-53-3: wires Recharts cumulative category chart safely without double counting or unsafe browser APIs', () => {
+    const chartCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'ExceptionCategoryStatsChart.tsx'),
+      'utf8'
+    );
+    const modalCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'FalsePositiveExceptionManagerModal.tsx'),
+      'utf8'
+    );
+    const summaryCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticResultsSummaryView.tsx'),
+      'utf8'
+    );
+    const drawerCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'HomeOfficeExclusionDrawer.tsx'),
+      'utf8'
+    );
+
+    // Recharts imports & visualizations
+    assert.ok(chartCode.includes("from 'recharts'"));
+    assert.ok(chartCode.includes('ResponsiveContainer'));
+    assert.ok(chartCode.includes('BarChart'));
+    assert.ok(chartCode.includes('AreaChart'));
+    assert.ok(chartCode.includes('priorFiltered'));
+    assert.ok(!/\bwindow\.(open|alert|confirm)\s*\(/.test(chartCode));
+    assert.ok(!chartCode.includes('dangerouslySetInnerHTML'));
+
+    // Modal tab & stats wiring
+    assert.ok(modalCode.includes('fp-manager-tab-stats'));
+    assert.ok(modalCode.includes('ExceptionCategoryStatsChart'));
+    assert.ok(modalCode.includes("activeTab === 'add' && ("));
+    assert.ok(modalCode.includes("activeTab === 'stats' && ("));
+
+    // Summary & drawer scanId recording/forwarding
+    assert.ok(summaryCode.includes('recordFilteredExclusionStats'));
+    assert.ok(summaryCode.includes('reportScanId={report.id}'));
+    assert.ok(drawerCode.includes('reportScanId'));
+
+    // AutoDiagnosticsPanel strictly remains under 3250 lines
+    const diagLines = fs
+      .readFileSync(path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'), 'utf8')
+      .split(/\r?\n/).length;
+    assert.ok(diagLines < 3250, `AutoDiagnosticsPanel exceeded limit: ${diagLines}`);
+  });
+});
+
+describe('TS-54: Auto-fix elevation/alternatives, upgraded exception charts & report server exception sync', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+    resetFixExecutionFailures();
+  });
+
+  const makeIssue = (
+    id: string,
+    severity: ScanIssue['severity'],
+    domain: ScanIssue['domain'],
+    evidenceKo = 'evidence',
+    evidenceEn = 'evidence'
+  ): ScanIssue => ({
+    id,
+    severity,
+    domain,
+    titleKo: `제목 ${id}`,
+    titleEn: `Title ${id}`,
+    evidenceKo,
+    evidenceEn,
+    impactKo: '영향',
+    impactEn: 'Impact',
+    recommendedFixKey: 'cleanTemp',
+    safeToBatch: true,
+    needsReboot: false
+  });
+
+  it('TS-54-1: recommends admin elevation & prioritized alternative fixes with catalog labels and wires one-click UI buttons', () => {
+    // Non-admin access denied should recommend elevation & pick first alternative
+    const blocked = diagnoseFixFailure({
+      fixKey: 'dism',
+      isAdmin: false,
+      isOfflineTarget: false,
+      error: 'Error 0x80070005 Access is denied'
+    });
+    assert.equal(blocked.elevationRecommended, true);
+    assert.ok(blocked.recommendedNextFixKey === null || typeof blocked.recommendedNextFixKey === 'string');
+
+    const error740 = diagnoseFixFailure({
+      fixKey: 'sfc',
+      isAdmin: false,
+      isOfflineTarget: false,
+      error: 'CreateProcess failed; Error 740: elevation required'
+    });
+    assert.equal(error740.elevationRecommended, true);
+
+    const plan = getAlternativeFixPlan('dism', false);
+    assert.ok(plan.length > 0);
+    assert.equal(plan[0].priority, 1);
+    assert.ok(plan[0].labelKo.length > 0 && plan[0].labelEn.length > 0);
+    assert.equal(typeof plan[0].offlineSupported, 'boolean');
+
+    // Static checks for one-click elevation, #1 alternative & evidence copy controls
+    const cardCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'FixFailureDiagnosisCard.tsx'),
+      'utf8'
+    );
+    assert.ok(cardCode.includes('fix-failure-elevate-btn'));
+    assert.ok(cardCode.includes('fix-failure-primary-alt-btn'));
+    assert.ok(cardCode.includes('fix-failure-copy-evidence-btn'));
+    assert.ok(cardCode.includes('fix-failure-alt-btn-'));
+
+    const verifyCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticVerificationSummary.tsx'),
+      'utf8'
+    );
+    assert.ok(verifyCode.includes('verify-item-elevate-btn'));
+    assert.ok(verifyCode.includes('verify-item-alt-btn'));
+    assert.ok(!/\bwindow\.(open|alert|confirm)\s*\(/.test(cardCode));
+    assert.ok(!/\bwindow\.(open|alert|confirm)\s*\(/.test(verifyCode));
+  });
+
+  it('TS-54-2: tracks Auto-Guard & itemCounts, slices ranges, ranks TOP 10, exports BOM/formula-safe CSV, and wires drill-down UI', () => {
+    let prefs = setHomeOfficeProfile('home_office');
+    const devEntry = HOME_OFFICE_EXCLUSION_CATALOG.find(
+      (e) => e.category === 'dev_diag' && e.scope === 'both'
+    )!;
+    const customFormula = addCustomExclusionEntry(
+      {
+        id: 'custom_ts54_formula',
+        title: '=SUM(A1:A2)',
+        category: 'optional_service',
+        scope: 'both'
+      },
+      prefs
+    );
+    assert.equal(customFormula.ok, true);
+    prefs = customFormula.prefs;
+
+    // Scan with one excluded dev item, one formula-titled custom item, and one guarded Defender stale item
+    const scanIssues: ScanIssue[] = [
+      makeIssue(devEntry.id, 'info', 'apps_runtime'),
+      makeIssue('custom_ts54_formula', 'info', 'apps_runtime'),
+      makeIssue('sec_defender_stale', 'warning', 'security_shell', 'RealTime=false', 'RealTime=false')
+    ];
+
+    prefs = recordFilteredExclusionStats('ts54-scan-1', scanIssues, prefs, '2026-12-24T05:00:00Z');
+    assert.equal(prefs.filterStatsHistory?.length, 1);
+    const snap = prefs.filterStatsHistory![0];
+    assert.equal(snap.totalFiltered, 2);
+    assert.equal(snap.totalGuarded, 1);
+    assert.ok((snap.itemCounts?.[devEntry.id] || 0) === 1);
+    assert.ok((snap.itemCounts?.['custom_ts54_formula'] || 0) === 1);
+
+    // Range slicer across 20 snapshots
+    let many = prefs;
+    for (let i = 2; i <= 20; i++) {
+      many = recordFilteredExclusionStats(
+        `ts54-scan-${i}`,
+        [makeIssue(devEntry.id, 'info', 'apps_runtime')],
+        many,
+        `2026-12-24T06:${String(i).padStart(2, '0')}:00Z`
+      );
+    }
+    assert.equal(filterStatsByRange(many.filterStatsHistory || [], '7').length, 7);
+    assert.equal(filterStatsByRange(many.filterStatsHistory || [], '15').length, 15);
+    assert.equal(filterStatsByRange(many.filterStatsHistory || [], 'all').length, 20);
+
+    // TOP 10 ranking puts most-frequent devEntry first
+    const top10 = buildTopFilteredItemsChartData(many, [], 'all', 10);
+    assert.ok(top10.length >= 2);
+    assert.equal(top10[0].id, devEntry.id);
+    assert.equal(top10[0].count, 20);
+
+    // CSV export emits UTF-8 BOM and formula-escaped title
+    const csv = formatExceptionStatsCsv(many, scanIssues, 'all', true);
+    assert.ok(csv.startsWith('\uFEFF'));
+    assert.ok(csv.includes('"\'=SUM(A1:A2)"'));
+    assert.ok(csv.includes('TOP10 오탐지'));
+    assert.ok(csv.includes('자동 보호(Auto-Guard)'));
+
+    // Static checks for upgraded Recharts stats UI
+    const chartCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'ExceptionCategoryStatsChart.tsx'),
+      'utf8'
+    );
+    assert.ok(chartCode.includes('fp-stats-range-'));
+    assert.ok(chartCode.includes('fp-stats-export-csv-btn'));
+    assert.ok(chartCode.includes('fp-stats-export-png-btn'));
+    assert.ok(chartCode.includes('fp-stats-top-chart'));
+    assert.ok(chartCode.includes('onSelectCategory'));
+    assert.ok(chartCode.includes('cumulativeGuarded'));
+    assert.ok(!/\bwindow\.(open|alert|confirm)\s*\(/.test(chartCode));
+  });
+
+  it('TS-54-3: exports/merges exception sync bundles cleanly and wires central report server sync across main/preload/UI', () => {
+    assert.equal(typeof pullHomeOfficeExceptionsFromServer, 'function');
+    assert.equal(typeof pushHomeOfficeExceptionsToServer, 'function');
+
+    let local = setHomeOfficeProfile('home_office');
+    local = addCustomExclusionEntry(
+      {
+        id: 'custom_ts54_local',
+        title: 'Local rule',
+        category: 'dev_diag',
+        scope: 'both'
+      },
+      local
+    ).prefs;
+    local = recordFilteredExclusionStats(
+      'sync-scan-1',
+      [makeIssue('custom_ts54_local', 'info', 'apps_runtime')],
+      local,
+      '2026-12-24T07:00:00Z'
+    );
+
+    const bundle = exportHomeOfficeSyncBundle(local, 'Bench A');
+    assert.equal(bundle.schemaVersion, 1);
+    assert.equal(bundle.sourceLabel, 'Bench A');
+    assert.equal(bundle.customEntries.length, 1);
+
+    // Remote bundle has case-duplicate of local + 1 new rule + 1 new scan + 1 duplicate scanId
+    const remote = {
+      schemaVersion: 1 as const,
+      profile: 'home' as const,
+      customEntries: [
+        {
+          id: 'CUSTOM_TS54_LOCAL',
+          title: 'Dup local',
+          category: 'dev_diag' as const,
+          scope: 'both' as const,
+          addedAt: '2026-12-24T07:10:00Z',
+          source: 'manual' as const
+        },
+        {
+          id: 'custom_ts54_remote',
+          title: 'Remote rule',
+          category: 'cache_cleanup' as const,
+          scope: 'both' as const,
+          addedAt: '2026-12-24T07:11:00Z',
+          source: 'manual' as const
+        }
+      ],
+      filterStatsHistory: [
+        ...bundle.filterStatsHistory,
+        {
+          scanId: 'sync-scan-2',
+          label: '12/24 07:20',
+          recordedAt: '2026-12-24T07:20:00Z',
+          counts: { dev_diag: 0, cache_cleanup: 1, perf_tuning: 0, optional_service: 0 },
+          totalFiltered: 1
+        }
+      ]
+    };
+
+    const merged = mergeSyncedHomeOfficePayload(remote, 'merge', local);
+    assert.equal(merged.addedManualCount, 1);
+    assert.equal(merged.addedStatsCount, 1);
+    assert.equal(merged.prefs.customEntries?.length, 2);
+    assert.equal(merged.prefs.filterStatsHistory?.length, 2);
+
+    const replaced = mergeSyncedHomeOfficePayload(remote, 'replace', local);
+    assert.equal(replaced.prefs.profile, 'home');
+    assert.equal(replaced.prefs.customEntries?.length, 2);
+
+    // Static wiring across main.js, preload.js, FalsePositiveExceptionManagerModal, ServerInboxTab
+    const mainCode = fs.readFileSync(path.join(ROOT_DIR, 'main.js'), 'utf8');
+    assert.ok(mainCode.includes("'/api/exceptions'"));
+    assert.ok(mainCode.includes('exception_sync.json'));
+    assert.ok(mainCode.includes("ipcMain.handle('pull-exceptions-from-server'"));
+    assert.ok(mainCode.includes("ipcMain.handle('push-exceptions-to-server'"));
+    assert.ok(mainCode.includes("ipcMain.handle('get-server-shared-exceptions'"));
+
+    const preloadCode = fs.readFileSync(path.join(ROOT_DIR, 'preload.js'), 'utf8');
+    assert.ok(preloadCode.includes('pullExceptionsFromServer'));
+    assert.ok(preloadCode.includes('pushExceptionsToServer'));
+    assert.ok(preloadCode.includes('getServerSharedExceptions'));
+
+    const modalCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'FalsePositiveExceptionManagerModal.tsx'),
+      'utf8'
+    );
+    assert.ok(modalCode.includes('fp-manager-category-filter'));
+    assert.ok(modalCode.includes('fp-manager-sync-pull-btn'));
+    assert.ok(modalCode.includes('fp-manager-sync-push-btn'));
+    assert.ok(!/\bwindow\.(open|alert|confirm)\s*\(/.test(modalCode));
+    assert.ok(!modalCode.includes('dangerouslySetInnerHTML'));
+
+    const inboxCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'tabs', 'ServerInboxTab.tsx'), 'utf8');
+    assert.ok(inboxCode.includes('server-shared-exceptions-card'));
+    assert.ok(!/\bwindow\.(open|alert|confirm)\s*\(/.test(inboxCode));
+
+    // AutoDiagnosticsPanel strictly remains under 3250 lines
+    const diagLines = fs
+      .readFileSync(path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'), 'utf8')
+      .split(/\r?\n/).length;
+    assert.ok(diagLines < 3250, `AutoDiagnosticsPanel exceeded limit: ${diagLines}`);
+  });
+});
+
+describe('TS-55: Exception manager live Auto-Guard summary card & always-visible TOP 10 chart', () => {
+  it('TS-55-1: renders live Auto-Guard blocked summary card across tabs with expandable guard reasons and TOP 10 jump button', () => {
+    const modalCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'FalsePositiveExceptionManagerModal.tsx'),
+      'utf8'
+    );
+    assert.ok(modalCode.includes('fp-manager-auto-guard-card'));
+    assert.ok(modalCode.includes('fp-manager-auto-guard-live-count'));
+    assert.ok(modalCode.includes('fp-manager-auto-guard-total-count'));
+    assert.ok(modalCode.includes('fp-manager-auto-guard-toggle-btn'));
+    assert.ok(modalCode.includes('fp-manager-auto-guard-details'));
+    assert.ok(modalCode.includes('fp-manager-open-top10-btn'));
+    assert.ok(modalCode.includes('evaluateHomeOfficeIssueExclusion'));
+    assert.ok(modalCode.includes('scrollToTop10Token'));
+    assert.ok(!/\bwindow\.(open|alert|confirm)\s*\(/.test(modalCode));
+    assert.ok(!modalCode.includes('dangerouslySetInnerHTML'));
+  });
+
+  it('TS-55-2: renders TOP 10 most frequent false-positive horizontal bar chart and ranked list directly inside the stats panel', () => {
+    const chartCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'ExceptionCategoryStatsChart.tsx'),
+      'utf8'
+    );
+    assert.ok(chartCode.includes('fp-stats-top10-section'));
+    assert.ok(chartCode.includes('fp-stats-top10-inline-chart'));
+    assert.ok(chartCode.includes("chartMode !== 'top_items'"));
+    assert.ok(chartCode.includes('scrollIntoView'));
+    assert.ok(chartCode.includes('buildTopFilteredItemsChartData'));
+    assert.ok(!/\bwindow\.(open|alert|confirm)\s*\(/.test(chartCode));
+    assert.ok(!chartCode.includes('dangerouslySetInnerHTML'));
+
+    const diagLines = fs
+      .readFileSync(path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'), 'utf8')
+      .split(/\r?\n/).length;
+    assert.ok(diagLines < 3250, `AutoDiagnosticsPanel exceeded limit: ${diagLines}`);
+  });
+});
+
+describe('TS-56: DISM/WMI fast-skip live progress & estimated duration reporting', () => {
+  it('TS-56-1: calculates exact DISM/WMI time savings and skipped probe count for selected domains', () => {
+    const liveAll = estimateHeavyCheckTimeImpact(ALL_SCAN_DOMAIN_IDS, true, false);
+    assert.equal(liveAll.affectedDomainSelected, true);
+    assert.ok(liveAll.skippedProbeCount > 0);
+    assert.ok(liveAll.fullEstimate.maxSec >= liveAll.fastEstimate.maxSec);
+    assert.ok(liveAll.savedMaxSec >= 0);
+
+    const noIntegrity = estimateHeavyCheckTimeImpact(['update_store', 'network_dns'], true, false);
+    assert.equal(noIntegrity.affectedDomainSelected, false);
+    assert.equal(noIntegrity.skippedProbeCount, 0);
+    assert.equal(noIntegrity.savedMaxSec, 0);
+  });
+
+  it('TS-56-2: emits skipHeavyChecks/ETA in ScanProgressPayload and displays progress & ETA banners cleanly without bloating AutoDiagnosticsPanel', () => {
+    const scannerCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'services', 'windowsAutoScanner.ts'),
+      'utf8'
+    );
+    assert.ok(scannerCode.includes('estimatedMinSec?: number'));
+    assert.ok(scannerCode.includes('estimatedMaxSec?: number'));
+    assert.ok(scannerCode.includes('skipHeavyChecks?: boolean'));
+    assert.ok(scannerCode.includes('estimatedMinSec: progressEstimate.minSec'));
+
+    const scopeCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticScopeConfigSection.tsx'),
+      'utf8'
+    );
+    assert.ok(scopeCode.includes('skip-heavy-checks-toggle'));
+    assert.ok(scopeCode.includes('skip-heavy-estimate-banner'));
+    assert.ok(scopeCode.includes('estimateHeavyCheckTimeImpact'));
+
+    const progressCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticScanProgressPanel.tsx'),
+      'utf8'
+    );
+    assert.ok(progressCode.includes('scan-eta-indicator'));
+    assert.ok(progressCode.includes('scan-heavy-mode-banner'));
+    assert.ok(progressCode.includes('estimateHeavyCheckTimeImpact'));
+    assert.ok(progressCode.includes('DISM·WMI 고속 제외 진행 중'));
+
+    const diagLines = fs
+      .readFileSync(path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'), 'utf8')
+      .split(/\r?\n/).length;
+    assert.ok(diagLines < 3250, `AutoDiagnosticsPanel exceeded limit: ${diagLines}`);
+  });
+});
+
+describe('TS-57: Exception Central Server Sync Settings & Status UI', () => {
+  it('TS-57-1: persists non-secret sync status metadata without leaking pairing keys', () => {
+    clearExceptionSyncStatus();
+    assert.equal(loadExceptionSyncStatus(), null);
+
+    setSessionPairingKey('top-secret-bench-key-123');
+    assert.equal(getSessionPairingKey(), 'top-secret-bench-key-123');
+
+    const saved = saveExceptionSyncStatus({
+      lastAction: 'push',
+      lastStatus: 'ok',
+      lastEndpoint: 'http://192.168.0.10:47820',
+      lastRevision: 4,
+      lastMode: 'merge',
+      addedManualCount: 2,
+      addedStatsCount: 5,
+      serverManualCount: 7,
+      serverStatsCount: 12
+    });
+    assert.equal(saved.lastAction, 'push');
+    assert.equal(saved.lastStatus, 'ok');
+    assert.equal(saved.lastRevision, 4);
+    assert.equal(saved.lastMode, 'merge');
+    assert.equal(saved.serverManualCount, 7);
+
+    const loaded = loadExceptionSyncStatus();
+    assert.ok(loaded);
+    assert.equal(loaded?.lastRevision, 4);
+    assert.equal(loaded?.serverStatsCount, 12);
+
+    const rawStored = localStorage.getItem(EXCEPTION_SYNC_STATUS_KEY) || '';
+    assert.ok(!rawStored.includes('top-secret-bench-key-123'));
+
+    clearExceptionSyncStatus();
+    assert.equal(loadExceptionSyncStatus(), null);
+    setSessionPairingKey('');
+    assert.equal(typeof testReportServerEndpoint, 'function');
+  });
+
+  it('TS-57-2: verifies ExceptionServerSyncPanel & FalsePositiveExceptionManagerModal sync tab safety wiring', () => {
+    const panelCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'ExceptionServerSyncPanel.tsx'),
+      'utf8'
+    );
+    const requiredPanelTokens = [
+      'fp-sync-status-card',
+      'fp-sync-config-form',
+      'fp-sync-input-host',
+      'fp-sync-input-port',
+      'fp-sync-input-label',
+      'fp-sync-input-key',
+      'fp-sync-input-https',
+      'fp-sync-save-btn',
+      'fp-sync-ping-btn',
+      'fp-sync-mode-merge',
+      'fp-sync-mode-replace',
+      'fp-sync-confirm-replace-btn',
+      'fp-sync-pull-btn',
+      'fp-sync-push-btn',
+      'setSessionPairingKey',
+      'testReportServerEndpoint'
+    ];
+    for (const token of requiredPanelTokens) {
+      assert.ok(panelCode.includes(token), `ExceptionServerSyncPanel missing ${token}`);
+    }
+    assert.ok(!panelCode.includes('dangerouslySetInnerHTML'));
+    assert.ok(!panelCode.includes('window.open('));
+    assert.ok(!panelCode.includes('window.alert('));
+    assert.ok(!panelCode.includes('window.confirm('));
+    assert.ok(!panelCode.includes('localStorage.setItem'));
+
+    const modalCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'FalsePositiveExceptionManagerModal.tsx'),
+      'utf8'
+    );
+    assert.ok(modalCode.includes('fp-manager-tab-sync'));
+    assert.ok(modalCode.includes('fp-manager-footer-sync-status'));
+    assert.ok(modalCode.includes('ExceptionServerSyncPanel'));
+    assert.ok(modalCode.includes('saveExceptionSyncStatus'));
+    assert.ok(modalCode.includes('confirmReplaceAction'));
+    assert.ok(!modalCode.includes('dangerouslySetInnerHTML'));
+    assert.ok(!modalCode.includes('window.open('));
+    assert.ok(!modalCode.includes('window.alert('));
+    assert.ok(!modalCode.includes('window.confirm('));
+
+    const diagLines = fs
+      .readFileSync(path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'), 'utf8')
+      .split(/\r?\n/).length;
+    assert.ok(diagLines < 3250, `AutoDiagnosticsPanel exceeded limit: ${diagLines}`);
+  });
+});
+
+describe('TS-58: Auto-Repair & DISM/WMI Permission/Failure One-Click Recovery Alert UI', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+    resetFixExecutionFailures();
+  });
+
+  it('TS-58-1: validates expanded DISM/WMI/optimization ALTERNATIVE_FIX_MAP, latest-failure lookup, and buildOneClickRecoveryGuide', () => {
+    for (const [sourceKey, suggestions] of Object.entries(ALTERNATIVE_FIX_MAP)) {
+      assert.ok(FIX_COMMAND_CATALOG[sourceKey], `Source key missing in catalog: ${sourceKey}`);
+      assert.ok(suggestions.length > 0, `Empty suggestions for ${sourceKey}`);
+      for (const s of suggestions) {
+        assert.ok(FIX_COMMAND_CATALOG[s.fixKey], `Alternative fixKey missing in catalog: ${s.fixKey}`);
+      }
+    }
+
+    // 1. Permission error on DISM optimization task
+    const permGuide = buildOneClickRecoveryGuide({
+      fixKey: 'resetWMI',
+      title: 'WMI 저장소 초기화',
+      message: '권한 부족',
+      error: 'Error 0x80070005 Access is denied.',
+      isAdmin: false
+    });
+    assert.equal(permGuide.isPermissionError, true);
+    assert.equal(permGuide.isDismOrWmiTask, true);
+    assert.equal(permGuide.alternatives[0]?.fixKey, 'repairServices');
+    assert.ok(permGuide.manualSteps.some((step) => step.command?.includes('winmgmt /verifyrepository')));
+
+    // 2. DISM 0x800f081f source-missing failure
+    const dismGuide = buildOneClickRecoveryGuide({
+      fixKey: 'dism',
+      title: 'DISM 구성 요소 복구',
+      error: 'Error: 0x800f081f The source files could not be found.',
+      isAdmin: true
+    });
+    assert.equal(dismGuide.isDismOrWmiTask, true);
+    assert.equal(dismGuide.diagnosis.matchedCode, '0x800f081f');
+    assert.ok(dismGuide.alternatives.some((alt) => alt.fixKey === 'sfc'));
+    assert.ok(dismGuide.manualSteps.some((step) => step.command?.includes('/Source:WIM:')));
+
+    // 3. Batch failure fallback picks up latest recorded failure automatically
+    recordFixExecutionFailure({
+      fixKey: 'masterRepair',
+      error: 'Error 740 requires elevation during DISM step',
+      isAdmin: false
+    });
+    const latest = getLatestFixExecutionFailure();
+    assert.equal(latest?.fixKey, 'masterRepair');
+
+    const batchGuide = buildOneClickRecoveryGuide({
+      title: '일괄 자동 복구 실패',
+      message: '선택한 복구 작업이 모두 실패했습니다.',
+      isAdmin: false
+    });
+    assert.equal(batchGuide.fixKey, 'masterRepair');
+    assert.equal(batchGuide.isPermissionError, true);
+    assert.equal(batchGuide.isDismOrWmiTask, true);
+    assert.ok(batchGuide.alternatives.some((alt) => alt.fixKey === 'deletePendingXml'));
+
+    // 4. Explicit fixKey lookup does not inherit failure record from a different fixKey
+    const explicitOther = buildOneClickRecoveryGuide({
+      fixKey: 'fixPrintSpooler',
+      title: '인쇄 스풀러 복구 실패',
+      isAdmin: true
+    });
+    assert.equal(explicitOther.fixKey, 'fixPrintSpooler');
+    assert.equal(explicitOther.isPermissionError, false);
+    assert.equal(explicitOther.alternatives[0]?.fixKey, 'fixPrintQueue');
+
+    resetFixExecutionFailures();
+    assert.equal(getLatestFixExecutionFailure(), null);
+  });
+
+  it('TS-58-2: verifies RecoveryGuidanceAlertPanel & AccessibleStatusBanner one-click recovery wiring and safety constraints', () => {
+    const panelCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'RecoveryGuidanceAlertPanel.tsx'),
+      'utf8'
+    );
+    const requiredPanelTokens = [
+      'recovery-guidance-alert-panel',
+      'recovery-alert-error-code',
+      'recovery-alert-elevate-btn',
+      'recovery-alert-primary-alt-btn',
+      'recovery-alert-help-btn',
+      'recovery-alert-collapse-btn',
+      'recovery-alert-steps',
+      'recovery-alert-alt-btn-',
+      'recovery-alert-copy-cmd-btn'
+    ];
+    for (const token of requiredPanelTokens) {
+      assert.ok(panelCode.includes(token), `RecoveryGuidanceAlertPanel missing ${token}`);
+    }
+    assert.ok(!/\bwindow\.(open|alert|confirm)\s*\(/.test(panelCode));
+    assert.ok(!panelCode.includes('dangerouslySetInnerHTML'));
+    assert.ok(!panelCode.includes('border-l-4'));
+    assert.ok(!panelCode.includes('border-l-2'));
+
+    const bannerCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'AccessibleStatusBanner.tsx'),
+      'utf8'
+    );
+    const requiredBannerTokens = [
+      'accessible-status-banner',
+      'status-banner-elevate-btn',
+      'status-banner-primary-alt-btn',
+      'status-banner-guide-toggle-btn',
+      'buildOneClickRecoveryGuide',
+      'getLatestFixExecutionFailure',
+      'RecoveryGuidanceAlertPanel',
+      'ahbi-run-builtin-fix',
+      'systemApi.restartAsAdmin',
+      "e.key === 'Escape'"
+    ];
+    for (const token of requiredBannerTokens) {
+      assert.ok(bannerCode.includes(token), `AccessibleStatusBanner missing ${token}`);
+    }
+    assert.ok(!/\bwindow\.(open|alert|confirm)\s*\(/.test(bannerCode));
+    assert.ok(!bannerCode.includes('dangerouslySetInnerHTML'));
 
     const diagLines = fs
       .readFileSync(path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'), 'utf8')

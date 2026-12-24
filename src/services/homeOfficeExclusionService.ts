@@ -16,6 +16,8 @@ export interface HomeOfficeExclusionGuard {
   keepWhenPresent?: string[];
   /** Keep visible if any other issue ID in the report starts with one of these prefixes */
   keepWhenPrefixPresent?: string[];
+  /** Keep visible if this issue's own evidenceKo/evidenceEn contains any substring (case-insensitive) */
+  keepWhenEvidenceIncludes?: string[];
   /** Maximum severity eligible for auto-exclusion (e.g. 'warning' keeps 'critical' visible) */
   maxSeverity?: 'info' | 'warning';
 }
@@ -36,12 +38,62 @@ export interface HomeOfficeExclusionEntry {
   guard?: HomeOfficeExclusionGuard;
 }
 
+export interface HomeOfficeAutoRegisteredMeta {
+  registeredAt: string;
+  lastSeenId: string;
+}
+
+export interface HomeOfficeCustomExclusionEntry {
+  id: string;
+  title: string;
+  category: HomeOfficeExclusionCategory;
+  scope: HomeOfficeExclusionScope;
+  domain?: ScanDomainId;
+  reason?: string;
+  addedAt: string;
+  source: 'manual';
+}
+
+export interface HomeOfficeFilterStatsSnapshot {
+  scanId: string;
+  recordedAt: string;
+  label: string;
+  counts: Record<HomeOfficeExclusionCategory, number>;
+  totalFiltered: number;
+  guardedCounts?: Record<HomeOfficeExclusionCategory, number>;
+  totalGuarded?: number;
+  itemCounts?: Record<string, number>;
+}
+
+export type StatsRangeFilter = '7' | '15' | 'all';
+
+export interface HomeOfficeSyncBundle {
+  schemaVersion: 1;
+  profile: HomeOfficeExclusionProfile;
+  autoRegisterHighFp: boolean;
+  enabledIds: string[];
+  disabledIds: string[];
+  autoRegisteredIds: string[];
+  autoRegisteredMeta: Record<string, HomeOfficeAutoRegisteredMeta>;
+  customEntries: HomeOfficeCustomExclusionEntry[];
+  filterStatsHistory: HomeOfficeFilterStatsSnapshot[];
+  updatedAt: string;
+  sourceLabel?: string;
+}
+
 export interface HomeOfficeExclusionPrefs {
   profile: HomeOfficeExclusionProfile;
   enabledIds: string[];
   disabledIds: string[];
+  autoRegisterHighFp?: boolean;
+  autoRegisteredIds?: string[];
+  autoRegisteredMeta?: Record<string, HomeOfficeAutoRegisteredMeta>;
+  customEntries?: HomeOfficeCustomExclusionEntry[];
+  filterStatsHistory?: HomeOfficeFilterStatsSnapshot[];
   updatedAt: string;
 }
+
+export const MAX_FILTER_STATS_HISTORY = 30;
 
 export const HOME_OFFICE_EXCLUSION_STORAGE_KEY = 'ahbi_home_office_exclusion_v1';
 export const HOME_OFFICE_EXCLUSION_EVENT = 'ahbi:home-office-exclusion-change';
@@ -724,6 +776,131 @@ export const HOME_OFFICE_EXCLUSION_CATALOG: HomeOfficeExclusionEntry[] = [
       ],
       keepWhenPrefixPresent: ['bsod_code_']
     }
+  },
+
+  // 6. v0.40.0 Expanded High-False-Positive Rules with Evidence & Corroborating Auto-Guards (6 items: 4 both, 2 home-only)
+  {
+    id: 'sec_defender_stale',
+    category: 'optional_service',
+    scope: 'both',
+    domain: 'security_shell',
+    titleKo: 'Defender 정의 업데이트 일시 지연 (실시간 보호 정상)',
+    titleEn: 'Temporarily stale Defender signatures (Real-Time ON)',
+    reasonKo: '절전 복귀·오프라인 설치 직후 또는 타사 백신 사용 PC에서 정의 파일 날짜만 지연 경고되는 대표적인 오탐지입니다(실시간 보호 꺼짐은 항상 유지).',
+    reasonEn: 'Common briefly after sleep, offline installs, or with 3rd-party AV; RealTime=false is always kept visible.',
+    keepIfKo: '실시간 보호가 꺼져 있거나(RealTime=false) 실제 보안·DNS 장애가 동반된 경우',
+    keepIfEn: 'Real-Time protection is off or active security/DNS faults exist',
+    isHighFalsePositive: true,
+    guard: {
+      maxSeverity: 'warning',
+      keepWhenEvidenceIncludes: ['realtime=false'],
+      keepWhenPresent: [
+        'sec_defender_stopped',
+        'sec_defender_offline',
+        'sec_firewall_stopped',
+        'sec_suspicious_scheduled_tasks',
+        'sec_defender_risky_exclusions',
+        'net_dns_fail'
+      ]
+    }
+  },
+  {
+    id: 'net_adapter_driver_errors',
+    category: 'dev_diag',
+    scope: 'both',
+    domain: 'network_dns',
+    titleKo: '일시적 네트워크 어댑터·NDIS 재설정 경고 (48시간 로그)',
+    titleEn: 'Transient network adapter / NDIS reset warnings (48h log)',
+    reasonKo: 'Wi-Fi 로밍, 공유기 재부팅, VPN 재연결, 노트북 독 절전 복귀 과정에서 정상 PC에도 자주 남는 과거 로그입니다.',
+    reasonEn: 'Frequently logged during Wi-Fi roaming, router reboots, VPN reconnects, or dock wake cycles.',
+    keepIfKo: '실제 DNS 해석 실패·DHCP 중단·Wi-Fi 서비스 중지가 함께 감지된 경우',
+    keepIfEn: 'Active DNS failure, DHCP outage, or WLAN service stop is also detected',
+    isHighFalsePositive: true,
+    guard: {
+      maxSeverity: 'warning',
+      keepWhenPresent: ['net_dns_fail', 'svc_dhcp_stopped', 'svc_wlan_stopped']
+    }
+  },
+  {
+    id: 'hive_crashcontrol_disabled',
+    category: 'dev_diag',
+    scope: 'both',
+    domain: 'bsod_driver',
+    titleKo: '오프라인 SYSTEM 하이브 CrashControl 덤프 기록 꺼짐',
+    titleEn: 'Offline SYSTEM hive CrashControl dump logging disabled',
+    reasonKo: '오프라인 정밀 진단 시 일반 가정·사무 PC에서 사후 크래시 덤프 기록이 꺼진 상태를 경고하는 항목으로 실사용 지장이 없습니다.',
+    reasonEn: 'Offline hive counterpart of dump logging disabled; harmless during normal home/office operation.',
+    keepIfKo: '하이브 손상·부팅 드라이버 비활성 또는 BSOD 기록이 함께 감지된 경우',
+    keepIfEn: 'Hive corruption, disabled boot drivers, or BSOD crashes are also present',
+    isHighFalsePositive: true,
+    guard: {
+      maxSeverity: 'warning',
+      keepWhenPresent: [
+        'hive_boot_storage_disabled',
+        'hive_corrupt_mount_failed',
+        'hive_select_corrupted',
+        'hive_bootexecute_corrupt',
+        'int_kernel_power_41'
+      ],
+      keepWhenPrefixPresent: ['bsod_code_']
+    }
+  },
+  {
+    id: 'hive_tdr_delay',
+    category: 'perf_tuning',
+    scope: 'both',
+    domain: 'perf_power',
+    titleKo: '오프라인 SYSTEM 하이브 GPU TdrDelay 기본값(2초) 안내',
+    titleEn: 'Offline SYSTEM hive default GPU TdrDelay (2s) hint',
+    reasonKo: 'Windows 기본값(2초)으로 그래픽 드라이버 응답 지연이나 GPU 오류가 없으면 변경할 필요가 없습니다.',
+    reasonEn: 'Default Windows value; unnecessary to modify unless GPU timeouts occur.',
+    keepIfKo: '그래픽 컨트롤러 오류나 부팅 저장소 드라이버 이상이 동반된 경우',
+    keepIfEn: 'GPU controller errors or boot storage faults are also present',
+    isHighFalsePositive: true,
+    guard: {
+      maxSeverity: 'info',
+      keepWhenPresent: ['drv_gpu_controller_error', 'hive_boot_storage_disabled']
+    }
+  },
+  {
+    id: 'sec_wscsvc_stopped',
+    category: 'optional_service',
+    scope: 'home',
+    domain: 'security_shell',
+    titleKo: 'Windows 보안 센터(wscsvc) 일시 중지 (가정용 · 지연 시작)',
+    titleEn: 'Windows Security Center (wscsvc) standby / delayed start',
+    reasonKo: '가정용 PC 부팅 직후 지연 시작이나 타사 보안 프로그램 사용 시 실제 보호가 정상이어도 자주 감지됩니다.',
+    reasonEn: 'Frequently reports stopped briefly after boot or under 3rd-party security suites on home PCs.',
+    keepIfKo: 'Defender·방화벽·UAC가 실제로 꺼져 있는 경우',
+    keepIfEn: 'Defender, Firewall, or UAC is actually disabled',
+    isHighFalsePositive: true,
+    guard: {
+      maxSeverity: 'warning',
+      keepWhenPresent: [
+        'sec_defender_stopped',
+        'sec_firewall_stopped',
+        'sec_defender_offline',
+        'sec_firewall_profile_disabled',
+        'sec_uac_disabled'
+      ]
+    }
+  },
+  {
+    id: 'sim_dns_stale',
+    category: 'perf_tuning',
+    scope: 'home',
+    domain: 'network_dns',
+    titleKo: 'DNS 확인자 캐시 일시 응답 지연 (>220ms)',
+    titleEn: 'Transient stale DNS resolver cache latency (>220ms)',
+    reasonKo: '가정용 Wi-Fi·절전 공유기 환경에서 일시적으로 나타나는 캐시 응답 지연으로 실제 연결 실패와 무관한 경우가 많습니다.',
+    reasonEn: 'Often occurs briefly on home Wi-Fi or power-saving routers without losing connectivity.',
+    keepIfKo: '실제 DNS 해석 실패·DHCP 중단·Wi-Fi 서비스 중지가 함께 감지된 경우',
+    keepIfEn: 'Actual DNS resolution failure, DHCP outage, or WLAN stop is present',
+    isHighFalsePositive: true,
+    guard: {
+      maxSeverity: 'warning',
+      keepWhenPresent: ['net_dns_fail', 'svc_dhcp_stopped', 'svc_wlan_stopped']
+    }
   }
 ];
 
@@ -737,14 +914,113 @@ for (const entry of HOME_OFFICE_EXCLUSION_CATALOG) {
   }
 }
 
+const VALID_CATEGORIES = new Set<HomeOfficeExclusionCategory>([
+  'dev_diag',
+  'cache_cleanup',
+  'perf_tuning',
+  'optional_service'
+]);
+
+const VALID_DOMAINS = new Set<ScanDomainId>([
+  'update_store',
+  'network_dns',
+  'bsod_driver',
+  'apps_runtime',
+  'integrity_disk',
+  'perf_power',
+  'peripherals_audio',
+  'security_shell'
+]);
+
+const CUSTOM_ID_PATTERN = /^[A-Za-z0-9_.:-]{2,100}$/;
+export const MAX_CUSTOM_EXCLUSION_ENTRIES = 200;
+
+/**
+ * Core hardware, OS corruption, security, and connectivity fault IDs
+ * that users must not accidentally hide via manual false-positive exceptions.
+ */
+const PROTECTED_CRITICAL_ISSUE_IDS = new Set<string>([
+  'int_smart_warning',
+  'int_ntfs_dirty_flag',
+  'int_ntfs_controller_faults',
+  'int_c_low_space',
+  'int_dism_repairable',
+  'int_pending_xml',
+  'int_bcd_security_relaxed',
+  'int_kernel_power_41',
+  'bsod_whea_hardware_error',
+  'sec_defender_stopped',
+  'sec_defender_offline',
+  'sec_defender_risky_exclusions',
+  'sec_firewall_stopped',
+  'sec_firewall_profile_disabled',
+  'sec_uac_disabled',
+  'sec_suspicious_scheduled_tasks',
+  'net_dns_fail',
+  'svc_dhcp_stopped',
+  'svc_wlan_stopped',
+  'svc_wu_disabled',
+  'svc_wu_disabled_offline',
+  'svc_wu_client_error_codes',
+  'sim_wu_client_error_codes',
+  'svc_wu_pending_winpe',
+  'drv_gpu_controller_error',
+  'hive_boot_storage_disabled',
+  'hive_corrupt_mount_failed',
+  'hive_select_corrupted',
+  'hive_bootexecute_corrupt',
+  'shell_crash_frequent'
+]);
+
+export const isProtectedCriticalIssueId = (issueId: string): boolean => {
+  const trimmed = issueId.trim();
+  if (!trimmed) return false;
+  if (PROTECTED_CRITICAL_ISSUE_IDS.has(trimmed)) return true;
+  return trimmed.startsWith('bsod_code_');
+};
+
 export const getHomeOfficeExclusionMeta = (issueId: string): HomeOfficeExclusionEntry | null => {
   return ENTRY_BY_ID.get(issueId) || null;
+};
+
+export const getCustomExclusionById = (
+  issueId: string,
+  prefs: HomeOfficeExclusionPrefs = loadHomeOfficeExclusionPrefs()
+): HomeOfficeCustomExclusionEntry | null => {
+  const entries = prefs.customEntries || [];
+  return entries.find((e) => e.id === issueId) || null;
+};
+
+export const getHomeOfficeExclusionDisplayMeta = (
+  issueId: string,
+  prefs: HomeOfficeExclusionPrefs = loadHomeOfficeExclusionPrefs()
+): HomeOfficeExclusionEntry | null => {
+  const builtin = ENTRY_BY_ID.get(issueId);
+  if (builtin) return builtin;
+  const custom = getCustomExclusionById(issueId, prefs);
+  if (!custom) return null;
+  return {
+    id: custom.id,
+    category: custom.category,
+    scope: custom.scope,
+    domain: custom.domain || 'apps_runtime',
+    titleKo: custom.title,
+    titleEn: custom.title,
+    reasonKo: custom.reason || '사용자가 직접 등록한 예외 항목입니다.',
+    reasonEn: custom.reason || 'Manually added by the user.',
+    keepIfKo: '필요 시 예외 관리 대화상자에서 삭제하여 다시 표시할 수 있습니다.',
+    keepIfEn: 'Delete this entry in the exception manager to show it again.'
+  };
 };
 
 export const getDefaultHomeOfficePrefs = (): HomeOfficeExclusionPrefs => ({
   profile: 'off',
   enabledIds: [],
   disabledIds: [],
+  autoRegisterHighFp: true,
+  autoRegisteredIds: [],
+  autoRegisteredMeta: {},
+  customEntries: [],
   updatedAt: new Date(0).toISOString()
 });
 
@@ -760,6 +1036,168 @@ const sanitizeIdArray = (raw: unknown): string[] => {
   return Array.from(valid);
 };
 
+const sanitizeAutoRegisteredMeta = (
+  raw: unknown,
+  allowedIds: string[]
+): Record<string, HomeOfficeAutoRegisteredMeta> => {
+  if (!raw || typeof raw !== 'object') return {};
+  const allowed = new Set(allowedIds);
+  const out: Record<string, HomeOfficeAutoRegisteredMeta> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const entry = ENTRY_BY_ID.get(k);
+    if (!entry || !allowed.has(entry.id) || !v || typeof v !== 'object') continue;
+    const obj = v as Record<string, unknown>;
+    out[entry.id] = {
+      registeredAt:
+        typeof obj.registeredAt === 'string' ? obj.registeredAt : new Date().toISOString(),
+      lastSeenId: typeof obj.lastSeenId === 'string' ? obj.lastSeenId : entry.id
+    };
+  }
+  return out;
+};
+
+const sanitizeCustomEntries = (raw: unknown): HomeOfficeCustomExclusionEntry[] => {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: HomeOfficeCustomExclusionEntry[] = [];
+  for (const item of raw) {
+    if (out.length >= MAX_CUSTOM_EXCLUSION_ENTRIES) break;
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const id = typeof obj.id === 'string' ? obj.id.trim() : '';
+    if (!CUSTOM_ID_PATTERN.test(id)) continue;
+    if (ENTRY_BY_ID.has(id) || isProtectedCriticalIssueId(id)) continue;
+    const key = id.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const rawTitle = typeof obj.title === 'string' ? obj.title.trim() : '';
+    const title = (rawTitle || id).slice(0, 120);
+    const category: HomeOfficeExclusionCategory =
+      typeof obj.category === 'string' && VALID_CATEGORIES.has(obj.category as HomeOfficeExclusionCategory)
+        ? (obj.category as HomeOfficeExclusionCategory)
+        : 'optional_service';
+    const scope: HomeOfficeExclusionScope = obj.scope === 'home' ? 'home' : 'both';
+    const domain: ScanDomainId | undefined =
+      typeof obj.domain === 'string' && VALID_DOMAINS.has(obj.domain as ScanDomainId)
+        ? (obj.domain as ScanDomainId)
+        : undefined;
+    const reason =
+      typeof obj.reason === 'string' && obj.reason.trim().length > 0
+        ? obj.reason.trim().slice(0, 300)
+        : undefined;
+    const addedAt =
+      typeof obj.addedAt === 'string' && obj.addedAt.trim().length > 0
+        ? obj.addedAt
+        : new Date().toISOString();
+
+    out.push({
+      id,
+      title,
+      category,
+      scope,
+      domain,
+      reason,
+      addedAt,
+      source: 'manual'
+    });
+  }
+  return out;
+};
+
+const sanitizeNonNegInt = (v: unknown): number => {
+  const n = typeof v === 'number' ? v : Number(v);
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return Math.min(9999, Math.floor(n));
+};
+
+const formatStatsLabel = (iso: string): string => {
+  const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
+  if (m) return `${m[2]}/${m[3]} ${m[4]}:${m[5]}`;
+  return iso.slice(0, 10);
+};
+
+const sanitizeItemCounts = (raw: unknown): Record<string, number> => {
+  if (!raw || typeof raw !== 'object') return {};
+  const entries: Array<[string, number]> = [];
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const id = k.trim();
+    if (!id || id.length > 100 || !CUSTOM_ID_PATTERN.test(id)) continue;
+    const count = sanitizeNonNegInt(v);
+    if (count > 0) entries.push([id, count]);
+  }
+  entries.sort((a, b) => b[1] - a[1]);
+  const out: Record<string, number> = {};
+  for (const [id, count] of entries.slice(0, 60)) {
+    out[id] = count;
+  }
+  return out;
+};
+
+const sanitizeFilterStatsHistory = (raw: unknown): HomeOfficeFilterStatsSnapshot[] => {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: HomeOfficeFilterStatsSnapshot[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const scanId = typeof obj.scanId === 'string' ? obj.scanId.trim().slice(0, 120) : '';
+    if (!scanId || seen.has(scanId)) continue;
+    seen.add(scanId);
+
+    const rawCounts = (obj.counts && typeof obj.counts === 'object'
+      ? obj.counts
+      : {}) as Record<string, unknown>;
+    const counts: Record<HomeOfficeExclusionCategory, number> = {
+      dev_diag: sanitizeNonNegInt(rawCounts.dev_diag),
+      cache_cleanup: sanitizeNonNegInt(rawCounts.cache_cleanup),
+      perf_tuning: sanitizeNonNegInt(rawCounts.perf_tuning),
+      optional_service: sanitizeNonNegInt(rawCounts.optional_service)
+    };
+    const totalFiltered =
+      counts.dev_diag + counts.cache_cleanup + counts.perf_tuning + counts.optional_service;
+
+    const rawGuarded = (obj.guardedCounts && typeof obj.guardedCounts === 'object'
+      ? obj.guardedCounts
+      : {}) as Record<string, unknown>;
+    const guardedCounts: Record<HomeOfficeExclusionCategory, number> = {
+      dev_diag: sanitizeNonNegInt(rawGuarded.dev_diag),
+      cache_cleanup: sanitizeNonNegInt(rawGuarded.cache_cleanup),
+      perf_tuning: sanitizeNonNegInt(rawGuarded.perf_tuning),
+      optional_service: sanitizeNonNegInt(rawGuarded.optional_service)
+    };
+    const totalGuarded =
+      guardedCounts.dev_diag +
+      guardedCounts.cache_cleanup +
+      guardedCounts.perf_tuning +
+      guardedCounts.optional_service;
+
+    if (totalFiltered <= 0 && totalGuarded <= 0) continue;
+
+    const itemCounts = sanitizeItemCounts(obj.itemCounts);
+
+    const recordedAt =
+      typeof obj.recordedAt === 'string' && obj.recordedAt.trim().length > 0
+        ? obj.recordedAt
+        : new Date().toISOString();
+    const label =
+      typeof obj.label === 'string' && obj.label.trim().length > 0
+        ? obj.label.trim().slice(0, 24)
+        : formatStatsLabel(recordedAt);
+
+    out.push({
+      scanId,
+      recordedAt,
+      label,
+      counts,
+      totalFiltered,
+      ...(totalGuarded > 0 ? { guardedCounts, totalGuarded } : {}),
+      ...(Object.keys(itemCounts).length > 0 ? { itemCounts } : {})
+    });
+  }
+  return out.slice(-MAX_FILTER_STATS_HISTORY);
+};
+
 export const loadHomeOfficeExclusionPrefs = (): HomeOfficeExclusionPrefs => {
   try {
     const raw = safeStorage.getItem(HOME_OFFICE_EXCLUSION_STORAGE_KEY);
@@ -767,10 +1205,17 @@ export const loadHomeOfficeExclusionPrefs = (): HomeOfficeExclusionPrefs => {
     const parsed = JSON.parse(raw);
     const profile: HomeOfficeExclusionProfile =
       parsed?.profile === 'home_office' || parsed?.profile === 'home' ? parsed.profile : 'off';
+    const autoRegisteredIds = sanitizeIdArray(parsed?.autoRegisteredIds);
     return {
       profile,
       enabledIds: sanitizeIdArray(parsed?.enabledIds),
       disabledIds: sanitizeIdArray(parsed?.disabledIds),
+      autoRegisterHighFp:
+        typeof parsed?.autoRegisterHighFp === 'boolean' ? parsed.autoRegisterHighFp : true,
+      autoRegisteredIds,
+      autoRegisteredMeta: sanitizeAutoRegisteredMeta(parsed?.autoRegisteredMeta, autoRegisteredIds),
+      customEntries: sanitizeCustomEntries(parsed?.customEntries),
+      filterStatsHistory: sanitizeFilterStatsHistory(parsed?.filterStatsHistory),
       updatedAt: typeof parsed?.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString()
     };
   } catch {
@@ -791,16 +1236,543 @@ const emitExclusionChange = (prefs: HomeOfficeExclusionPrefs): void => {
 export const saveHomeOfficeExclusionPrefs = (
   prefs: HomeOfficeExclusionPrefs
 ): HomeOfficeExclusionPrefs => {
+  const autoRegisteredIds = sanitizeIdArray(prefs.autoRegisteredIds);
   const normalized: HomeOfficeExclusionPrefs = {
     profile:
       prefs.profile === 'home_office' || prefs.profile === 'home' ? prefs.profile : 'off',
     enabledIds: sanitizeIdArray(prefs.enabledIds),
     disabledIds: sanitizeIdArray(prefs.disabledIds),
+    autoRegisterHighFp:
+      typeof prefs.autoRegisterHighFp === 'boolean' ? prefs.autoRegisterHighFp : true,
+    autoRegisteredIds,
+    autoRegisteredMeta: sanitizeAutoRegisteredMeta(prefs.autoRegisteredMeta, autoRegisteredIds),
+    customEntries: sanitizeCustomEntries(prefs.customEntries),
+    filterStatsHistory: sanitizeFilterStatsHistory(prefs.filterStatsHistory),
     updatedAt: new Date().toISOString()
   };
   safeStorage.setItem(HOME_OFFICE_EXCLUSION_STORAGE_KEY, JSON.stringify(normalized));
   emitExclusionChange(normalized);
   return normalized;
+};
+
+export const recordFilteredExclusionStats = (
+  scanId: string,
+  issues: ScanIssue[],
+  prefs: HomeOfficeExclusionPrefs = loadHomeOfficeExclusionPrefs(),
+  recordedAtIso?: string
+): HomeOfficeExclusionPrefs => {
+  const safeScanId = (scanId || '').trim();
+  if (!safeScanId || issues.length === 0) return prefs;
+  const existing = prefs.filterStatsHistory || [];
+  if (existing.some((snap) => snap.scanId === safeScanId)) {
+    return prefs;
+  }
+
+  const activeExcludedIds = getEffectiveHomeOfficeExcludedIds(prefs);
+  const counts: Record<HomeOfficeExclusionCategory, number> = {
+    dev_diag: 0,
+    cache_cleanup: 0,
+    perf_tuning: 0,
+    optional_service: 0
+  };
+  const guardedCounts: Record<HomeOfficeExclusionCategory, number> = {
+    dev_diag: 0,
+    cache_cleanup: 0,
+    perf_tuning: 0,
+    optional_service: 0
+  };
+  const itemCounts: Record<string, number> = {};
+
+  for (const issue of issues) {
+    const decision = evaluateHomeOfficeIssueExclusion(issue, issues, prefs, activeExcludedIds);
+    const meta = getHomeOfficeExclusionDisplayMeta(issue.id, prefs);
+    const cat = meta?.category || 'optional_service';
+    if (decision.excluded) {
+      counts[cat] += 1;
+      const canonicalId = meta?.id || issue.id;
+      if (CUSTOM_ID_PATTERN.test(canonicalId)) {
+        itemCounts[canonicalId] = (itemCounts[canonicalId] || 0) + 1;
+      }
+    } else if (decision.blockedByGuard) {
+      guardedCounts[cat] += 1;
+    }
+  }
+
+  const totalFiltered =
+    counts.dev_diag + counts.cache_cleanup + counts.perf_tuning + counts.optional_service;
+  const totalGuarded =
+    guardedCounts.dev_diag +
+    guardedCounts.cache_cleanup +
+    guardedCounts.perf_tuning +
+    guardedCounts.optional_service;
+  if (totalFiltered === 0 && totalGuarded === 0) return prefs;
+
+  const recordedAt = recordedAtIso || new Date().toISOString();
+  const nextSnapshot: HomeOfficeFilterStatsSnapshot = {
+    scanId: safeScanId,
+    recordedAt,
+    label: formatStatsLabel(recordedAt),
+    counts,
+    totalFiltered,
+    ...(totalGuarded > 0 ? { guardedCounts, totalGuarded } : {}),
+    ...(Object.keys(itemCounts).length > 0 ? { itemCounts } : {})
+  };
+
+  return saveHomeOfficeExclusionPrefs({
+    ...prefs,
+    filterStatsHistory: [...existing, nextSnapshot].slice(-MAX_FILTER_STATS_HISTORY)
+  });
+};
+
+export const clearFilteredExclusionStats = (
+  prefsOverride?: HomeOfficeExclusionPrefs
+): HomeOfficeExclusionPrefs => {
+  const current = prefsOverride ?? loadHomeOfficeExclusionPrefs();
+  if ((current.filterStatsHistory || []).length === 0) return current;
+  return saveHomeOfficeExclusionPrefs({
+    ...current,
+    filterStatsHistory: []
+  });
+};
+
+export const filterStatsByRange = (
+  history: HomeOfficeFilterStatsSnapshot[] = [],
+  range: StatsRangeFilter = 'all'
+): HomeOfficeFilterStatsSnapshot[] => {
+  if (range === '7') return history.slice(-7);
+  if (range === '15') return history.slice(-15);
+  return history;
+};
+
+export interface CategoryRuleBreakdownDatum {
+  category: HomeOfficeExclusionCategory;
+  nameKo: string;
+  nameEn: string;
+  builtin: number;
+  auto: number;
+  manual: number;
+  filteredNow: number;
+  cumulativeFiltered: number;
+  guardedNow: number;
+  cumulativeGuarded: number;
+  totalRules: number;
+}
+
+export interface CumulativeFilterTrendDatum {
+  scanId: string;
+  label: string;
+  recordedAt: string;
+  dev_diag: number;
+  cache_cleanup: number;
+  perf_tuning: number;
+  optional_service: number;
+  totalCumulative: number;
+  scanFiltered: number;
+  guardedCumulative: number;
+  scanGuarded: number;
+}
+
+export interface TopFilteredItemDatum {
+  id: string;
+  nameKo: string;
+  nameEn: string;
+  category: HomeOfficeExclusionCategory;
+  count: number;
+  currentScanCount: number;
+}
+
+const CATEGORY_ORDER: HomeOfficeExclusionCategory[] = [
+  'dev_diag',
+  'cache_cleanup',
+  'perf_tuning',
+  'optional_service'
+];
+
+export const buildCategoryRuleBreakdownChartData = (
+  prefs: HomeOfficeExclusionPrefs,
+  reportIssues: ScanIssue[] = [],
+  range: StatsRangeFilter = 'all'
+): CategoryRuleBreakdownDatum[] => {
+  const activeExcludedIds = getEffectiveHomeOfficeExcludedIds(prefs);
+  const autoSet = new Set(prefs.autoRegisteredIds || []);
+  const scopedHistory = filterStatsByRange(prefs.filterStatsHistory || [], range);
+
+  const bucket: Record<HomeOfficeExclusionCategory, CategoryRuleBreakdownDatum> = {
+    dev_diag: {
+      category: 'dev_diag',
+      nameKo: '개발·진단 로그',
+      nameEn: 'Diagnostics',
+      builtin: 0,
+      auto: 0,
+      manual: 0,
+      filteredNow: 0,
+      cumulativeFiltered: 0,
+      guardedNow: 0,
+      cumulativeGuarded: 0,
+      totalRules: 0
+    },
+    cache_cleanup: {
+      category: 'cache_cleanup',
+      nameKo: '캐시·임시파일',
+      nameEn: 'Caches & Temp',
+      builtin: 0,
+      auto: 0,
+      manual: 0,
+      filteredNow: 0,
+      cumulativeFiltered: 0,
+      guardedNow: 0,
+      cumulativeGuarded: 0,
+      totalRules: 0
+    },
+    perf_tuning: {
+      category: 'perf_tuning',
+      nameKo: '성능·전원 설정',
+      nameEn: 'Perf & Power',
+      builtin: 0,
+      auto: 0,
+      manual: 0,
+      filteredNow: 0,
+      cumulativeFiltered: 0,
+      guardedNow: 0,
+      cumulativeGuarded: 0,
+      totalRules: 0
+    },
+    optional_service: {
+      category: 'optional_service',
+      nameKo: '선택 기능·환경',
+      nameEn: 'Optional',
+      builtin: 0,
+      auto: 0,
+      manual: 0,
+      filteredNow: 0,
+      cumulativeFiltered: 0,
+      guardedNow: 0,
+      cumulativeGuarded: 0,
+      totalRules: 0
+    }
+  };
+
+  for (const entry of HOME_OFFICE_EXCLUSION_CATALOG) {
+    if (autoSet.has(entry.id)) {
+      bucket[entry.category].auto += 1;
+      bucket[entry.category].totalRules += 1;
+    } else if (activeExcludedIds.has(entry.id)) {
+      bucket[entry.category].builtin += 1;
+      bucket[entry.category].totalRules += 1;
+    }
+  }
+
+  for (const custom of prefs.customEntries || []) {
+    if (isProtectedCriticalIssueId(custom.id)) continue;
+    bucket[custom.category].manual += 1;
+    bucket[custom.category].totalRules += 1;
+  }
+
+  for (const issue of reportIssues) {
+    const decision = evaluateHomeOfficeIssueExclusion(issue, reportIssues, prefs, activeExcludedIds);
+    const meta = getHomeOfficeExclusionDisplayMeta(issue.id, prefs);
+    const cat = meta?.category || 'optional_service';
+    if (decision.excluded) {
+      bucket[cat].filteredNow += 1;
+    } else if (decision.blockedByGuard) {
+      bucket[cat].guardedNow += 1;
+    }
+  }
+
+  for (const snap of scopedHistory) {
+    bucket.dev_diag.cumulativeFiltered += snap.counts.dev_diag;
+    bucket.cache_cleanup.cumulativeFiltered += snap.counts.cache_cleanup;
+    bucket.perf_tuning.cumulativeFiltered += snap.counts.perf_tuning;
+    bucket.optional_service.cumulativeFiltered += snap.counts.optional_service;
+    if (snap.guardedCounts) {
+      bucket.dev_diag.cumulativeGuarded += snap.guardedCounts.dev_diag;
+      bucket.cache_cleanup.cumulativeGuarded += snap.guardedCounts.cache_cleanup;
+      bucket.perf_tuning.cumulativeGuarded += snap.guardedCounts.perf_tuning;
+      bucket.optional_service.cumulativeGuarded += snap.guardedCounts.optional_service;
+    }
+  }
+
+  return CATEGORY_ORDER.map((cat) => bucket[cat]);
+};
+
+export const buildCumulativeFilterTrendChartData = (
+  prefs: HomeOfficeExclusionPrefs,
+  range: StatsRangeFilter = 'all'
+): CumulativeFilterTrendDatum[] => {
+  const history = filterStatsByRange(prefs.filterStatsHistory || [], range);
+  let runDev = 0;
+  let runCache = 0;
+  let runPerf = 0;
+  let runOpt = 0;
+  let runGuarded = 0;
+
+  return history.map((snap) => {
+    runDev += snap.counts.dev_diag;
+    runCache += snap.counts.cache_cleanup;
+    runPerf += snap.counts.perf_tuning;
+    runOpt += snap.counts.optional_service;
+    const scanGuarded = snap.totalGuarded || 0;
+    runGuarded += scanGuarded;
+    return {
+      scanId: snap.scanId,
+      label: snap.label,
+      recordedAt: snap.recordedAt,
+      dev_diag: runDev,
+      cache_cleanup: runCache,
+      perf_tuning: runPerf,
+      optional_service: runOpt,
+      totalCumulative: runDev + runCache + runPerf + runOpt,
+      scanFiltered: snap.totalFiltered,
+      guardedCumulative: runGuarded,
+      scanGuarded
+    };
+  });
+};
+
+export const buildTopFilteredItemsChartData = (
+  prefs: HomeOfficeExclusionPrefs,
+  reportIssues: ScanIssue[] = [],
+  range: StatsRangeFilter = 'all',
+  limit = 10
+): TopFilteredItemDatum[] => {
+  const scopedHistory = filterStatsByRange(prefs.filterStatsHistory || [], range);
+  const cumulativeMap = new Map<string, number>();
+  const currentMap = new Map<string, number>();
+
+  for (const snap of scopedHistory) {
+    if (!snap.itemCounts) continue;
+    for (const [id, count] of Object.entries(snap.itemCounts)) {
+      if (count > 0) {
+        cumulativeMap.set(id, (cumulativeMap.get(id) || 0) + count);
+      }
+    }
+  }
+
+  const activeExcludedIds = getEffectiveHomeOfficeExcludedIds(prefs);
+  for (const issue of reportIssues) {
+    const decision = evaluateHomeOfficeIssueExclusion(issue, reportIssues, prefs, activeExcludedIds);
+    if (!decision.excluded) continue;
+    const meta = getHomeOfficeExclusionDisplayMeta(issue.id, prefs);
+    const id = meta?.id || issue.id;
+    currentMap.set(id, (currentMap.get(id) || 0) + 1);
+    if (!cumulativeMap.has(id)) {
+      cumulativeMap.set(id, 0);
+    }
+  }
+
+  const rows: TopFilteredItemDatum[] = [];
+  for (const [id, count] of cumulativeMap.entries()) {
+    const currentScanCount = currentMap.get(id) || 0;
+    const effectiveTotal = Math.max(count, currentScanCount);
+    if (effectiveTotal <= 0) continue;
+    const meta = getHomeOfficeExclusionDisplayMeta(id, prefs);
+    rows.push({
+      id,
+      nameKo: meta?.titleKo || id,
+      nameEn: meta?.titleEn || id,
+      category: meta?.category || 'optional_service',
+      count: effectiveTotal,
+      currentScanCount
+    });
+  }
+
+  rows.sort((a, b) => b.count - a.count || a.id.localeCompare(b.id));
+  return rows.slice(0, Math.max(1, limit));
+};
+
+const escapeStatsCsvCell = (raw: unknown): string => {
+  let s = String(raw ?? '').replace(/\r?\n/g, ' ');
+  if (/^[=+\-@\t\r]/.test(s)) {
+    s = `'${s}`;
+  }
+  return `"${s.replace(/"/g, '""')}"`;
+};
+
+export const formatExceptionStatsCsv = (
+  prefs: HomeOfficeExclusionPrefs,
+  reportIssues: ScanIssue[] = [],
+  range: StatsRangeFilter = 'all',
+  isKo = true
+): string => {
+  const breakdown = buildCategoryRuleBreakdownChartData(prefs, reportIssues, range);
+  const topItems = buildTopFilteredItemsChartData(prefs, reportIssues, range, 10);
+  const trend = buildCumulativeFilterTrendChartData(prefs, range);
+
+  const lines: string[] = [];
+  lines.push(
+    (isKo
+      ? ['섹션', '카테고리/항목ID', '이름', '기본 활성', '자동 등록', '사용자 추가', '현재 제외', '누적 필터링', '자동 보호(Auto-Guard)']
+      : ['Section', 'Category/ID', 'Name', 'Built-in', 'Auto', 'Manual', 'This Scan', 'Cumulative', 'Auto-Guard'])
+      .map(escapeStatsCsvCell)
+      .join(',')
+  );
+  for (const row of breakdown) {
+    lines.push(
+      [
+        isKo ? '카테고리 요약' : 'Category',
+        row.category,
+        isKo ? row.nameKo : row.nameEn,
+        row.builtin,
+        row.auto,
+        row.manual,
+        row.filteredNow,
+        row.cumulativeFiltered,
+        row.cumulativeGuarded
+      ]
+        .map(escapeStatsCsvCell)
+        .join(',')
+    );
+  }
+  for (const item of topItems) {
+    lines.push(
+      [
+        isKo ? 'TOP10 오탐지' : 'Top10 Item',
+        item.id,
+        isKo ? item.nameKo : item.nameEn,
+        '',
+        '',
+        '',
+        item.currentScanCount,
+        item.count,
+        ''
+      ]
+        .map(escapeStatsCsvCell)
+        .join(',')
+    );
+  }
+  for (const pt of trend) {
+    lines.push(
+      [
+        isKo ? '회차별 누적' : 'Trend',
+        pt.scanId,
+        pt.label,
+        '',
+        '',
+        '',
+        pt.scanFiltered,
+        pt.totalCumulative,
+        pt.guardedCumulative
+      ]
+        .map(escapeStatsCsvCell)
+        .join(',')
+    );
+  }
+  return `\uFEFF${lines.join('\r\n')}`;
+};
+
+export const exportHomeOfficeSyncBundle = (
+  prefs: HomeOfficeExclusionPrefs = loadHomeOfficeExclusionPrefs(),
+  sourceLabel?: string
+): HomeOfficeSyncBundle => ({
+  schemaVersion: 1,
+  profile: prefs.profile,
+  autoRegisterHighFp: prefs.autoRegisterHighFp !== false,
+  enabledIds: sanitizeIdArray(prefs.enabledIds),
+  disabledIds: sanitizeIdArray(prefs.disabledIds),
+  autoRegisteredIds: sanitizeIdArray(prefs.autoRegisteredIds),
+  autoRegisteredMeta: sanitizeAutoRegisteredMeta(
+    prefs.autoRegisteredMeta,
+    sanitizeIdArray(prefs.autoRegisteredIds)
+  ),
+  customEntries: sanitizeCustomEntries(prefs.customEntries),
+  filterStatsHistory: sanitizeFilterStatsHistory(prefs.filterStatsHistory),
+  updatedAt: prefs.updatedAt || new Date().toISOString(),
+  sourceLabel: sourceLabel ? sourceLabel.trim().slice(0, 60) : undefined
+});
+
+export const mergeSyncedHomeOfficePayload = (
+  remotePayload: Partial<HomeOfficeSyncBundle> | null | undefined,
+  mode: 'merge' | 'replace' = 'merge',
+  prefsOverride?: HomeOfficeExclusionPrefs
+): { prefs: HomeOfficeExclusionPrefs; addedManualCount: number; addedStatsCount: number } => {
+  const local = prefsOverride ?? loadHomeOfficeExclusionPrefs();
+  if (!remotePayload || typeof remotePayload !== 'object') {
+    return { prefs: local, addedManualCount: 0, addedStatsCount: 0 };
+  }
+
+  const remoteCustom = sanitizeCustomEntries(remotePayload.customEntries);
+  const remoteHistory = sanitizeFilterStatsHistory(remotePayload.filterStatsHistory);
+  const remoteAutoIds = sanitizeIdArray(remotePayload.autoRegisteredIds);
+  const remoteAutoMeta = sanitizeAutoRegisteredMeta(remotePayload.autoRegisteredMeta, remoteAutoIds);
+
+  if (mode === 'replace') {
+    const nextPrefs = saveHomeOfficeExclusionPrefs({
+      profile:
+        remotePayload.profile === 'home_office' || remotePayload.profile === 'home'
+          ? remotePayload.profile
+          : 'off',
+      autoRegisterHighFp:
+        typeof remotePayload.autoRegisterHighFp === 'boolean'
+          ? remotePayload.autoRegisterHighFp
+          : true,
+      enabledIds: sanitizeIdArray(remotePayload.enabledIds),
+      disabledIds: sanitizeIdArray(remotePayload.disabledIds),
+      autoRegisteredIds: remoteAutoIds,
+      autoRegisteredMeta: remoteAutoMeta,
+      customEntries: remoteCustom,
+      filterStatsHistory: remoteHistory,
+      updatedAt: new Date().toISOString()
+    });
+    return {
+      prefs: nextPrefs,
+      addedManualCount: remoteCustom.length,
+      addedStatsCount: remoteHistory.length
+    };
+  }
+
+  // Merge mode: preserve local items, add missing remote custom/auto entries & stats by scanId
+  const localCustomMap = new Map((local.customEntries || []).map((c) => [c.id.toLowerCase(), c]));
+  let addedManualCount = 0;
+  for (const rc of remoteCustom) {
+    const key = rc.id.toLowerCase();
+    if (!localCustomMap.has(key)) {
+      localCustomMap.set(key, rc);
+      addedManualCount += 1;
+    }
+  }
+
+  const mergedAutoIds = Array.from(new Set([...(local.autoRegisteredIds || []), ...remoteAutoIds]));
+  const mergedAutoMeta: Record<string, HomeOfficeAutoRegisteredMeta> = {
+    ...remoteAutoMeta,
+    ...(local.autoRegisteredMeta || {})
+  };
+
+  const localScanIds = new Set((local.filterStatsHistory || []).map((s) => s.scanId));
+  const mergedHistory = [...(local.filterStatsHistory || [])];
+  let addedStatsCount = 0;
+  for (const rs of remoteHistory) {
+    if (!localScanIds.has(rs.scanId)) {
+      mergedHistory.push(rs);
+      localScanIds.add(rs.scanId);
+      addedStatsCount += 1;
+    }
+  }
+  mergedHistory.sort((a, b) => a.recordedAt.localeCompare(b.recordedAt));
+
+  const mergedEnabled = Array.from(
+    new Set([...(local.enabledIds || []), ...sanitizeIdArray(remotePayload.enabledIds)])
+  );
+  const mergedDisabled = Array.from(
+    new Set([...(local.disabledIds || []), ...sanitizeIdArray(remotePayload.disabledIds)])
+  ).filter((id) => !mergedEnabled.includes(id));
+
+  const nextPrefs = saveHomeOfficeExclusionPrefs({
+    ...local,
+    profile:
+      local.profile === 'off' &&
+      (remotePayload.profile === 'home_office' || remotePayload.profile === 'home')
+        ? remotePayload.profile
+        : local.profile,
+    enabledIds: mergedEnabled,
+    disabledIds: mergedDisabled,
+    autoRegisteredIds: mergedAutoIds,
+    autoRegisteredMeta: mergedAutoMeta,
+    customEntries: Array.from(localCustomMap.values()).slice(0, MAX_CUSTOM_EXCLUSION_ENTRIES),
+    filterStatsHistory: mergedHistory.slice(-MAX_FILTER_STATS_HISTORY),
+    updatedAt: new Date().toISOString()
+  });
+
+  return { prefs: nextPrefs, addedManualCount, addedStatsCount };
 };
 
 export const setHomeOfficeProfile = (
@@ -812,6 +1784,156 @@ export const setHomeOfficeProfile = (
     profile,
     enabledIds: [],
     disabledIds: []
+  });
+};
+
+export const setAutoRegisterHighFp = (enabled: boolean): HomeOfficeExclusionPrefs => {
+  const current = loadHomeOfficeExclusionPrefs();
+  return saveHomeOfficeExclusionPrefs({
+    ...current,
+    autoRegisterHighFp: enabled
+  });
+};
+
+export const clearAutoRegisteredExceptions = (): HomeOfficeExclusionPrefs => {
+  const current = loadHomeOfficeExclusionPrefs();
+  return saveHomeOfficeExclusionPrefs({
+    ...current,
+    autoRegisteredIds: [],
+    autoRegisteredMeta: {}
+  });
+};
+
+/**
+ * Removes a single auto-registered item from autoRegisteredIds/meta and ensures
+ * it stays opted out (disabled) so auto-registration does not re-add it on next render.
+ */
+export const removeAutoRegisteredException = (issueId: string): HomeOfficeExclusionPrefs => {
+  const entry = ENTRY_BY_ID.get(issueId);
+  const current = loadHomeOfficeExclusionPrefs();
+  if (!entry) return current;
+
+  const nextAutoIds = (current.autoRegisteredIds || []).filter((id) => id !== entry.id);
+  const nextMeta = { ...(current.autoRegisteredMeta || {}) };
+  delete nextMeta[entry.id];
+
+  const baseEnabled = isEntryExcludedByProfile(entry, current.profile);
+  const enabledSet = new Set(current.enabledIds);
+  const disabledSet = new Set(current.disabledIds);
+  enabledSet.delete(entry.id);
+  if (baseEnabled) {
+    disabledSet.add(entry.id);
+  }
+
+  return saveHomeOfficeExclusionPrefs({
+    ...current,
+    enabledIds: Array.from(enabledSet),
+    disabledIds: Array.from(disabledSet),
+    autoRegisteredIds: nextAutoIds,
+    autoRegisteredMeta: nextMeta
+  });
+};
+
+export interface AddCustomExclusionInput {
+  id: string;
+  title: string;
+  category?: HomeOfficeExclusionCategory;
+  scope?: HomeOfficeExclusionScope;
+  domain?: ScanDomainId;
+  reason?: string;
+}
+
+export interface AddCustomExclusionResult {
+  ok: boolean;
+  errorCode?:
+    | 'invalid_id'
+    | 'empty_title'
+    | 'protected_critical'
+    | 'duplicate_builtin'
+    | 'duplicate_custom'
+    | 'limit_reached';
+  prefs: HomeOfficeExclusionPrefs;
+  entry?: HomeOfficeCustomExclusionEntry;
+}
+
+export const addCustomExclusionEntry = (
+  input: AddCustomExclusionInput,
+  prefsOverride?: HomeOfficeExclusionPrefs
+): AddCustomExclusionResult => {
+  const current = prefsOverride ?? loadHomeOfficeExclusionPrefs();
+  const id = (input.id || '').trim();
+  const title = (input.title || '').trim();
+
+  if (!CUSTOM_ID_PATTERN.test(id)) {
+    return { ok: false, errorCode: 'invalid_id', prefs: current };
+  }
+  if (!title) {
+    return { ok: false, errorCode: 'empty_title', prefs: current };
+  }
+  if (isProtectedCriticalIssueId(id)) {
+    return { ok: false, errorCode: 'protected_critical', prefs: current };
+  }
+  if (ENTRY_BY_ID.has(id)) {
+    return { ok: false, errorCode: 'duplicate_builtin', prefs: current };
+  }
+
+  const existing = current.customEntries || [];
+  if (existing.some((e) => e.id.toLowerCase() === id.toLowerCase())) {
+    return { ok: false, errorCode: 'duplicate_custom', prefs: current };
+  }
+  if (existing.length >= MAX_CUSTOM_EXCLUSION_ENTRIES) {
+    return { ok: false, errorCode: 'limit_reached', prefs: current };
+  }
+
+  const newEntry: HomeOfficeCustomExclusionEntry = {
+    id,
+    title: title.slice(0, 120),
+    category:
+      input.category && VALID_CATEGORIES.has(input.category)
+        ? input.category
+        : 'optional_service',
+    scope: input.scope === 'home' ? 'home' : 'both',
+    domain: input.domain && VALID_DOMAINS.has(input.domain) ? input.domain : undefined,
+    reason:
+      input.reason && input.reason.trim().length > 0
+        ? input.reason.trim().slice(0, 300)
+        : undefined,
+    addedAt: new Date().toISOString(),
+    source: 'manual'
+  };
+
+  const saved = saveHomeOfficeExclusionPrefs({
+    ...current,
+    customEntries: [newEntry, ...existing]
+  });
+
+  return { ok: true, prefs: saved, entry: newEntry };
+};
+
+export const removeCustomExclusionEntry = (
+  id: string,
+  prefsOverride?: HomeOfficeExclusionPrefs
+): HomeOfficeExclusionPrefs => {
+  const current = prefsOverride ?? loadHomeOfficeExclusionPrefs();
+  const target = id.trim();
+  const nextCustom = (current.customEntries || []).filter((e) => e.id !== target);
+  if (nextCustom.length === (current.customEntries || []).length) {
+    return current;
+  }
+  return saveHomeOfficeExclusionPrefs({
+    ...current,
+    customEntries: nextCustom
+  });
+};
+
+export const clearCustomExclusionEntries = (
+  prefsOverride?: HomeOfficeExclusionPrefs
+): HomeOfficeExclusionPrefs => {
+  const current = prefsOverride ?? loadHomeOfficeExclusionPrefs();
+  if ((current.customEntries || []).length === 0) return current;
+  return saveHomeOfficeExclusionPrefs({
+    ...current,
+    customEntries: []
   });
 };
 
@@ -847,6 +1969,11 @@ export const getEffectiveHomeOfficeExcludedIds = (
       }
     }
   }
+  for (const custom of prefs.customEntries || []) {
+    if (!isProtectedCriticalIssueId(custom.id)) {
+      result.add(custom.id);
+    }
+  }
   return result;
 };
 
@@ -854,7 +1981,8 @@ export const isIssueExcludedByHomeOffice = (
   issueId: string,
   prefs: HomeOfficeExclusionPrefs = loadHomeOfficeExclusionPrefs()
 ): boolean => {
-  if (!ENTRY_BY_ID.has(issueId)) return false;
+  const hasCustom = Boolean(prefs.customEntries?.some((e) => e.id === issueId));
+  if (!ENTRY_BY_ID.has(issueId) && !hasCustom) return false;
   return getEffectiveHomeOfficeExcludedIds(prefs).has(issueId);
 };
 
@@ -927,6 +2055,13 @@ export const evaluateHomeOfficeIssueExclusion = (
   }
   const entry = ENTRY_BY_ID.get(issue.id);
   if (!entry) {
+    const custom = getCustomExclusionById(issue.id, prefs);
+    if (custom && !isProtectedCriticalIssueId(issue.id)) {
+      const activeExcludedIds = precomputedExcludedIds ?? getEffectiveHomeOfficeExcludedIds(prefs);
+      if (activeExcludedIds.has(issue.id)) {
+        return { excluded: true, blockedByGuard: false };
+      }
+    }
     return { excluded: false, blockedByGuard: false };
   }
   const activeExcludedIds = precomputedExcludedIds ?? getEffectiveHomeOfficeExcludedIds(prefs);
@@ -951,6 +2086,20 @@ export const evaluateHomeOfficeIssueExclusion = (
         guardReasonKo: '안내(info) 초과 등급으로 자동 제외 보호됨',
         guardReasonEn: 'Kept visible because severity exceeds info'
       };
+    }
+
+    if (guard.keepWhenEvidenceIncludes && guard.keepWhenEvidenceIncludes.length > 0) {
+      const evidenceHay = `${issue.evidenceKo || ''} ${issue.evidenceEn || ''}`.toLowerCase();
+      for (const token of guard.keepWhenEvidenceIncludes) {
+        if (token && evidenceHay.includes(token.toLowerCase())) {
+          return {
+            excluded: false,
+            blockedByGuard: true,
+            guardReasonKo: `실제 위험 근거(${token}) 감지로 자동 유지됨`,
+            guardReasonEn: `Kept visible due to risk evidence (${token})`
+          };
+        }
+      }
     }
 
     const otherIds = allIssues.filter((other) => other.id !== issue.id).map((other) => other.id);
@@ -988,6 +2137,67 @@ export const evaluateHomeOfficeIssueExclusion = (
   return { excluded: true, blockedByGuard: false };
 };
 
+export interface AutoRegisterResult {
+  prefs: HomeOfficeExclusionPrefs;
+  newlyRegisteredIds: string[];
+  skippedGuardedIds: string[];
+}
+
+/**
+ * Automatically registers newly detected, unguarded high-false-positive items
+ * matching the active Home/Office profile into the persisted exception list.
+ * Respects user manual opt-outs (disabledIds), policyLocked, and Auto-Guard rules.
+ */
+export const autoRegisterFalsePositiveExceptions = (
+  issues: ScanIssue[],
+  prefs: HomeOfficeExclusionPrefs = loadHomeOfficeExclusionPrefs()
+): AutoRegisterResult => {
+  if (prefs.profile === 'off' || prefs.autoRegisterHighFp === false || issues.length === 0) {
+    return { prefs, newlyRegisteredIds: [], skippedGuardedIds: [] };
+  }
+
+  const disabledSet = new Set(prefs.disabledIds);
+  const existingAutoSet = new Set(prefs.autoRegisteredIds || []);
+  const nextMeta: Record<string, HomeOfficeAutoRegisteredMeta> = {
+    ...(prefs.autoRegisteredMeta || {})
+  };
+  const activeExcludedIds = getEffectiveHomeOfficeExcludedIds(prefs);
+  const newlyRegisteredIds: string[] = [];
+  const skippedGuardedIds: string[] = [];
+  const nowIso = new Date().toISOString();
+
+  for (const issue of issues) {
+    const entry = ENTRY_BY_ID.get(issue.id);
+    if (!entry || !entry.isHighFalsePositive) continue;
+    if (!isEntryExcludedByProfile(entry, prefs.profile)) continue;
+    if (disabledSet.has(entry.id) || issue.policyLocked) continue;
+
+    const decision = evaluateHomeOfficeIssueExclusion(issue, issues, prefs, activeExcludedIds);
+    if (decision.blockedByGuard) {
+      skippedGuardedIds.push(entry.id);
+      continue;
+    }
+    if (!decision.excluded) continue;
+
+    if (!existingAutoSet.has(entry.id)) {
+      existingAutoSet.add(entry.id);
+      nextMeta[entry.id] = { registeredAt: nowIso, lastSeenId: issue.id };
+      newlyRegisteredIds.push(entry.id);
+    }
+  }
+
+  if (newlyRegisteredIds.length === 0) {
+    return { prefs, newlyRegisteredIds, skippedGuardedIds };
+  }
+
+  const saved = saveHomeOfficeExclusionPrefs({
+    ...prefs,
+    autoRegisteredIds: Array.from(existingAutoSet),
+    autoRegisteredMeta: nextMeta
+  });
+  return { prefs: saved, newlyRegisteredIds, skippedGuardedIds };
+};
+
 export interface HomeOfficeClassificationResult {
   actionable: ScanIssue[];
   excluded: ScanIssue[];
@@ -1013,7 +2223,7 @@ export const classifyIssuesForHomeOffice = (
   };
 
   for (const issue of issues) {
-    const meta = getHomeOfficeExclusionMeta(issue.id);
+    const meta = getHomeOfficeExclusionDisplayMeta(issue.id, prefs);
     if (meta) {
       candidatesInReport.push(issue);
       categoryCounts[meta.category] += 1;

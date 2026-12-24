@@ -410,5 +410,181 @@ export const formatBytesCompact = (bytes: number): string => {
   return `${(n / (1024 * 1024)).toFixed(2)} MB`;
 };
 
+export const pullHomeOfficeExceptionsFromServer = async (
+  overrideEndpoint?: ServerEndpointConfig
+): Promise<{
+  success: boolean;
+  bundle?: Record<string, unknown>;
+  error?: string;
+}> => {
+  const endpoint = overrideEndpoint ? normalizeServerEndpoint(overrideEndpoint) : loadServerEndpoint();
+  const hostCheck = validateServerHost(endpoint.host);
+  if (!hostCheck.valid) {
+    return { success: false, error: hostCheck.errorKo || '서버 IP 주소가 설정되지 않았습니다.' };
+  }
+  const res = await systemApi.pullExceptionsFromServer({
+    host: hostCheck.host,
+    port: endpoint.port,
+    useHttps: endpoint.useHttps,
+    pairingKey: getSessionPairingKey() || undefined
+  });
+  if (res.success && res.data?.ok && res.data?.bundle) {
+    return { success: true, bundle: res.data.bundle };
+  }
+  return {
+    success: false,
+    error: res.error || res.data?.error || '서버에서 예외 설정을 불러오지 못했습니다.'
+  };
+};
+
+export const pushHomeOfficeExceptionsToServer = async (
+  bundle: Record<string, unknown>,
+  mode: 'merge' | 'replace' = 'merge',
+  overrideEndpoint?: ServerEndpointConfig
+): Promise<{
+  success: boolean;
+  bundle?: Record<string, unknown>;
+  error?: string;
+}> => {
+  const endpoint = overrideEndpoint ? normalizeServerEndpoint(overrideEndpoint) : loadServerEndpoint();
+  const hostCheck = validateServerHost(endpoint.host);
+  if (!hostCheck.valid) {
+    return { success: false, error: hostCheck.errorKo || '서버 IP 주소가 설정되지 않았습니다.' };
+  }
+  const res = await systemApi.pushExceptionsToServer(
+    {
+      host: hostCheck.host,
+      port: endpoint.port,
+      useHttps: endpoint.useHttps,
+      pairingKey: getSessionPairingKey() || undefined
+    },
+    {
+      ...bundle,
+      sourceLabel: (bundle.sourceLabel as string) || endpoint.senderLabel || ''
+    },
+    mode
+  );
+  if (res.success && res.data?.ok && res.data?.bundle) {
+    return { success: true, bundle: res.data.bundle };
+  }
+  return {
+    success: false,
+    error: res.error || res.data?.error || '서버로 예외 설정을 동기화하지 못했습니다.'
+  };
+};
+
+export type ExceptionSyncAction = 'pull' | 'push' | 'ping';
+
+export interface ExceptionSyncStatusRecord {
+  lastAction: ExceptionSyncAction;
+  lastStatus: 'ok' | 'error';
+  lastSyncedAt: string;
+  lastEndpoint?: string;
+  lastRevision?: number;
+  lastLatencyMs?: number;
+  lastMode?: 'merge' | 'replace';
+  lastError?: string;
+  serverVersion?: string;
+  authRequired?: boolean;
+  addedManualCount?: number;
+  addedStatsCount?: number;
+  serverManualCount?: number;
+  serverStatsCount?: number;
+}
+
+export const EXCEPTION_SYNC_STATUS_KEY = 'ahbi_exception_sync_status_v1';
+
+const normalizeExceptionSyncStatus = (raw: unknown): ExceptionSyncStatusRecord | null => {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const lastAction =
+    r.lastAction === 'pull' || r.lastAction === 'push' || r.lastAction === 'ping' ? r.lastAction : null;
+  const lastStatus = r.lastStatus === 'ok' || r.lastStatus === 'error' ? r.lastStatus : null;
+  const lastSyncedAt = typeof r.lastSyncedAt === 'string' && r.lastSyncedAt.trim() ? r.lastSyncedAt.trim().slice(0, 40) : null;
+  if (!lastAction || !lastStatus || !lastSyncedAt) return null;
+
+  const numOrUndef = (v: unknown): number | undefined =>
+    typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : undefined;
+
+  return {
+    lastAction,
+    lastStatus,
+    lastSyncedAt,
+    lastEndpoint: typeof r.lastEndpoint === 'string' ? r.lastEndpoint.trim().slice(0, 160) : undefined,
+    lastRevision: numOrUndef(r.lastRevision),
+    lastLatencyMs: numOrUndef(r.lastLatencyMs),
+    lastMode: r.lastMode === 'merge' || r.lastMode === 'replace' ? r.lastMode : undefined,
+    lastError: typeof r.lastError === 'string' && r.lastError.trim() ? r.lastError.trim().slice(0, 240) : undefined,
+    serverVersion: typeof r.serverVersion === 'string' && r.serverVersion.trim() ? r.serverVersion.trim().slice(0, 32) : undefined,
+    authRequired: typeof r.authRequired === 'boolean' ? r.authRequired : undefined,
+    addedManualCount: numOrUndef(r.addedManualCount),
+    addedStatsCount: numOrUndef(r.addedStatsCount),
+    serverManualCount: numOrUndef(r.serverManualCount),
+    serverStatsCount: numOrUndef(r.serverStatsCount)
+  };
+};
+
+export const loadExceptionSyncStatus = (): ExceptionSyncStatusRecord | null => {
+  try {
+    const raw = safeStorage.getItem(EXCEPTION_SYNC_STATUS_KEY);
+    if (!raw) return null;
+    return normalizeExceptionSyncStatus(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+};
+
+export const saveExceptionSyncStatus = (
+  record: Omit<ExceptionSyncStatusRecord, 'lastSyncedAt'> & { lastSyncedAt?: string }
+): ExceptionSyncStatusRecord => {
+  const normalized = normalizeExceptionSyncStatus({
+    ...record,
+    lastSyncedAt: record.lastSyncedAt || new Date().toISOString()
+  });
+  if (!normalized) {
+    throw new Error('Invalid exception sync status record');
+  }
+  safeStorage.setItem(EXCEPTION_SYNC_STATUS_KEY, JSON.stringify(normalized));
+  return normalized;
+};
+
+export const clearExceptionSyncStatus = (): void => {
+  safeStorage.removeItem(EXCEPTION_SYNC_STATUS_KEY);
+};
+
+export const testReportServerEndpoint = async (
+  overrideEndpoint?: ServerEndpointConfig
+): Promise<{
+  success: boolean;
+  latencyMs?: number;
+  version?: string;
+  authRequired?: boolean;
+  error?: string;
+}> => {
+  const endpoint = overrideEndpoint ? normalizeServerEndpoint(overrideEndpoint) : loadServerEndpoint();
+  const hostCheck = validateServerHost(endpoint.host);
+  if (!hostCheck.valid) {
+    return { success: false, error: hostCheck.errorKo || '서버 IP 주소가 설정되지 않았습니다.' };
+  }
+  const res = await systemApi.testReportServer({
+    host: hostCheck.host,
+    port: endpoint.port,
+    useHttps: endpoint.useHttps,
+    pairingKey: getSessionPairingKey() || undefined
+  });
+  if (res.success && res.data?.ok) {
+    return {
+      success: true,
+      latencyMs: typeof res.latencyMs === 'number' ? res.latencyMs : undefined,
+      version: typeof res.data.version === 'string' ? res.data.version : undefined,
+      authRequired: Boolean(res.data.authRequired)
+    };
+  }
+  return {
+    success: false,
+    error: res.error || res.data?.error || '서버에 연결할 수 없습니다.'
+  };
+};
+
 // Re-export type convenience for callers
 export type { DeliveryInspectionRecord };

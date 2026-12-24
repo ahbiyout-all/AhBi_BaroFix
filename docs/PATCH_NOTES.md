@@ -1,3 +1,199 @@
+# 🛠 AhBi_BaroFix v0.47.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.47.0 (One-Click Alternative Recovery Alert UI & Deep Audit Hardening)
+- **배포일**: 2026년 12월 24일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 자동 복구 · DISM/WMI 최적화 권한 오류 및 실패 원클릭 대체 복구 알림 UI (`AccessibleStatusBanner.tsx`, `RecoveryGuidanceAlertPanel.tsx`)
+- **전역 실시간 복구 가이드 알림 패널 신설 (`RecoveryGuidanceAlertPanel.tsx`)**: 자동 복구(단일/일괄) 또는 `DISM`·`WMI`·`SFC`·배달 최적화·전원·성능 카운터 최적화 실행 중 권한 오류(`0x80070005`·`Error 740`·비관리자) 또는 실행 실패가 발생하면 하단 상태 배너 위로 단계별 원인 진단과 원클릭 복구 패널을 즉시 펼칩니다(`Escape` 접기 · 라이트/다크 테마 지원).
+- **원클릭 관리자 승격 및 1순위 대체 복구 버튼**: 하단 알림 바(`AccessibleStatusBanner.tsx`)와 확장 패널 양쪽에서 **`관리자 재실행` / `관리자 권한으로 즉시 재실행`**(`systemApi.restartAsAdmin`), **`1순위 대안 실행`**(`ahbi-run-builtin-fix` 디스패치), 순위별 대체 복구 즉시 실행, 그리고 `winmgmt /verifyrepository && winmgmt /salvagerepository` · `DISM /Online /Cleanup-Image /StartComponentCleanup` · `0x800f081f` 오프라인 ISO `/Source:WIM:` 복구 명령 복사 버튼을 바로 제공합니다.
+
+### 2. DISM·WMI·최적화 대체 복구 매핑 확장 및 심층 자아성찰 오류 수정 (`fixFailureDiagnosisService.ts`, `ExtraTab.tsx`, `ExceptionServerSyncPanel.tsx`, `TS-58`)
+- **DISM·WMI·최적화 대체 전략 대폭 확장 (`ALTERNATIVE_FIX_MAP`)**: `resetWMI`, `masterRepair`, `repairServices`, `updateReset`, `clearWUCache`, `clearCatroot2`, `clearBitsQueue`, `fixWinRE`, `fixDeliveryOpt`, `clearDeliveryOptCache`, `deliveryOptimization`, `resetPerfCounters`, `rebuildPerfCounters`, `netReset`, `winPurify`, `ultimatePower`, `enableUltimatePerformance`, `resetPowerPlans`의 추천 대안을 추가하고 `dism`에 `sfc` 대안을 보강했으며 `buildOneClickRecoveryGuide`·`getLatestFixExecutionFailure`를 구현했습니다.
+- **심층 감사(Self-Reflection) 발견 결함 수정**:
+  - `ALTERNATIVE_FIX_MAP.fixPrintSpooler`가 카탈로그에 존재하지 않던 `'clearPrintQueue'` 키를 참조해 스풀러 대안이 누락되던 결함을 실제 키 `'fixPrintQueue'`로 수정했습니다.
+  - 명시적 `fixKey` 알림에 타 명령 실패 이력이 혼입되거나 비연관 일반 오류 배너가 오래된 `getLatestFixExecutionFailure()` 기록을 표시하지 않도록 10분 유효창과 자동 복구 컨텍스트 격리를 적용했습니다.
+  - `ExtraTab.tsx` `handleResetWMI`의 `return runSystemAction(...)` 반환 누락을 보완하고, `ExceptionServerSyncPanel.tsx`에서 `전체 교체` 확인 시 미저장 설정 자동 반영 및 포트 번호 입력 지우기 UX를 개선했습니다.
+  - **`TS-58` (2종 추가, 총 58개 스위트 · 151종)**: 전체 `ALTERNATIVE_FIX_MAP` 카탈로그 실존 전수 검증, 권한/DISM/WMI/일괄 실패 가이드·격리 및 알림 UI 안전 연동을 검증합니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.46.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.46.0 (Central Server Sync Settings & Live Status UI in Exception Manager Dialog)
+- **배포일**: 2026년 12월 24일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 관리 대화상자 내 `서버 동기화` 설정·상태 탭 신설 (`ExceptionServerSyncPanel.tsx`, `FalsePositiveExceptionManagerModal.tsx`)
+- **4번째 탭(`서버 동기화`) 및 하단 실시간 상태 표시**: 예외 목록 관리 대화상자 안에서 보고서 수신 서버의 IP/호스트명·포트·작업 PC 표시 이름·HTTPS·세션 전용 공유 키(디스크 미저장)를 직접 입력·저장하고 즉시 연결 테스트를 수행할 수 있으며, 하단 상태 표시를 눌러 설정 탭으로 바로 이동할 수 있습니다.
+- **정직한 동기화 상태 카드 및 안전 교체 확인**: 마지막 시도 유형(`연결 테스트`·`서버에서 받기`·`서버로 올리기`), 시각, 응답 시간(`ms`), 서버 버전, 리비전(`rN`), 병합/서버 보관 건수 및 오류 사유를 투명하게 표시합니다. `병합 (권장)` / `전체 교체` 모드를 선택할 수 있으며 `전체 교체` 실행 시에는 인라인 2단계 확인(`Escape` 취소 지원)을 거쳐 오작동을 방지합니다.
+
+### 2. 비비밀 동기화 상태 기록 도우미 및 단위 테스트 (`reportServerService.ts`, `TS-57`)
+- **상태 메타데이터 저장소 추가 (`ahbi_exception_sync_status_v1`)**: 공유 키를 제외한 비비밀 동기화 결과만 저장·복원·초기화하는 `loadExceptionSyncStatus` / `saveExceptionSyncStatus` / `clearExceptionSyncStatus`와 `testReportServerEndpoint` 래퍼를 추가했습니다.
+- **`TS-57` (2종 추가, 총 57개 스위트 · 149종)**: 비밀키 비저장·상태 메타데이터 영속성, `ExceptionServerSyncPanel` 및 `FalsePositiveExceptionManagerModal` 탭/상태/안전 API 연동, `AutoDiagnosticsPanel.tsx` 라인 한도(`< 3250`) 유지를 검증합니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.45.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.45.0 (DISM/WMI Fast-Skip Progress Status & Estimated Duration Display)
+- **배포일**: 2026년 12월 24일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. `DISM·WMI 고속 제외` 예상 소요 시간 · 단축 시간 사전 안내 (`windowsAutoScanner.ts`, `DiagnosticScopeConfigSection.tsx`)
+- **시간 비교 계산기 신설 (`estimateHeavyCheckTimeImpact`)**: 현재 선택된 영역 기준으로 `DISM·WMI` 정밀 검사 포함/고속 제외 시 각각의 예상 소요 시간(`minSec`~`maxSec`), 최대 단축 시간 및 건너뛰는 항목 수를 정확히 계산합니다.
+- **범위 설정 영역 실시간 안내 배너**: 심층 스캔 시 `DISM·WMI 고속 제외` 토글 바로 아래에 현재 모드의 예상 시간과 단축 시간(무결성·디스크 미선택 시 영향 없음 안내 포함)을 표시하며, `무결성·디스크` 카드에도 `· 고속 제외` / `· DISM/WMI` 상태를 함께 표기합니다.
+
+### 2. 스캔 진행 중 실시간 `DISM·WMI` 상태 및 남은 예상 시간 표시 (`DiagnosticScanProgressPanel.tsx`)
+- **진행 페이로드 확장 (`ScanProgressPayload`)**: `runWindowsAutoScan`이 `skipHeavyChecks`, `scanDepth`, `estimatedMinSec`, `estimatedMaxSec`를 함께 전달해 `AutoDiagnosticsPanel.tsx` 수정 없이(`< 3250` 라인 유지) 진행 패널에 실시간 반영합니다.
+- **남은 예상 시간 & 진행 배너**: 경과 시간 옆에 `약 N초 남음` / `마무리 집계 중`을 표시하고, **`DISM·WMI 고속 제외 진행 중`**(건너뛴 항목 수 · 예상 총 시간 · 최대 단축 시간) 또는 **`DISM 저장소 · WMI 일관성 정밀 검사 진행 중`** 상태 바와 도메인 타일별 라벨(`고속 점검 중` / `DISM·WMI 점검` / `대기(제외)`)을 제공합니다.
+- **`TS-56` (2종 추가, 총 56개 스위트 · 147종)**: `estimateHeavyCheckTimeImpact` 정합성, `ScanProgressPayload` 필드 및 범위/진행 패널 연동을 검증합니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.44.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.44.0 (Live Auto-Guard Summary Card & Always-Visible TOP 10 Chart in Manager Dialog)
+- **배포일**: 2026년 12월 24일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 관리 대화상자 내 실시간 자동 보호(`Auto-Guard`) 차단 건수 요약 카드 추가 (`FalsePositiveExceptionManagerModal.tsx`)
+- **상시 노출 요약 카드**: 예외 목록 조회·수동 추가·통계 탭 어디서나 현재 진단에서 자동 보호로 차단된 실시간 건수(`현재 N건`), 누적 차단 건수(`누적 M건`), 활성 보호 규칙 수를 즉시 확인할 수 있습니다.
+- **차단 내역 펼치기 및 TOP 10 바로가기**: 실시간 차단 항목이 존재하면 각 항목명·ID와 정확한 보호 사유를 펼침 영역으로 조회할 수 있으며, 우측 **`TOP 10 차트`** 버튼으로 통계 탭의 TOP 10 순위 영역으로 즉시 이동합니다.
+
+### 2. 통계 패널 내 `가장 자주 걸린 오탐지 항목 TOP 10` 차트 상시 표시 (`ExceptionCategoryStatsChart.tsx`)
+- **별도 모드 전환 없는 상시 시각화**: 기존 `카테고리별 누적 막대`·`누적 추이 (영역)` 하단에 Recharts 수평 `BarChart`와 `#1`~`#10` 순위 목록을 함께 배치해 통계 탭 진입 즉시 최다 오탐지 항목을 파악하고 클릭으로 해당 카테고리 목록으로 이동할 수 있습니다.
+- **`TS-55` (2종 추가, 총 55개 스위트 · 145종)**: 실시간 자동 보호 요약 카드·펼침 사유·바로가기 연동 및 상시 표시 TOP 10 차트/순위 목록, 안전 API 준수, `AutoDiagnosticsPanel.tsx` 라인 한도(`< 3250`) 유지를 검증합니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.43.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.43.0 (Auto-Fix Elevation & Alternative Guidance, Upgraded Stats Charts & Central Server Sync)
+- **배포일**: 2026년 12월 24일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 자동 복구 안정성 · 관리자 권한 재실행 및 원클릭 대체 복구 안내 강화 (`fixFailureDiagnosisService.ts`, `FixFailureDiagnosisCard.tsx`, `DiagnosticVerificationSummary.tsx`)
+- **권한 상승 및 1순위 대안 자동 추천**: `diagnoseFixFailure`가 모든 판별 분기에서 `elevationRecommended`(비관리자 + `0x80070005`/`Error 740` 등)와 `recommendedNextFixKey`를 계산하고, `getAlternativeFixPlan(fixKey, isOfflineTarget)`이 우선순위(`#1`~), 카탈로그 라벨, `오프라인 지원` 여부를 포함한 단계별 대체 복구 계획을 제공합니다.
+- **실패 카드·재검증 요약 원클릭 액션**: `FixFailureDiagnosisCard`에 **`관리자 권한으로 앱 재실행`**, **`1순위 대안 바로 실행`**, 펼침형 단계별 대안 목록, **`근거 복사`** 버튼을 추가했으며, `DiagnosticVerificationSummary`의 실패/`still_detected` 항목에서도 바로 관리자 재실행 및 대안 실행을 수행할 수 있습니다.
+
+### 2. 오탐지 누적 통계 · Recharts 시각화 고도화 (`homeOfficeExclusionService.ts`, `ExceptionCategoryStatsChart.tsx`)
+- **자동 보호(`Auto-Guard`) · 항목별 누적 집계 확장**: `HomeOfficeFilterStatsSnapshot`에 `guardedCounts`/`totalGuarded`/`itemCounts`(스냅샷당 상위 60개 항목)를 추가하고, 제외되거나 자동 보호로 차단된 회차를 정확히 기록합니다.
+- **기간 필터 · TOP 10 · CSV/PNG 내보내기 · 막대 클릭 드릴다운**: `최근 7회` / `최근 15회` / `전체` 기간 필터, **`카테고리별 누적 막대`**(자동 보호 건수 병기), **`누적 추이 (영역)`**, **`TOP 10 오탐지`** 수평 막대 차트, UTF-8 BOM 및 수식 안전 CSV 저장, 2배 해상도 오프스크린 `<canvas>` PNG 저장, 막대/행 클릭 시 해당 카테고리 목록 탭 이동(`onSelectCategory`)을 추가했습니다.
+
+### 3. 보고서 수신 서버 기반 오탐지 예외 · 통계 중앙 동기화 (`main.js`, `preload.js`, `reportServerService.ts`, `FalsePositiveExceptionManagerModal.tsx`, `ServerInboxTab.tsx`)
+- **서버 중앙 저장소 및 인증 API**: 설치형 수신 서버에 `exception_sync.json`(원자적 쓰기·2MB 본문 상한·최대 200개 수동 규칙/60회차 통계)과 `GET`/`POST /api/exceptions`(페어링 키 검증·속도 제한)를 추가하고, HTTP 응답 수신 버퍼를 `2MB`로 확장했습니다.
+- **관리 대화상자·수신함 연동 및 단위 테스트 확장**: `FalsePositiveExceptionManagerModal`에 카테고리 필터 드롭다운과 **`서버에서 받기` / `서버로 올리기`** 버튼을, `ServerInboxTab`에 **`공유 오탐지 예외·통계 요약`** 카드를 추가했습니다. **`TS-54` (3종, 총 54개 스위트 · 143종)**로 3대 개선 축을 검증했으며 `AutoDiagnosticsPanel.tsx`는 수정하지 않고 `< 3250` 라인 한도를 유지했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.42.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.42.0 (Recharts Cumulative Filtered Exception Chart by Category)
+- **배포일**: 2026년 12월 24일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. Recharts 기반 카테고리별 누적 오탐지 필터링 차트 신설 (`ExceptionCategoryStatsChart.tsx`)
+- **상단 핵심 지표 스트립**: `총 누적 필터링`, `현재 진단 제외됨`, `기록된 진단 회차`, `활성 예외 규칙` 4개 지표를 `tabular-nums` 정렬로 한눈에 표시합니다.
+- **2가지 시각화 모드 및 이중 테마 툴팁**: `카테고리별 누적 막대`(`BarChart`: `누적 · 현재 필터링`과 `등록 규칙 출처별` 기본/자동/사용자 전환 지원) 및 `누적 추이 (영역)`(`AreaChart`: 4개 카테고리 누적 곡선)을 제공하며, 라이트/다크 테마에 맞춘 React JSX 커스텀 툴팁과 하단 요약 테이블을 함께 표시합니다.
+- **이중 집계 방지 및 투명한 빈 상태**: 현재 진단 회차(`reportScanId`)가 이미 누적 이력에 기록된 경우 `이전 누적 필터링(priorFiltered)` + `현재 진단 제외(filteredNow)`로 분리해 중복 합산을 방지하며, 누적 기록이 없을 때 임의 데이터를 채우지 않고 정직한 안내와 `등록된 규칙 출처 분포 보기` 바로가기를 제공합니다.
+
+### 2. 회차별 누적 필터링 통계 기록 엔진 (`homeOfficeExclusionService.ts`)
+- **자동 스냅샷 저장 및 상한 관리**: `recordFilteredExclusionStats`, `clearFilteredExclusionStats`, `MAX_FILTER_STATS_HISTORY`(최대 30회차)를 추가해 실제 제외된 항목(`decision.excluded === true`)만 4개 카테고리(`dev_diag`, `cache_cleanup`, `perf_tuning`, `optional_service`)별로 집계·저장합니다. `scanId` 중복 기록 차단, 0건 회차 생략, `localStorage` 값 정화를 지원합니다.
+- **차트 데이터 빌더**: `buildCategoryRuleBreakdownChartData`, `buildCumulativeFilterTrendChartData`를 통해 규칙 출처별 분포(`builtin`/`auto`/`manual`)와 회차별 누적 추이를 계산합니다.
+
+### 3. 관리 대화상자 `통계 · 차트` 탭 연동 및 단위 테스트 확장 (`FalsePositiveExceptionManagerModal.tsx`, `DiagnosticResultsSummaryView.tsx`, `HomeOfficeExclusionDrawer.tsx`, `tests/core.unit.test.ts`)
+- **관리 대화상자 탭 통합**: `FalsePositiveExceptionManagerModal`에 `통계 · 차트` 탭(`fp-manager-tab-stats`)과 인라인 2단계 `누적 통계 초기화` 확인을 통합하고, `DiagnosticResultsSummaryView` → `HomeOfficeExclusionDrawer` 경로로 `reportScanId`를 전달해 스캔 결과를 자동 집계합니다. `AutoDiagnosticsPanel.tsx`는 수정하지 않고 `< 3250` 라인 한도를 유지했습니다.
+- **`TS-53` (3종 추가, 총 53개 스위트 · 140종)**: 카테고리별 누적 집계·`scanId` 중복 방지·30회차 상한·초기화(`TS-53-1`), 출처 분포 및 누적 추이 빌더 계산 정합성(`TS-53-2`), Recharts 차트/이중 집계 방지/안전 API·진입점 연동 및 라인 한도(`TS-53-3`)를 검증합니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.41.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.41.0 (Manual False-Positive Exception Manager Dialog & Custom Rule CRUD)
+- **배포일**: 2026년 12월 24일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 사용자 직접 관리용 오탐지 제외 예외 대화상자 신설 (`FalsePositiveExceptionManagerModal.tsx`)
+- **통합 예외 목록 조회 · 필터 · 검색**: `전체` / `사용자 추가` / `자동 등록` / `기본 규칙` 세그먼트 필터와 ID·제목·사유 통합 검색을 통해 현재 활성화된 모든 오탐지 제외 항목(등록 출처·분류·적용 범위·진단 영역·등록 시각·적용 상태)을 한눈에 조회할 수 있습니다.
+- **수동 예외 추가 폼 및 현재 진단 빠른 선택**: 항목 ID·표시 이름·분류·적용 범위·진단 영역·제외 사유(최대 300자)를 직접 입력해 추가하거나, 현재 스캔 결과 중 안전한 비심각(`non-critical`) 항목을 원클릭으로 자동 채우기 할 수 있습니다.
+- **개별 삭제 · 일괄 비우기 및 안전 접근성**: 사용자 추가 항목 개별 삭제, 자동 등록 항목 단건 해제·삭제(재등록 방지), 인라인 확인 기반 일괄 비우기(`Escape` 취소 지원), 기본 규칙 활성/비활성 전환을 지원하며 네이티브 `alert`/`confirm`/`open` 없이 안전하게 구현했습니다.
+
+### 2. 사용자 예외 CRUD 서비스 · 핵심 오류 보호 · 리포트 연동 (`homeOfficeExclusionService.ts`, `diagnosticReportFormatter.ts`)
+- **수동 예외 저장/검증 (`customEntries`)**: `addCustomExclusionEntry`, `removeCustomExclusionEntry`, `clearCustomExclusionEntries`, `getHomeOfficeExclusionDisplayMeta`를 추가하고 ID 형식·제목 필수·중복 차단·최대 200건 제한 및 `localStorage` 정화 로직을 적용했습니다.
+- **핵심 시스템 오류 보호 (`isProtectedCriticalIssueId`)**: 디스크 SMART/NTFS/여유 공간 부족, Defender/방화벽/UAC 비활성, BSOD(`bsod_code_*`)·WHEA·Kernel-Power 41, DNS/DHCP/WLAN·WU 비활성/오류 코드, DISM/하이브 손상 등 핵심 안전 항목은 수동 예외로 숨길 수 없도록 실시간 경고와 서버측 차단 규칙을 모두 적용했습니다.
+- **단건 자동 등록 해제 및 재등록 차단 (`removeAutoRegisteredException`)**: 자동 등록된 항목을 개별 삭제하면 `autoRegisteredIds`/`autoRegisteredMeta`에서 제거함과 동시에 해당 규칙을 opt-out 처리해 다음 렌더링 시 즉시 재등록되지 않도록 보장합니다.
+- **4종 리포트 · 감사 뷰 통합**: 프로필이 `전체 보기(off)` 상태여도 사용자가 수동 추가한 항목은 `policyLocked` 항목을 제외하고 즉시 제외 처리되며, 감사 뷰 및 MD/HTML/CSV 리포트에 사용자 입력 제목·사유가 그대로 표기됩니다.
+
+### 3. 다중 진입점 연동 및 단위 테스트 확장 (`DiagnosticResultsSummaryView.tsx`, `HomeOfficeExclusionDrawer.tsx`, `SettingsModal.tsx`, `tests/core.unit.test.ts`)
+- **언제 어디서나 바로 열기**: 자동 진단 요약 화면(`예외 목록 추가 · 삭제` 버튼), 제외 항목 서랍(`수동 추가·삭제`), 전역 환경 설정 모달(`일반 설정` 탭 → `조회 · 추가/삭제`)에서 즉시 대화상자를 열 수 있습니다. `AutoDiagnosticsPanel.tsx`는 한 줄도 수정하지 않고 `< 3250` 라인 한도를 유지했습니다.
+- **`TS-52` (3종 추가, 총 52개 스위트 · 137종)**: 수동 CRUD·ID 검증·중복 차단·핵심 오류 보호(`TS-52-1`), 단건 자동 등록 해제 opt-out·`off` 프로필 적용·`policyLocked` 우선권·리포트 사유 표기(`TS-52-2`), 다중 진입점 연동·보안·라인 한도(`TS-52-3`)를 검증합니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.40.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.40.0 (Auto-Registering High-False-Positive Exception Rules & Evidence-Aware Auto-Guard)
+- **배포일**: 2026년 12월 24일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 정밀 진단 오탐지 예외 규칙 확장 (`homeOfficeExclusionService.ts`: 44종 → 50종)
+- **가정·사무 공통 고(高)오탐지 4종 추가 (`home_office` 총 44종)**: `sec_defender_stale`(실시간 보호가 켜진 상태에서 정의 날짜만 일시 지연 경고 — `RealTime=false`는 자동 보호 유지), `net_adapter_driver_errors`(Wi-Fi 로밍·공유기 재부팅·VPN 재연결 등 최근 48시간 NDIS/WLAN 재설정 경고), `hive_crashcontrol_disabled`(오프라인 `SYSTEM` 하이브 CrashControl 덤프 기록 꺼짐), `hive_tdr_delay`(오프라인 `SYSTEM` 하이브 기본 GPU `TdrDelay` 2초 안내)를 추가했습니다.
+- **가정용 전용 2종 추가 (`home` 총 50종)**: `sec_wscsvc_stopped`(부팅 직후 지연 시작·타사 보안 도구 사용 가정용 PC `wscsvc` 중지), `sim_dns_stale`(가정용 Wi-Fi·절전 공유기 일시 DNS 캐시 응답 지연)를 추가했습니다.
+
+### 2. 근거 문자열 기반 `Auto-Guard` 및 고오탐지 예외 자동 등록 엔진 신설 (`keepWhenEvidenceIncludes`, `autoRegisterFalsePositiveExceptions`)
+- **근거 문자열 기반 자동 보호 (`keepWhenEvidenceIncludes`)**: 이슈의 `evidenceKo`/`evidenceEn`에 실제 위험 근거(예: `RealTime=false`)가 포함된 경우 다른 연관 오류가 없어도 자동으로 제외를 중단하고 `실사용 영향` 목록에 유지합니다.
+- **정밀 진단 시 안전한 고오탐지 항목 자동 등록**: `home_office`/`home` 프로필 활성 시 `autoRegisterFalsePositiveExceptions`가 `Auto-Guard`·`policyLocked`·사용자 수동 해제(`disabledIds`)를 통과한 신규 고오탐지 항목을 예외 목록(`autoRegisteredIds` 및 등록 시각 메타데이터)에 자동으로 영구 등록합니다.
+
+### 3. UI 컨트롤 연동 (`HomeOfficeExclusionDrawer.tsx`, `DiagnosticResultsSummaryView.tsx`)
+- **자동 등록 제어 및 투명한 표시**: 제외 항목 관리 서랍에 **`정밀 진단 시 안전한 고오탐지 항목을 예외 목록에 자동 등록`** 토글, **`자동 등록됨`** 배지, **`자동 등록 비우기`** 버튼을 추가하고, 요약 화면 필터 스트립에 `자동 등록 N종` 배지를 표시합니다.
+
+### 4. 단위 테스트 확장 (`tests/core.unit.test.ts`, `docs/TEST_SCENARIOS.md`)
+- **`TS-44-1` 현행화 + `TS-51` (3종 추가, 총 51개 스위트 · 134종)**: 신규 6종 규칙 범위·보안 검증(`TS-51-1`), `RealTime=false` 근거 보호 및 연관 실제 오류 자동 유지(`TS-51-2`), 자동 등록·차단(보호됨/수동 해제/`policyLocked`/`off`)·비우기·UI 연동 및 `AutoDiagnosticsPanel.tsx` 라인 한도 유지(`TS-51-3`)를 검증합니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.39.1 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.39.1 (Deep Self-Reflection Audit & Integrity/UX Hardening)
+- **배포일**: 2026년 12월 24일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 해결 실패 진단 오염 차단 및 Win32 단일 자리 오류 코드 추출 보강 (`fixFailureDiagnosisService.ts`)
+- **오류 근거 혼선 방지**: `clearFixExecutionFailure(fixKey)` 호출 시 잔류 원시 명령 캡처(`lastRawCommandFailure`)도 함께 비워, 직전 성공 작업의 오래된 오류 로그가 다음 실패 항목의 진단 근거로 잘못 귀속되는 현상을 차단했습니다.
+- **단일 자리 Win32 오류 코드 지원**: `extractDiagnosticErrorCode` 정규식을 `([1-9]\d{0,4})`로 교정해 `Error 5`(액세스 거부), `Error 2`(파일 없음), `Error 3`(경로 없음) 등 실무에서 빈번한 코드를 정상 추출하고 `Error 0`(정상)은 제외합니다.
+
+### 2. 서버 백업 복원 무결성 및 고아 샤드 정리 강화 (`main.js`, `ServerBackupCard.tsx`)
+- **인덱스 중복 제거 · 리비전 우선 병합 · 이동 샤드 정리**: `restoreReportServerBackupFromFile`에서 동일 `id` 중복 인덱스를 최고 리비전/최신 수신 시각 기준으로 병합 제거하고, `merge` 모드에서 낮은 리비전이 최신 리비전을 덮어쓰던 조건을 수정(`revision` 우선 비교)했으며, 월별 샤드가 바뀐 항목 복원 시(`replace`/`merge`) 이전 월 폴더의 고아 파일을 안전하게 정리합니다.
+- **백업 카드 오류 알림 · 범위 클램핑 · 키보드 접근성**: `ServerBackupCard`의 `loadBackups()` 실패(`!res.success`)를 `useRef` 기반 콜백과 마운트 가드로 안전하게 안내해 무한 재조회 없이 오류를 표출하고, `intervalHours`/`keepCount` 저장 즉시 클램핑 값으로 동기화하며 헤더 배지에도 클램핑된 값을 표시합니다. 또한 인라인 2단계 확인 바에서 `Escape` 키 취소를 지원합니다.
+
+### 3. 설정 모달 상태 동기화 · 접근성 및 용량 계산 정밀화 (`SettingsModal.tsx`, `ShopStampSignatureUploader.tsx`)
+- **설정 모달 최신 상태 동기화 및 타이머 정리**: 모달을 다시 열거나 `initialTab`이 바뀔 때 탭·매장 정보·알림 상태를 최신으로 동기화하고, 열려 있는 동안 `SHOP_PROFILE_CHANGE_EVENT` 변경을 즉시 반영합니다. 오류 배너 아이콘을 `<AlertCircle />` 및 `role="alert"`로 교정하고, 알림 자동 해제 타이머(`noticeTimerRef`)를 언마운트 시 정리하며 `warrantyMonths` 입력값을 `0~120`으로 클램핑했습니다.
+- **Base64 패딩 용량 보정**: `estimateDataUrlBytes`에서 끝자리 `=`/`==` 패딩 바이트를 정확히 차감해 표시 용량 정밀도를 높였습니다.
+
+### 4. 단위 테스트 확장 (`tests/core.unit.test.ts`, `docs/TEST_SCENARIOS.md`)
+- **`TS-50` (3종 추가, 총 50개 스위트 · 131종)**: 실패 근거 격리 및 단일 자리 Win32 오류 코드 추출(`TS-50-1`), 패딩 바이트 정밀도 및 `main.js` 백업 복원 중복 제거/샤드 정리(`TS-50-2`), `SettingsModal`·`ServerBackupCard` 보안/접근성 강화 및 `AutoDiagnosticsPanel.tsx` 라인 한도 유지(`TS-50-3`)를 검증합니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.39.0 (MINOR) 노트 (Patch Notes)
 
 ## 📅 패치 개요

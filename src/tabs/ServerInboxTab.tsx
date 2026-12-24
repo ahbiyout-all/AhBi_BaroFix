@@ -65,6 +65,7 @@ const ServerInboxTab: React.FC<ServerInboxTabProps> = ({ lang, isLight }) => {
   const [totalPages, setTotalPages] = useState(1);
   const [stats, setStats] = useState<ServerStatsSummary | null>(null);
   const [selectedRecord, setSelectedRecord] = useState<any | null>(null);
+  const [sharedExceptions, setSharedExceptions] = useState<any | null>(null);
 
   const cardClass = isLight
     ? 'bg-white border-slate-200 text-slate-900'
@@ -102,6 +103,10 @@ const ServerInboxTab: React.FC<ServerInboxTabProps> = ({ lang, isLight }) => {
           setTotalPages(list.totalPages || 1);
           setPage(list.page || 1);
           setStats(list.stats || st.stats || null);
+        }
+        const syncRes = await systemApi.getServerSharedExceptions();
+        if (syncRes?.success && syncRes.bundle) {
+          setSharedExceptions(syncRes.bundle);
         }
       }
     } finally {
@@ -438,6 +443,32 @@ const ServerInboxTab: React.FC<ServerInboxTabProps> = ({ lang, isLight }) => {
         }}
         onNotice={flash}
       />
+
+      {/* Shared Central False-Positive Exception Sync Status */}
+      <div
+        data-testid="server-shared-exceptions-card"
+        className={`p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-3 ${cardClass}`}
+      >
+        <div className="space-y-0.5 min-w-0">
+          <div className="text-xs font-bold">
+            {isKo
+              ? '중앙 동기화: 공유 오탐지 예외 · 누적 통계'
+              : 'Central Sync: Shared Exceptions & Stats'}
+          </div>
+          <p className={`text-[11px] font-mono tabular-nums ${mutedText}`}>
+            {sharedExceptions && sharedExceptions.revision > 0
+              ? isKo
+                ? `리비전 r${sharedExceptions.revision} · 사용자 예외 ${sharedExceptions.customEntries?.length || 0}종 · 자동 등록 ${sharedExceptions.autoRegisteredIds?.length || 0}종 · 통계 ${sharedExceptions.filterStatsHistory?.length || 0}회차${sharedExceptions.sourceLabel ? ` · 최근 동기화: ${sharedExceptions.sourceLabel}` : ''}`
+                : `r${sharedExceptions.revision} · ${sharedExceptions.customEntries?.length || 0} manual · ${sharedExceptions.autoRegisteredIds?.length || 0} auto · ${sharedExceptions.filterStatsHistory?.length || 0} scans`
+              : isKo
+              ? '아직 클라이언트 PC에서 서버로 동기화된 예외 규칙이 없습니다. 예외 관리 창에서 [서버로 올리기]를 실행하세요.'
+              : 'No shared exceptions pushed yet. Use Upload in the Exception Manager modal.'}
+          </p>
+        </div>
+        <span className={`text-[11px] font-mono ${mutedText}`}>
+          /api/exceptions
+        </span>
+      </div>
 
       {/* Filter & Paginated Report Table */}
       <div className={`p-4 rounded-2xl border space-y-3 ${cardClass}`}>

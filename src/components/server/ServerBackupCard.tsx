@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Archive,
@@ -94,17 +94,56 @@ const ServerBackupCard: React.FC<ServerBackupCardProps> = ({
     }
   }, [backupStatus]);
 
+  const onNoticeRef = useRef(onNotice);
+  const isKoRef = useRef(isKo);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    onNoticeRef.current = onNotice;
+    isKoRef.current = isKo;
+  }, [onNotice, isKo]);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!confirmAction || typeof window === 'undefined') return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setConfirmAction(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [confirmAction]);
+
+  const clampedBadgeInterval = Math.max(1, Math.min(168, Math.round(Number(intervalHours) || 24)));
+
   const loadBackups = useCallback(async () => {
     setListLoading(true);
     try {
       const res = await systemApi.listServerBackups();
+      if (!mountedRef.current) return;
       if (res?.success) {
         setItems(Array.isArray(res.items) ? res.items : []);
         setEffectiveDir(res.backupDir || backupStatus?.effectiveBackupDir || '');
         setTotalBytes(Number(res.totalBytes) || 0);
+      } else if (res && res.success === false) {
+        onNoticeRef.current(
+          false,
+          res.error ||
+            (isKoRef.current
+              ? '백업 목록을 불러오지 못했습니다. 저장 폴더 연결 상태를 확인하세요.'
+              : 'Failed to load backup snapshots.')
+        );
       }
     } finally {
-      setListLoading(false);
+      if (mountedRef.current) {
+        setListLoading(false);
+      }
     }
   }, [backupStatus?.effectiveBackupDir]);
 
@@ -179,13 +218,17 @@ const ServerBackupCard: React.FC<ServerBackupCardProps> = ({
 
   const handleSaveSettings = async () => {
     setBusy(true);
+    const nextInterval = Math.max(1, Math.min(168, Math.round(Number(intervalHours) || 24)));
+    const nextKeep = Math.max(1, Math.min(100, Math.round(Number(keepCount) || 14)));
     try {
       const res = await systemApi.updateReportServerConfig({
         autoBackupEnabled: autoEnabled,
-        autoBackupIntervalHours: Math.max(1, Math.min(168, Math.round(Number(intervalHours) || 24))),
-        backupKeepCount: Math.max(1, Math.min(100, Math.round(Number(keepCount) || 14)))
+        autoBackupIntervalHours: nextInterval,
+        backupKeepCount: nextKeep
       });
       if (res?.success) {
+        setIntervalHours(nextInterval);
+        setKeepCount(nextKeep);
         onNotice(true, isKo ? '자동 백업 설정을 저장했습니다.' : 'Backup settings saved.');
         await loadBackups();
         await onChanged();
@@ -306,8 +349,8 @@ const ServerBackupCard: React.FC<ServerBackupCardProps> = ({
             >
               {autoEnabled
                 ? isKo
-                  ? `자동 백업 켜짐 · ${intervalHours}시간`
-                  : `Auto Backup On · ${intervalHours}h`
+                  ? `자동 백업 켜짐 · ${clampedBadgeInterval}시간`
+                  : `Auto Backup On · ${clampedBadgeInterval}h`
                 : isKo
                 ? '자동 백업 꺼짐'
                 : 'Auto Backup Off'}

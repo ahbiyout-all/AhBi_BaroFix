@@ -1,10 +1,12 @@
 import React from 'react';
-import { BookmarkPlus, ChevronDown, X } from 'lucide-react';
+import { BookmarkPlus, ChevronDown, Clock, X, Zap } from 'lucide-react';
 import {
   SCAN_DOMAINS_META,
   ScanDepth,
   ScanDomainId,
-  getDomainProbeSpecs
+  estimateHeavyCheckTimeImpact,
+  getDomainProbeSpecs,
+  getRuntimeScanContext
 } from '@/services/windowsAutoScanner';
 import type { ScanProfile } from '@/services/scanIntelligence';
 
@@ -63,6 +65,21 @@ export const DiagnosticScopeConfigSection: React.FC<DiagnosticScopeConfigSection
   onToggleScopeDomainDetails,
   onToggleAllScopeProbes
 }) => {
+  const runtimeCtx = getRuntimeScanContext();
+  const heavyImpact = estimateHeavyCheckTimeImpact(
+    selectedDomains,
+    runtimeCtx.isLive,
+    runtimeCtx.isOfflineTarget
+  );
+  const formatSecRange = (minSec: number, maxSec: number): string =>
+    minSec === maxSec
+      ? isKo
+        ? `약 ${minSec}초`
+        : `~${minSec}s`
+      : isKo
+      ? `약 ${minSec}~${maxSec}초`
+      : `~${minSec}–${maxSec}s`;
+
   return (
     <>
       {/* Scan Profiles Bar (Built-in Presets & Custom User Profiles) */}
@@ -204,6 +221,7 @@ export const DiagnosticScopeConfigSection: React.FC<DiagnosticScopeConfigSection
               >
                 <input
                   type="checkbox"
+                  data-testid="skip-heavy-checks-toggle"
                   checked={skipHeavyChecks}
                   disabled={isBusy}
                   onChange={(e) => onSkipHeavyChecksChange(e.target.checked)}
@@ -250,6 +268,69 @@ export const DiagnosticScopeConfigSection: React.FC<DiagnosticScopeConfigSection
           </div>
         </div>
 
+        {scanDepth === 'deep' && selectedDomains.length > 0 && (
+          <div
+            data-testid="skip-heavy-estimate-banner"
+            className={`px-3 py-2 rounded-lg border text-[11px] flex flex-wrap items-center justify-between gap-2 ${
+              skipHeavyChecks
+                ? isLight
+                  ? 'bg-amber-50/80 border-amber-200 text-amber-950'
+                  : 'bg-amber-950/25 border-amber-500/30 text-amber-100'
+                : isLight
+                ? 'bg-slate-50 border-slate-200 text-slate-700'
+                : 'bg-slate-950/40 border-white/10 text-slate-300'
+            }`}
+          >
+            <span className="inline-flex items-center gap-1.5 min-w-0">
+              {skipHeavyChecks ? (
+                <Zap className={`w-3.5 h-3.5 shrink-0 ${isLight ? 'text-amber-600' : 'text-amber-400'}`} />
+              ) : (
+                <Clock className={`w-3.5 h-3.5 shrink-0 ${mutedText}`} />
+              )}
+              <span>
+                {skipHeavyChecks
+                  ? isKo
+                    ? `DISM·WMI 고속 제외 적용: DISM 저장소·WMI 일관성 ${heavyImpact.skippedProbeCount}개 항목을 건너뜁니다.`
+                    : `Fast mode active: skipping ${heavyImpact.skippedProbeCount} heavy DISM/WMI check(s).`
+                  : isKo
+                  ? heavyImpact.affectedDomainSelected
+                    ? 'DISM·WMI 정밀 검사 포함: 무결성·디스크 영역 점검 시간이 길어질 수 있습니다.'
+                    : '현재 선택 영역에 무결성·디스크 영역이 없어 DISM·WMI 시간 차이가 없습니다.'
+                  : heavyImpact.affectedDomainSelected
+                  ? 'Full deep scan includes DISM store and WMI consistency checks.'
+                  : 'Integrity/Disk domain is unselected; DISM/WMI toggle has no time impact.'}
+              </span>
+            </span>
+            <span className="font-mono tabular-nums font-semibold shrink-0">
+              {skipHeavyChecks
+                ? isKo
+                  ? `예상 ${formatSecRange(heavyImpact.fastEstimate.minSec, heavyImpact.fastEstimate.maxSec)}${
+                      heavyImpact.savedMaxSec > 0
+                        ? ` (정밀 대비 최대 ${heavyImpact.savedMaxSec}초 단축)`
+                        : runtimeCtx.isLive
+                        ? ''
+                        : ' · 미리보기 기준'
+                    }`
+                  : `ETA ${formatSecRange(heavyImpact.fastEstimate.minSec, heavyImpact.fastEstimate.maxSec)}${
+                      heavyImpact.savedMaxSec > 0 ? ` (saves up to ${heavyImpact.savedMaxSec}s)` : ''
+                    }`
+                : isKo
+                ? `예상 ${formatSecRange(heavyImpact.fullEstimate.minSec, heavyImpact.fullEstimate.maxSec)}${
+                    heavyImpact.savedMaxSec > 0
+                      ? ` · 제외 시 ${formatSecRange(heavyImpact.fastEstimate.minSec, heavyImpact.fastEstimate.maxSec)}`
+                      : runtimeCtx.isLive
+                      ? ''
+                      : ' · 미리보기 기준'
+                  }`
+                : `ETA ${formatSecRange(heavyImpact.fullEstimate.minSec, heavyImpact.fullEstimate.maxSec)}${
+                    heavyImpact.savedMaxSec > 0
+                      ? ` · skip: ${formatSecRange(heavyImpact.fastEstimate.minSec, heavyImpact.fastEstimate.maxSec)}`
+                      : ''
+                  }`}
+            </span>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 items-start">
           {SCAN_DOMAINS_META.map((dom) => {
             const checked = selectedDomains.includes(dom.id);
@@ -288,6 +369,25 @@ export const DiagnosticScopeConfigSection: React.FC<DiagnosticScopeConfigSection
                 <div className={`px-3 pb-2 flex items-center justify-between text-[11px] ${mutedText}`}>
                   <span className="font-mono tabular-nums">
                     {isKo ? `${domProbes.length}개 항목` : `${domProbes.length} probes`}
+                    {scanDepth === 'deep' && dom.id === 'integrity_disk' && (
+                      <span
+                        className={`ml-1.5 font-sans font-semibold ${
+                          skipHeavyChecks
+                            ? isLight
+                              ? 'text-amber-700'
+                              : 'text-amber-300'
+                            : mutedText
+                        }`}
+                      >
+                        {skipHeavyChecks
+                          ? isKo
+                            ? '· 고속 제외'
+                            : '· Fast'
+                          : isKo
+                          ? '· DISM/WMI'
+                          : '· DISM/WMI'}
+                      </span>
+                    )}
                   </span>
                   <button
                     type="button"

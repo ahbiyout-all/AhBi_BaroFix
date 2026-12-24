@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { CheckCircle2, Moon, Save, Settings, SlidersHorizontal, Store, Sun, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { AlertCircle, CheckCircle2, Moon, Save, Settings, SlidersHorizontal, Store, Sun, X } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
 import { THEMES } from '@/constants';
 import {
@@ -8,10 +8,17 @@ import {
   saveShopProfile
 } from '@/services/deliveryInspectionService';
 import {
+  SHOP_PROFILE_CHANGE_EVENT,
   ShopImageKind,
   ShopStampSignatureUploader,
   emitShopProfileChange
 } from '@/components/delivery/ShopStampSignatureUploader';
+import {
+  HomeOfficeExclusionPrefs,
+  loadHomeOfficeExclusionPrefs,
+  subscribeHomeOfficeExclusionChange
+} from '@/services/homeOfficeExclusionService';
+import { FalsePositiveExceptionManagerModal } from '@/components/diagnostics/FalsePositiveExceptionManagerModal';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -32,13 +39,57 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const [activeTab, setActiveTab] = useState<'shop' | 'general'>(initialTab);
   const [shop, setShop] = useState<DeliveryShopProfile>(() => loadShopProfile());
+  const [homeOfficePrefs, setHomeOfficePrefs] = useState<HomeOfficeExclusionPrefs>(() =>
+    loadHomeOfficeExclusionPrefs()
+  );
+  const [showFpManager, setShowFpManager] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const noticeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setActiveTab(initialTab);
+    setShop(loadShopProfile());
+    setHomeOfficePrefs(loadHomeOfficeExclusionPrefs());
+    setNotice(null);
+  }, [isOpen, initialTab]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    return subscribeHomeOfficeExclusionChange(setHomeOfficePrefs);
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || typeof window === 'undefined') return;
+    const handleProfileSync = () => {
+      setShop(loadShopProfile());
+    };
+    window.addEventListener(SHOP_PROFILE_CHANGE_EVENT, handleProfileSync);
+    return () => {
+      window.removeEventListener(SHOP_PROFILE_CHANGE_EVENT, handleProfileSync);
+    };
+  }, [isOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current !== null) {
+        window.clearTimeout(noticeTimerRef.current);
+        noticeTimerRef.current = null;
+      }
+    };
+  }, []);
 
   if (!isOpen) return null;
 
   const flash = (ok: boolean, text: string) => {
     setNotice({ ok, text });
-    window.setTimeout(() => setNotice((prev) => (prev?.text === text ? null : prev)), 3200);
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+    }
+    noticeTimerRef.current = window.setTimeout(() => {
+      setNotice((prev) => (prev?.text === text ? null : prev));
+      noticeTimerRef.current = null;
+    }, 3200);
   };
 
   const inputClass = isLight
@@ -166,7 +217,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       <div className="p-5 max-h-[72vh] overflow-y-auto space-y-4">
         {notice && (
           <div
-            role="status"
+            role={notice.ok ? 'status' : 'alert'}
             className={`px-3 py-2 rounded-lg border text-xs flex items-center gap-2 ${
               notice.ok
                 ? isLight
@@ -177,7 +228,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 : 'bg-rose-950/40 border-rose-500/40 text-rose-200'
             }`}
           >
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            {notice.ok ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+            ) : (
+              <AlertCircle className="w-4 h-4 shrink-0" />
+            )}
             <span>{notice.text}</span>
           </div>
         )}
@@ -265,7 +320,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className={inputClass}
                     value={shop.warrantyMonths}
                     onChange={(e) =>
-                      setShop({ ...shop, warrantyMonths: Math.max(0, Number(e.target.value) || 0) })
+                      setShop({
+                        ...shop,
+                        warrantyMonths: Math.min(120, Math.max(0, Math.round(Number(e.target.value) || 0)))
+                      })
                     }
                   />
                 </label>
@@ -363,9 +421,42 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </button>
               </div>
             </div>
+
+            <div className={`pt-3 border-t flex items-center justify-between gap-3 ${isLight ? 'border-slate-200' : 'border-white/10'}`}>
+              <div>
+                <div className="text-xs font-bold">
+                  {isKo ? '오탐지 제외 예외 목록' : 'False-Positive Exception List'}
+                </div>
+                <div className={`text-[11px] tabular-nums ${mutedText}`}>
+                  {isKo
+                    ? `사용자 추가 ${homeOfficePrefs.customEntries?.length || 0}건 · 자동 등록 ${homeOfficePrefs.autoRegisteredIds?.length || 0}건`
+                    : `${homeOfficePrefs.customEntries?.length || 0} manual · ${homeOfficePrefs.autoRegisteredIds?.length || 0} auto-registered`}
+                </div>
+              </div>
+              <button
+                type="button"
+                data-testid="settings-open-fp-manager-btn"
+                onClick={() => setShowFpManager(true)}
+                className={`px-3 py-1.5 rounded-lg border text-xs font-bold cursor-pointer whitespace-nowrap ${
+                  isLight
+                    ? 'border-teal-300 bg-teal-50 hover:bg-teal-100 text-teal-800'
+                    : 'border-teal-500/40 bg-teal-950/40 hover:bg-teal-900/50 text-teal-200'
+                }`}
+              >
+                {isKo ? '조회 · 추가/삭제' : 'Manage List'}
+              </button>
+            </div>
           </div>
         )}
       </div>
+
+      <FalsePositiveExceptionManagerModal
+        isOpen={showFpManager}
+        onClose={() => setShowFpManager(false)}
+        isLight={isLight}
+        isKo={isKo}
+        prefs={homeOfficePrefs}
+      />
     </div>
   );
 };

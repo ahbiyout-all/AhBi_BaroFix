@@ -1,7 +1,7 @@
 # 🧪 AhBi_BaroFix 단위 테스트 시나리오 (Unit Test Scenarios)
 
-**문서 식별자**: `DOC-AHBI-TEST-SCENARIOS-v0.39.0`  
-**기준 버전**: AhBi_BaroFix v0.39.0 (총 49개 스위트 · 128종 단위 테스트)  
+**문서 식별자**: `DOC-AHBI-TEST-SCENARIOS-v0.47.0`  
+**기준 버전**: AhBi_BaroFix v0.47.0 (총 58개 스위트 · 151종 단위 테스트)  
 **테스트 러너**: `npm test` (`scripts/run_unit_tests.mjs` ➔ `esbuild` TS 번들 + Node.js `node:test` / `node:assert/strict`)  
 **테스트 스위트 경로**: `tests/core.unit.test.ts`
 
@@ -60,6 +60,15 @@
 | **TS-47** | `fixFailureDiagnosisService.ts`, `FixFailureDiagnosisCard.tsx`, `main.js`, `useSystem.ts`, `ExtraTab.tsx`, `DiagnosticIssuesAuditView.tsx`, `DiagnosticVerificationSummary.tsx` | 해결 실패 원인 판별(명령어 오류 vs 환경 차단 vs 대체 방법 권장 vs 미확정), `exitCode`/원시 오류 캡처, 대체 키 검증 및 UI 연동 | 3 |
 | **TS-48** | `ShopStampSignatureUploader.tsx`, `SettingsModal.tsx`, `useModalStore.ts`, `ModalRenderer.tsx`, `QuickModalLauncher.tsx`, `EngineerMenuBar.tsx`, `DeliveryReportTab.tsx` | 공용 매장 도장·사인 이미지 업로드/미리보기(MIME·용량·보안·확대 `Escape`), 전역 설정 모달 등록 및 `DeliveryReportTab` 실시간 동기화 검증 | 2 |
 | **TS-49** | `homeOfficeExclusionService.ts`, `HomeOfficeExclusionDrawer.tsx`, `DiagnosticResultsSummaryView.tsx`, `DiagnosticIssuesAuditView.tsx`, `diagnosticReportFormatter.ts` | 고오탐지 9종 규칙 확장(총 44종: 40/44), 연관 실제 오류·용량 부족·`critical` 등급 자동 보호(`Auto-Guard`) 및 4종 리포트/UI 연동 검증 | 3 |
+| **TS-50** | `fixFailureDiagnosisService.ts`, `ShopStampSignatureUploader.tsx`, `SettingsModal.tsx`, `ServerBackupCard.tsx`, `main.js` | `v0.39.1` 심층 감사 회귀 검증(실패 근거 격리·단일 자리 Win32 코드, Base64 패딩, 백업 복원 중복 제거·리비전 병합·샤드 정리, 설정/백업 모달 접근성·클램핑) | 3 |
+| **TS-51** | `homeOfficeExclusionService.ts`, `HomeOfficeExclusionDrawer.tsx`, `DiagnosticResultsSummaryView.tsx` | 추가 고오탐지 6종 규칙(총 50종: 44/50), `RealTime=false` 근거 기반 `Auto-Guard`, 안전한 고오탐지 자동 등록 엔진 및 UI 연동 검증 | 3 |
+| **TS-52** | `homeOfficeExclusionService.ts`, `FalsePositiveExceptionManagerModal.tsx`, `DiagnosticResultsSummaryView.tsx`, `HomeOfficeExclusionDrawer.tsx`, `DiagnosticIssuesAuditView.tsx`, `SettingsModal.tsx` | 수동 오탐지 예외 CRUD·중복/핵심 오류 보호 차단, 자동 등록 단건 해제 opt-out, `off` 프로필 적용/리포트 표기 및 다중 진입점 UI 보안 검증 | 3 |
+| **TS-53** | `homeOfficeExclusionService.ts`, `ExceptionCategoryStatsChart.tsx`, `FalsePositiveExceptionManagerModal.tsx`, `DiagnosticResultsSummaryView.tsx`, `HomeOfficeExclusionDrawer.tsx` | 카테고리별 누적 필터링 통계 기록(`MAX_FILTER_STATS_HISTORY = 30`), `scanId` 중복 차단, 출처/추이 차트 데이터 빌더 및 Recharts 안전 연동 검증 | 3 |
+| **TS-54** | `fixFailureDiagnosisService.ts`, `FixFailureDiagnosisCard.tsx`, `DiagnosticVerificationSummary.tsx`, `homeOfficeExclusionService.ts`, `ExceptionCategoryStatsChart.tsx`, `FalsePositiveExceptionManagerModal.tsx`, `reportServerService.ts`, `main.js`, `preload.js`, `ServerInboxTab.tsx` | 원클릭 관리자 재실행/우선순위 대체 복구, `Auto-Guard`·항목별 TOP 10·기간 필터·CSV/PNG·막대 클릭 드릴다운 및 `/api/exceptions` 중앙 동기화 검증 | 3 |
+| **TS-55** | `FalsePositiveExceptionManagerModal.tsx`, `ExceptionCategoryStatsChart.tsx` | 관리 대화상자 실시간 자동 보호(`Auto-Guard`) 차단 건수 요약 카드·펼침 사유·바로가기 및 통계 패널 상시 표시 TOP 10 차트 검증 | 2 |
+| **TS-56** | `windowsAutoScanner.ts`, `DiagnosticScopeConfigSection.tsx`, `DiagnosticScanProgressPanel.tsx` | `DISM·WMI 고속 제외` 시간 단축 계산기, 범위 예상 시간 배너 및 진행 중 실시간 상태·남은 예상 시간 표시 검증 | 2 |
+| **TS-57** | `reportServerService.ts`, `ExceptionServerSyncPanel.tsx`, `FalsePositiveExceptionManagerModal.tsx` | 오탐지 예외 중앙 서버 동기화 설정·연결 테스트·비비밀 상태 기록·안전 교체 확인 및 안전 API 연동 검증 | 2 |
+| **TS-58** | `fixFailureDiagnosisService.ts`, `RecoveryGuidanceAlertPanel.tsx`, `AccessibleStatusBanner.tsx`, `ExtraTab.tsx` | `ALTERNATIVE_FIX_MAP` 카탈로그 실존 전수 검증, 권한/DISM/WMI 실패 가이드·격리 및 전역 원클릭 복구 알림 UI 연동 검증 | 2 |
 
 ---
 
@@ -287,3 +296,44 @@
 - **TS-49-1 (신규 9종 고오탐지 규칙 범위 · 보안 검증)**: `wu_cbs_panther_errors`, `int_event_burst`, `svc_bits_errors`(`sim_wu_bits`), `net_hosts_bloat`, `net_winhttp_proxy`, `svc_nlasvc_stopped`, `int_msi_stuck`(`scope: 'both'`)와 `int_vss_disabled`, `int_driver_lke`(`sim_driver_lke`, `scope: 'home'`, `maxSeverity: 'warning'`)의 중복 없음 및 보호 규칙 구성을 검증한다.
 - **TS-49-2 (단독 오탐 제외 vs 연관 실제 오류 동반 자동 유지)**: 단독 발생 시 8종이 cleanly 제외되고, `svc_wu_client_error_codes`·`bsod_code_*`·`int_c_low_space`·`drv_gpu_controller_error`·`critical` 등급 동반 시 자동으로 제외가 중단(`blockedByGuard: true`)되는지 검증한다.
 - **TS-49-3 (리포트 CSV `GUARDED` · UI 배지 연동 및 라인 한도 유지)**: `formatDiagnosticReportCsv`(`"GUARDED"`), `formatDiagnosticSummaryText`, `HomeOfficeExclusionDrawer`, `DiagnosticIssuesAuditView` 연동 및 `AutoDiagnosticsPanel.tsx` 라인 수(`< 3250`) 유지를 검증한다.
+
+### TS-50. `v0.39.1` 심층 감사 회귀 검증 (`fixFailureDiagnosisService.ts`, `ShopStampSignatureUploader.tsx`, `SettingsModal.tsx`, `ServerBackupCard.tsx`, `main.js`)
+- **TS-50-1 (실패 근거 격리 및 단일 자리 Win32 오류 코드 추출)**: `clearFixExecutionFailure` 호출 시 `lastRawCommandFailure`가 초기화되어 후속 실패 항목으로 오래된 오류가 혼입되지 않는지, `extractDiagnosticErrorCode`가 `Error 5`/`Error 2`/`오류: 3`을 추출하고 `Error 0`을 무시하는지 검증한다.
+- **TS-50-2 (Base64 패딩 용량 보정 및 백업 복원 중복·샤드 무결성)**: `estimateDataUrlBytes`의 `=`/`==` 패딩 차감 정밀도 및 `main.js` `restoreReportServerBackupFromFile`의 `dedupIncomingMap`·`incomingShardById`·리비전 우선 병합(`incomingRev > existingRev`)·이동 샤드 파일 정리를 검증한다.
+- **TS-50-3 (`SettingsModal`·`ServerBackupCard` 안전성/접근성 및 라인 한도 유지)**: `SettingsModal`의 재오픈/이벤트 동기화·`noticeTimerRef` 정리·`AlertCircle` 오류 배너(`role="alert"`)·보증 기간 클램핑(`0~120`), `ServerBackupCard`의 `onNoticeRef`/`mountedRef` 오류 안내·클램핑 배지/저장 동기화·`Escape` 확인 바 취소 및 `AutoDiagnosticsPanel.tsx` 라인 수(`< 3250`) 유지를 검증한다.
+
+### TS-51. 추가 고오탐지 예외 자동 등록 및 근거 기반 `Auto-Guard` (`homeOfficeExclusionService.ts`, `HomeOfficeExclusionDrawer.tsx`, `DiagnosticResultsSummaryView.tsx`)
+- **TS-51-1 (신규 6종 고오탐지 규칙 범위 · 보안 검증)**: `sec_defender_stale`, `net_adapter_driver_errors`, `hive_crashcontrol_disabled`, `hive_tdr_delay`(`scope: 'both'`)와 `sec_wscsvc_stopped`, `sim_dns_stale`(`scope: 'home'`)의 중복 없음 및 `sec_defender_stopped`/`sec_suspicious_scheduled_tasks`/`int_bcd_security_relaxed` 비포함을 검증한다.
+- **TS-51-2 (`keepWhenEvidenceIncludes` 근거 보호 및 연관 실제 오류 유지)**: `sec_defender_stale`가 `RealTime=true` 단독에서는 제외되고 `RealTime=false`에서는 자동 보호(`blockedByGuard: true`)되는지, `net_adapter_driver_errors`/`hive_crashcontrol_disabled`/`hive_tdr_delay`/`sec_wscsvc_stopped`가 연관 실제 장애·등급 초과 시 유지되는지 검증한다.
+- **TS-51-3 (자동 등록 · opt-out · 비우기 · UI 연동 및 라인 한도 유지)**: `autoRegisterFalsePositiveExceptions`가 `'off'`에서는 등록하지 않고, 활성 프로필에서 안전한 항목만 등록하며 보호/수동 해제/`policyLocked`/타 스코프 항목을 건너뛰는지, `setAutoRegisterHighFp(false)`·`clearAutoRegisteredExceptions()`·서랍/요약 UI 연동 및 `AutoDiagnosticsPanel.tsx` 라인 한도(`< 3250`) 유지를 검증한다.
+
+### TS-52. 수동 오탐지 예외 관리 대화상자 및 CRUD 서비스 (`homeOfficeExclusionService.ts`, `FalsePositiveExceptionManagerModal.tsx`, `DiagnosticResultsSummaryView.tsx`, `HomeOfficeExclusionDrawer.tsx`, `DiagnosticIssuesAuditView.tsx`, `SettingsModal.tsx`)
+- **TS-52-1 (수동 CRUD · ID 검증 · 중복 차단 · 핵심 오류 보호)**: `addCustomExclusionEntry`의 ID 형식/제목 필수 검증, 핵심 안전 ID(`int_smart_warning`, `sec_defender_stopped`, `bsod_code_*`) 차단, 기본 카탈로그/대소문자 중복 차단, `getHomeOfficeExclusionDisplayMeta` 메타 조회 및 단건 삭제/전체 비우기를 검증한다.
+- **TS-52-2 (자동 등록 단건 해제 opt-out · `off` 프로필 적용 · 리포트 표기)**: `removeAutoRegisteredException`이 자동 등록 항목을 제거하고 `disabledIds`에 추가해 재등록을 방지하는지, 수동 추가 항목이 `'off'` 프로필에서도 적용되되 `policyLocked`는 보호하는지, MD/HTML/CSV 리포트에 사용자 입력 사유/상태가 반영되는지 검증한다.
+- **TS-52-3 (다중 진입점 안전 연동 및 라인 한도 유지)**: `FalsePositiveExceptionManagerModal`의 `Escape` 처리·네이티브 팝업(`window.open/alert/confirm`)·`dangerouslySetInnerHTML` 미사용, 요약/서랍/감사 뷰/설정 모달 연동 및 `AutoDiagnosticsPanel.tsx` 라인 한도(`< 3250`) 유지를 검증한다.
+
+### TS-53. 카테고리별 누적 오탐지 필터링 통계 및 Recharts 시각화 (`homeOfficeExclusionService.ts`, `ExceptionCategoryStatsChart.tsx`, `FalsePositiveExceptionManagerModal.tsx`, `DiagnosticResultsSummaryView.tsx`, `HomeOfficeExclusionDrawer.tsx`)
+- **TS-53-1 (누적 스냅샷 기록 · 중복 방지 · 상한 · 초기화)**: `recordFilteredExclusionStats`가 제외된 항목(`decision.excluded === true`)만 카테고리별로 집계하고 `scanId` 중복과 0건 회차를 무시하며, `MAX_FILTER_STATS_HISTORY`(30회차) 상한 유지·영속성 및 `clearFilteredExclusionStats` 초기화를 검증한다.
+- **TS-53-2 (규칙 출처 분포 및 누적 추이 데이터 빌더)**: `buildCategoryRuleBreakdownChartData`의 `builtin`/`auto`/`manual`/`filteredNow`/`cumulativeFiltered` 집계 정합성과 `buildCumulativeFilterTrendChartData`의 회차별 누적 합계 계산을 검증한다.
+- **TS-53-3 (Recharts 차트 · 이중 집계 방지 · 안전 연동 및 라인 한도 유지)**: `ExceptionCategoryStatsChart`의 `BarChart`/`AreaChart`/`ResponsiveContainer` 사용·`priorFiltered` 중복 방지·안전 API 준수, `FalsePositiveExceptionManagerModal`의 `fp-manager-tab-stats` 탭 및 `reportScanId` 전달 경로, `AutoDiagnosticsPanel.tsx` 라인 한도(`< 3250`) 유지를 검증한다.
+
+### TS-54. 자동 복구 안정성 · 통계 시각화 고도화 · 보고서 서버 중앙 동기화 (`fixFailureDiagnosisService.ts`, `homeOfficeExclusionService.ts`, `ExceptionCategoryStatsChart.tsx`, `reportServerService.ts`, `main.js`, `preload.js`, `FalsePositiveExceptionManagerModal.tsx`, `ServerInboxTab.tsx`)
+- **TS-54-1 (권한 재실행 추천 · 우선순위 대체 계획 · 원클릭 UI)**: 비관리자 `0x80070005`/`Error 740` 실패 시 `elevationRecommended === true` 및 `recommendedNextFixKey` 반환, `getAlternativeFixPlan`의 우선순위·카탈로그 라벨·`offlineSupported` 정합성, `FixFailureDiagnosisCard`/`DiagnosticVerificationSummary` 원클릭 버튼 및 안전 API 준수를 검증한다.
+- **TS-54-2 (`Auto-Guard`/항목별 누적 · 기간 필터 · TOP 10 · CSV/PNG · 드릴다운)**: `recordFilteredExclusionStats`의 `totalGuarded`/`itemCounts` 기록, `filterStatsByRange`(`7`/`15`/`all`) 슬라이싱, `buildTopFilteredItemsChartData` 랭킹, `formatExceptionStatsCsv` UTF-8 BOM 및 수식 이스케이프, `ExceptionCategoryStatsChart`의 기간/CSV/PNG/TOP 10/`onSelectCategory` 연동을 검증한다.
+- **TS-54-3 (예외 동기화 번들 병합 · 서버 중앙 API 연동 및 라인 한도 유지)**: `exportHomeOfficeSyncBundle` 및 `mergeSyncedHomeOfficePayload`(`merge`/`replace` 중복 제거), `main.js` `/api/exceptions`·`exception_sync.json`·3종 IPC, `preload.js` 브리지, `FalsePositiveExceptionManagerModal` 필터/동기화 버튼, `ServerInboxTab` 공유 요약 카드 및 `AutoDiagnosticsPanel.tsx` 라인 한도(`< 3250`) 유지를 검증한다.
+
+### TS-55. 관리 대화상자 실시간 자동 보호 요약 카드 및 상시 표시 TOP 10 차트 (`FalsePositiveExceptionManagerModal.tsx`, `ExceptionCategoryStatsChart.tsx`)
+- **TS-55-1 (실시간 자동 보호 요약 카드 · 펼침 사유 · 바로가기)**: `FalsePositiveExceptionManagerModal`의 `fp-manager-auto-guard-card`·실시간/누적 건수·펼침 차단 내역·`TOP 10 차트` 이동 버튼 및 안전 API 준수를 검증한다.
+- **TS-55-2 (상시 표시 TOP 10 수평 막대 차트 · 순위 목록 · 라인 한도 유지)**: `ExceptionCategoryStatsChart`의 `fp-stats-top10-section`·`fp-stats-top10-inline-chart`·`scrollIntoView`·안전 API 준수 및 `AutoDiagnosticsPanel.tsx` 라인 한도(`< 3250`) 유지를 검증한다.
+
+### TS-56. `DISM·WMI 고속 제외` 실시간 진행 상태 및 예상 시간 안내 (`windowsAutoScanner.ts`, `DiagnosticScopeConfigSection.tsx`, `DiagnosticScanProgressPanel.tsx`)
+- **TS-56-1 (`estimateHeavyCheckTimeImpact` 정합성)**: 전체 영역(`integrity_disk` 포함) 선택 시 제외 항목 수(`skippedProbeCount > 0`)와 정밀/고속 예상 시간 비교 및 단축 시간 계산을 검증하고, 미선택 시 차이가 0임을 검증한다.
+- **TS-56-2 (진행 페이로드 및 UI 연동 · 라인 한도 유지)**: `ScanProgressPayload`의 `skipHeavyChecks`/`estimatedMinSec`/`estimatedMaxSec` 전달, `DiagnosticScopeConfigSection` 예상 시간 배너, `DiagnosticScanProgressPanel` 실시간 남은 시간/배너 연동 및 `AutoDiagnosticsPanel.tsx` 라인 한도(`< 3250`) 유지를 검증한다.
+
+### TS-57. 오탐지 예외 중앙 서버 동기화 설정 · 상태 표시 UI (`reportServerService.ts`, `ExceptionServerSyncPanel.tsx`, `FalsePositiveExceptionManagerModal.tsx`)
+- **TS-57-1 (비비밀 동기화 상태 영속성 및 공유 키 비저장)**: `loadExceptionSyncStatus`/`saveExceptionSyncStatus`/`clearExceptionSyncStatus`의 동작을 검증하고, 세션 메모리 공유 키가 `localStorage`(`ahbi_exception_sync_status_v1`)에 절대 기록되지 않는지 확인한다.
+- **TS-57-2 (`ExceptionServerSyncPanel` 및 관리 대화상자 탭·하단 상태 연동 · 안전 API 준수)**: 서버 설정 입력폼·연결 테스트·`병합`/`전체 교체`(2단계 확인)·`fp-manager-tab-sync`·하단 상태 표시 연동, 네이티브 팝업/`dangerouslySetInnerHTML`/직접 `localStorage.setItem` 미사용 및 `AutoDiagnosticsPanel.tsx` 라인 한도(`< 3250`) 유지를 검증한다.
+
+### TS-58. 자동 복구 · DISM/WMI 권한 오류 및 실패 원클릭 대체 복구 알림 UI (`fixFailureDiagnosisService.ts`, `RecoveryGuidanceAlertPanel.tsx`, `AccessibleStatusBanner.tsx`)
+- **TS-58-1 (`ALTERNATIVE_FIX_MAP` 전수 카탈로그 검증 · 권한/DISM/WMI/일괄 실패 가이드 및 근거 격리)**: 확장된 DISM/WMI/최적화 포함 모든 `ALTERNATIVE_FIX_MAP` 키가 `FIX_COMMAND_CATALOG`에 실존하는지 확인하고, `buildOneClickRecoveryGuide`의 `0x80070005`/비관리자 권한 오류, DISM `0x800f081f`, `resetWMI` 복구 안내 및 `getLatestFixExecutionFailure` 일괄 실패 폴백·명시적 `fixKey` 격리를 검증한다.
+- **TS-58-2 (`RecoveryGuidanceAlertPanel` · `AccessibleStatusBanner` 안전 연동 및 라인 한도 유지)**: 전역 알림 바·확장 가이드 패널의 `관리자 재실행`·`1순위 대안 실행`·CLI 복사·`ahbi-run-builtin-fix` 디스패치·`Escape` 접기, 네이티브 팝업/`dangerouslySetInnerHTML`/`border-l-4` 미사용 및 `AutoDiagnosticsPanel.tsx` 라인 한도(`< 3250`) 유지를 검증한다.

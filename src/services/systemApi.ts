@@ -2206,6 +2206,40 @@ export const systemApi = {
     };
   },
 
+  pullExceptionsFromServer: async (target: { host: string; port: number; useHttps?: boolean; pairingKey?: string }) => {
+    if (typeof window !== 'undefined' && window.electron && typeof window.electron.pullExceptionsFromServer === 'function') {
+      return await window.electron.pullExceptionsFromServer(target);
+    }
+    return {
+      success: false,
+      error: '서버 중앙 동기화는 데스크톱 앱(Electron) 환경에서 지원됩니다.'
+    };
+  },
+
+  pushExceptionsToServer: async (
+    target: { host: string; port: number; useHttps?: boolean; pairingKey?: string },
+    bundle: any,
+    mode: 'merge' | 'replace' = 'merge'
+  ) => {
+    if (typeof window !== 'undefined' && window.electron && typeof window.electron.pushExceptionsToServer === 'function') {
+      return await window.electron.pushExceptionsToServer({ target, bundle, mode });
+    }
+    return {
+      success: false,
+      error: '서버 중앙 동기화는 데스크톱 앱(Electron) 환경에서 지원됩니다.'
+    };
+  },
+
+  getServerSharedExceptions: async () => {
+    if (typeof window !== 'undefined' && window.electron && typeof window.electron.getServerSharedExceptions === 'function') {
+      return await window.electron.getServerSharedExceptions();
+    }
+    return {
+      success: false,
+      error: '서버 수신 기능은 설치형(Install) 버전에서만 사용할 수 있습니다.'
+    };
+  },
+
   getReportServerStatus: async () => {
     if (typeof window !== 'undefined' && window.electron && typeof window.electron.getReportServerStatus === 'function') {
       return await window.electron.getReportServerStatus();

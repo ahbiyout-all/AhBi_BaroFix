@@ -106,6 +106,25 @@ declare global {
         data?: any;
         error?: string;
       }>;
+      pullExceptionsFromServer?: (target: { host: string; port: number; useHttps?: boolean; pairingKey?: string }) => Promise<{
+        success: boolean;
+        statusCode?: number;
+        latencyMs?: number;
+        data?: any;
+        error?: string;
+      }>;
+      pushExceptionsToServer?: (payload: {
+        target: { host: string; port: number; useHttps?: boolean; pairingKey?: string };
+        bundle: any;
+        mode?: 'merge' | 'replace';
+      }) => Promise<{
+        success: boolean;
+        statusCode?: number;
+        latencyMs?: number;
+        data?: any;
+        error?: string;
+      }>;
+      getServerSharedExceptions?: () => Promise<{ success: boolean; bundle?: any; error?: string }>;
       getReportServerStatus?: () => Promise<any>;
       startReportServer?: (port?: number) => Promise<{ success: boolean; port?: number; lanIps?: string[]; alreadyRunning?: boolean; error?: string }>;
       stopReportServer?: () => Promise<{ success: boolean; error?: string }>;

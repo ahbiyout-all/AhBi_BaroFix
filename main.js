@@ -2653,9 +2653,25 @@ function restoreReportServerBackupFromFile(filePath, mode = 'merge') {
     let nextEntries = [];
     let restoredCount = 0;
 
+    // Deduplicate incoming backup index entries by id (highest revision, then latest receivedAt)
+    const dedupIncomingMap = new Map();
+    for (const meta of validIndex) {
+      const prev = dedupIncomingMap.get(meta.id);
+      if (!prev) {
+        dedupIncomingMap.set(meta.id, meta);
+        continue;
+      }
+      const prevRev = Number(prev.revision) || 1;
+      const metaRev = Number(meta.revision) || 1;
+      if (metaRev > prevRev || (metaRev === prevRev && String(meta.receivedAt || '') > String(prev.receivedAt || ''))) {
+        dedupIncomingMap.set(meta.id, meta);
+      }
+    }
+    const uniqueIncoming = Array.from(dedupIncomingMap.values());
+
     if (safeMode === 'replace') {
-      const incomingIds = new Set(validIndex.map((e) => e.id));
-      for (const meta of validIndex) {
+      const incomingShardById = new Map(uniqueIncoming.map((e) => [e.id, e.shard]));
+      for (const meta of uniqueIncoming) {
         const rec = recordMap.get(meta.id);
         const dest = resolveSafeRecordPath(meta.shard, meta.id);
         if (!rec || !dest) continue;
@@ -2663,9 +2679,10 @@ function restoreReportServerBackupFromFile(filePath, mode = 'merge') {
         nextEntries.push(meta);
         restoredCount += 1;
       }
-      // Remove stale records not present in the backup snapshot only after writes succeed
+      // Remove stale or moved-shard records only after writes succeed
       for (const oldMeta of currentEntries) {
-        if (!incomingIds.has(oldMeta.id)) {
+        const nextShard = incomingShardById.get(oldMeta.id);
+        if (!nextShard || nextShard !== oldMeta.shard) {
           const oldPath = resolveSafeRecordPath(oldMeta.shard, oldMeta.id);
           if (oldPath && fs.existsSync(oldPath)) {
             try { fs.unlinkSync(oldPath); } catch {}
@@ -2673,19 +2690,27 @@ function restoreReportServerBackupFromFile(filePath, mode = 'merge') {
         }
       }
     } else {
-      // Safe merge: keep existing records and add missing or newer/higher-revision backup entries
+      // Safe merge: keep existing records and apply missing, higher-revision, or same-revision newer entries
       const byId = new Map(currentEntries.map((e) => [e.id, e]));
-      for (const meta of validIndex) {
+      for (const meta of uniqueIncoming) {
         const existing = byId.get(meta.id);
+        const incomingRev = Number(meta.revision) || 1;
+        const existingRev = existing ? Number(existing.revision) || 1 : 0;
         const shouldApply =
           !existing ||
-          (Number(meta.revision) || 1) > (Number(existing.revision) || 1) ||
-          String(meta.receivedAt || '') > String(existing.receivedAt || '');
+          incomingRev > existingRev ||
+          (incomingRev === existingRev && String(meta.receivedAt || '') > String(existing.receivedAt || ''));
         if (!shouldApply) continue;
         const rec = recordMap.get(meta.id);
         const dest = resolveSafeRecordPath(meta.shard, meta.id);
         if (!rec || !dest) continue;
         writeAtomicFileSync(dest, rec.gzBuf);
+        if (existing && existing.shard !== meta.shard) {
+          const oldPath = resolveSafeRecordPath(existing.shard, existing.id);
+          if (oldPath && fs.existsSync(oldPath)) {
+            try { fs.unlinkSync(oldPath); } catch {}
+          }
+        }
         byId.set(meta.id, meta);
         restoredCount += 1;
       }
@@ -3031,6 +3056,228 @@ function sendJsonResponse(res, statusCode, payload) {
   res.end(body);
 }
 
+function getExceptionSyncFilePath() {
+  return path.join(getReportServerBaseDir(), 'exception_sync.json');
+}
+
+const EXCEPTION_SYNC_MAX_BODY_BYTES = 2 * 1024 * 1024;
+const EXCEPTION_SYNC_MAX_STATS = 60;
+const EXCEPTION_SYNC_MAX_CUSTOM = 200;
+const EXCEPTION_VALID_CATS = new Set(['dev_diag', 'cache_cleanup', 'perf_tuning', 'optional_service']);
+const EXCEPTION_ID_RE = /^[A-Za-z0-9_.:-]{2,100}$/;
+
+function sanitizeServerSyncInt(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return Math.min(9999, Math.floor(n));
+}
+
+function sanitizeServerCustomEntries(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of raw) {
+    if (out.length >= EXCEPTION_SYNC_MAX_CUSTOM) break;
+    if (!item || typeof item !== 'object') continue;
+    const id = String(item.id || '').trim();
+    if (!EXCEPTION_ID_RE.test(id)) continue;
+    const key = id.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      id,
+      title: String(item.title || id).trim().slice(0, 120) || id,
+      category: EXCEPTION_VALID_CATS.has(item.category) ? item.category : 'optional_service',
+      scope: item.scope === 'home' ? 'home' : 'both',
+      domain: typeof item.domain === 'string' ? item.domain.trim().slice(0, 40) : undefined,
+      reason: typeof item.reason === 'string' && item.reason.trim() ? item.reason.trim().slice(0, 300) : undefined,
+      addedAt: typeof item.addedAt === 'string' ? item.addedAt : new Date().toISOString(),
+      source: 'manual'
+    });
+  }
+  return out;
+}
+
+function sanitizeServerStatsHistory(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const scanId = String(item.scanId || '').trim().slice(0, 120);
+    if (!scanId || seen.has(scanId)) continue;
+    seen.add(scanId);
+    const rc = item.counts && typeof item.counts === 'object' ? item.counts : {};
+    const counts = {
+      dev_diag: sanitizeServerSyncInt(rc.dev_diag),
+      cache_cleanup: sanitizeServerSyncInt(rc.cache_cleanup),
+      perf_tuning: sanitizeServerSyncInt(rc.perf_tuning),
+      optional_service: sanitizeServerSyncInt(rc.optional_service)
+    };
+    const totalFiltered = counts.dev_diag + counts.cache_cleanup + counts.perf_tuning + counts.optional_service;
+    const rg = item.guardedCounts && typeof item.guardedCounts === 'object' ? item.guardedCounts : {};
+    const guardedCounts = {
+      dev_diag: sanitizeServerSyncInt(rg.dev_diag),
+      cache_cleanup: sanitizeServerSyncInt(rg.cache_cleanup),
+      perf_tuning: sanitizeServerSyncInt(rg.perf_tuning),
+      optional_service: sanitizeServerSyncInt(rg.optional_service)
+    };
+    const totalGuarded =
+      guardedCounts.dev_diag + guardedCounts.cache_cleanup + guardedCounts.perf_tuning + guardedCounts.optional_service;
+    if (totalFiltered <= 0 && totalGuarded <= 0) continue;
+
+    const itemCounts = {};
+    if (item.itemCounts && typeof item.itemCounts === 'object') {
+      const pairs = Object.entries(item.itemCounts)
+        .filter(([k, v]) => EXCEPTION_ID_RE.test(k) && sanitizeServerSyncInt(v) > 0)
+        .map(([k, v]) => [k, sanitizeServerSyncInt(v)])
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 60);
+      for (const [k, v] of pairs) itemCounts[k] = v;
+    }
+
+    const recordedAt = typeof item.recordedAt === 'string' && item.recordedAt.trim() ? item.recordedAt : new Date().toISOString();
+    out.push({
+      scanId,
+      recordedAt,
+      label: typeof item.label === 'string' && item.label.trim() ? item.label.trim().slice(0, 24) : recordedAt.slice(0, 10),
+      counts,
+      totalFiltered,
+      ...(totalGuarded > 0 ? { guardedCounts, totalGuarded } : {}),
+      ...(Object.keys(itemCounts).length > 0 ? { itemCounts } : {})
+    });
+  }
+  out.sort((a, b) => String(a.recordedAt).localeCompare(String(b.recordedAt)));
+  return out.slice(-EXCEPTION_SYNC_MAX_STATS);
+}
+
+function readServerExceptionSyncState() {
+  const filePath = getExceptionSyncFilePath();
+  try {
+    if (!fs.existsSync(filePath)) {
+      return {
+        schemaVersion: 1,
+        revision: 0,
+        profile: 'off',
+        autoRegisterHighFp: true,
+        enabledIds: [],
+        disabledIds: [],
+        autoRegisteredIds: [],
+        autoRegisteredMeta: {},
+        customEntries: [],
+        filterStatsHistory: [],
+        updatedAt: null,
+        sourceLabel: ''
+      };
+    }
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    return {
+      schemaVersion: 1,
+      revision: sanitizeServerSyncInt(parsed?.revision),
+      profile: parsed?.profile === 'home_office' || parsed?.profile === 'home' ? parsed.profile : 'off',
+      autoRegisterHighFp: typeof parsed?.autoRegisterHighFp === 'boolean' ? parsed.autoRegisterHighFp : true,
+      enabledIds: Array.isArray(parsed?.enabledIds) ? parsed.enabledIds.filter((x) => typeof x === 'string' && EXCEPTION_ID_RE.test(x)).slice(0, 120) : [],
+      disabledIds: Array.isArray(parsed?.disabledIds) ? parsed.disabledIds.filter((x) => typeof x === 'string' && EXCEPTION_ID_RE.test(x)).slice(0, 120) : [],
+      autoRegisteredIds: Array.isArray(parsed?.autoRegisteredIds) ? parsed.autoRegisteredIds.filter((x) => typeof x === 'string' && EXCEPTION_ID_RE.test(x)).slice(0, 120) : [],
+      autoRegisteredMeta: parsed?.autoRegisteredMeta && typeof parsed.autoRegisteredMeta === 'object' ? parsed.autoRegisteredMeta : {},
+      customEntries: sanitizeServerCustomEntries(parsed?.customEntries),
+      filterStatsHistory: sanitizeServerStatsHistory(parsed?.filterStatsHistory),
+      updatedAt: typeof parsed?.updatedAt === 'string' ? parsed.updatedAt : null,
+      sourceLabel: typeof parsed?.sourceLabel === 'string' ? parsed.sourceLabel.slice(0, 60) : ''
+    };
+  } catch {
+    return {
+      schemaVersion: 1,
+      revision: 0,
+      profile: 'off',
+      autoRegisterHighFp: true,
+      enabledIds: [],
+      disabledIds: [],
+      autoRegisteredIds: [],
+      autoRegisteredMeta: {},
+      customEntries: [],
+      filterStatsHistory: [],
+      updatedAt: null,
+      sourceLabel: ''
+    };
+  }
+}
+
+function writeMergedServerExceptionSyncState(incoming, mode, clientIp) {
+  const cur = readServerExceptionSyncState();
+  const safeCustom = sanitizeServerCustomEntries(incoming?.customEntries);
+  const safeStats = sanitizeServerStatsHistory(incoming?.filterStatsHistory);
+  const safeEnabled = Array.isArray(incoming?.enabledIds)
+    ? incoming.enabledIds.filter((x) => typeof x === 'string' && EXCEPTION_ID_RE.test(x)).slice(0, 120)
+    : [];
+  const safeDisabled = Array.isArray(incoming?.disabledIds)
+    ? incoming.disabledIds.filter((x) => typeof x === 'string' && EXCEPTION_ID_RE.test(x)).slice(0, 120)
+    : [];
+  const safeAutoIds = Array.isArray(incoming?.autoRegisteredIds)
+    ? incoming.autoRegisteredIds.filter((x) => typeof x === 'string' && EXCEPTION_ID_RE.test(x)).slice(0, 120)
+    : [];
+  const safeAutoMeta = incoming?.autoRegisteredMeta && typeof incoming.autoRegisteredMeta === 'object'
+    ? incoming.autoRegisteredMeta
+    : {};
+  const nextProfile = incoming?.profile === 'home_office' || incoming?.profile === 'home' ? incoming.profile : 'off';
+
+  let nextState;
+  if (mode === 'replace') {
+    nextState = {
+      schemaVersion: 1,
+      revision: cur.revision + 1,
+      profile: nextProfile,
+      autoRegisterHighFp: typeof incoming?.autoRegisterHighFp === 'boolean' ? incoming.autoRegisterHighFp : true,
+      enabledIds: Array.from(new Set(safeEnabled)),
+      disabledIds: Array.from(new Set(safeDisabled)),
+      autoRegisteredIds: Array.from(new Set(safeAutoIds)),
+      autoRegisteredMeta: safeAutoMeta,
+      customEntries: safeCustom,
+      filterStatsHistory: safeStats,
+      updatedAt: new Date().toISOString(),
+      sourceLabel: String(incoming?.sourceLabel || incoming?.hostname || clientIp || '').slice(0, 60)
+    };
+  } else {
+    const customMap = new Map(cur.customEntries.map((c) => [c.id.toLowerCase(), c]));
+    for (const c of safeCustom) {
+      if (!customMap.has(c.id.toLowerCase())) {
+        customMap.set(c.id.toLowerCase(), c);
+      }
+    }
+    const scanMap = new Map(cur.filterStatsHistory.map((s) => [s.scanId, s]));
+    for (const s of safeStats) {
+      if (!scanMap.has(s.scanId)) {
+        scanMap.set(s.scanId, s);
+      }
+    }
+    const mergedHistory = Array.from(scanMap.values())
+      .sort((a, b) => String(a.recordedAt).localeCompare(String(b.recordedAt)))
+      .slice(-EXCEPTION_SYNC_MAX_STATS);
+    const mergedEnabled = Array.from(new Set([...cur.enabledIds, ...safeEnabled]));
+    const mergedDisabled = Array.from(new Set([...cur.disabledIds, ...safeDisabled])).filter(
+      (id) => !mergedEnabled.includes(id)
+    );
+    nextState = {
+      schemaVersion: 1,
+      revision: cur.revision + 1,
+      profile: cur.profile === 'off' && nextProfile !== 'off' ? nextProfile : cur.profile,
+      autoRegisterHighFp:
+        typeof incoming?.autoRegisterHighFp === 'boolean' ? incoming.autoRegisterHighFp : cur.autoRegisterHighFp,
+      enabledIds: mergedEnabled,
+      disabledIds: mergedDisabled,
+      autoRegisteredIds: Array.from(new Set([...cur.autoRegisteredIds, ...safeAutoIds])),
+      autoRegisteredMeta: { ...cur.autoRegisteredMeta, ...safeAutoMeta },
+      customEntries: Array.from(customMap.values()).slice(0, EXCEPTION_SYNC_MAX_CUSTOM),
+      filterStatsHistory: mergedHistory,
+      updatedAt: new Date().toISOString(),
+      sourceLabel: String(incoming?.sourceLabel || incoming?.hostname || clientIp || '').slice(0, 60)
+    };
+  }
+
+  writeAtomicFileSync(getExceptionSyncFilePath(), JSON.stringify(nextState, null, 2));
+  return nextState;
+}
+
 function stopReportServerInstance() {
   if (reportServerHttp) {
     try {
@@ -3139,6 +3386,57 @@ function startReportServerInstance(requestedPort) {
         return sendJsonResponse(res, 200, { ok: true, ...paged });
       }
 
+      if (reqUrl.pathname === '/api/exceptions' && req.method === 'GET') {
+        const curCfg = readReportServerConfig();
+        const suppliedKey = String(req.headers['x-ahbi-key'] || '');
+        if (!verifyPairingKey(suppliedKey, curCfg)) {
+          return sendJsonResponse(res, 401, { ok: false, error: '인증 키가 올바르지 않습니다.' });
+        }
+        const syncState = readServerExceptionSyncState();
+        return sendJsonResponse(res, 200, { ok: true, bundle: syncState });
+      }
+
+      if (reqUrl.pathname === '/api/exceptions' && req.method === 'POST') {
+        if (!checkReportRateLimit(clientIp)) {
+          return sendJsonResponse(res, 429, { ok: false, error: 'Too many requests. Please retry shortly.' });
+        }
+        const curCfg = readReportServerConfig();
+        const suppliedKey = String(req.headers['x-ahbi-key'] || '');
+        if (!verifyPairingKey(suppliedKey, curCfg)) {
+          return sendJsonResponse(res, 401, { ok: false, error: '인증 키가 올바르지 않습니다.' });
+        }
+        const chunks = [];
+        let totalBytes = 0;
+        let aborted = false;
+        req.on('data', (chunk) => {
+          if (aborted) return;
+          totalBytes += chunk.length;
+          if (totalBytes > EXCEPTION_SYNC_MAX_BODY_BYTES) {
+            aborted = true;
+            sendJsonResponse(res, 413, { ok: false, error: 'Exception sync payload exceeds 2MB limit.' });
+            req.destroy();
+            return;
+          }
+          chunks.push(chunk);
+        });
+        req.on('end', () => {
+          if (aborted) return;
+          try {
+            const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            const mode = parsed && parsed.mode === 'replace' ? 'replace' : 'merge';
+            const bundle = parsed && parsed.bundle && typeof parsed.bundle === 'object' ? parsed.bundle : parsed;
+            const saved = writeMergedServerExceptionSyncState(bundle, mode, clientIp);
+            return sendJsonResponse(res, 200, { ok: true, mode, bundle: saved });
+          } catch {
+            return sendJsonResponse(res, 400, { ok: false, error: 'Malformed JSON body.' });
+          }
+        });
+        req.on('error', () => {
+          if (!aborted) sendJsonResponse(res, 400, { ok: false, error: 'Request stream error.' });
+        });
+        return;
+      }
+
       return sendJsonResponse(res, 404, { ok: false, error: 'Not found' });
     });
 
@@ -3224,7 +3522,7 @@ function performServerHttpRequest(urlStr, method, bodyObj, pairingKey) {
         let size = 0;
         res.on('data', (chunk) => {
           size += chunk.length;
-          if (size <= 256 * 1024) chunks.push(chunk);
+          if (size <= 2 * 1024 * 1024) chunks.push(chunk);
         });
         res.on('end', () => {
           const latencyMs = Date.now() - startMs;
@@ -3283,6 +3581,36 @@ ipcMain.handle('send-report-to-server', async (_event, { target, report } = {}) 
     clientVersion: app.getVersion()
   };
   return performServerHttpRequest(`${validated.baseUrl}/api/reports`, 'POST', enriched, target?.pairingKey);
+});
+
+ipcMain.handle('pull-exceptions-from-server', async (_event, target) => {
+  const validated = validateOutboundServerTarget(target);
+  if (!validated.ok) return { success: false, error: validated.error };
+  return performServerHttpRequest(`${validated.baseUrl}/api/exceptions`, 'GET', undefined, target?.pairingKey);
+});
+
+ipcMain.handle('push-exceptions-to-server', async (_event, { target, bundle, mode } = {}) => {
+  const validated = validateOutboundServerTarget(target);
+  if (!validated.ok) return { success: false, error: validated.error };
+  if (!bundle || typeof bundle !== 'object') {
+    return { success: false, error: '동기화할 예외 설정 데이터가 올바르지 않습니다.' };
+  }
+  const enriched = {
+    mode: mode === 'replace' ? 'replace' : 'merge',
+    bundle: {
+      ...bundle,
+      sourceLabel: bundle.sourceLabel || os.hostname()
+    }
+  };
+  return performServerHttpRequest(`${validated.baseUrl}/api/exceptions`, 'POST', enriched, target?.pairingKey);
+});
+
+ipcMain.handle('get-server-shared-exceptions', () => {
+  const edition = detectAppEdition();
+  if (!edition.isInstalledEdition) {
+    return { success: false, error: '서버 수신 기능은 설치형(Install) 버전에서만 사용할 수 있습니다.' };
+  }
+  return { success: true, bundle: readServerExceptionSyncState() };
 });
 
 ipcMain.handle('get-report-server-status', () => {

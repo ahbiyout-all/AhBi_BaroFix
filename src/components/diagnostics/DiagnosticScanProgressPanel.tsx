@@ -1,7 +1,10 @@
 import React from 'react';
-import { CheckCircle2, Clock, Loader2 } from 'lucide-react';
+import { CheckCircle2, Clock, Loader2, Zap } from 'lucide-react';
 import {
   SCAN_DOMAINS_META,
+  estimateHeavyCheckTimeImpact,
+  estimateScanDurationRange,
+  getRuntimeScanContext,
   type DomainScanResult,
   type ScanDomainId,
   type ScanProgressPayload
@@ -203,6 +206,36 @@ export const DiagnosticScanProgressPanel: React.FC<DiagnosticScanProgressPanelPr
           }
         ];
 
+  const isSkipHeavy = Boolean(scanProgress.skipHeavyChecks);
+  const currentDepth = scanProgress.scanDepth || (isSkipHeavy ? 'deep' : 'quick');
+  const runtimeCtx = getRuntimeScanContext();
+  const fallbackEstimate = estimateScanDurationRange(
+    orderedTargets,
+    currentDepth,
+    runtimeCtx.isLive,
+    runtimeCtx.isOfflineTarget,
+    isSkipHeavy
+  );
+  const estMinSec =
+    typeof scanProgress.estimatedMinSec === 'number' && scanProgress.estimatedMinSec > 0
+      ? scanProgress.estimatedMinSec
+      : fallbackEstimate.minSec;
+  const estMaxSec =
+    typeof scanProgress.estimatedMaxSec === 'number' && scanProgress.estimatedMaxSec > 0
+      ? scanProgress.estimatedMaxSec
+      : fallbackEstimate.maxSec;
+  const heavyImpact = estimateHeavyCheckTimeImpact(
+    orderedTargets,
+    runtimeCtx.isLive,
+    runtimeCtx.isOfflineTarget
+  );
+  const elapsedSec = scanElapsedMs / 1000;
+  const remainingMaxSec = Math.max(0, Math.ceil(estMaxSec - elapsedSec));
+  const integrityRunning =
+    (scanProgress.domainStates['integrity_disk'] === 'running' ||
+      activeList.includes('integrity_disk')) &&
+    !completedByDomain.has('integrity_disk');
+
   const scanStageHint = !hasDomainProgress
     ? isKo
       ? 'OS 빌드, 대상 드라이브, 타사 보안 제품 및 재부팅 대기 상태를 확인하고 있습니다.'
@@ -214,6 +247,27 @@ export const DiagnosticScanProgressPanel: React.FC<DiagnosticScanProgressPanelPr
     : isKo
     ? '영역별 교차 관계·근본 원인 클러스터링 및 최종 진단 보고서를 생성하고 있습니다.'
     : 'Correlating environment relationships and assembling the diagnostic report.';
+
+  const etaSummaryLabel = allDomainsCompleted
+    ? isKo
+      ? '마무리 집계 중'
+      : 'Finalizing'
+    : remainingMaxSec > 0
+    ? isKo
+      ? `약 ${remainingMaxSec}초 남음`
+      : `~${remainingMaxSec}s left`
+    : isKo
+    ? '곧 완료'
+    : 'Almost done';
+
+  const totalRangeLabel =
+    estMinSec === estMaxSec
+      ? isKo
+        ? `약 ${estMinSec}초`
+        : `~${estMinSec}s`
+      : isKo
+      ? `약 ${estMinSec}~${estMaxSec}초`
+      : `~${estMinSec}–${estMaxSec}s`;
 
   return (
     <div
@@ -272,11 +326,64 @@ export const DiagnosticScanProgressPanel: React.FC<DiagnosticScanProgressPanelPr
             {isKo ? `경과 ${formatElapsedTimer(scanElapsedMs)}` : `Elapsed ${formatElapsedTimer(scanElapsedMs)}`}
           </span>
           <span aria-hidden="true" className={mutedText}>·</span>
+          <span data-testid="scan-eta-indicator" className={`text-[11px] font-semibold ${isLight ? 'text-teal-700' : 'text-teal-300'}`}>
+            {etaSummaryLabel}
+          </span>
+          <span aria-hidden="true" className={mutedText}>·</span>
           <span className="font-bold">
             {scanProgress.percent}% ({scanProgress.completedCount}/{scanProgress.totalCount})
           </span>
         </div>
       </div>
+
+      {/* Real-Time DISM/WMI Mode & Estimated Duration Status Bar */}
+      {(isSkipHeavy || currentDepth === 'deep') && (
+        <div
+          data-testid="scan-heavy-mode-banner"
+          className={`px-3 py-2 rounded-lg border text-[11px] flex flex-wrap items-center justify-between gap-2 ${
+            isSkipHeavy
+              ? isLight
+                ? 'bg-amber-50/80 border-amber-200 text-amber-950'
+                : 'bg-amber-950/25 border-amber-500/35 text-amber-100'
+              : integrityRunning
+              ? isLight
+                ? 'bg-indigo-50/80 border-indigo-200 text-indigo-950'
+                : 'bg-indigo-950/30 border-indigo-500/35 text-indigo-100'
+              : isLight
+              ? 'bg-white/80 border-slate-200 text-slate-700'
+              : 'bg-slate-900/60 border-white/10 text-slate-300'
+          }`}
+        >
+          <span className="inline-flex items-center gap-1.5 min-w-0">
+            {isSkipHeavy ? (
+              <Zap className={`w-3.5 h-3.5 shrink-0 ${isLight ? 'text-amber-600' : 'text-amber-400'}`} />
+            ) : (
+              <Clock className={`w-3.5 h-3.5 shrink-0 ${integrityRunning ? 'text-indigo-500' : mutedText}`} />
+            )}
+            <span>
+              {isSkipHeavy
+                ? isKo
+                  ? `DISM·WMI 고속 제외 진행 중 — 저장소/WMI 무결성 ${heavyImpact.skippedProbeCount}개 항목 건너뜀`
+                  : `DISM/WMI Fast Skip active — skipping ${heavyImpact.skippedProbeCount} heavy check(s)`
+                : integrityRunning
+                ? isKo
+                  ? 'DISM 저장소 · WMI 일관성 정밀 검사 진행 중 — PC 사양에 따라 시간이 다소 걸릴 수 있습니다.'
+                  : 'Running heavy DISM store & WMI consistency checks — duration depends on disk/CPU speed.'
+                : isKo
+                ? 'DISM·WMI 정밀 검사 포함 모드 — 무결성·디스크 영역 진행 시 추가 시간이 소요됩니다.'
+                : 'Full deep scan includes DISM/WMI checks on the Integrity & Disk domain.'}
+            </span>
+          </span>
+          <span className="font-mono tabular-nums font-semibold shrink-0">
+            {isKo ? `예상 총 ${totalRangeLabel}` : `Est. ${totalRangeLabel}`}
+            {isSkipHeavy && heavyImpact.savedMaxSec > 0
+              ? isKo
+                ? ` · 최대 ${heavyImpact.savedMaxSec}초 단축`
+                : ` · saves up to ${heavyImpact.savedMaxSec}s`
+              : ''}
+          </span>
+        </div>
+      )}
 
       <div className={`w-full h-2 rounded-full overflow-hidden ${isLight ? 'bg-slate-200' : 'bg-white/10'}`}>
         <div
@@ -341,9 +448,21 @@ export const DiagnosticScanProgressPanel: React.FC<DiagnosticScanProgressPanelPr
                 {completed
                   ? `${completed.healthyCount}/${completed.totalChecks}${completed.issues.length > 0 ? ` · ${completed.issues.length}!` : ''}`
                   : state === 'running'
-                  ? isKo
+                  ? domId === 'integrity_disk' && currentDepth === 'deep'
+                    ? isSkipHeavy
+                      ? isKo
+                        ? '고속 점검 중'
+                        : 'Fast scan'
+                      : isKo
+                      ? 'DISM·WMI 점검'
+                      : 'DISM/WMI'
+                    : isKo
                     ? '점검 중'
                     : 'Running'
+                  : domId === 'integrity_disk' && isSkipHeavy
+                  ? isKo
+                    ? '대기(제외)'
+                    : 'Queued(skip)'
                   : isKo
                   ? '대기'
                   : 'Queued'}

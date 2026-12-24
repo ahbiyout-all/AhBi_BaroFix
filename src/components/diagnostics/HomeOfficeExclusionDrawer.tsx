@@ -15,12 +15,16 @@ import {
   HomeOfficeExclusionCategory,
   HomeOfficeExclusionPrefs,
   HomeOfficeExclusionProfile,
+  clearAutoRegisteredExceptions,
   evaluateHomeOfficeIssueExclusion,
   getEffectiveHomeOfficeExcludedIds,
   resetHomeOfficeExclusionPrefs,
+  setAutoRegisterHighFp,
   setHomeOfficeProfile,
   toggleHomeOfficeRule
 } from '@/services/homeOfficeExclusionService';
+
+import { FalsePositiveExceptionManagerModal } from '@/components/diagnostics/FalsePositiveExceptionManagerModal';
 
 interface HomeOfficeExclusionDrawerProps {
   isOpen: boolean;
@@ -29,7 +33,9 @@ interface HomeOfficeExclusionDrawerProps {
   isKo: boolean;
   prefs: HomeOfficeExclusionPrefs;
   reportIssues?: ScanIssue[];
+  reportScanId?: string;
   onApplyToIgnored?: (issueIds: string[]) => void;
+  onOpenExceptionManager?: () => void;
 }
 
 export const HomeOfficeExclusionDrawer: React.FC<HomeOfficeExclusionDrawerProps> = ({
@@ -39,23 +45,31 @@ export const HomeOfficeExclusionDrawer: React.FC<HomeOfficeExclusionDrawerProps>
   isKo,
   prefs,
   reportIssues = [],
-  onApplyToIgnored
+  reportScanId,
+  onApplyToIgnored,
+  onOpenExceptionManager
 }) => {
   const [categoryFilter, setCategoryFilter] = useState<'all' | HomeOfficeExclusionCategory>('all');
   const [search, setSearch] = useState('');
+  const [showLocalManager, setShowLocalManager] = useState(false);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || showLocalManager) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, showLocalManager, onClose]);
 
   const activeExcludedIds = useMemo(
     () => getEffectiveHomeOfficeExcludedIds(prefs),
     [prefs]
+  );
+
+  const autoRegisteredSet = useMemo(
+    () => new Set(prefs.autoRegisteredIds || []),
+    [prefs.autoRegisteredIds]
   );
 
   const detectedIssueIdSet = useMemo(() => {
@@ -226,6 +240,76 @@ export const HomeOfficeExclusionDrawer: React.FC<HomeOfficeExclusionDrawerProps>
             })}
           </div>
 
+          <div
+            className={`px-3 py-2 rounded-lg border flex flex-wrap items-center justify-between gap-2 text-xs ${
+              isLight
+                ? 'bg-violet-50/60 border-violet-200 text-slate-800'
+                : 'bg-violet-950/25 border-violet-500/30 text-slate-200'
+            }`}
+          >
+            <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                data-testid="home-office-auto-register-toggle"
+                checked={prefs.autoRegisterHighFp !== false}
+                onChange={(e) => setAutoRegisterHighFp(e.target.checked)}
+                className="w-3.5 h-3.5 accent-violet-600 rounded cursor-pointer shrink-0"
+              />
+              <span className="font-semibold">
+                {isKo
+                  ? '정밀 진단 시 안전한 고오탐지 항목을 예외 목록에 자동 등록'
+                  : 'Auto-register safe high-FP findings into exception list'}
+              </span>
+            </label>
+            <div className="flex items-center gap-2">
+              {autoRegisteredSet.size > 0 && (
+                <>
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[10.5px] font-bold font-mono tabular-nums ${
+                      isLight
+                        ? 'bg-violet-100 text-violet-800'
+                        : 'bg-violet-900/60 text-violet-200'
+                    }`}
+                  >
+                    {isKo
+                      ? `자동 등록 ${autoRegisteredSet.size}종`
+                      : `${autoRegisteredSet.size} auto-registered`}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="home-office-clear-auto-btn"
+                    onClick={() => clearAutoRegisteredExceptions()}
+                    className={`text-[11px] font-semibold underline cursor-pointer ${
+                      isLight ? 'text-slate-600 hover:text-slate-900' : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {isKo ? '자동 등록 비우기' : 'Clear'}
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                data-testid="open-fp-manager-from-drawer-btn"
+                onClick={() => {
+                  if (onOpenExceptionManager) {
+                    onOpenExceptionManager();
+                  } else {
+                    setShowLocalManager(true);
+                  }
+                }}
+                className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold cursor-pointer whitespace-nowrap ${
+                  isLight
+                    ? 'bg-white border-violet-300 text-violet-800 hover:bg-violet-50'
+                    : 'bg-white/5 border-violet-400/40 text-violet-200 hover:bg-violet-900/40'
+                }`}
+              >
+                {isKo
+                  ? `수동 추가·삭제${(prefs.customEntries?.length || 0) > 0 ? ` (${prefs.customEntries!.length})` : ''}`
+                  : `Manual list${(prefs.customEntries?.length || 0) > 0 ? ` (${prefs.customEntries!.length})` : ''}`}
+              </button>
+            </div>
+          </div>
+
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
               <button
@@ -361,6 +445,17 @@ export const HomeOfficeExclusionDrawer: React.FC<HomeOfficeExclusionDrawerProps>
                           {isKo ? '오탐지 빈번' : 'High FP'}
                         </span>
                       )}
+                      {autoRegisteredSet.has(entry.id) && (
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
+                            isLight
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                              : 'bg-emerald-950/40 border-emerald-500/35 text-emerald-300'
+                          }`}
+                        >
+                          {isKo ? '자동 등록됨' : 'Auto-registered'}
+                        </span>
+                      )}
                       {detectedInScan && (
                         <span
                           className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
@@ -454,6 +549,17 @@ export const HomeOfficeExclusionDrawer: React.FC<HomeOfficeExclusionDrawerProps>
           </div>
         </div>
       </div>
+      {!onOpenExceptionManager && (
+        <FalsePositiveExceptionManagerModal
+          isOpen={showLocalManager}
+          onClose={() => setShowLocalManager(false)}
+          isLight={isLight}
+          isKo={isKo}
+          prefs={prefs}
+          reportIssues={reportIssues}
+          reportScanId={reportScanId}
+        />
+      )}
     </div>
   );
 };

@@ -24,12 +24,15 @@ import {
   HOME_OFFICE_EXCLUSION_CATALOG,
   HomeOfficeExclusionPrefs,
   HomeOfficeExclusionProfile,
+  autoRegisterFalsePositiveExceptions,
   classifyIssuesForHomeOffice,
   loadHomeOfficeExclusionPrefs,
+  recordFilteredExclusionStats,
   setHomeOfficeProfile,
   subscribeHomeOfficeExclusionChange
 } from '@/services/homeOfficeExclusionService';
 import { HomeOfficeExclusionDrawer } from '@/components/diagnostics/HomeOfficeExclusionDrawer';
+import { FalsePositiveExceptionManagerModal } from '@/components/diagnostics/FalsePositiveExceptionManagerModal';
 
 interface FixHelpItem {
   title: string;
@@ -100,8 +103,20 @@ export const DiagnosticResultsSummaryView: React.FC<DiagnosticResultsSummaryView
     loadHomeOfficeExclusionPrefs()
   );
   const [showExclusionDrawer, setShowExclusionDrawer] = React.useState(false);
+  const [showExceptionManager, setShowExceptionManager] = React.useState(false);
 
   React.useEffect(() => subscribeHomeOfficeExclusionChange(setHomeOfficePrefs), []);
+
+  React.useEffect(() => {
+    if (homeOfficePrefs.profile === 'off' || homeOfficePrefs.autoRegisterHighFp === false) return;
+    if (activeReportIssues.length === 0) return;
+    autoRegisterFalsePositiveExceptions(activeReportIssues, homeOfficePrefs);
+  }, [activeReportIssues, homeOfficePrefs]);
+
+  React.useEffect(() => {
+    if (!report?.id || activeReportIssues.length === 0) return;
+    recordFilteredExclusionStats(report.id, activeReportIssues, homeOfficePrefs, report.timestamp);
+  }, [report?.id, report?.timestamp, activeReportIssues, homeOfficePrefs]);
 
   const homeOfficeResult = React.useMemo(
     () => classifyIssuesForHomeOffice(activeReportIssues, homeOfficePrefs),
@@ -610,6 +625,32 @@ export const DiagnosticResultsSummaryView: React.FC<DiagnosticResultsSummaryView
               ? `엄선 ${HOME_OFFICE_EXCLUSION_CATALOG.length}종`
               : `${HOME_OFFICE_EXCLUSION_CATALOG.length} curated rules`}
           </span>
+          {(homeOfficePrefs.autoRegisteredIds?.length || 0) > 0 && (
+            <span
+              className={`px-1.5 py-0.5 rounded text-[10.5px] font-bold font-mono tabular-nums ${
+                isLight
+                  ? 'bg-violet-100 text-violet-800'
+                  : 'bg-violet-900/50 text-violet-200'
+              }`}
+            >
+              {isKo
+                ? `자동 등록 ${homeOfficePrefs.autoRegisteredIds!.length}종`
+                : `${homeOfficePrefs.autoRegisteredIds!.length} auto`}
+            </span>
+          )}
+          {(homeOfficePrefs.customEntries?.length || 0) > 0 && (
+            <span
+              className={`px-1.5 py-0.5 rounded text-[10.5px] font-bold font-mono tabular-nums ${
+                isLight
+                  ? 'bg-amber-100 text-amber-800'
+                  : 'bg-amber-900/50 text-amber-200'
+              }`}
+            >
+              {isKo
+                ? `사용자 예외 ${homeOfficePrefs.customEntries!.length}종`
+                : `${homeOfficePrefs.customEntries!.length} manual`}
+            </span>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
@@ -652,6 +693,18 @@ export const DiagnosticResultsSummaryView: React.FC<DiagnosticResultsSummaryView
           >
             <SlidersHorizontal className="w-3 h-3" />
             <span>{isKo ? '제외 항목 관리' : 'Manage'}</span>
+          </button>
+          <button
+            type="button"
+            data-testid="open-fp-manager-modal-btn"
+            onClick={() => setShowExceptionManager(true)}
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${
+              isLight
+                ? 'bg-white border-slate-300 text-slate-800 hover:bg-slate-100'
+                : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
+            }`}
+          >
+            <span>{isKo ? '예외 목록 추가 · 삭제' : 'Manual Exceptions'}</span>
           </button>
         </div>
       </div>
@@ -1072,6 +1125,21 @@ export const DiagnosticResultsSummaryView: React.FC<DiagnosticResultsSummaryView
         isKo={isKo}
         prefs={homeOfficePrefs}
         reportIssues={activeReportIssues}
+        reportScanId={report.id}
+        onOpenExceptionManager={() => {
+          setShowExclusionDrawer(false);
+          setShowExceptionManager(true);
+        }}
+      />
+
+      <FalsePositiveExceptionManagerModal
+        isOpen={showExceptionManager}
+        onClose={() => setShowExceptionManager(false)}
+        isLight={isLight}
+        isKo={isKo}
+        prefs={homeOfficePrefs}
+        reportIssues={activeReportIssues}
+        reportScanId={report.id}
       />
     </div>
   );

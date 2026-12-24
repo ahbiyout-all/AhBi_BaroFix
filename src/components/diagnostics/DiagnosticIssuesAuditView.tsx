@@ -53,7 +53,7 @@ import {
   HomeOfficeExclusionPrefs,
   evaluateHomeOfficeIssueExclusion,
   getEffectiveHomeOfficeExcludedIds,
-  getHomeOfficeExclusionMeta,
+  getHomeOfficeExclusionDisplayMeta,
   loadHomeOfficeExclusionPrefs,
   subscribeHomeOfficeExclusionChange
 } from '@/services/homeOfficeExclusionService';
@@ -210,14 +210,16 @@ export const DiagnosticIssuesAuditView: React.FC<DiagnosticIssuesAuditViewProps>
     [homeOfficePrefs]
   );
   const isHomeOfficeActive =
-    homeOfficePrefs.profile !== 'off' || homeOfficePrefs.enabledIds.length > 0;
+    homeOfficePrefs.profile !== 'off' ||
+    homeOfficePrefs.enabledIds.length > 0 ||
+    (homeOfficePrefs.customEntries?.length || 0) > 0;
 
   const benignPoolCount = React.useMemo(
     () =>
       visiblePool.filter((i) =>
         isHomeOfficeActive
           ? evaluateHomeOfficeIssueExclusion(i, activeReportIssues, homeOfficePrefs, homeOfficeExcludedIds).excluded
-          : !i.policyLocked && Boolean(getHomeOfficeExclusionMeta(i.id))
+          : !i.policyLocked && Boolean(getHomeOfficeExclusionDisplayMeta(i.id, homeOfficePrefs))
       ).length,
     [visiblePool, activeReportIssues, isHomeOfficeActive, homeOfficePrefs, homeOfficeExcludedIds]
   );
@@ -249,7 +251,7 @@ export const DiagnosticIssuesAuditView: React.FC<DiagnosticIssuesAuditViewProps>
       return filteredIssues.filter((i) =>
         isHomeOfficeActive
           ? evaluateHomeOfficeIssueExclusion(i, activeReportIssues, homeOfficePrefs, homeOfficeExcludedIds).excluded
-          : !i.policyLocked && Boolean(getHomeOfficeExclusionMeta(i.id))
+          : !i.policyLocked && Boolean(getHomeOfficeExclusionDisplayMeta(i.id, homeOfficePrefs))
       );
     }
     return filteredIssues.filter((i) =>
@@ -902,7 +904,9 @@ export const DiagnosticIssuesAuditView: React.FC<DiagnosticIssuesAuditViewProps>
               displayIssues.map((issue) => {
                 const isIgnored = ignoredIssueIds.includes(issue.id);
                 const isChecked = !isIgnored && selectedIssueIds.includes(issue.id);
-                const benignMeta = !issue.policyLocked ? getHomeOfficeExclusionMeta(issue.id) : null;
+                const benignMeta = !issue.policyLocked
+                  ? getHomeOfficeExclusionDisplayMeta(issue.id, homeOfficePrefs)
+                  : null;
                 const benignDecision = evaluateHomeOfficeIssueExclusion(
                   issue,
                   activeReportIssues,

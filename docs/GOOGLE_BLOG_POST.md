@@ -1,4 +1,4 @@
-# 📝 AhBi_BaroFix - 구글 블로거(Blogger) 공식 배포 문서 (`v0.39.0`)
+# 📝 AhBi_BaroFix - 구글 블로거(Blogger) 공식 배포 문서 (`v0.47.0`)
 
 > 이 문서는 구글 블로그([https://ahbiyoutvibe.blogspot.com/](https://ahbiyoutvibe.blogspot.com/)) 게시 시 그대로 복사하여 사용할 수 있도록 **[작성 모드 (서식 있는 텍스트)]**와 **[HTML 편집 모드]** 두 가지 형식으로 구성되어 있습니다.  
 > 구성 순서: **제목 → 본문 → 업데이트 → 앱 그림 → 다운로드 → 버전정보 → 시스템 요구 사항 → 제작자 및 공식 채널 안내 → 전체 업데이트 → 추천 태그**
@@ -8,7 +8,7 @@
 ## 1️⃣ [작성 모드 (서식 있는 텍스트)]
 
 ### 1. 제목
-`[공식 배포] AhBi_BaroFix v0.39.0 - Windows 자동 오류 진단 및 182개 원클릭 시스템 복구 스위트 (WinPE · 멀티부팅 지원)`
+`[공식 배포] AhBi_BaroFix v0.47.0 - Windows 자동 오류 진단 및 182개 원클릭 시스템 복구 스위트 (WinPE · 멀티부팅 지원)`
 
 ---
 
@@ -21,7 +21,12 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 
 ---
 
-### 3. 업데이트 (`v0.39.0` 최신 주요 변경 사항)
+### 3. 업데이트 (`v0.47.0` 최신 주요 변경 사항)
+- **전역 원클릭 대체 복구 알림 UI · DISM/WMI/최적화 대체 전략 확장 및 심층 감사 수정 (`v0.47.0`)**: 자동 복구 및 `DISM`·`WMI`·배달 최적화·전원·성능 카운터 최적화 중 권한 오류(`0x80070005`·`Error 740`)나 실패 발생 시 하단 상태 배너 위로 단계별 원인·`관리자 권한 즉시 재실행`·`1순위 대안 실행`·CLI 복구 명령 복사(`winmgmt /verifyrepository`, `DISM /StartComponentCleanup`, `0x800f081f` `/Source:WIM:`) 패널을 자동 표시합니다. 또한 스풀러 대안 키(`fixPrintQueue`)·WMI 반환값·실패 근거 격리를 정밀 보완했습니다. (`TS-58`, 총 151종)
+- **예외 관리 대화상자 `서버 동기화` 설정·상태 UI & `DISM·WMI 고속 제외` 실시간 진행/예상 시간 (`v0.45.0`~`v0.46.0`)**: 관리 대화상자에 서버 IP/포트/세션 공유 키 설정·연결 테스트·`병합`/`전체 교체` 상태 표시 탭을 신설하고, 심층 스캔 `DISM·WMI 고속 제외` 선택·진행 중 예상 소요 시간/단축 시간 및 남은 예상 시간을 실시간 표시합니다. (`TS-56`~`TS-57`, 총 149종)
+- **자동 복구 안정성 · 수동 예외 CRUD · Recharts 누적/TOP 10/자동 보호(`Auto-Guard`) 차트 · `/api/exceptions` 중앙 동기화 (`v0.41.0`~`v0.44.0`)**: 오탐지 예외 목록 수동 조회·추가·삭제 대화상자, 상시 `Auto-Guard` 차단 요약 카드 및 `TOP 10` 수평 차트, 기간 필터·CSV/PNG 저장·막대 클릭 이동, 설치형 보고서 서버 기반 중앙 예외 동기화 및 원클릭 관리자 재실행/대체 복구 추천을 추가했습니다. (`TS-52`~`TS-55`, 총 145종)
+- **정밀 진단 고오탐지 예외 자동 등록 & 규칙 확장 (`v0.40.0`)**: 가정·사무용 오탐지 필터를 44종 → **50종**(`가정·사무용 권장` 44종 / `가정용 전용` 50종: 실시간 보호 정상 상태의 Defender 정의 지연, 48시간 NDIS 재설정 경고, 오프라인 하이브 CrashControl/TdrDelay, 가정용 wscsvc·DNS 캐시 지연 추가)으로 확장하고, `RealTime=false` 등 근거 문자열 기반 `Auto-Guard`와 감지된 안전한 고오탐지 항목을 예외 목록에 자동 등록(`자동 등록됨` 배지·토글·비우기)하는 엔진을 신설했습니다. (`TS-51`, 총 134종)
+- **심층 자가 점검 감사 · 백업 무결성 · 실패 진단 정밀화 및 설정 모달 동기화 (`v0.39.1`)**: 실패 원인 판별에서 성공 시 잔류 원시 오류를 즉시 비워 근거 혼선을 차단하고 `Error 5`/`Error 2`/`Error 3` 등 단일 자리 Win32 오류 코드를 추가 지원했습니다. 서버 백업 복원에 인덱스 중복 제거·리비전 우선 병합·월별 이동 샤드 정리를 적용하고, 백업 카드 오류 알림·클램핑 배지·`Escape` 확인 취소, 설정 모달 재오픈/실시간 이벤트 동기화·오류 배너 아이콘(`AlertCircle`)·타이머 정리·보증 기간 클램핑(`0~120`) 및 Base64 패딩 용량 보정을 완료했습니다. (`TS-50`, 총 131종)
 - **가정·사무용 고(高)오탐지 자동 필터링 확장 & 연관 오류 자동 보호(`Auto-Guard`) (`v0.39.0`)**: 오탐지율이 높은 9종(CBS/Panther 로그, DCOM 등 이벤트 급증, 일시적 BITS 오류, 광고 차단·사내망 Hosts, WinHTTP 프록시, NlaSvc 일시 중지, 유휴 msiexec, 가정용 VSS/단발성 드라이버 경고)을 추가해 총 **44종**(`가정·사무용 권장` 40종 / `가정용 전용` 44종)으로 확장하고, 실제 WU 오류·DNS 실패·BSOD·용량 부족·`critical` 등급 동반 시 자동으로 보호 유지합니다. (`TS-49`, 총 128종)
 - **전역 설정 모달 & 공용 매장 도장·담당자 사인 업로드/미리보기 컴포넌트 (`v0.38.0`)**: 상단 헤더 **설정** 버튼 및 `Ctrl+Shift+P`에서 열 수 있는 설정 모달(`매장 · 서명` / `일반`)을 신설하고, 드래그 앤 드롭·PNG/JPG/WebP(최대 5MB) 검증·자동 압축·용량(KB) 표시·확대 미리보기(`Escape` 닫기)·A4 서명란 인쇄 미리보기를 지원하는 공용 업로더를 출고 검수서와 실시간 양방향 동기화했습니다. (`TS-48`, 총 125종)
 - **해결 실패 원인 판별 · 판단 근거 엔진 & 대체 복구 추천 (`v0.37.0`)**: 복구 명령이 실패하거나 재검증에서 증상이 남았을 때 실제 오류 메시지(`stderr`)·출력·종료 코드(`exitCode`)·권한/오프라인 상태·반복 실패 이력을 자동 분석해 **① 명령어 오류 의심**, **② 환경·권한 차단(명령어 정상)**, **③ 다른 해결 방법 권장(원클릭 대체 적용)**, **④ 원인 미확정(수동 확인)**으로 근거와 함께 판별합니다. (`TS-47`, 총 123종)
@@ -96,18 +101,18 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 - **공식 GitHub Releases 최신 설치 · 포터블 파일 다운로드**:  
   [https://github.com/AhBiYout-all/AhBi_BaroFix/releases/latest](https://github.com/AhBiYout-all/AhBi_BaroFix/releases/latest)
 - **배포 파일명 (설치판 & 포터블)**:
-  - Electron 설치판: `AhBi_BaroFix-Setup-v0.39.0.exe` *(Windows NSIS Unpacked Multi-File 인스톨러)*
-  - Electron 포터블: `AhBi_BaroFix-Portable-v0.39.0.exe` *(무설치 단일 실행 파일)*
-  - Tauri v2 설치판: `AhBi_BaroFix-Tauri-Setup-v0.39.0.exe` *(WebView2 기반 초경량 NSIS 인스톨러)*
-  - Tauri v2 포터블: `AhBi_BaroFix-Tauri-Portable-v0.39.0.exe` *(WebView2 기반 초경량 단일 실행 파일)*
+  - Electron 설치판: `AhBi_BaroFix-Setup-v0.47.0.exe` *(Windows NSIS Unpacked Multi-File 인스톨러)*
+  - Electron 포터블: `AhBi_BaroFix-Portable-v0.47.0.exe` *(무설치 단일 실행 파일)*
+  - Tauri v2 설치판: `AhBi_BaroFix-Tauri-Setup-v0.47.0.exe` *(WebView2 기반 초경량 NSIS 인스톨러)*
+  - Tauri v2 포터블: `AhBi_BaroFix-Tauri-Portable-v0.47.0.exe` *(WebView2 기반 초경량 단일 실행 파일)*
 - **무인(자동) 설치 명령 옵션**:  
-  `AhBi_BaroFix-Setup-v0.39.0.exe /S` 또는 `AhBi_BaroFix-Tauri-Setup-v0.39.0.exe /S`
+  `AhBi_BaroFix-Setup-v0.47.0.exe /S` 또는 `AhBi_BaroFix-Tauri-Setup-v0.47.0.exe /S`
 
 ---
 
 ### 6. 버전정보
 - **앱 이름**: AhBi_BaroFix
-- **최신 버전**: `v0.39.0` (Semantic Versioning 2.0.0)
+- **최신 버전**: `v0.47.0` (Semantic Versioning 2.0.0)
 - **배포 형태**: Windows NSIS Setup 2종 + Single-File Portable 2종 (Electron / Tauri v2)
 - **자동 업데이트**: GitHub Releases API 실시간 SemVer 비교, 환경별(Setup/Portable) 자동 추천 및 데스크톱 인앱 PE 검증 자동 다운로드·설치 지원
 
@@ -133,6 +138,8 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 ---
 
 ### 9. 전체 업데이트 (이전 기록 포함 · 기능 개선 내역)
+- **v0.40.0**: 가정·사무용 고오탐지 예외 자동 등록 엔진(`autoRegisterFalsePositiveExceptions`) 및 규칙 확장(44종 → 50종: Defender 정의 지연·48시간 NDIS 경고·오프라인 하이브 CrashControl/TdrDelay·가정용 wscsvc/DNS 캐시 지연), `RealTime=false` 근거 기반 `Auto-Guard`, 관리 서랍 토글/`자동 등록됨` 배지/비우기 및 `TS-51`(총 134종) 단위 테스트 확장
+- **v0.39.1**: 심층 자가 점검 감사 패치 — 실패 진단 원시 오류 격리 및 단일 자리 Win32 코드(`Error 5`/`2`/`3`) 추출, 서버 백업 복원 인덱스 중복 제거·리비전 우선 병합·이동 샤드 정리, 백업 카드 오류 알림·클램핑·`Escape` 취소, 설정 모달 재오픈/이벤트 동기화·오류 배너 아이콘·타이머 정리·보증 기간 클램핑, Base64 패딩 보정 및 `TS-50`(총 131종) 단위 테스트 확장
 - **v0.39.0**: 가정·사무용 고(高)오탐지 자동 필터링 확장(35종 → 44종: CBS/Panther 로그, 이벤트 급증, 일시적 BITS, Hosts, WinHTTP 프록시, NlaSvc, 유휴 msiexec, 가정용 VSS/단발성 드라이버 경고), 연관 실제 오류·용량 부족·`critical` 등급 동반 시 자동 유지 보호(`Auto-Guard`), UI 배지·4종 리포트(CSV `GUARDED`) 연동 및 `TS-49`(총 128종) 단위 테스트 확장
 - **v0.38.0**: 전역 설정 모달(`SettingsModal`, 헤더·`Ctrl+Shift+P` 진입) 및 공용 매장 도장·담당자 사인 이미지 업로드/미리보기 컴포넌트(드래그 앤 드롭·PNG/JPG/WebP 검증·자동 압축·확대 `Escape`·A4 서명란 미리보기·출고 검수서 실시간 동기화) 신설 및 `TS-48`(총 125종) 단위 테스트 확장
 - **v0.37.0**: 해결 실패 원인 판별 · 판단 근거 엔진(실제 `exitCode`/`stderr`/`stdout`/반복 실패 수집 기반 명령어 오류 vs 환경·권한 차단 vs 다른 해결 방법 권장 4단계 분류 및 원클릭 대체 복구 추천) 및 `TS-47`(총 123종) 단위 테스트 확장
@@ -218,7 +225,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 ## 2️⃣ [HTML 편집 모드]
 
 > 구글 블로거 글쓰기 화면 상단 좌측의 **연필 아이콘 ➔ HTML 보기**로 전환한 뒤 아래 코드를 전체 복사하여 붙여넣기 하세요.  
-> **제목 입력란**에는 `[공식 배포] AhBi_BaroFix v0.39.0 - Windows 자동 오류 진단 및 182개 원클릭 복구 스위트` 를 입력하세요.
+> **제목 입력란**에는 `[공식 배포] AhBi_BaroFix v0.47.0 - Windows 자동 오류 진단 및 182개 원클릭 복구 스위트` 를 입력하세요.
 
 ```html
 <div style="font-family:'Pretendard','Malgun Gothic',-apple-system,BlinkMacSystemFont,sans-serif;max-width:860px;margin:0 auto;color:#1e293b;line-height:1.75;font-size:15px;">
@@ -226,10 +233,10 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   <!-- 1. 제목 배너 -->
   <div style="background:linear-gradient(135deg,#0f172a 0%,#1e1b4b 55%,#312e81 100%);color:#f8fafc;padding:28px 26px;border-radius:16px;margin-bottom:24px;box-shadow:0 12px 30px rgba(15,23,42,0.18);">
     <div style="display:inline-block;background:rgba(99,102,241,0.28);border:1px solid rgba(129,140,248,0.45);color:#c7d2fe;font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;letter-spacing:0.6px;margin-bottom:10px;">
-      OFFICIAL RELEASE · v0.39.0
+      OFFICIAL RELEASE · v0.47.0
     </div>
     <h1 style="margin:0 0 8px 0;font-size:24px;line-height:1.35;color:#ffffff;font-weight:800;">
-      AhBi_BaroFix v0.39.0 — Windows 자동 오류 진단 &amp; 182개 원클릭 복구 스위트
+      AhBi_BaroFix v0.47.0 — Windows 자동 오류 진단 &amp; 182개 원클릭 복구 스위트
     </h1>
     <p style="margin:0;color:#cbd5e1;font-size:14px;">
       Windows 10/11 실시간 환경과 WinPE · 멀티부팅 오프라인 환경까지 완벽 지원하는 통합 진단 및 자동 복구 도구
@@ -249,10 +256,15 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 
   <!-- 3. 업데이트 (최신 하이라이트) -->
   <h2 style="font-size:19px;color:#0f172a;border-left:4px solid #4f46e5;padding-left:12px;margin:26px 0 12px 0;">
-    2. 최신 업데이트 핵심 요약 (v0.39.0)
+    2. 최신 업데이트 핵심 요약 (v0.47.0)
   </h2>
   <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:18px 20px;margin-bottom:20px;">
     <ul style="margin:0;padding-left:20px;">
+      <li style="margin-bottom:8px;"><strong>전역 원클릭 대체 복구 알림 UI &amp; DISM/WMI 실패 대응·심층 감사 수정 (v0.47.0)</strong>: 자동 복구·DISM/WMI·최적화 작업 중 권한 오류(<code>0x80070005</code>·<code>Error 740</code>)나 실패가 발생하면 하단 상태 배너 위로 <strong>관리자 권한 재실행</strong>·<strong>1순위 대안 실행</strong>·CLI 명령 복사 패널을 자동 표시하며 스풀러 키(<code>fixPrintQueue</code>)·WMI 반환·실패 근거 격리를 정밀 보완했습니다(<code>TS-58</code>, 총 151종).</li>
+      <li style="margin-bottom:8px;"><strong>예외 관리 대화상자 중앙 서버 동기화 탭 &amp; DISM·WMI 고속 제외 진행/예상 시간 (v0.45.0~v0.46.0)</strong>: 관리 대화상자에 서버 IP·포트·세션 공유 키 설정/상태 탭을 신설하고, 심층 스캔 <code>DISM·WMI 고속 제외</code> 선택·진행 중 예상/단축 및 남은 시간을 실시간 표시합니다(<code>TS-56</code>~<code>TS-57</code>, 총 149종).</li>
+      <li style="margin-bottom:8px;"><strong>수동 예외 CRUD · Recharts 누적/TOP 10/Auto-Guard 차트 · 중앙 동기화 &amp; 원클릭 대안 복구 (v0.41.0~v0.44.0)</strong>: 오탐지 예외 관리 대화상자, 상시 <code>Auto-Guard</code> 요약 카드 및 <code>TOP 10</code> 차트, 기간 필터·CSV/PNG 저장·막대 클릭 이동, <code>/api/exceptions</code> 중앙 동기화 및 실패 카드·재검증 원클릭 관리자 승격/대체 복구 추천을 추가했습니다(<code>TS-52</code>~<code>TS-55</code>, 총 145종).</li>
+      <li style="margin-bottom:8px;"><strong>정밀 진단 고오탐지 예외 자동 등록 &amp; 규칙 확장 (v0.40.0)</strong>: 가정·사무용 오탐지 필터를 44종 → <strong>50종</strong>(<code>가정·사무용 권장</code> 44종 / <code>가정용 전용</code> 50종: 실시간 보호 정상 상태의 Defender 정의 지연, 48시간 NDIS 재설정 경고, 오프라인 하이브 CrashControl/TdrDelay, 가정용 wscsvc·DNS 캐시 지연 추가)으로 확장하고, <code>RealTime=false</code> 등 근거 문자열 기반 <code>Auto-Guard</code>와 안전한 고오탐지 항목 자동 등록(<code>자동 등록됨</code> 배지·토글·비우기)을 신설했습니다(<code>TS-51</code>, 총 134종).</li>
+      <li style="margin-bottom:8px;"><strong>심층 자가 점검 감사 · 백업 무결성 · 실패 진단 정밀화 및 설정 모달 동기화 (v0.39.1)</strong>: 실패 진단 성공 시 잔류 원시 오류를 즉시 비워 근거 혼선을 차단하고 <code>Error 5</code>/<code>Error 2</code>/<code>Error 3</code> 단일 자리 Win32 코드를 지원했습니다. 서버 백업 복원 시 인덱스 중복 제거·리비전 우선 병합·월별 이동 샤드 정리를 적용하고, 백업 카드 오류 알림·클램핑 배지·<code>Escape</code> 확인 취소, 설정 모달 재오픈/이벤트 동기화·오류 아이콘(<code>AlertCircle</code>)·타이머 정리·보증 기간 클램핑(<code>0~120</code>) 및 Base64 패딩 보정을 완료했습니다(<code>TS-50</code>, 총 131종).</li>
       <li style="margin-bottom:8px;"><strong>가정·사무용 고(高)오탐지 자동 필터링 확장 &amp; 연관 오류 자동 보호(<code>Auto-Guard</code>) (v0.39.0)</strong>: 오탐지율이 높은 9종(CBS/Panther 로그, DCOM 등 이벤트 급증, 일시적 BITS, 광고 차단·사내망 Hosts, WinHTTP 프록시, NlaSvc 일시 중지, 유휴 msiexec, 가정용 VSS/단발성 드라이버 경고)을 추가해 총 <strong>44종</strong>(<code>가정·사무용 권장</code> 40종 / <code>가정용 전용</code> 44종)으로 확장하고, 실제 WU 오류·DNS 실패·BSOD·용량 부족·<code>critical</code> 등급 동반 시 자동으로 보호 유지합니다(<code>TS-49</code>, 총 128종).</li>
       <li style="margin-bottom:8px;"><strong>전역 설정 모달 &amp; 공용 매장 도장·담당자 사인 업로드/미리보기 컴포넌트 (v0.38.0)</strong>: 상단 헤더 <strong>설정</strong> 버튼 및 <code>Ctrl+Shift+P</code>에서 열 수 있는 설정 모달(<code>매장 · 서명</code> / <code>일반</code>)을 신설하고, 드래그 앤 드롭·PNG/JPG/WebP(최대 5MB) 검증·자동 압축·용량(KB) 표시·확대 미리보기(<code>Escape</code> 닫기)·A4 서명란 인쇄 미리보기를 지원하는 공용 업로더를 출고 검수서와 실시간 양방향 동기화했습니다(<code>TS-48</code>, 총 125종).</li>
       <li style="margin-bottom:8px;"><strong>해결 실패 원인 판별 · 판단 근거 엔진 &amp; 대체 복구 추천 (v0.37.0)</strong>: 복구 명령 실패 또는 재검증 미해결 시 실제 <code>exitCode</code>·<code>stderr</code>·출력·권한/오프라인 상태·반복 실패 횟수를 분석해 <strong>명령어 오류 의심</strong> / <strong>환경·권한 차단</strong> / <strong>다른 해결 방법 권장(원클릭 대체 적용)</strong> / <strong>원인 미확정</strong>으로 근거와 함께 판별합니다(<code>TS-47</code>, 총 123종).</li>
@@ -316,7 +328,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   </h2>
   <div style="background:#0f172a;border:1px solid #334155;border-radius:14px;padding:18px;color:#e2e8f0;margin-bottom:20px;">
     <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1e293b;padding-bottom:10px;margin-bottom:14px;font-size:12px;">
-      <span style="font-weight:800;color:#ffffff;">AhBi_BaroFix v0.39.0 — Auto-Diagnostics &amp; One-Click Fix Suite</span>
+      <span style="font-weight:800;color:#ffffff;">AhBi_BaroFix v0.47.0 — Auto-Diagnostics &amp; One-Click Fix Suite</span>
       <span style="background:#10b981;color:#022c22;font-weight:700;padding:2px 8px;border-radius:6px;font-size:11px;">ADMIN READY · WinPE/Live</span>
     </div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;font-size:12px;">
@@ -351,8 +363,8 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
       AhBi_BaroFix Setup &amp; Portable 다운로드 (GitHub Releases)
     </a>
     <p style="margin:12px 0 0 0;font-size:12px;color:#475569;">
-      설치판: <code>AhBi_BaroFix-Setup-v0.39.0.exe</code> · <code>AhBi_BaroFix-Tauri-Setup-v0.39.0.exe</code> (무인 설치 <code>/S</code>)<br/>
-      포터블: <code>AhBi_BaroFix-Portable-v0.39.0.exe</code> · <code>AhBi_BaroFix-Tauri-Portable-v0.39.0.exe</code>
+      설치판: <code>AhBi_BaroFix-Setup-v0.47.0.exe</code> · <code>AhBi_BaroFix-Tauri-Setup-v0.47.0.exe</code> (무인 설치 <code>/S</code>)<br/>
+      포터블: <code>AhBi_BaroFix-Portable-v0.47.0.exe</code> · <code>AhBi_BaroFix-Tauri-Portable-v0.47.0.exe</code>
     </p>
   </div>
 
@@ -368,7 +380,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
       </tr>
       <tr>
         <th style="text-align:left;padding:10px 12px;border:1px solid #e2e8f0;">현재 버전</th>
-        <td style="padding:10px 12px;border:1px solid #e2e8f0;"><strong>v0.39.0</strong> (SemVer 2.0.0)</td>
+        <td style="padding:10px 12px;border:1px solid #e2e8f0;"><strong>v0.47.0</strong> (SemVer 2.0.0)</td>
       </tr>
       <tr style="background:#f8fafc;">
         <th style="text-align:left;padding:10px 12px;border:1px solid #e2e8f0;">패키징 방식</th>
@@ -413,6 +425,8 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   </h2>
   <div style="border:1px solid #e2e8f0;border-radius:12px;padding:16px 20px;margin-bottom:22px;font-size:14px;">
     <ul style="margin:0;padding-left:20px;">
+      <li style="margin-bottom:8px;"><strong>v0.40.0</strong> — 가정·사무용 고오탐지 예외 자동 등록 엔진(<code>autoRegisterFalsePositiveExceptions</code>) 및 규칙 확장(44종 → 50종: Defender 정의 지연·48시간 NDIS 경고·오프라인 하이브 CrashControl/TdrDelay·가정용 wscsvc/DNS 캐시 지연), <code>RealTime=false</code> 근거 기반 <code>Auto-Guard</code>, 관리 서랍 토글/<code>자동 등록됨</code> 배지/비우기 및 <code>TS-51</code>(총 134종) 단위 테스트 확장</li>
+      <li style="margin-bottom:8px;"><strong>v0.39.1</strong> — 심층 자가 점검 감사 패치: 실패 진단 원시 오류 격리 및 단일 자리 Win32 코드(<code>Error 5</code>/<code>2</code>/<code>3</code>) 추출, 서버 백업 복원 인덱스 중복 제거·리비전 우선 병합·이동 샤드 정리, 백업 카드 오류 알림·클램핑·<code>Escape</code> 취소, 설정 모달 재오픈/이벤트 동기화·오류 배너 아이콘·타이머 정리·보증 기간 클램핑, Base64 패딩 보정 및 <code>TS-50</code>(총 131종) 단위 테스트 확장</li>
       <li style="margin-bottom:8px;"><strong>v0.39.0</strong> — 가정·사무용 고(高)오탐지 자동 필터링 확장(35종 → 44종: CBS/Panther 로그, 이벤트 급증, 일시적 BITS, Hosts, WinHTTP 프록시, NlaSvc, 유휴 msiexec, 가정용 VSS/단발성 드라이버 경고), 연관 실제 오류·용량 부족·<code>critical</code> 등급 동반 시 자동 유지 보호(<code>Auto-Guard</code>), UI 배지·4종 리포트(CSV <code>GUARDED</code>) 연동 및 <code>TS-49</code>(총 128종) 단위 테스트 확장</li>
       <li style="margin-bottom:8px;"><strong>v0.38.0</strong> — 전역 설정 모달(<code>SettingsModal</code>, 헤더·<code>Ctrl+Shift+P</code> 진입) 및 공용 매장 도장·담당자 사인 이미지 업로드/미리보기 컴포넌트(드래그 앤 드롭·PNG/JPG/WebP 검증·자동 압축·확대 <code>Escape</code>·A4 서명란 미리보기·출고 검수서 실시간 동기화) 신설 및 <code>TS-48</code>(총 125종) 단위 테스트 확장</li>
       <li style="margin-bottom:8px;"><strong>v0.37.0</strong> — 해결 실패 원인 판별 · 판단 근거 엔진(실제 <code>exitCode</code>/<code>stderr</code>/<code>stdout</code>/반복 실패 수집 기반 명령어 오류 vs 환경·권한 차단 vs 다른 해결 방법 권장 4단계 분류 및 원클릭 대체 복구 추천) 및 <code>TS-47</code>(총 123종) 단위 테스트 확장</li>

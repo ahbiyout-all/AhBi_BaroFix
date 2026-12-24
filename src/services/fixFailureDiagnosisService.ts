@@ -71,6 +71,8 @@ export interface FixFailureDiagnosis {
   nextActionKo: string;
   nextActionEn: string;
   alternativeFixKeys: AlternativeFixSuggestion[];
+  recommendedNextFixKey: string | null;
+  elevationRecommended: boolean;
   attemptCount: number;
 }
 
@@ -83,7 +85,7 @@ let lastRawCommandFailure: RawCommandFailureCapture | null = null;
  * Curated fallback / alternative fix strategies per fixKey.
  * Every referenced key is verified to exist inside FIX_COMMAND_CATALOG.
  */
-const ALTERNATIVE_FIX_MAP: Record<string, AlternativeFixSuggestion[]> = {
+export const ALTERNATIVE_FIX_MAP: Record<string, AlternativeFixSuggestion[]> = {
   fixWindowsUpdate: [
     {
       fixKey: 'clearWUDataStore',
@@ -150,6 +152,287 @@ const ALTERNATIVE_FIX_MAP: Record<string, AlternativeFixSuggestion[]> = {
       fixKey: 'deletePendingXml',
       reasonKo: '보류 중인 재부팅/업데이트 잠금 제거 후 DISM을 다시 실행하세요.',
       reasonEn: 'Remove pending servicing locks before re-running DISM.'
+    },
+    {
+      fixKey: 'sfc',
+      reasonKo: 'DISM 저장소 복구 대신 SFC 시스템 파일 무결성 검사·복구부터 우선 적용해 보세요.',
+      reasonEn: 'Run SFC system file integrity repair first when DISM online servicing is blocked.'
+    }
+  ],
+  resetWMI: [
+    {
+      fixKey: 'repairServices',
+      reasonKo: 'winmgmt 서비스 의존성(RPC/DCOM/Update)이 중단된 경우 필수 서비스 재정비를 먼저 실행하세요.',
+      reasonEn: 'Repair core service dependencies before resetting the WMI repository.'
+    },
+    {
+      fixKey: 'sfc',
+      reasonKo: 'WMI 바이너리·MOF 손상 여부를 확인하려면 SFC 시스템 파일 복구를 병행하세요.',
+      reasonEn: 'Check and restore damaged WMI binaries/MOF files using SFC.'
+    },
+    {
+      fixKey: 'dism',
+      reasonKo: '시스템 저장소 손상으로 WMI 재등록이 실패하면 DISM 구성 요소 복구를 선행하세요.',
+      reasonEn: 'Repair component store corruption with DISM if WMI rebuild fails.'
+    }
+  ],
+  masterRepair: [
+    {
+      fixKey: 'deletePendingXml',
+      reasonKo: '마스터 복합 복구(SFC+DISM)가 보류 잠금에 막히면 pending.xml 정리를 우선 실행하세요.',
+      reasonEn: 'Clear pending.xml locks first if master repair (SFC+DISM) is blocked.'
+    },
+    {
+      fixKey: 'fixWindowsUpdate',
+      reasonKo: 'DISM 복구 소스 통신이 실패할 때 Windows Update 서비스를 초기화하세요.',
+      reasonEn: 'Reset Windows Update services when DISM cannot fetch repair sources.'
+    },
+    {
+      fixKey: 'sfc',
+      reasonKo: 'DISM 구간에서 실패한 경우 경량 SFC 단독 실행으로 보호 파일부터 복구하세요.',
+      reasonEn: 'Run standalone SFC first if the combined DISM pass fails.'
+    }
+  ],
+  repairServices: [
+    {
+      fixKey: 'fixWindowsUpdate',
+      reasonKo: '서비스 복구가 부분 차단되면 Windows Update 서비스 스택을 개별 초기화하세요.',
+      reasonEn: 'Reset the Windows Update service stack directly if bulk service repair fails.'
+    },
+    {
+      fixKey: 'resetWMI',
+      reasonKo: '서비스 상태 조회 자체가 실패하면 WMI 저장소 손상을 먼저 복구하세요.',
+      reasonEn: 'Reset the WMI repository if service enumeration or control fails.'
+    },
+    {
+      fixKey: 'sfc',
+      reasonKo: '서비스 실행 파일/DLL 손상 시 SFC 복구를 적용하세요.',
+      reasonEn: 'Run SFC if underlying service binaries are damaged.'
+    }
+  ],
+  updateReset: [
+    {
+      fixKey: 'clearWUCache',
+      reasonKo: '전체 업데이트 초기화가 막히면 다운로드 캐시 폴더만 안전하게 비워보세요.',
+      reasonEn: 'Clear the update download cache safely if full reset fails.'
+    },
+    {
+      fixKey: 'clearCatroot2',
+      reasonKo: '카탈로그 서명 오류 시 catroot2 폴더를 초기화하세요.',
+      reasonEn: 'Reset catroot2 if signature validation fails.'
+    },
+    {
+      fixKey: 'dism',
+      reasonKo: '구성 요소 저장소 손상으로 업데이트가 중단되면 DISM 복구로 전환하세요.',
+      reasonEn: 'Run DISM component store repair if servicing stack corruption blocks updates.'
+    }
+  ],
+  clearWUCache: [
+    {
+      fixKey: 'clearWUDataStore',
+      reasonKo: '부분 캐시 삭제가 잠겨 있으면 SoftwareDistribution 전체 이름 변경·초기화를 시도하세요.',
+      reasonEn: 'Try full SoftwareDistribution reset if targeted cache deletion is locked.'
+    },
+    {
+      fixKey: 'clearBitsQueue',
+      reasonKo: 'BITS 전송 작업이 파일을 점유 중인 경우 대기열을 먼저 비우세요.',
+      reasonEn: 'Flush active BITS transfer jobs holding file locks.'
+    },
+    {
+      fixKey: 'deletePendingXml',
+      reasonKo: '재부팅 대기 잠금(pending.xml) 제거 후 다시 정리하세요.',
+      reasonEn: 'Remove pending servicing lock before retrying.'
+    }
+  ],
+  clearCatroot2: [
+    {
+      fixKey: 'fixWindowsUpdate',
+      reasonKo: 'cryptsvc/wuauserv 서비스 점유로 catroot2 접근이 거부되면 서비스 스택부터 초기화하세요.',
+      reasonEn: 'Reset update services first if CryptSvc locks catroot2.'
+    },
+    {
+      fixKey: 'dism',
+      reasonKo: 'CBS 패키지 손상이 동반된 경우 DISM 이미지 복구로 전환하세요.',
+      reasonEn: 'Escalate to DISM component store repair for package catalog damage.'
+    },
+    {
+      fixKey: 'sfc',
+      reasonKo: '암호화 서비스 시스템 파일 손상 점검을 위해 SFC를 실행하세요.',
+      reasonEn: 'Run SFC to check Cryptographic Services binaries.'
+    }
+  ],
+  clearBitsQueue: [
+    {
+      fixKey: 'fixWindowsUpdate',
+      reasonKo: 'BITS 서비스 재시작·초기화와 함께 업데이트 엔진을 재정비하세요.',
+      reasonEn: 'Reset Windows Update services alongside BITS recovery.'
+    },
+    {
+      fixKey: 'clearWUDataStore',
+      reasonKo: 'SoftwareDistribution 저장소를 초기화해 큐 잔여 잠금을 제거하세요.',
+      reasonEn: 'Reset SoftwareDistribution datastore to clear lingering queue locks.'
+    }
+  ],
+  fixWinRE: [
+    {
+      fixKey: 'dism',
+      reasonKo: 'WinRE 복구 이미지 연결이 실패하면 DISM 온라인 이미지 정리를 먼저 실행하세요.',
+      reasonEn: 'Repair the online Windows image with DISM if WinRE provisioning fails.'
+    },
+    {
+      fixKey: 'sfc',
+      reasonKo: 'ReAgentc 관련 시스템 파일 누락·손상 여부를 SFC로 확인하세요.',
+      reasonEn: 'Verify ReAgentc system files via SFC.'
+    },
+    {
+      fixKey: 'repairServices',
+      reasonKo: '디스크·볼륨 서비스 의존성을 재정비한 뒤 WinRE 등록을 다시 시도하세요.',
+      reasonEn: 'Repair core services before re-registering WinRE.'
+    }
+  ],
+  fixDeliveryOpt: [
+    {
+      fixKey: 'clearDeliveryOptCache',
+      reasonKo: '배달 최적화 서비스 복구가 막히면 손상된 P2P 캐시 파일부터 비워보세요.',
+      reasonEn: 'Clear corrupted Delivery Optimization cache files first.'
+    },
+    {
+      fixKey: 'fixWindowsUpdate',
+      reasonKo: 'Windows Update 연계 정책·서비스 스택을 함께 초기화하세요.',
+      reasonEn: 'Reset linked Windows Update services.'
+    },
+    {
+      fixKey: 'repairServices',
+      reasonKo: 'dosvc/wuauserv 기본 서비스 구동 상태를 복구하세요.',
+      reasonEn: 'Repair core Windows services before retrying Delivery Optimization.'
+    }
+  ],
+  clearDeliveryOptCache: [
+    {
+      fixKey: 'fixDeliveryOpt',
+      reasonKo: '파일 점유로 삭제가 실패하면 배달 최적화 서비스 상태부터 재설정하세요.',
+      reasonEn: 'Reset Delivery Optimization configuration before clearing cache.'
+    },
+    {
+      fixKey: 'clearWUCache',
+      reasonKo: '일반 Windows Update 다운로드 캐시 정리로 전환하세요.',
+      reasonEn: 'Fall back to standard Windows Update cache cleanup.'
+    }
+  ],
+  deliveryOptimization: [
+    {
+      fixKey: 'fixDeliveryOpt',
+      reasonKo: '배달 최적화 정책 최적화가 거부되면 서비스·레지스트리 기본 복구를 먼저 실행하세요.',
+      reasonEn: 'Run Delivery Optimization service repair before applying tuning.'
+    },
+    {
+      fixKey: 'clearDeliveryOptCache',
+      reasonKo: '누적된 배달 최적화 캐시 손상을 먼저 제거하세요.',
+      reasonEn: 'Clear stale Delivery Optimization cache files first.'
+    }
+  ],
+  resetPerfCounters: [
+    {
+      fixKey: 'rebuildPerfCounters',
+      reasonKo: '단순 카운터 초기화로 실패하면 레지스트리 기반 전체 성능 카운터 재구축(lodctr)을 실행하세요.',
+      reasonEn: 'Perform a full performance counter rebuild (lodctr) when reset fails.'
+    },
+    {
+      fixKey: 'resetWMI',
+      reasonKo: 'WMI 성능 클래스 동기화 손상이 원인일 수 있으므로 WMI 저장소를 초기화하세요.',
+      reasonEn: 'Reset WMI repository when performance class sync fails.'
+    },
+    {
+      fixKey: 'sfc',
+      reasonKo: '시스템 성능 라이브러리 파일 손상을 SFC로 점검하세요.',
+      reasonEn: 'Check performance library binaries with SFC.'
+    }
+  ],
+  rebuildPerfCounters: [
+    {
+      fixKey: 'resetPerfCounters',
+      reasonKo: '전체 재구축이 차단되면 기본 성능 카운터 재동기화만 먼저 적용하세요.',
+      reasonEn: 'Try lightweight counter resync when full rebuild is blocked.'
+    },
+    {
+      fixKey: 'resetWMI',
+      reasonKo: 'WMI 성능 어댑터(wmiapsrv) 연동을 초기화하세요.',
+      reasonEn: 'Reset WMI repository to repair performance provider bindings.'
+    },
+    {
+      fixKey: 'dism',
+      reasonKo: '기본 성능 카운터 INI 원본이 손상된 경우 DISM으로 OS 저장소를 복구하세요.',
+      reasonEn: 'Restore base OS counter templates via DISM.'
+    }
+  ],
+  netReset: [
+    {
+      fixKey: 'resetNetwork',
+      reasonKo: '네트워크 스택 일괄 복구가 막히면 Winsock/TCP-IP 표준 초기화를 단독 실행하세요.',
+      reasonEn: 'Run focused Winsock/TCP-IP reset if composite network reset fails.'
+    },
+    {
+      fixKey: 'flushDNS',
+      reasonKo: 'DNS 해석기 캐시 정리부터 가볍게 적용해 통신 경로를 확보하세요.',
+      reasonEn: 'Apply lightweight DNS resolver flush first.'
+    },
+    {
+      fixKey: 'restartNetAdapters',
+      reasonKo: '네트워크 어댑터 드라이버 일시 정지 해제를 실행하세요.',
+      reasonEn: 'Restart stuck network interface adapters.'
+    }
+  ],
+  winPurify: [
+    {
+      fixKey: 'clearTemp',
+      reasonKo: 'Cleanmgr 실행이 막히면 사용자·시스템 Temp 임시 폴더 직접 정리로 대체하세요.',
+      reasonEn: 'Clean Temp folders directly when Cleanmgr fails.'
+    },
+    {
+      fixKey: 'clearWUCache',
+      reasonKo: '대용량 업데이트 다운로드 캐시만 안전하게 비워 용량을 확보하세요.',
+      reasonEn: 'Reclaim space safely via Windows Update cache cleanup.'
+    },
+    {
+      fixKey: 'clearWER',
+      reasonKo: '오류 보고서 아카이브/큐를 정리해 시스템 여유 공간을 확보하세요.',
+      reasonEn: 'Purge Windows Error Reporting archives to free disk space.'
+    }
+  ],
+  ultimatePower: [
+    {
+      fixKey: 'enableUltimatePerformance',
+      reasonKo: '최고 성능 전원 구성표 활성화 전용 명령으로 다시 적용해 보세요.',
+      reasonEn: 'Retry using the dedicated Ultimate Performance activation command.'
+    },
+    {
+      fixKey: 'resetPowerPlans',
+      reasonKo: '전원 스키마 GUID 손상 시 전원 계획을 기본값으로 초기화한 뒤 재적용하세요.',
+      reasonEn: 'Reset corrupted power schemes before reapplying performance plans.'
+    }
+  ],
+  enableUltimatePerformance: [
+    {
+      fixKey: 'ultimatePower',
+      reasonKo: '표준 최고 성능 전원 최적화 대안 경로를 시도하세요.',
+      reasonEn: 'Try the alternative Ultimate Power optimization path.'
+    },
+    {
+      fixKey: 'resetPowerPlans',
+      reasonKo: '전원 스키마 손상이나 그룹 정책 충돌을 풀기 위해 전원 계획을 초기화하세요.',
+      reasonEn: 'Restore default power schemes if GUID duplication is blocked.'
+    }
+  ],
+  resetPowerPlans: [
+    {
+      fixKey: 'ultimatePower',
+      reasonKo: '전원 계획 재설정 후 최고 성능 전원 구성을 직접 활성화하세요.',
+      reasonEn: 'Activate Ultimate Performance directly as an alternative.'
+    },
+    {
+      fixKey: 'disableHibernation',
+      reasonKo: '최대 절전 모드(hiberfil.sys) 잠금으로 전원 변경이 막힐 때 비활성화로 해제하세요.',
+      reasonEn: 'Disable hibernation locks interfering with power plan changes.'
     }
   ],
   flushDNS: [
@@ -205,7 +488,7 @@ const ALTERNATIVE_FIX_MAP: Record<string, AlternativeFixSuggestion[]> = {
   ],
   fixPrintSpooler: [
     {
-      fixKey: 'clearPrintQueue',
+      fixKey: 'fixPrintQueue',
       reasonKo: '스풀러 재시작만으로 안 될 때 손상된 인쇄 대기열 파일을 먼저 비우세요.',
       reasonEn: 'Purge stuck spool files if restarting the spooler does not clear jobs.'
     },
@@ -379,7 +662,7 @@ export const extractDiagnosticErrorCode = (text: string): string | null => {
   if (!text) return null;
   const hresult = text.match(/\b0x[0-9a-fA-F]{8}\b/);
   if (hresult) return hresult[0].toLowerCase();
-  const dismErr = text.match(/\b(?:Error|오류)\s*[:#]?\s*(\d{2,5})\b/i);
+  const dismErr = text.match(/(?:^|[^A-Za-z0-9_])(?:Error|오류)\s*[:#]?\s*([1-9]\d{0,4})\b/i);
   if (dismErr) return `Error ${dismErr[1]}`;
   const psCat = text.match(/\b(ParserError|CommandNotFoundException|UnauthorizedAccessException|ParameterNotFound|NamedParameterNotFound|MethodInvocationException|NullReferenceException|TypeNotFound)\b/i);
   if (psCat) return psCat[1];
@@ -397,6 +680,33 @@ export const getAlternativeFixesForKey = (
     if (!FIX_COMMAND_CATALOG[item.fixKey]) return false;
     if (isOfflineTarget && !isFixSupportedOffline(item.fixKey)) return false;
     return true;
+  });
+};
+
+export interface AlternativeFixPlanStep extends AlternativeFixSuggestion {
+  priority: number;
+  labelKo: string;
+  labelEn: string;
+  offlineSupported: boolean;
+}
+
+/**
+ * Returns an ordered step-by-step alternative remediation plan enriched with
+ * catalog display labels and offline compatibility flags.
+ */
+export const getAlternativeFixPlan = (
+  fixKey: string,
+  isOfflineTarget = false
+): AlternativeFixPlanStep[] => {
+  return getAlternativeFixesForKey(fixKey, isOfflineTarget).map((item, idx) => {
+    const spec = FIX_COMMAND_CATALOG[item.fixKey];
+    return {
+      ...item,
+      priority: idx + 1,
+      labelKo: spec ? spec.loadingKo.replace(/\.\.\.$/, '') : item.fixKey,
+      labelEn: spec ? spec.loadingEn.replace(/\.\.\.$/, '') : item.fixKey,
+      offlineSupported: isFixSupportedOffline(item.fixKey)
+    };
   });
 };
 
@@ -452,9 +762,27 @@ export const getFixExecutionFailure = (fixKey: string): FixExecutionFailureRecor
   return failureRecords.get(fixKey) || null;
 };
 
+export const getLatestFixExecutionFailure = (maxAgeMs?: number): FixExecutionFailureRecord | null => {
+  const now = Date.now();
+  let latest: FixExecutionFailureRecord | null = null;
+  for (const rec of failureRecords.values()) {
+    if (typeof maxAgeMs === 'number' && maxAgeMs > 0) {
+      const ts = Date.parse(rec.timestamp);
+      if (Number.isFinite(ts) && now - ts > maxAgeMs) {
+        continue;
+      }
+    }
+    if (!latest || rec.timestamp >= latest.timestamp) {
+      latest = rec;
+    }
+  }
+  return latest;
+};
+
 export const clearFixExecutionFailure = (fixKey: string): void => {
   failureRecords.delete(fixKey);
   attemptCounters.delete(fixKey);
+  lastRawCommandFailure = null;
 };
 
 export const listFixExecutionFailures = (): FixExecutionFailureRecord[] => {
@@ -558,6 +886,8 @@ export const diagnoseFixFailure = (input: FixFailureDiagnosisInput): FixFailureD
           ? 'Do not repeat the same fix; try the recommended alternative fixes below.'
           : 'Instead of repeating the same command, open the troubleshooting guide or escalate to deeper repair.',
       alternativeFixKeys: alternatives,
+      recommendedNextFixKey: alternatives[0]?.fixKey || null,
+      elevationRecommended: false,
       attemptCount
     };
   }
@@ -588,6 +918,8 @@ export const diagnoseFixFailure = (input: FixFailureDiagnosisInput): FixFailureD
         nextActionEn:
           'Inspect and correct the script syntax/options in Preview, or switch to a recommended alternative fix.',
         alternativeFixKeys: alternatives,
+        recommendedNextFixKey: alternatives[0]?.fixKey || null,
+        elevationRecommended: false,
         attemptCount
       };
     }
@@ -612,6 +944,8 @@ export const diagnoseFixFailure = (input: FixFailureDiagnosisInput): FixFailureD
       nextActionKo: '관련 가이드 마법사 또는 수동 해결 절차를 이용하세요.',
       nextActionEn: 'Use the matched troubleshooting guide or manual procedure.',
       alternativeFixKeys: alternatives,
+      recommendedNextFixKey: alternatives[0]?.fixKey || null,
+      elevationRecommended: false,
       attemptCount
     };
   }
@@ -646,6 +980,8 @@ export const diagnoseFixFailure = (input: FixFailureDiagnosisInput): FixFailureD
             ? 'Run the recommended prerequisite/alternative fixes below first.'
             : 'Escalate to offline WinPE repair or storage/hardware diagnostics.',
         alternativeFixKeys: alternatives,
+        recommendedNextFixKey: alternatives[0]?.fixKey || null,
+        elevationRecommended: false,
         attemptCount
       };
     }
@@ -691,6 +1027,12 @@ export const diagnoseFixFailure = (input: FixFailureDiagnosisInput): FixFailureD
           'Clear the permission/lock/policy/offline blocker first, then retry the same fix.' +
           (attemptCount >= 2 ? ' (If it persists, try Safe Mode or an alternative method.)' : ''),
         alternativeFixKeys: alternatives,
+        recommendedNextFixKey:
+          attemptCount >= 2 && alternatives.length > 0 ? alternatives[0].fixKey : null,
+        elevationRecommended:
+          input.isAdmin === false ||
+          pat.code === '0x80070005' ||
+          /\b(Error:\s*740|오류:\s*740|requires elevation|관리자 권한이 필요)\b/i.test(combinedText),
         attemptCount
       };
     }
@@ -726,6 +1068,8 @@ export const diagnoseFixFailure = (input: FixFailureDiagnosisInput): FixFailureD
           ? 'Restart the app as Administrator and retry this fix.'
           : 'Boot into the target Windows installation or pick an offline-supported fix.',
       alternativeFixKeys: alternatives,
+      recommendedNextFixKey: null,
+      elevationRecommended: input.isAdmin === false,
       attemptCount
     };
   }
@@ -757,6 +1101,8 @@ export const diagnoseFixFailure = (input: FixFailureDiagnosisInput): FixFailureD
           ? 'Try an alternative fix below or run the script in elevated PowerShell to inspect details.'
           : 'Copy and run the script in elevated PowerShell to reveal full diagnostic output.',
       alternativeFixKeys: alternatives,
+      recommendedNextFixKey: alternatives[0]?.fixKey || null,
+      elevationRecommended: false,
       attemptCount
     };
   }
@@ -785,6 +1131,337 @@ export const diagnoseFixFailure = (input: FixFailureDiagnosisInput): FixFailureD
     nextActionKo: '명령어를 복사해 관리자 PowerShell에서 테스트하거나, 아래 대체 복구/가이드를 확인하세요.',
     nextActionEn: 'Copy and test in elevated PowerShell, or review the suggested alternatives/guide.',
     alternativeFixKeys: alternatives,
+    recommendedNextFixKey: alternatives[0]?.fixKey || null,
+    elevationRecommended: false,
     attemptCount
   };
 };
+
+export interface OneClickRecoveryManualStep {
+  titleKo: string;
+  titleEn: string;
+  command?: string;
+  noteKo: string;
+  noteEn: string;
+}
+
+export interface OneClickRecoveryGuide {
+  fixKey: string;
+  diagnosis: FixFailureDiagnosis;
+  isPermissionError: boolean;
+  isDismOrWmiTask: boolean;
+  categoryLabelKo: string;
+  categoryLabelEn: string;
+  summaryKo: string;
+  summaryEn: string;
+  alternatives: AlternativeFixPlanStep[];
+  manualSteps: OneClickRecoveryManualStep[];
+}
+
+const DISM_WMI_OPT_FIX_KEYS = new Set<string>([
+  'dism',
+  'sfc',
+  'resetWMI',
+  'masterRepair',
+  'repairServices',
+  'fixWinRE',
+  'updateReset',
+  'clearWUCache',
+  'clearCatroot2',
+  'clearWUDataStore',
+  'clearBitsQueue',
+  'fixDeliveryOpt',
+  'clearDeliveryOptCache',
+  'deliveryOptimization',
+  'resetPerfCounters',
+  'rebuildPerfCounters',
+  'winPurify',
+  'ultimatePower',
+  'enableUltimatePerformance',
+  'resetPowerPlans'
+]);
+
+const BATCH_FALLBACK_ALTERNATIVE_KEYS: AlternativeFixSuggestion[] = [
+  {
+    fixKey: 'dism',
+    reasonKo: '핵심 구성 요소 저장소(DISM) 복구를 단독으로 먼저 실행해 연쇄 실패 원인을 제거하세요.',
+    reasonEn: 'Run standalone DISM RestoreHealth first to resolve cascading repair errors.'
+  },
+  {
+    fixKey: 'sfc',
+    reasonKo: '시스템 보호 파일(SFC) 무결성 검사·복구를 단독 실행하세요.',
+    reasonEn: 'Run standalone SFC integrity repair for damaged system files.'
+  },
+  {
+    fixKey: 'resetWMI',
+    reasonKo: '서비스·시스템 정보 조회 자체가 실패할 때 WMI 저장소를 초기화하세요.',
+    reasonEn: 'Reset the WMI repository if system probing or service control fails.'
+  },
+  {
+    fixKey: 'fixWindowsUpdate',
+    reasonKo: 'Windows Update 서비스 스택과 캐시 잠금을 우선 재정비하세요.',
+    reasonEn: 'Reset Windows Update services and clear servicing locks.'
+  }
+];
+
+export interface BuildOneClickRecoveryGuideInput {
+  fixKey?: string;
+  title?: string;
+  message?: string;
+  error?: string;
+  output?: string;
+  exitCode?: number | null;
+  isAdmin?: boolean | null;
+  isWinPE?: boolean;
+  isOfflineTarget?: boolean;
+  targetDrive?: string;
+  record?: FixExecutionFailureRecord | null;
+}
+
+/**
+ * Builds a complete, actionable one-click recovery guide payload for global
+ * error notifications (auto-repair, DISM/WMI optimization, and permission failures).
+ */
+export const buildOneClickRecoveryGuide = (
+  input: BuildOneClickRecoveryGuideInput
+): OneClickRecoveryGuide => {
+  const effectiveRecord =
+    input.record !== undefined
+      ? input.record
+      : input.fixKey
+      ? getFixExecutionFailure(input.fixKey)
+      : getLatestFixExecutionFailure(10 * 60 * 1000);
+
+  const effectiveFixKey = input.fixKey || effectiveRecord?.fixKey || '';
+  const mergedError = sanitizeEvidenceText(
+    [input.error, effectiveRecord?.error, input.message].filter(Boolean).join(' · '),
+    700
+  );
+  const mergedOutput = sanitizeEvidenceText(input.output || effectiveRecord?.output || '', 600);
+  const effectiveIsAdmin = input.isAdmin ?? effectiveRecord?.isAdmin ?? null;
+  const effectiveIsWinPE = Boolean(input.isWinPE ?? effectiveRecord?.isWinPE);
+  const effectiveIsOffline = Boolean(input.isOfflineTarget ?? effectiveRecord?.isOfflineTarget);
+  const effectiveDrive = input.targetDrive || effectiveRecord?.targetDrive;
+
+  const diagnosis = diagnoseFixFailure({
+    fixKey: effectiveFixKey || 'auto_repair',
+    error: mergedError,
+    output: mergedOutput,
+    exitCode: input.exitCode ?? effectiveRecord?.exitCode ?? null,
+    commandText: effectiveRecord?.commandText,
+    shell: effectiveRecord?.shell,
+    isAdmin: effectiveIsAdmin,
+    isWinPE: effectiveIsWinPE,
+    isOfflineTarget: effectiveIsOffline,
+    targetDrive: effectiveDrive,
+    attemptCount: effectiveRecord?.attemptCount ?? 1,
+    fallbackReason: input.title
+  });
+
+  const combinedText = `${effectiveFixKey} ${input.title || ''} ${input.message || ''} ${mergedError} ${mergedOutput}`;
+
+  const isPermissionError =
+    diagnosis.elevationRecommended ||
+    diagnosis.matchedCode === '0x80070005' ||
+    diagnosis.matchedCode === 'Error 740' ||
+    effectiveIsAdmin === false ||
+    /\b(0x80070005|E_ACCESSDENIED|Access is denied|UnauthorizedAccessException|requires elevation|Error:\s*740|Error\s*740|오류:\s*740|오류\s*5|Error\s*5|액세스가 거부|관리자 권한|권한 부족)\b/i.test(
+      combinedText
+    );
+
+  const isWmiRelated =
+    effectiveFixKey === 'resetWMI' ||
+    effectiveFixKey === 'resetPerfCounters' ||
+    effectiveFixKey === 'rebuildPerfCounters' ||
+    /\b(wmi|winmgmt|wbem|root\\cimv2|repository|성능 카운터|perf\s*counter|lodctr)\b/i.test(combinedText);
+
+  const isDismRelated =
+    effectiveFixKey === 'dism' ||
+    effectiveFixKey === 'sfc' ||
+    effectiveFixKey === 'masterRepair' ||
+    effectiveFixKey === 'fixWinRE' ||
+    /\b(dism|restorehealth|cleanup-image|scannow|0x800f081f|0x800f0906|0x80073712|cbs|component store|구성 요소 저장소)\b/i.test(
+      combinedText
+    );
+
+  const isOptimizationRelated =
+    effectiveFixKey === 'fixDeliveryOpt' ||
+    effectiveFixKey === 'clearDeliveryOptCache' ||
+    effectiveFixKey === 'deliveryOptimization' ||
+    effectiveFixKey === 'ultimatePower' ||
+    effectiveFixKey === 'enableUltimatePerformance' ||
+    effectiveFixKey === 'resetPowerPlans' ||
+    effectiveFixKey === 'winPurify' ||
+    effectiveFixKey === 'repairServices' ||
+    /\b(배달 최적화|delivery\s*opt|dosvc|전원 계획|power\s*plan|powercfg|cleanmgr|최적화)\b/i.test(
+      combinedText
+    );
+
+  const isDismOrWmiTask =
+    DISM_WMI_OPT_FIX_KEYS.has(effectiveFixKey) || isWmiRelated || isDismRelated || isOptimizationRelated;
+
+  let alternatives: AlternativeFixPlanStep[] = effectiveFixKey
+    ? getAlternativeFixPlan(effectiveFixKey, effectiveIsOffline)
+    : [];
+
+  if (alternatives.length === 0) {
+    const fallbackPool = isWmiRelated
+      ? ALTERNATIVE_FIX_MAP.resetWMI
+      : isDismRelated
+      ? ALTERNATIVE_FIX_MAP.dism
+      : BATCH_FALLBACK_ALTERNATIVE_KEYS;
+    alternatives = (fallbackPool || [])
+      .filter((item) => {
+        if (item.fixKey === effectiveFixKey) return false;
+        if (!FIX_COMMAND_CATALOG[item.fixKey]) return false;
+        if (effectiveIsOffline && !isFixSupportedOffline(item.fixKey)) return false;
+        return true;
+      })
+      .map((item, idx) => {
+        const spec = FIX_COMMAND_CATALOG[item.fixKey];
+        return {
+          ...item,
+          priority: idx + 1,
+          labelKo: spec ? spec.loadingKo.replace(/\.\.\.$/, '') : item.fixKey,
+          labelEn: spec ? spec.loadingEn.replace(/\.\.\.$/, '') : item.fixKey,
+          offlineSupported: isFixSupportedOffline(item.fixKey)
+        };
+      });
+  }
+
+  const manualSteps: OneClickRecoveryManualStep[] = [];
+
+  if (isPermissionError) {
+    manualSteps.push({
+      titleKo: '1단계 · 관리자 권한으로 즉시 재실행 (UAC 승격)',
+      titleEn: 'Step 1 · Restart as Administrator immediately (UAC Elevation)',
+      noteKo:
+        '상단 또는 알림의 [관리자 권한 재실행] 버튼을 클릭해 UAC 권한을 승인한 뒤 동일 복구·최적화 작업을 다시 실행하세요.',
+      noteEn:
+        'Click "Restart as Admin" and approve the UAC prompt, then re-run the blocked operation.'
+    });
+    manualSteps.push({
+      titleKo: '보안·백신 실시간 차단 또는 그룹 정책 확인',
+      titleEn: 'Verify antivirus Tamper Protection or GPO blocks',
+      command: 'whoami /groups | findstr S-1-16-12288',
+      noteKo:
+        '관리자 권한에서도 0x80070005 오류가 반복되면 타사 백신 실시간 감시 일시 중지 또는 Defender 변조 방지를 점검하세요.',
+      noteEn:
+        'If 0x80070005 persists under Admin, check third-party AV blocking or Defender Tamper Protection.'
+    });
+  }
+
+  if (isWmiRelated) {
+    manualSteps.push({
+      titleKo: 'WMI 저장소 무결성 검사 및 손상 자동 복구 (비파괴 우선)',
+      titleEn: 'Verify and salvage WMI repository safely before hard reset',
+      command: 'winmgmt /verifyrepository && winmgmt /salvagerepository',
+      noteKo:
+        'resetrepository가 서비스 잠금으로 거부될 때 먼저 무결성을 점검(/verify)하고 안전한 복구(/salvage)를 시도합니다.',
+      noteEn:
+        'Run non-destructive WMI repository verification and salvage before forcing a full reset.'
+    });
+    manualSteps.push({
+      titleKo: 'WMI 서비스(winmgmt) 의존 잠금 강제 해제 후 재구축',
+      titleEn: 'Stop dependent WMI lock and rebuild repository cleanly',
+      command: 'net stop winmgmt /y && winmgmt /resetrepository && net start winmgmt',
+      noteKo:
+        '서비스 중지 확인(/y) 후 저장소를 재설정하고 WMI 서비스를 다시 시작합니다. 성능 카운터 오류 시 "lodctr /R"을 추가 실행하세요.',
+      noteEn:
+        'Force-stop dependent services with /y, reset repository, and restart winmgmt (append "lodctr /R" for perf counter issues).'
+    });
+  }
+
+  if (isDismRelated) {
+    const cleanCmd = effectiveIsOffline && effectiveDrive
+      ? `DISM /Image:${effectiveDrive}\\ /Cleanup-Image /RestoreHealth`
+      : 'DISM /Online /Cleanup-Image /StartComponentCleanup && DISM /Online /Cleanup-Image /CheckHealth';
+    manualSteps.push({
+      titleKo: effectiveIsOffline
+        ? `오프라인 대상(${effectiveDrive || '외부 드라이브'}) DISM 이미지 복구`
+        : 'DISM 구성 요소 저장소 정리 및 상태 사전 점검',
+      titleEn: effectiveIsOffline
+        ? `Run offline DISM repair against target (${effectiveDrive || 'external volume'})`
+        : 'Clean component store and run DISM CheckHealth pre-flight',
+      command: cleanCmd,
+      noteKo:
+        '대기 중인 패키지 정리(/StartComponentCleanup) 후 빠른 상태 검사로 CBS 저장소 응답 여부를 확인합니다.',
+      noteEn:
+        'Clear superseded packages first and verify CBS health before running full RestoreHealth.'
+    });
+    if (diagnosis.matchedCode === '0x800f081f' || /0x800f081f|0x800f0906|source/i.test(combinedText)) {
+      manualSteps.push({
+        titleKo: '0x800f081f 원본 누락 시 로컬 Windows ISO(install.wim/esd) 소스 지정 복구',
+        titleEn: 'Supply local Windows ISO install.wim/esd source for 0x800f081f',
+        command: 'DISM /Online /Cleanup-Image /RestoreHealth /Source:WIM:X:\\sources\\install.wim:1 /LimitAccess',
+        noteKo:
+          'Windows Update 연결이 막혀 원본을 내려받지 못할 때 마운트한 ISO 드라이브(X:)의 install.wim 경로를 지정하세요.',
+        noteEn:
+          'When online Windows Update source download is blocked, point /Source to mounted ISO drive X:\\sources\\install.wim.'
+      });
+    }
+  }
+
+  if (isOptimizationRelated && !isWmiRelated && !isDismRelated) {
+    manualSteps.push({
+      titleKo: '최적화 잠금 서비스 정리 및 기본 전원·전송 프로파일 재동기화',
+      titleEn: 'Clear optimization service locks and resync default profiles',
+      command: effectiveFixKey.includes('Power') || effectiveFixKey === 'ultimatePower'
+        ? 'powercfg -restoredefaultschemes && powercfg -duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61'
+        : 'net stop dosvc & net start dosvc & sc queryex wuauserv',
+      noteKo:
+        '보안·정책 잠금으로 최적화 작업이 중단된 경우 기본 프로파일 복원 또는 관련 서비스 재시작 후 1순위 대체 복구를 실행하세요.',
+      noteEn:
+        'Restore default profiles or restart locked optimization services before re-running the recommended alternative.'
+    });
+  }
+
+  if (manualSteps.length === 0) {
+    manualSteps.push({
+      titleKo: '원클릭 1순위 대체 복구 실행 후 상태 재검증',
+      titleEn: 'Run top recommended alternative fix and re-verify status',
+      command: 'sfc /scannow',
+      noteKo:
+        '동일 명령을 반복 실행하지 말고 아래 추천 대체 복구 버튼을 클릭하거나 관리자 터미널에서 위 진단 명령을 실행하세요.',
+      noteEn:
+        'Avoid blind retries; click one of the recommended alternative fixes below or verify integrity in an elevated terminal.'
+    });
+  }
+
+  const categoryLabelKo = isPermissionError
+    ? '권한 오류 · 관리자 승격 필요'
+    : isDismOrWmiTask
+    ? 'DISM·WMI·최적화 복구 실패'
+    : '자동 복구 실패 · 대체 복구 안내';
+  const categoryLabelEn = isPermissionError
+    ? 'Permission Error · Elevation Needed'
+    : isDismOrWmiTask
+    ? 'DISM · WMI · Optimization Failure'
+    : 'Auto-Repair Failure · Recovery Guide';
+
+  const summaryKo = isPermissionError
+    ? '관리자 권한 부족 또는 보안 차단으로 작업이 중단되었습니다. [관리자 권한 재실행] 또는 아래 1순위 대체 복구를 원클릭으로 진행하세요.'
+    : isDismOrWmiTask
+    ? 'DISM·WMI·시스템 최적화 작업 중 환경 차단 또는 저장소 손상이 감지되었습니다. 아래 원클릭 대체 복구 순서와 수동 복구 명령을 안내합니다.'
+    : diagnosis.nextActionKo;
+
+  const summaryEn = isPermissionError
+    ? 'The operation was blocked due to missing Administrator privileges or policy protection. Use one-click elevation or the top alternative fix below.'
+    : isDismOrWmiTask
+    ? 'An environment blocker or store issue interrupted the DISM/WMI/optimization task. Follow the ranked one-click alternatives or CLI steps below.'
+    : diagnosis.nextActionEn;
+
+  return {
+    fixKey: effectiveFixKey || 'auto_repair',
+    diagnosis,
+    isPermissionError,
+    isDismOrWmiTask,
+    categoryLabelKo,
+    categoryLabelEn,
+    summaryKo,
+    summaryEn,
+    alternatives,
+    manualSteps
+  };
+};
+

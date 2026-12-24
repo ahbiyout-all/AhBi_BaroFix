@@ -6,7 +6,7 @@ import {
   type HomeOfficeExclusionPrefs,
   evaluateHomeOfficeIssueExclusion,
   getEffectiveHomeOfficeExcludedIds,
-  getHomeOfficeExclusionMeta,
+  getHomeOfficeExclusionDisplayMeta,
   loadHomeOfficeExclusionPrefs
 } from '@/services/homeOfficeExclusionService';
 
@@ -196,7 +196,9 @@ export const formatDiagnosticReportMarkdown = (
         homeOfficePrefs,
         homeOfficeExcludedIds
       ).excluded;
-      const benignMeta = isBenignExcluded ? getHomeOfficeExclusionMeta(issue.id) : null;
+      const benignMeta = isBenignExcluded
+        ? getHomeOfficeExclusionDisplayMeta(issue.id, homeOfficePrefs)
+        : null;
       const benignTag = isBenignExcluded ? ` [HOME/OFFICE BENIGN]` : '';
       lines.push(`### ${idx + 1}. [${issue.severity.toUpperCase()}]${lockTag}${benignTag} ${isKo ? issue.titleKo : issue.titleEn}`);
       lines.push(`- ${isKo ? '감지 근거' : 'Evidence'}: ${isKo ? issue.evidenceKo : issue.evidenceEn}`);
@@ -344,7 +346,9 @@ export const formatDiagnosticReportHtml = (
                 homeOfficePrefs,
                 homeOfficeExcludedIds
               ).excluded;
-              const benignMeta = isBenignExcluded ? getHomeOfficeExclusionMeta(i.id) : null;
+              const benignMeta = isBenignExcluded
+                ? getHomeOfficeExclusionDisplayMeta(i.id, homeOfficePrefs)
+                : null;
               return `
           <tr>
             <td>${idx + 1}</td>
@@ -651,7 +655,9 @@ export const formatDiagnosticReportCsv = (
       homeOfficeExcludedIds
     );
     const isBenignExcluded = benignDecision.excluded;
-    const benignMeta = isBenignExcluded ? getHomeOfficeExclusionMeta(issue.id) : null;
+    const benignMeta = isBenignExcluded
+      ? getHomeOfficeExclusionDisplayMeta(issue.id, homeOfficePrefs)
+      : null;
     rows.push([
       'ISSUE',
       issue.domain,

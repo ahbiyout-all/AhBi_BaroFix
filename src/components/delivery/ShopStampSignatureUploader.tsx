@@ -31,8 +31,9 @@ export const estimateDataUrlBytes = (dataUrl?: string): number => {
   if (!dataUrl) return 0;
   const commaIdx = dataUrl.indexOf(',');
   if (commaIdx < 0) return 0;
-  const b64Len = dataUrl.length - commaIdx - 1;
-  return Math.max(0, Math.round((b64Len * 3) / 4));
+  const b64 = dataUrl.slice(commaIdx + 1);
+  const padding = b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0;
+  return Math.max(0, Math.floor((b64.length * 3) / 4) - padding);
 };
 
 export const formatImageSizeKb = (dataUrl?: string): string => {

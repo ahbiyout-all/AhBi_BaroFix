@@ -609,7 +609,7 @@ const ExtraTab: React.FC<MiscTabProps> = ({
       winmgmt /resetrepository
       Start-Service -Name winmgmt -ErrorAction SilentlyContinue
     `.trim();
-    runSystemAction('reset-wmi', { cmd }, lang === 'KO' ? 'WMI 저장소 초기화 중...' : 'Resetting WMI Repository...');
+    return runSystemAction('reset-wmi', { cmd }, lang === 'KO' ? 'WMI 저장소 초기화 중...' : 'Resetting WMI Repository...');
   };
 
   const handleClearARP = () => {
