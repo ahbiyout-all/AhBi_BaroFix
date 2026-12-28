@@ -291,13 +291,25 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
         $sysDrv = if ($env:SystemDrive) { $env:SystemDrive.Substring(0, 2) } else { "C:" }
         try { Enable-ComputerRestore -Drive "$sysDrv\\" -ErrorAction SilentlyContinue } catch {}
         $created = $null
+        $rpError = $null
         try {
-          if (Get-Command Checkpoint-Computer -ErrorAction SilentlyContinue) {
-            Checkpoint-Computer -Description "${desc}" -RestorePointType "MODIFY_SETTINGS" -ErrorAction SilentlyContinue
-            Start-Sleep -Milliseconds 300
-            $created = Get-ComputerRestorePoint -ErrorAction SilentlyContinue | Sort-Object SequenceNumber -Descending | Select-Object -First 1
+          if (-not (Get-Command Checkpoint-Computer -ErrorAction SilentlyContinue)) {
+            throw "Checkpoint-Computer cmdlet is unavailable in this environment (WinPE/non-Windows)."
           }
-        } catch {}
+          Checkpoint-Computer -Description "${desc}" -RestorePointType "MODIFY_SETTINGS" -ErrorAction Stop
+          Start-Sleep -Milliseconds 300
+          $created = Get-ComputerRestorePoint -ErrorAction SilentlyContinue | Sort-Object SequenceNumber -Descending | Select-Object -First 1
+        } catch {
+          $rpError = $_.Exception.Message
+        }
+        if ($rpError) {
+          [PSCustomObject]@{
+            success = $false
+            error = $rpError
+            description = "${desc}"
+          } | ConvertTo-Json -Compress
+          exit 1
+        }
         $nowStr = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss")
         $seq = if ($created -and $created.SequenceNumber) { $created.SequenceNumber } else { [int](Get-Date -UFormat %s) % 100000 }
         $outDesc = if ($created -and $created.Description) { $created.Description } else { "${desc}" }

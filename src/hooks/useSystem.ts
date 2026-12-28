@@ -202,7 +202,7 @@ export const useSystem = (lang: 'KO' | 'EN') => {
     }
 
     if (!silent) {
-      const errorMsg = retryRes.error || nativeRes.error || '';
+      const errorMsg = retryRes?.error || nativeRes?.error || '';
       let userFriendlyError = '';
       if (errorMsg.includes('disabled') || errorMsg.includes('비활성화')) {
         userFriendlyError = lang === 'KO' 

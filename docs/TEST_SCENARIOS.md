@@ -1,7 +1,7 @@
 # 🧪 AhBi_BaroFix 단위 테스트 시나리오 (Unit Test Scenarios)
 
-**문서 식별자**: `DOC-AHBI-TEST-SCENARIOS-v0.48.0`  
-**기준 버전**: AhBi_BaroFix v0.48.0 (총 60개 스위트 · 157종 단위 테스트)  
+**문서 식별자**: `DOC-AHBI-TEST-SCENARIOS-v0.49.0`  
+**기준 버전**: AhBi_BaroFix v0.49.0 (총 61개 스위트 · 159종 단위 테스트)  
 **테스트 러너**: `npm test` (`scripts/run_unit_tests.mjs` ➔ `esbuild` TS 번들 + Node.js `node:test` / `node:assert/strict`)  
 **테스트 스위트 경로**: `tests/core.unit.test.ts`
 
@@ -349,5 +349,9 @@
 - **TS-60-1 (11개 순수 로그 파서 정합성)**: `SrtTrail.txt`, `ntbtlog.txt`, `dism.log`, `CompatData*.xml`, `setupact.log`, `BlueBox.log`, `Report.wer`, `NetSetup.LOG`, `powercfg` HTML(`energy`/`battery`/`sleepstudy`) 파서가 오류 코드·차단 항목·결함 모듈·배터리 효율·절전 과소모 세션을 정확히 추출하는지 검증한다.
 - **TS-60-2 (카탈로그 실존·드라이브 정규화·`Security.evtx` 비식별 처리)**: 확장 18종 프로브의 ID 중복 없음 및 `FIX_COMMAND_CATALOG` 키 실존, `sanitizeWinDrivePrefix` 정규화 및 `Security.evtx` 건수 요약 전용 표기(계정명 미수집)를 검증한다.
 - **TS-60-3 (WinPE CMD 폴백 · 런타임 정확도 회귀 및 라인 한도 유지)**: PowerShell 없는 WinPE 환경의 파일형 로그 CMD 폴백(`SrtTrail.txt` `0x0` 제외, `ntbtlog.txt` UTF-16LE `type` 파이프, `$WINDOWS.~BT` `setupact.log`, `.evtx` 거짓 정상 배제), 한국어 `powercfg` 배터리 리포트 파싱, PowerShell 실패 경고 표출, `chk_winpe_target_missing` 가드 및 `AutoDiagnosticsPanel.tsx` 라인 한도(`< 3250`) 유지를 검증한다.
+
+### TS-61. `v0.49.0` 상단 바 Windows 시스템 복원 지점 버튼 및 CI Lockfile 동기화 (`EngineerMenuBar.tsx`, `powerShellCommands.ts`, `package-lock.json`)
+- **TS-61-1 (상단 바 복원 지점 버튼 안전 연동 및 상태 표시)**: `header-create-restore-point-btn` 렌더링, `createRestorePoint(false)` 호출, `getRuntimeScanContext(targetDrive)` 오프라인 비활성화, `activeTaskLock`/`setStatusBanner`(`fixKey: 'createRestorePoint'`) 연동, 중복 클릭/언마운트 가드 및 네이티브 팝업 미사용·`AutoDiagnosticsPanel.tsx` 라인 한도 유지를 검증한다.
+- **TS-61-2 (실패 정직 반환 및 `package-lock.json` 정합성)**: `repair-create-custom-restore-point`의 `-ErrorAction Stop`/`success = $false`/`exit 1` 반환과 `package.json`·`package-lock.json` 버전 일치 및 `recharts` Lockfile 등재를 검증한다.
 
 

@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useAppStore } from '@/store/useAppStore';
 import { useModalStore } from '@/store/useModalStore';
 import { systemApi } from '@/services/systemApi';
+import { getRuntimeScanContext } from '@/services/windowsAutoScanner';
 import { gitHubUpdaterService, UpdateBadgeSnapshot } from '@/services/gitHubUpdaterService';
 import { THEMES } from '@/constants';
 import {
@@ -16,18 +17,27 @@ import {
   Download,
   Sparkles,
   SlidersHorizontal,
-  Settings
+  Settings,
+  ShieldCheck,
+  Loader2,
+  CheckCircle2,
+  AlertTriangle
 } from 'lucide-react';
 
 interface EngineerMenuBarProps {
   lang: 'KO' | 'EN';
   runSystemAction?: any;
   addLog?: (msg: string, type?: 'info' | 'error' | 'success' | 'warning' | 'command') => void;
-  createRestorePoint?: () => Promise<boolean>;
+  createRestorePoint?: (silent?: boolean) => Promise<boolean>;
   onQuit?: () => void;
 }
 
-export const EngineerMenuBar: React.FC<EngineerMenuBarProps> = ({ lang, onQuit }) => {
+export const EngineerMenuBar: React.FC<EngineerMenuBarProps> = ({
+  lang,
+  addLog,
+  createRestorePoint,
+  onQuit
+}) => {
   const {
     themeId,
     setThemeId,
@@ -35,7 +45,10 @@ export const EngineerMenuBar: React.FC<EngineerMenuBarProps> = ({ lang, onQuit }
     setUiScale,
     uiMode,
     setUiMode,
-    activeTaskLock
+    targetDrive,
+    activeTaskLock,
+    setActiveTaskLock,
+    setStatusBanner
   } = useAppStore();
   const { openModal } = useModalStore();
   const isActionLocked = Boolean(activeTaskLock);
@@ -45,11 +58,117 @@ export const EngineerMenuBar: React.FC<EngineerMenuBarProps> = ({ lang, onQuit }
   const [updateSnapshot, setUpdateSnapshot] = useState<UpdateBadgeSnapshot>(() =>
     gitHubUpdaterService.getUpdateSnapshot()
   );
+  const [restoreState, setRestoreState] = useState<'idle' | 'creating' | 'success' | 'error'>('idle');
+  const restoreBusyRef = useRef(false);
+  const mountedRef = useRef(true);
+  const restoreResetTimerRef = useRef<number | null>(null);
+
+  const runtimeCtx = getRuntimeScanContext(targetDrive);
+  const isRestoreUnavailable = runtimeCtx.isWinPE || runtimeCtx.isOfflineTarget;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (restoreResetTimerRef.current !== null) {
+        window.clearTimeout(restoreResetTimerRef.current);
+        restoreResetTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const unsubscribe = gitHubUpdaterService.subscribeUpdateState(setUpdateSnapshot);
     return unsubscribe;
   }, []);
+
+  const scheduleRestoreReset = () => {
+    if (restoreResetTimerRef.current !== null) {
+      window.clearTimeout(restoreResetTimerRef.current);
+    }
+    restoreResetTimerRef.current = window.setTimeout(() => {
+      if (mountedRef.current) setRestoreState('idle');
+      restoreResetTimerRef.current = null;
+    }, 4500);
+  };
+
+  const handleCreateRestorePoint = async () => {
+    if (restoreBusyRef.current || isActionLocked || isRestoreUnavailable || !createRestorePoint) {
+      return;
+    }
+    restoreBusyRef.current = true;
+    if (mountedRef.current) setRestoreState('creating');
+    const isKoMode = lang === 'KO';
+    setActiveTaskLock({
+      source: 'system',
+      labelKo: 'Windows 시스템 복원 지점 생성 중...',
+      labelEn: 'Creating Windows Restore Point...',
+      detailKo: '레지스트리 수정·DISM 복구 전 안전한 롤백 기준점을 생성합니다.',
+      detailEn: 'Creating a rollback point before registry edits or DISM repairs.',
+      cancellable: false
+    });
+    setStatusBanner({
+      id: `restore-point-${Date.now()}`,
+      fixKey: 'createRestorePoint',
+      title: isKoMode ? '시스템 복원 지점 생성 중' : 'Creating Restore Point',
+      message: isKoMode
+        ? '주요 레지스트리 수정 및 DISM 복구 전 롤백용 복원 지점을 만들고 있습니다...'
+        : 'Creating a Windows restore point for safe rollback...',
+      type: 'running',
+      timestamp: new Date().toLocaleTimeString()
+    });
+
+    try {
+      const ok = await createRestorePoint(false);
+      if (ok) {
+        if (mountedRef.current) setRestoreState('success');
+        setStatusBanner({
+          id: `restore-point-ok-${Date.now()}`,
+          fixKey: 'createRestorePoint',
+          title: isKoMode ? '시스템 복원 지점 생성 완료' : 'Restore Point Created',
+          message: isKoMode
+            ? '안전한 롤백 기준점이 생성되었습니다. 이제 레지스트리 수정이나 DISM 복구를 안심하고 진행하세요.'
+            : 'Rollback point saved. You can safely proceed with registry edits or DISM repairs.',
+          type: 'success',
+          timestamp: new Date().toLocaleTimeString()
+        });
+      } else {
+        if (mountedRef.current) setRestoreState('error');
+        setStatusBanner({
+          id: `autoscan-restore-point-fail-${Date.now()}`,
+          fixKey: 'createRestorePoint',
+          title: isKoMode ? '시스템 복원 지점 생성 실패' : 'Restore Point Failed',
+          message: isKoMode
+            ? '관리자 권한 부족, 시스템 보호 비활성화(VSS) 또는 그룹 정책 제한으로 복원 지점을 만들지 못했습니다.'
+            : 'Failed due to missing admin rights, disabled System Protection (VSS), or Group Policy.',
+          type: 'error',
+          timestamp: new Date().toLocaleTimeString()
+        });
+      }
+      scheduleRestoreReset();
+    } catch (err) {
+      const errText = err instanceof Error ? err.message : String(err || '');
+      addLog?.(
+        isKoMode
+          ? `시스템 복원 지점 생성 중 오류: ${errText || '알 수 없는 오류'}`
+          : `Error creating restore point: ${errText || 'Unknown error'}`,
+        'error'
+      );
+      if (mountedRef.current) setRestoreState('error');
+      setStatusBanner({
+        id: `autoscan-restore-point-err-${Date.now()}`,
+        fixKey: 'createRestorePoint',
+        title: isKoMode ? '시스템 복원 지점 생성 오류' : 'Restore Point Error',
+        message: errText || (isKoMode ? '알 수 없는 오류로 복원 지점을 만들지 못했습니다.' : 'Unexpected error while creating restore point.'),
+        type: 'error',
+        timestamp: new Date().toLocaleTimeString()
+      });
+      scheduleRestoreReset();
+    } finally {
+      restoreBusyRef.current = false;
+      setActiveTaskLock(null);
+    }
+  };
 
   useEffect(() => {
     if (!isElectron) return;
@@ -201,6 +320,75 @@ export const EngineerMenuBar: React.FC<EngineerMenuBarProps> = ({ lang, onQuit }
             <ZoomIn className="w-3.5 h-3.5" />
           </button>
         </div>
+
+        {/* Windows System Restore Point Quick Create Button */}
+        <button
+          type="button"
+          onClick={() => void handleCreateRestorePoint()}
+          disabled={isActionLocked || restoreState === 'creating' || isRestoreUnavailable || !createRestorePoint}
+          data-testid="header-create-restore-point-btn"
+          aria-busy={restoreState === 'creating'}
+          aria-label={
+            isKo
+              ? '윈도우 시스템 복원 지점 즉시 생성'
+              : 'Create Windows System Restore Point'
+          }
+          title={
+            isRestoreUnavailable
+              ? isKo
+                ? 'WinPE·오프라인 대상 환경에서는 실시간 시스템 복원 지점을 생성할 수 없습니다'
+                : 'System Restore Points are unavailable in WinPE or offline mode'
+              : isActionLocked && restoreState !== 'creating'
+              ? isKo
+                ? '다른 시스템 작업이 끝난 뒤 복원 지점을 생성할 수 있습니다'
+                : 'Wait for the current task to finish'
+              : isKo
+              ? '주요 레지스트리 수정 및 DISM 복구 작업 전 안전한 롤백용 Windows 시스템 복원 지점을 생성합니다'
+              : 'Create a Windows System Restore Point before registry edits or DISM repairs'
+          }
+          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 border whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${
+            restoreState === 'success'
+              ? isLight
+                ? 'border-emerald-400 bg-emerald-50 text-emerald-800'
+                : 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+              : restoreState === 'error'
+              ? isLight
+                ? 'border-rose-400 bg-rose-50 text-rose-800'
+                : 'border-rose-500/50 bg-rose-500/15 text-rose-300'
+              : restoreState === 'creating'
+              ? isLight
+                ? 'border-indigo-400 bg-indigo-50 text-indigo-800'
+                : 'border-indigo-500/50 bg-indigo-500/20 text-indigo-200'
+              : menuControlClass
+          }`}
+        >
+          {restoreState === 'creating' ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-400 shrink-0" />
+          ) : restoreState === 'success' ? (
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+          ) : restoreState === 'error' ? (
+            <AlertTriangle className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+          ) : (
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+          )}
+          <span className="hidden md:inline">
+            {restoreState === 'creating'
+              ? isKo
+                ? '생성 중...'
+                : 'Saving...'
+              : restoreState === 'success'
+              ? isKo
+                ? '복원 지점 저장됨'
+                : 'Saved'
+              : restoreState === 'error'
+              ? isKo
+                ? '생성 실패'
+                : 'Failed'
+              : isKo
+              ? '복원 지점'
+              : 'Restore Point'}
+          </span>
+        </button>
 
         {/* GitHub Update Check Button (Blinking when un-dismissed update is available) */}
         {(() => {

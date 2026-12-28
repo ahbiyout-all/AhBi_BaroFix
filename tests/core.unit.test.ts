@@ -7254,3 +7254,50 @@ describe('TS-60: v0.48.0 Extended Windows Log & Artifact Diagnostics (18 New Dee
   });
 });
 
+describe('TS-61: v0.49.0 Top-Bar Windows System Restore Point Button & CI Lockfile Sync', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+  });
+
+  it('TS-61-1: wires top-bar Restore Point button safely with task lock, offline guard, and status banner feedback', () => {
+    const menuCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'EngineerMenuBar.tsx'),
+      'utf8'
+    );
+    assert.ok(menuCode.includes('header-create-restore-point-btn'));
+    assert.ok(menuCode.includes('createRestorePoint(false)'));
+    assert.ok(menuCode.includes('getRuntimeScanContext(targetDrive)'));
+    assert.ok(menuCode.includes('setActiveTaskLock('));
+    assert.ok(menuCode.includes("fixKey: 'createRestorePoint'"));
+    assert.ok(menuCode.includes('restoreBusyRef'));
+    assert.ok(menuCode.includes('mountedRef'));
+    assert.equal(menuCode.includes('window.alert'), false);
+    assert.equal(menuCode.includes('window.confirm'), false);
+    assert.equal(menuCode.includes('window.open'), false);
+    assert.equal(menuCode.includes('dangerouslySetInnerHTML'), false);
+
+    const appCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'App.tsx'), 'utf8');
+    assert.ok(appCode.includes('createRestorePoint={createRestorePoint}'));
+
+    const diagLines = fs
+      .readFileSync(path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'), 'utf8')
+      .split(/\r?\n/).length;
+    assert.ok(diagLines < 3250, `AutoDiagnosticsPanel exceeded limit: ${diagLines}`);
+  });
+
+  it('TS-61-2: reports real Checkpoint-Computer failures instead of fake success and keeps package-lock synced', () => {
+    const psCode = getPowerShellCommandForAction('repair-create-custom-restore-point', {
+      description: 'AhBi_Test_Point'
+    });
+    assert.ok(psCode && psCode.includes('-ErrorAction Stop'));
+    assert.ok(psCode && psCode.includes('success = $false'));
+    assert.ok(psCode && psCode.includes('exit 1'));
+
+    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
+    const lock = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package-lock.json'), 'utf8'));
+    assert.equal(lock.version, pkg.version);
+    assert.ok(lock.packages?.['node_modules/recharts'], 'recharts must be present in package-lock.json');
+  });
+});
+
+

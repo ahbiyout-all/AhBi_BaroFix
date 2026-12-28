@@ -1,3 +1,21 @@
+# 🛠 AhBi_BaroFix v0.49.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.49.0 (Top-Bar System Restore Point Button & CI Lockfile Sync)
+- **배포일**: 2026년 12월 28일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 상단 바 Windows 시스템 복원 지점 원클릭 생성 버튼 (`EngineerMenuBar.tsx`, `powerShellCommands.ts`, `useSystem.ts`)
+- **상단 바 빠른 실행 버튼 (`복원 지점`)**: 주요 레지스트리 수정이나 DISM/SFC 복구 작업 전 어느 화면에서나 클릭 한 번으로 Windows 시스템 복원 지점을 생성할 수 있는 버튼을 상단 바에 추가했습니다.
+- **안전 가드 · 진행 상태 · 실패 안내 연동**: 생성 중 전역 작업 잠금과 버튼 상태(`생성 중...` / `복원 지점 저장됨` / `생성 실패`)를 표시하고, WinPE·오프라인 대상 환경에서는 자동으로 비활성화됩니다. 실패 시 `RecoveryGuidanceAlertPanel`과 연동해 관리자 권한 재실행·대체 가이드를 바로 안내합니다.
+- **정직한 오류 반환**: `repair-create-custom-restore-point` PowerShell 명령이 `Checkpoint-Computer` 실패 시 가짜 성공 대신 `success = $false`와 실제 오류 메시지를 반환하도록 수정했습니다.
+
+### 2. GitHub Actions CI `npm ci` 실패 해결 (`package-lock.json`)
+- `package.json`에 추가된 `recharts` 및 하위 의존성 37종을 `package-lock.json`에 동기화해 `npm ci` 클린 설치가 오류 없이 통과하도록 복구했습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.48.1 (PATCH) 노트 (Patch Notes)
 
 ## 📅 패치 개요
