@@ -6959,4 +6959,127 @@ describe('TS-58: Auto-Repair & DISM/WMI Permission/Failure One-Click Recovery Al
   });
 });
 
+describe('TS-59: v0.47.1 Self-Reflection Audit, URL/Host/Prototype Hardening & Recovery Accuracy', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+  });
 
+  it('TS-59-1: emits accurate recovery CLI commands for optimization keys and normalizes offline drive safely', () => {
+    const powerGuide = buildOneClickRecoveryGuide({
+      fixKey: 'enableUltimatePerformance',
+      title: '최고 성능 전원 관리 옵션 활성화 실패',
+      error: 'Access denied',
+      isAdmin: true
+    });
+    assert.ok(
+      powerGuide.manualSteps.some((step) => step.command?.includes('powercfg -restoredefaultschemes')),
+      'enableUltimatePerformance must emit powercfg command'
+    );
+    assert.ok(
+      !powerGuide.manualSteps.some((step) => step.command?.includes('dosvc')),
+      'enableUltimatePerformance must not fall back to dosvc'
+    );
+
+    const purifyGuide = buildOneClickRecoveryGuide({
+      fixKey: 'winPurify',
+      title: '윈도우 정밀 청소 실패',
+      error: 'Blocked by policy',
+      isAdmin: true
+    });
+    assert.ok(purifyGuide.manualSteps.some((step) => step.command === 'cleanmgr /sagerun:1'));
+
+    const serviceGuide = buildOneClickRecoveryGuide({
+      fixKey: 'repairServices',
+      title: '핵심 서비스 복구 실패',
+      error: 'Service locked',
+      isAdmin: true
+    });
+    assert.ok(serviceGuide.manualSteps.some((step) => step.command?.includes('LanmanServer')));
+
+    // Trailing slash normalized without producing double backslash
+    const offlineClean = buildOneClickRecoveryGuide({
+      fixKey: 'dism',
+      title: 'DISM 복구 실패',
+      error: '0x800f081f',
+      isOfflineTarget: true,
+      targetDrive: 'd:\\\\'
+    });
+    assert.ok(offlineClean.manualSteps.some((step) => step.command?.startsWith('DISM /Image:D:\\ /Cleanup-Image')));
+
+    // Malformed drive string must not be interpolated into DISM /Image:
+    const offlineInjected = buildOneClickRecoveryGuide({
+      fixKey: 'dism',
+      title: 'DISM 복구 실패',
+      error: '0x800f081f',
+      isOfflineTarget: true,
+      targetDrive: 'D:& calc.exe'
+    });
+    assert.ok(!offlineInjected.manualSteps.some((step) => step.command?.includes('calc.exe')));
+    assert.ok(offlineInjected.manualSteps.some((step) => step.command?.includes('DISM /Online')));
+  });
+
+  it('TS-59-2: hardens external URL schemes, metadata/link-local host validation, and server autoRegisteredMeta sanitization', () => {
+    // Client-side host validator blocks link-local, unspecified, mapped metadata, and accepts LAN/loopback
+    assert.equal(validateServerHost('169.254.170.2').valid, false);
+    assert.equal(validateServerHost('::').valid, false);
+    assert.equal(validateServerHost('[::]').valid, false);
+    assert.equal(validateServerHost('::ffff:169.254.169.254').valid, false);
+    assert.equal(validateServerHost('fe80::1').valid, false);
+    assert.equal(validateServerHost('metadata').valid, false);
+    assert.equal(validateServerHost('192.168.0.25').valid, true);
+    assert.equal(validateServerHost('127.0.0.1').valid, true);
+    assert.equal(validateServerHost('::1').valid, true);
+    assert.equal(validateServerHost('shop-server.local').valid, true);
+
+    const systemApiCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'systemApi.ts'), 'utf8');
+    const openUrlBlock = systemApiCode.slice(systemApiCode.indexOf('openExternalUrl: async'));
+    assert.ok(openUrlBlock.includes('new URL(trimmed)'));
+    assert.ok(openUrlBlock.includes("parsed.protocol !== 'mailto:'"));
+    assert.ok(openUrlBlock.includes('window.open(safeUrl'));
+
+    const mainCode = fs.readFileSync(path.join(ROOT_DIR, 'main.js'), 'utf8');
+    assert.ok(mainCode.includes('function sanitizeServerAutoRegisteredMeta(raw)'));
+    assert.ok(mainCode.includes("new Set(['__proto__', 'constructor', 'prototype'])"));
+    assert.ok(mainCode.includes('sanitizeServerAutoRegisteredMeta(parsed?.autoRegisteredMeta)'));
+    assert.ok(mainCode.includes('sanitizeServerAutoRegisteredMeta(incoming?.autoRegisteredMeta)'));
+    assert.ok(mainCode.includes("bare.startsWith('169.254.')"));
+    assert.ok(mainCode.includes("bare.startsWith('::ffff:169.254.')"));
+    assert.ok(mainCode.includes("bare.startsWith('fe80:')"));
+    assert.ok(mainCode.includes("parsed = new URL(trimmed);"));
+  });
+
+  it('TS-59-3: verifies Multi-Boot offline banner handling, copy error feedback, and sync concurrency/unmount guards', () => {
+    const bannerCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'AccessibleStatusBanner.tsx'), 'utf8');
+    assert.ok(bannerCode.includes('getRuntimeScanContext(targetDrive)'));
+    assert.ok(bannerCode.includes('elevateSeqRef'));
+    assert.ok(bannerCode.includes('mountedRef'));
+    assert.ok(bannerCode.includes('setCopyError('));
+    assert.ok(bannerCode.includes('copyError={copyError}'));
+    assert.ok(!bannerCode.includes('recoveryGuide.manualSteps.length > 0'));
+
+    const recoveryPanelCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'RecoveryGuidanceAlertPanel.tsx'),
+      'utf8'
+    );
+    assert.ok(recoveryPanelCode.includes('recovery-alert-copy-error'));
+    assert.ok(recoveryPanelCode.includes('copyError?: string | null'));
+
+    const modalCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'FalsePositiveExceptionManagerModal.tsx'),
+      'utf8'
+    );
+    assert.ok(modalCode.includes('syncBusyRef.current'));
+    assert.ok(modalCode.includes('mountedRef.current'));
+
+    const progressPanelCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticScanProgressPanel.tsx'),
+      'utf8'
+    );
+    assert.ok(progressPanelCode.includes('getRuntimeScanContext(targetDrive)'));
+
+    const diagLines = fs
+      .readFileSync(path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'), 'utf8')
+      .split(/\r?\n/).length;
+    assert.ok(diagLines < 3250, `AutoDiagnosticsPanel exceeded limit: ${diagLines}`);
+  });
+});

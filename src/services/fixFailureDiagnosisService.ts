@@ -1373,15 +1373,21 @@ export const buildOneClickRecoveryGuide = (
   }
 
   if (isDismRelated) {
-    const cleanCmd = effectiveIsOffline && effectiveDrive
-      ? `DISM /Image:${effectiveDrive}\\ /Cleanup-Image /RestoreHealth`
-      : 'DISM /Online /Cleanup-Image /StartComponentCleanup && DISM /Online /Cleanup-Image /CheckHealth';
+    const driveMatch = String(effectiveDrive || '')
+      .trim()
+      .toUpperCase()
+      .match(/^([A-Z]):?\\*$/);
+    const normalizedOfflineDrive = driveMatch ? `${driveMatch[1]}:` : '';
+    const cleanCmd =
+      effectiveIsOffline && normalizedOfflineDrive
+        ? `DISM /Image:${normalizedOfflineDrive}\\ /Cleanup-Image /RestoreHealth`
+        : 'DISM /Online /Cleanup-Image /StartComponentCleanup && DISM /Online /Cleanup-Image /CheckHealth';
     manualSteps.push({
       titleKo: effectiveIsOffline
-        ? `오프라인 대상(${effectiveDrive || '외부 드라이브'}) DISM 이미지 복구`
+        ? `오프라인 대상(${normalizedOfflineDrive || '외부 드라이브'}) DISM 이미지 복구`
         : 'DISM 구성 요소 저장소 정리 및 상태 사전 점검',
       titleEn: effectiveIsOffline
-        ? `Run offline DISM repair against target (${effectiveDrive || 'external volume'})`
+        ? `Run offline DISM repair against target (${normalizedOfflineDrive || 'external volume'})`
         : 'Clean component store and run DISM CheckHealth pre-flight',
       command: cleanCmd,
       noteKo:
@@ -1403,16 +1409,41 @@ export const buildOneClickRecoveryGuide = (
   }
 
   if (isOptimizationRelated && !isWmiRelated && !isDismRelated) {
+    const isPowerTask =
+      effectiveFixKey.includes('Power') ||
+      effectiveFixKey === 'ultimatePower' ||
+      effectiveFixKey === 'enableUltimatePerformance';
+    const isPurifyTask = effectiveFixKey === 'winPurify';
+    const isServiceRepairTask = effectiveFixKey === 'repairServices';
+    const optCmd = isPowerTask
+      ? 'powercfg -restoredefaultschemes && powercfg -duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61'
+      : isPurifyTask
+      ? 'cleanmgr /sagerun:1'
+      : isServiceRepairTask
+      ? 'net start wuauserv & net start LanmanServer & net start LanmanWorkstation'
+      : 'net stop dosvc & net start dosvc & sc queryex wuauserv';
+    const optTitleKo = isPowerTask
+      ? '기본 전원 프로파일 복원 및 최고 성능 구성 재등록'
+      : isPurifyTask
+      ? '디스크 정리 자동 프로파일(cleanmgr) 실행'
+      : isServiceRepairTask
+      ? 'Windows 핵심 서비스(업데이트·공유) 상태 복구'
+      : '최적화 잠금 서비스 정리 및 전송 서비스 재시작';
+    const optTitleEn = isPowerTask
+      ? 'Restore default power schemes and re-register Ultimate Performance'
+      : isPurifyTask
+      ? 'Run Windows Disk Cleanup preset profile (cleanmgr)'
+      : isServiceRepairTask
+      ? 'Restart core Windows update and file-sharing services'
+      : 'Clear optimization service locks and restart Delivery Optimization';
     manualSteps.push({
-      titleKo: '최적화 잠금 서비스 정리 및 기본 전원·전송 프로파일 재동기화',
-      titleEn: 'Clear optimization service locks and resync default profiles',
-      command: effectiveFixKey.includes('Power') || effectiveFixKey === 'ultimatePower'
-        ? 'powercfg -restoredefaultschemes && powercfg -duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61'
-        : 'net stop dosvc & net start dosvc & sc queryex wuauserv',
+      titleKo: optTitleKo,
+      titleEn: optTitleEn,
+      command: optCmd,
       noteKo:
-        '보안·정책 잠금으로 최적화 작업이 중단된 경우 기본 프로파일 복원 또는 관련 서비스 재시작 후 1순위 대체 복구를 실행하세요.',
+        '보안·정책 잠금으로 최적화 작업이 중단된 경우 위 복구 명령을 먼저 실행하거나 1순위 대체 복구를 실행하세요.',
       noteEn:
-        'Restore default profiles or restart locked optimization services before re-running the recommended alternative.'
+        'Run the recovery command above or trigger the top recommended alternative fix when optimization is blocked by policy or locks.'
     });
   }
 

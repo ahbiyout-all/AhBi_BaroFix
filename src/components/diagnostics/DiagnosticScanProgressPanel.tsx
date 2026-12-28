@@ -1,5 +1,6 @@
 import React from 'react';
 import { CheckCircle2, Clock, Loader2, Zap } from 'lucide-react';
+import { useAppStore } from '@/store/useAppStore';
 import {
   SCAN_DOMAINS_META,
   estimateHeavyCheckTimeImpact,
@@ -206,9 +207,10 @@ export const DiagnosticScanProgressPanel: React.FC<DiagnosticScanProgressPanelPr
           }
         ];
 
+  const targetDrive = useAppStore((state) => state.targetDrive);
   const isSkipHeavy = Boolean(scanProgress.skipHeavyChecks);
   const currentDepth = scanProgress.scanDepth || (isSkipHeavy ? 'deep' : 'quick');
-  const runtimeCtx = getRuntimeScanContext();
+  const runtimeCtx = getRuntimeScanContext(targetDrive);
   const fallbackEstimate = estimateScanDurationRange(
     orderedTargets,
     currentDepth,

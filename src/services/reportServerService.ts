@@ -116,7 +116,7 @@ export const validateServerHost = (rawHost: string): { valid: boolean; host: str
       errorEn: 'Please enter a server IP address or hostname.'
     };
   }
-  if (/[\s/@?#\\]/.test(host) || /^https?:/i.test(host)) {
+  if (/[\s/@?#\\\u0000-\u001f\u007f]/.test(host) || /^https?:/i.test(host)) {
     return {
       valid: false,
       host,
@@ -124,8 +124,18 @@ export const validateServerHost = (rawHost: string): { valid: boolean; host: str
       errorEn: 'Enter only an IP address or hostname without protocol/path (e.g. 192.168.0.10).'
     };
   }
-  const lower = host.toLowerCase();
-  if (lower === '169.254.169.254' || lower === '0.0.0.0' || lower === 'metadata.google.internal') {
+  const bare = host.replace(/^\[|\]$/g, '').toLowerCase();
+  if (
+    bare === '169.254.169.254' ||
+    bare.startsWith('169.254.') ||
+    bare === '0.0.0.0' ||
+    bare === '::' ||
+    bare === '::ffff:0.0.0.0' ||
+    bare.startsWith('::ffff:169.254.') ||
+    bare.startsWith('fe80:') ||
+    bare === 'metadata.google.internal' ||
+    bare === 'metadata'
+  ) {
     return {
       valid: false,
       host,
@@ -133,7 +143,7 @@ export const validateServerHost = (rawHost: string): { valid: boolean; host: str
       errorEn: 'This address is not permitted.'
     };
   }
-  const ipv4Match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  const ipv4Match = bare.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (ipv4Match) {
     const octets = ipv4Match.slice(1).map((n) => Number(n));
     if (octets.some((o) => o < 0 || o > 255)) {
@@ -147,7 +157,7 @@ export const validateServerHost = (rawHost: string): { valid: boolean; host: str
     return { valid: true, host };
   }
   const isHostname = /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/.test(host);
-  const isIpv6 = /^\[?[0-9a-fA-F:]+\]?$/.test(host) && host.includes(':');
+  const isIpv6 = /^\[?[0-9a-fA-F:.]+\]?$/.test(host) && bare.includes(':');
   if (!isHostname && !isIpv6) {
     return {
       valid: false,

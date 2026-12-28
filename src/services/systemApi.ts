@@ -2922,23 +2922,37 @@ export const systemApi = {
   },
 
   openExternalUrl: async (url: string) => {
-    if (!url) return;
+    if (typeof url !== 'string') return;
+    const trimmed = url.trim();
+    if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return;
+    let safeUrl: string;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:' && parsed.protocol !== 'mailto:') {
+        console.warn('Blocked unsafe external URL protocol:', parsed.protocol);
+        return;
+      }
+      safeUrl = parsed.toString();
+    } catch {
+      console.warn('Blocked malformed external URL');
+      return;
+    }
     try {
       if (typeof window !== 'undefined') {
         if ((window as any).electron?.openExternal) {
-          await (window as any).electron.openExternal(url);
+          await (window as any).electron.openExternal(safeUrl);
           return;
         }
         if (isTauri()) {
-          await invoke('open_external_url', { url });
+          await invoke('open_external_url', { url: safeUrl });
           return;
         }
-        window.open(url, '_blank', 'noopener,noreferrer');
+        window.open(safeUrl, '_blank', 'noopener,noreferrer');
       }
     } catch (e) {
       console.error("Failed to open external URL:", e);
       try {
-        window.open(url, '_blank', 'noopener,noreferrer');
+        window.open(safeUrl, '_blank', 'noopener,noreferrer');
       } catch (err) {}
     }
   },

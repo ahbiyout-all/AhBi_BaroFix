@@ -108,6 +108,8 @@ export const FalsePositiveExceptionManagerModal: React.FC<FalsePositiveException
   const [scrollToTop10Token, setScrollToTop10Token] = useState(0);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+  const syncBusyRef = useRef(false);
 
   // Manual add form state
   const [formId, setFormId] = useState('');
@@ -149,7 +151,9 @@ export const FalsePositiveExceptionManagerModal: React.FC<FalsePositiveException
   }, [isOpen, confirmReplaceAction, confirmClear, onClose]);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (noticeTimerRef.current !== null) {
         window.clearTimeout(noticeTimerRef.current);
         noticeTimerRef.current = null;
@@ -302,6 +306,7 @@ export const FalsePositiveExceptionManagerModal: React.FC<FalsePositiveException
     mode: 'merge' | 'replace' = 'merge',
     overrideEndpoint?: ServerEndpointConfig
   ) => {
+    if (syncBusyRef.current) return;
     const ep = overrideEndpoint || loadServerEndpoint();
     setServerEndpoint(ep);
     if (!ep.host) {
@@ -315,9 +320,11 @@ export const FalsePositiveExceptionManagerModal: React.FC<FalsePositiveException
       return;
     }
     const targetUrl = buildServerBaseUrl(ep);
+    syncBusyRef.current = true;
     setSyncBusy(true);
     try {
       const res = await pullHomeOfficeExceptionsFromServer(ep);
+      if (!mountedRef.current) return;
       if (!res.success || !res.bundle) {
         const errMsg = res.error || (isKo ? '서버에서 가져오지 못했습니다.' : 'Pull failed.');
         persistSyncStatus({
@@ -360,7 +367,10 @@ export const FalsePositiveExceptionManagerModal: React.FC<FalsePositiveException
           : `Synced from server: +${merged.addedManualCount} manual rule(s), +${merged.addedStatsCount} scan(s).`
       );
     } finally {
-      setSyncBusy(false);
+      syncBusyRef.current = false;
+      if (mountedRef.current) {
+        setSyncBusy(false);
+      }
     }
   };
 
@@ -368,6 +378,7 @@ export const FalsePositiveExceptionManagerModal: React.FC<FalsePositiveException
     mode: 'merge' | 'replace' = 'merge',
     overrideEndpoint?: ServerEndpointConfig
   ) => {
+    if (syncBusyRef.current) return;
     const ep = overrideEndpoint || loadServerEndpoint();
     setServerEndpoint(ep);
     if (!ep.host) {
@@ -381,10 +392,12 @@ export const FalsePositiveExceptionManagerModal: React.FC<FalsePositiveException
       return;
     }
     const targetUrl = buildServerBaseUrl(ep);
+    syncBusyRef.current = true;
     setSyncBusy(true);
     try {
       const bundle = exportHomeOfficeSyncBundle(prefs, ep.senderLabel || undefined);
       const res = await pushHomeOfficeExceptionsToServer(bundle as unknown as Record<string, unknown>, mode, ep);
+      if (!mountedRef.current) return;
       if (!res.success || !res.bundle) {
         const errMsg = res.error || (isKo ? '서버로 올리지 못했습니다.' : 'Push failed.');
         persistSyncStatus({
@@ -425,7 +438,10 @@ export const FalsePositiveExceptionManagerModal: React.FC<FalsePositiveException
           : `Uploaded and merged exceptions to server.${rev ? ` (r${rev})` : ''}`
       );
     } finally {
-      setSyncBusy(false);
+      syncBusyRef.current = false;
+      if (mountedRef.current) {
+        setSyncBusy(false);
+      }
     }
   };
 

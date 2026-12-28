@@ -1,7 +1,7 @@
 # 🧪 AhBi_BaroFix 단위 테스트 시나리오 (Unit Test Scenarios)
 
-**문서 식별자**: `DOC-AHBI-TEST-SCENARIOS-v0.47.0`  
-**기준 버전**: AhBi_BaroFix v0.47.0 (총 58개 스위트 · 151종 단위 테스트)  
+**문서 식별자**: `DOC-AHBI-TEST-SCENARIOS-v0.47.1`  
+**기준 버전**: AhBi_BaroFix v0.47.1 (총 59개 스위트 · 154종 단위 테스트)  
 **테스트 러너**: `npm test` (`scripts/run_unit_tests.mjs` ➔ `esbuild` TS 번들 + Node.js `node:test` / `node:assert/strict`)  
 **테스트 스위트 경로**: `tests/core.unit.test.ts`
 
@@ -69,6 +69,7 @@
 | **TS-56** | `windowsAutoScanner.ts`, `DiagnosticScopeConfigSection.tsx`, `DiagnosticScanProgressPanel.tsx` | `DISM·WMI 고속 제외` 시간 단축 계산기, 범위 예상 시간 배너 및 진행 중 실시간 상태·남은 예상 시간 표시 검증 | 2 |
 | **TS-57** | `reportServerService.ts`, `ExceptionServerSyncPanel.tsx`, `FalsePositiveExceptionManagerModal.tsx` | 오탐지 예외 중앙 서버 동기화 설정·연결 테스트·비비밀 상태 기록·안전 교체 확인 및 안전 API 연동 검증 | 2 |
 | **TS-58** | `fixFailureDiagnosisService.ts`, `RecoveryGuidanceAlertPanel.tsx`, `AccessibleStatusBanner.tsx`, `ExtraTab.tsx` | `ALTERNATIVE_FIX_MAP` 카탈로그 실존 전수 검증, 권한/DISM/WMI 실패 가이드·격리 및 전역 원클릭 복구 알림 UI 연동 검증 | 2 |
+| **TS-59** | `fixFailureDiagnosisService.ts`, `reportServerService.ts`, `systemApi.ts`, `main.js`, `AccessibleStatusBanner.tsx`, `RecoveryGuidanceAlertPanel.tsx`, `FalsePositiveExceptionManagerModal.tsx`, `DiagnosticScanProgressPanel.tsx` | `v0.47.1` 심층 감사 회귀 검증(최적화 CLI 명령 정확도·드라이브 정규화, 외부 URL/호스트/`autoRegisteredMeta` 검증, 멀티부팅 오프라인 배너·복사 오류 안내·동기화 가드) | 3 |
 
 ---
 
@@ -337,3 +338,9 @@
 ### TS-58. 자동 복구 · DISM/WMI 권한 오류 및 실패 원클릭 대체 복구 알림 UI (`fixFailureDiagnosisService.ts`, `RecoveryGuidanceAlertPanel.tsx`, `AccessibleStatusBanner.tsx`)
 - **TS-58-1 (`ALTERNATIVE_FIX_MAP` 전수 카탈로그 검증 · 권한/DISM/WMI/일괄 실패 가이드 및 근거 격리)**: 확장된 DISM/WMI/최적화 포함 모든 `ALTERNATIVE_FIX_MAP` 키가 `FIX_COMMAND_CATALOG`에 실존하는지 확인하고, `buildOneClickRecoveryGuide`의 `0x80070005`/비관리자 권한 오류, DISM `0x800f081f`, `resetWMI` 복구 안내 및 `getLatestFixExecutionFailure` 일괄 실패 폴백·명시적 `fixKey` 격리를 검증한다.
 - **TS-58-2 (`RecoveryGuidanceAlertPanel` · `AccessibleStatusBanner` 안전 연동 및 라인 한도 유지)**: 전역 알림 바·확장 가이드 패널의 `관리자 재실행`·`1순위 대안 실행`·CLI 복사·`ahbi-run-builtin-fix` 디스패치·`Escape` 접기, 네이티브 팝업/`dangerouslySetInnerHTML`/`border-l-4` 미사용 및 `AutoDiagnosticsPanel.tsx` 라인 한도(`< 3250`) 유지를 검증한다.
+
+### TS-59. `v0.47.1` 심층 감사 회귀 검증 (URL/호스트/메타데이터 검증 · 복구 명령 정확도 · 멀티부팅 감지 · 비동기 가드)
+- **TS-59-1 (최적화 CLI 명령 정확도 및 오프라인 드라이브 정규화)**: `enableUltimatePerformance`(`powercfg`), `winPurify`(`cleanmgr /sagerun:1`), `repairServices`(`LanmanServer`)가 정확한 복구 명령을 생성하는지, 오프라인 `DISM /Image:`가 이중 백슬래시 없이 `D:\`로 정규화되고 비정상 드라이브 문자열 혼입을 차단하는지 검증한다.
+- **TS-59-2 (외부 URL · 서버 호스트 · `autoRegisteredMeta` 보안 검증)**: `validateServerHost` 및 `main.js` `validateOutboundServerTarget`의 링크-로컬(`169.254.*`), 지정되지 않은 주소(`::`), IPv4 매핑 메타데이터(`::ffff:169.254.*`), `fe80:*` 차단 및 사내 LAN/로컬호스트 허용을 검증하며, `openExternalUrl`/`open-external-url`의 `URL` 파싱 기반 스킴 허용 목록과 `sanitizeServerAutoRegisteredMeta` 프로토타입 예약 키 방어를 검증한다.
+- **TS-59-3 (멀티부팅 오프라인 배너 · 복사 실패 안내 · 동기화 가드 및 라인 한도 유지)**: `AccessibleStatusBanner` 및 `DiagnosticScanProgressPanel`의 `getRuntimeScanContext(targetDrive)` 연동, `elevateSeqRef`/`mountedRef`/비연관 오류 자동 확장 제한, `RecoveryGuidanceAlertPanel` `recovery-alert-copy-error` 노출, `FalsePositiveExceptionManagerModal`의 `syncBusyRef`/`mountedRef` 및 `AutoDiagnosticsPanel.tsx` 라인 한도(`< 3250`) 유지를 검증한다.
+

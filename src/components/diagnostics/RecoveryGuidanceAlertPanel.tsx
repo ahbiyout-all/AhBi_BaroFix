@@ -22,6 +22,7 @@ interface RecoveryGuidanceAlertPanelProps {
   elevating: boolean;
   elevateNotice: string | null;
   copiedCmd: string | null;
+  copyError?: string | null;
   onElevate: () => void;
   onExecuteAlternative: (fixKey: string) => void;
   onCopyCommand: (cmd: string) => void;
@@ -38,6 +39,7 @@ export const RecoveryGuidanceAlertPanel: React.FC<RecoveryGuidanceAlertPanelProp
   elevating,
   elevateNotice,
   copiedCmd,
+  copyError,
   onElevate,
   onExecuteAlternative,
   onCopyCommand,
@@ -291,6 +293,20 @@ export const RecoveryGuidanceAlertPanel: React.FC<RecoveryGuidanceAlertPanelProp
                 {isKo ? `${manualSteps.length}단계` : `${manualSteps.length} steps`}
               </span>
             </div>
+
+            {copyError && (
+              <div
+                role="alert"
+                data-testid="recovery-alert-copy-error"
+                className={`px-2.5 py-1.5 rounded-lg border text-[11.5px] ${
+                  isLight
+                    ? 'bg-rose-50 border-rose-200 text-rose-800'
+                    : 'bg-rose-500/15 border-rose-500/35 text-rose-200'
+                }`}
+              >
+                {copyError}
+              </div>
+            )}
 
             <div className="space-y-2">
               {manualSteps.map((step, idx) => {

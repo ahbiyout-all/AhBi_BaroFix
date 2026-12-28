@@ -9,6 +9,7 @@ import {
   getLatestFixExecutionFailure
 } from '@/services/fixFailureDiagnosisService';
 import { systemApi } from '@/services/systemApi';
+import { getRuntimeScanContext } from '@/services/windowsAutoScanner';
 import { RecoveryGuidanceAlertPanel } from '@/components/diagnostics/RecoveryGuidanceAlertPanel';
 import {
   CheckCircle2,
@@ -43,20 +44,28 @@ export const AccessibleStatusBanner: React.FC = () => {
   const [elevating, setElevating] = React.useState(false);
   const [elevateNotice, setElevateNotice] = React.useState<string | null>(null);
   const [copiedCmd, setCopiedCmd] = React.useState<string | null>(null);
+  const [copyError, setCopyError] = React.useState<string | null>(null);
   const copyTimerRef = React.useRef<number | null>(null);
+  const mountedRef = React.useRef(true);
+  const elevateSeqRef = React.useRef(0);
 
   const isKo = lang === 'KO';
   const isLight = Boolean(THEMES[themeId]?.isLight);
 
-  const recoveryGuide = React.useMemo(() => {
-    if (!statusBanner || statusBanner.type !== 'error') return null;
-    const isOfflineTarget = Boolean(isWinPE && targetDrive && targetDrive !== 'C:');
+  const isAutoRepairContext = React.useMemo(() => {
+    if (!statusBanner || statusBanner.type !== 'error') return false;
     const bannerCtxText = `${statusBanner.id} ${statusBanner.title} ${statusBanner.message}`;
-    const isAutoRepairContext =
+    return (
       statusBanner.id.startsWith('autoscan-') ||
       /(일괄|자동 복구|auto.?repair|dism|wmi|winmgmt|sfc|최적화|권한|access is denied|0x80070005|error\s*740)/i.test(
         bannerCtxText
-      );
+      )
+    );
+  }, [statusBanner]);
+
+  const recoveryGuide = React.useMemo(() => {
+    if (!statusBanner || statusBanner.type !== 'error') return null;
+    const runtimeCtx = getRuntimeScanContext(targetDrive);
     const matchedRecord = statusBanner.fixKey
       ? getFixExecutionFailure(statusBanner.fixKey)
       : isAutoRepairContext
@@ -71,23 +80,27 @@ export const AccessibleStatusBanner: React.FC = () => {
       output: matchedRecord?.output,
       exitCode: matchedRecord?.exitCode,
       isAdmin,
-      isWinPE,
-      isOfflineTarget,
-      targetDrive,
+      isWinPE: runtimeCtx.isWinPE,
+      isOfflineTarget: runtimeCtx.isOfflineTarget,
+      targetDrive: runtimeCtx.targetDrive,
       record: matchedRecord
     });
-  }, [statusBanner, isAdmin, isWinPE, targetDrive]);
+  }, [statusBanner, isAdmin, isWinPE, targetDrive, isAutoRepairContext]);
 
   const hasActionableGuide = Boolean(
     recoveryGuide &&
       (recoveryGuide.isPermissionError ||
         recoveryGuide.isDismOrWmiTask ||
-        recoveryGuide.alternatives.length > 0 ||
-        recoveryGuide.manualSteps.length > 0)
+        Boolean(statusBanner?.fixKey) ||
+        isAutoRepairContext ||
+        recoveryGuide.alternatives.length > 0)
   );
 
   React.useEffect(() => {
+    elevateSeqRef.current += 1;
+    setElevating(false);
     setElevateNotice(null);
+    setCopyError(null);
     if (statusBanner?.type === 'error' && hasActionableGuide) {
       setShowGuide(true);
     } else {
@@ -107,9 +120,12 @@ export const AccessibleStatusBanner: React.FC = () => {
   }, [showGuide]);
 
   React.useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
       }
     };
   }, []);
@@ -159,10 +175,13 @@ export const AccessibleStatusBanner: React.FC = () => {
       };
 
   const handleElevate = async () => {
+    const reqSeq = elevateSeqRef.current + 1;
+    elevateSeqRef.current = reqSeq;
     setElevating(true);
     setElevateNotice(null);
     try {
       const ok = await systemApi.restartAsAdmin();
+      if (!mountedRef.current || elevateSeqRef.current !== reqSeq) return;
       setElevateNotice(
         ok
           ? (isKo
@@ -173,13 +192,16 @@ export const AccessibleStatusBanner: React.FC = () => {
               : 'UAC elevation was canceled or failed. Right-click the app and select Run as administrator.')
       );
     } catch {
+      if (!mountedRef.current || elevateSeqRef.current !== reqSeq) return;
       setElevateNotice(
         isKo
           ? '관리자 재실행 요청 중 오류가 발생했습니다. 앱을 닫고 [관리자 권한으로 실행]해 주세요.'
           : 'Error requesting elevation. Right-click the app and choose Run as administrator.'
       );
     } finally {
-      setElevating(false);
+      if (mountedRef.current && elevateSeqRef.current === reqSeq) {
+        setElevating(false);
+      }
     }
   };
 
@@ -190,16 +212,29 @@ export const AccessibleStatusBanner: React.FC = () => {
 
   const handleCopyCommand = async (cmd: string) => {
     try {
+      if (!navigator?.clipboard?.writeText) {
+        throw new Error('Clipboard API unavailable');
+      }
       await navigator.clipboard.writeText(cmd);
+      if (!mountedRef.current) return;
+      setCopyError(null);
       setCopiedCmd(cmd);
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
       copyTimerRef.current = window.setTimeout(() => {
-        setCopiedCmd(null);
+        if (mountedRef.current) {
+          setCopiedCmd(null);
+        }
       }, 2200);
     } catch {
+      if (!mountedRef.current) return;
       setCopiedCmd(null);
+      setCopyError(
+        isKo
+          ? '클립보드에 복사하지 못했습니다. 위 명령어를 직접 선택하여 복사해 주세요.'
+          : 'Could not copy to clipboard. Please select and copy the command manually.'
+      );
     }
   };
 
@@ -218,6 +253,7 @@ export const AccessibleStatusBanner: React.FC = () => {
           elevating={elevating}
           elevateNotice={elevateNotice}
           copiedCmd={copiedCmd}
+          copyError={copyError}
           onElevate={handleElevate}
           onExecuteAlternative={handleExecuteAlternative}
           onCopyCommand={handleCopyCommand}

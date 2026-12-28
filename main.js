@@ -462,9 +462,22 @@ ipcMain.on('app-quit', () => {
   }
 });
 ipcMain.handle('open-external-url', async (event, url) => {
-  if (typeof url === 'string' && (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('mailto:'))) {
+  if (typeof url !== 'string') {
+    return { success: false, error: 'Invalid URL' };
+  }
+  const trimmed = url.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+    return { success: false, error: 'Invalid URL' };
+  }
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { success: false, error: 'Invalid URL' };
+  }
+  if (parsed.protocol === 'http:' || parsed.protocol === 'https:' || parsed.protocol === 'mailto:') {
     const { shell } = require('electron');
-    await shell.openExternal(url);
+    await shell.openExternal(parsed.toString());
     return { success: true };
   }
   return { success: false, error: 'Invalid URL' };
@@ -3151,6 +3164,36 @@ function sanitizeServerStatsHistory(raw) {
   return out.slice(-EXCEPTION_SYNC_MAX_STATS);
 }
 
+function sanitizeServerAutoRegisteredMeta(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  const blocked = new Set(['__proto__', 'constructor', 'prototype']);
+  let count = 0;
+  for (const [key, val] of Object.entries(raw)) {
+    if (count >= 120) break;
+    if (blocked.has(key) || !EXCEPTION_ID_RE.test(key)) continue;
+    if (!val || typeof val !== 'object' || Array.isArray(val)) continue;
+    const entry = {};
+    if (typeof val.titleKo === 'string') entry.titleKo = val.titleKo.trim().slice(0, 120);
+    if (typeof val.titleEn === 'string') entry.titleEn = val.titleEn.trim().slice(0, 120);
+    if (typeof val.reason === 'string') entry.reason = val.reason.trim().slice(0, 240);
+    if (typeof val.domain === 'string') entry.domain = val.domain.trim().slice(0, 40);
+    if (typeof val.category === 'string' && EXCEPTION_VALID_CATS.has(val.category)) {
+      entry.category = val.category;
+    }
+    if (typeof val.registeredAt === 'string') entry.registeredAt = val.registeredAt.slice(0, 40);
+    if (typeof val.count === 'number' && Number.isFinite(val.count)) {
+      entry.count = sanitizeServerSyncInt(val.count);
+    }
+    if (typeof val.scanCount === 'number' && Number.isFinite(val.scanCount)) {
+      entry.scanCount = sanitizeServerSyncInt(val.scanCount);
+    }
+    out[key] = entry;
+    count += 1;
+  }
+  return out;
+}
+
 function readServerExceptionSyncState() {
   const filePath = getExceptionSyncFilePath();
   try {
@@ -3179,7 +3222,7 @@ function readServerExceptionSyncState() {
       enabledIds: Array.isArray(parsed?.enabledIds) ? parsed.enabledIds.filter((x) => typeof x === 'string' && EXCEPTION_ID_RE.test(x)).slice(0, 120) : [],
       disabledIds: Array.isArray(parsed?.disabledIds) ? parsed.disabledIds.filter((x) => typeof x === 'string' && EXCEPTION_ID_RE.test(x)).slice(0, 120) : [],
       autoRegisteredIds: Array.isArray(parsed?.autoRegisteredIds) ? parsed.autoRegisteredIds.filter((x) => typeof x === 'string' && EXCEPTION_ID_RE.test(x)).slice(0, 120) : [],
-      autoRegisteredMeta: parsed?.autoRegisteredMeta && typeof parsed.autoRegisteredMeta === 'object' ? parsed.autoRegisteredMeta : {},
+      autoRegisteredMeta: sanitizeServerAutoRegisteredMeta(parsed?.autoRegisteredMeta),
       customEntries: sanitizeServerCustomEntries(parsed?.customEntries),
       filterStatsHistory: sanitizeServerStatsHistory(parsed?.filterStatsHistory),
       updatedAt: typeof parsed?.updatedAt === 'string' ? parsed.updatedAt : null,
@@ -3216,9 +3259,7 @@ function writeMergedServerExceptionSyncState(incoming, mode, clientIp) {
   const safeAutoIds = Array.isArray(incoming?.autoRegisteredIds)
     ? incoming.autoRegisteredIds.filter((x) => typeof x === 'string' && EXCEPTION_ID_RE.test(x)).slice(0, 120)
     : [];
-  const safeAutoMeta = incoming?.autoRegisteredMeta && typeof incoming.autoRegisteredMeta === 'object'
-    ? incoming.autoRegisteredMeta
-    : {};
+  const safeAutoMeta = sanitizeServerAutoRegisteredMeta(incoming?.autoRegisteredMeta);
   const nextProfile = incoming?.profile === 'home_office' || incoming?.profile === 'home' ? incoming.profile : 'off';
 
   let nextState;
@@ -3265,8 +3306,8 @@ function writeMergedServerExceptionSyncState(incoming, mode, clientIp) {
         typeof incoming?.autoRegisterHighFp === 'boolean' ? incoming.autoRegisterHighFp : cur.autoRegisterHighFp,
       enabledIds: mergedEnabled,
       disabledIds: mergedDisabled,
-      autoRegisteredIds: Array.from(new Set([...cur.autoRegisteredIds, ...safeAutoIds])),
-      autoRegisteredMeta: { ...cur.autoRegisteredMeta, ...safeAutoMeta },
+      autoRegisteredIds: Array.from(new Set([...cur.autoRegisteredIds, ...safeAutoIds])).slice(0, 120),
+      autoRegisteredMeta: sanitizeServerAutoRegisteredMeta({ ...cur.autoRegisteredMeta, ...safeAutoMeta }),
       customEntries: Array.from(customMap.values()).slice(0, EXCEPTION_SYNC_MAX_CUSTOM),
       filterStatsHistory: mergedHistory,
       updatedAt: new Date().toISOString(),
@@ -3460,19 +3501,42 @@ function startReportServerInstance(requestedPort) {
 function validateOutboundServerTarget(target = {}) {
   const rawHost = String(target.host || '').trim();
   if (!rawHost) return { ok: false, error: '서버 IP 또는 호스트 주소를 입력해 주세요.' };
-  if (/[\s/@?#\\]/.test(rawHost)) {
+  if (/[\s/@?#\\\u0000-\u001f\u007f]/.test(rawHost) || /^https?:/i.test(rawHost)) {
     return { ok: false, error: '올바른 IP 주소 또는 호스트명만 입력해 주세요.' };
   }
-  const lower = rawHost.toLowerCase();
-  if (lower === '169.254.169.254' || lower === '0.0.0.0' || lower === 'metadata.google.internal') {
+  const bare = rawHost.replace(/^\[|\]$/g, '').toLowerCase();
+  if (
+    bare === '169.254.169.254' ||
+    bare.startsWith('169.254.') ||
+    bare === '0.0.0.0' ||
+    bare === '::' ||
+    bare === '::ffff:0.0.0.0' ||
+    bare.startsWith('::ffff:169.254.') ||
+    bare.startsWith('fe80:') ||
+    bare === 'metadata.google.internal' ||
+    bare === 'metadata'
+  ) {
     return { ok: false, error: '허용되지 않은 주소입니다.' };
+  }
+  const ipv4Match = bare.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4Match) {
+    const octets = ipv4Match.slice(1).map((n) => Number(n));
+    if (octets.some((o) => o < 0 || o > 255)) {
+      return { ok: false, error: 'IPv4 주소의 각 숫자는 0~255 범위여야 합니다.' };
+    }
+  } else {
+    const isHostname = /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/.test(rawHost);
+    const isIpv6 = /^\[?[0-9a-fA-F:.]+\]?$/.test(rawHost) && bare.includes(':');
+    if (!isHostname && !isIpv6) {
+      return { ok: false, error: '올바른 IPv4/IPv6 주소 또는 호스트명 형식이 아닙니다.' };
+    }
   }
   const port = Number(target.port || REPORT_SERVER_DEFAULT_PORT);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     return { ok: false, error: '포트 번호는 1~65535 사이여야 합니다.' };
   }
   const useHttps = Boolean(target.useHttps);
-  const hostForUrl = rawHost.includes(':') && !rawHost.startsWith('[') ? `[${rawHost}]` : rawHost;
+  const hostForUrl = bare.includes(':') ? `[${bare}]` : rawHost;
   return {
     ok: true,
     host: rawHost,

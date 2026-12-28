@@ -1,3 +1,25 @@
+# 🛠 AhBi_BaroFix v0.47.1 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.47.1 (Self-Reflection Deep Audit, Input/URL/Host Hardening & Recovery Accuracy Patch)
+- **배포일**: 2026년 12월 27일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 보안 · 입력 검증 강화 (`systemApi.ts`, `main.js`, `reportServerService.ts`, `fixFailureDiagnosisService.ts`)
+- **외부 링크 프로토콜 검증 강화**: 렌더러(`openExternalUrl`)와 Electron 메인(`open-external-url`) 모두 `URL` 파싱 및 제어 문자 차단을 통해 `http:`·`https:`·`mailto:` 스킴만 허용하고 비허용/손상 URL을 사전 차단했습니다.
+- **보고서 서버 대상 주소 검증 일원화**: `main.js`(`validateOutboundServerTarget`)와 `reportServerService.ts`(`validateServerHost`)에서 링크-로컬(`169.254.*`), 지정되지 않은 주소(`0.0.0.0`·`::`), IPv4 매핑 메타데이터(`::ffff:169.254.*`), `fe80:*` 링크-로컬 IPv6, `metadata` 별칭 및 잘못된 IPv4 옥텟을 일관되게 차단하면서 사내 LAN/로컬호스트(`192.168.*`, `10.*`, `127.0.0.1`, `::1`) 연동은 그대로 유지합니다.
+- **서버 예외 동기화 메타데이터 정제**: `main.js`에 `sanitizeServerAutoRegisteredMeta`를 신설해 `autoRegisteredMeta`의 예약 키(`__proto__`, `constructor`, `prototype`), 비정상 ID, 배열, 120개 초과 항목 및 비규격 필드 값을 저장/병합 전에 차단·정규화합니다.
+- **오프라인 `DISM /Image:` 드라이브 문자 정규화**: `buildOneClickRecoveryGuide`에서 `effectiveDrive`를 엄격히 단일 드라이브 문자(`/^[A-Z]:?\\*$/`)로 검증·정규화해 이중 백슬래시(`D:\\`) 및 비정상 문자열 혼입을 방지했습니다.
+
+### 2. 복구 명령 정확도 · 멀티부팅 오프라인 감지 · 비동기 안전성 개선 (`fixFailureDiagnosisService.ts`, `AccessibleStatusBanner.tsx`, `RecoveryGuidanceAlertPanel.tsx`, `FalsePositiveExceptionManagerModal.tsx`, `DiagnosticScanProgressPanel.tsx`, `TS-59`)
+- **최적화 복구 안내 명령 오매핑 수정**: `buildOneClickRecoveryGuide`에서 `enableUltimatePerformance`가 전원 명령(`powercfg`) 대신 `dosvc`로 빠지던 버그와 `winPurify`(`cleanmgr /sagerun:1`)·`repairServices`(`wuauserv`/`LanmanServer`/`LanmanWorkstation`) 안내 명령을 정확하게 분기하도록 수정했습니다.
+- **전역 상태 배너 및 진행 패널 개선**: `AccessibleStatusBanner`와 `DiagnosticScanProgressPanel`이 `getRuntimeScanContext(targetDrive)`를 사용해 멀티부팅 오프라인 대상 드라이브를 일관되게 인식하도록 수정했습니다. 또한 비연관 일반 오류 배너가 44vh 가이드 패널을 무조건 자동 확장하지 않도록 제한하고, 관리자 승격(`elevateSeqRef`·`mountedRef`)과 클립보드 복사 실패 안내(`copyError`·`recovery-alert-copy-error`)를 추가했습니다.
+- **서버 동기화 중복 실행·언마운트 보호**: `FalsePositiveExceptionManagerModal`의 `handleServerPull`/`handleServerPush`에 `syncBusyRef` 동시 실행 차단 및 `mountedRef` 수명주기 가드를 추가했습니다.
+- **`TS-59` (3종 추가, 총 59개 스위트 · 154종)**: 최적화 복구 명령 정합성, 오프라인 드라이브 정규화, URL/호스트/`autoRegisteredMeta` 보안 검증, 멀티부팅 오프라인 배너·복사 오류 안내·동기화 가드 및 `AutoDiagnosticsPanel.tsx` 라인 한도(`< 3250`) 유지를 검증합니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.47.0 (MINOR) 노트 (Patch Notes)
 
 ## 📅 패치 개요
