@@ -1,7 +1,7 @@
 # 🧪 AhBi_BaroFix 단위 테스트 시나리오 (Unit Test Scenarios)
 
-**문서 식별자**: `DOC-AHBI-TEST-SCENARIOS-v0.47.1`  
-**기준 버전**: AhBi_BaroFix v0.47.1 (총 59개 스위트 · 154종 단위 테스트)  
+**문서 식별자**: `DOC-AHBI-TEST-SCENARIOS-v0.48.0`  
+**기준 버전**: AhBi_BaroFix v0.48.0 (총 60개 스위트 · 157종 단위 테스트)  
 **테스트 러너**: `npm test` (`scripts/run_unit_tests.mjs` ➔ `esbuild` TS 번들 + Node.js `node:test` / `node:assert/strict`)  
 **테스트 스위트 경로**: `tests/core.unit.test.ts`
 
@@ -13,7 +13,7 @@
 | :--- | :--- | :--- | :---: |
 | **TS-01** | `powerShellCommands.ts` | Null/비정상 `payload` 크래시 방어, `escapePsString` 인젝션 차단, GUID/`HH:mm`/ISO/정수 클램핑 | 5 |
 | **TS-02** | `remediationBaselineService.ts` | `maxIso` 기반 디스크 `fixCutoffs` 병합, 도메인별 재부팅 컷오프 격리, `bsod_driver` 사전 기준선 보존 | 3 |
-| **TS-03** | `windowsAutoScanner.ts` | 빠른 49 / 심층 92 / `skipHeavy` 90 프로브 정합성, `deepOnly` 게이트, 동적 `$sysDrv`, 레거시 도메인 확장 | 5 |
+| **TS-03** | `windowsAutoScanner.ts` | 빠른 49 / 심층 110 / `skipHeavy` 108 프로브 정합성, `deepOnly` 게이트, 동적 `$sysDrv`, 레거시 도메인 확장 | 5 |
 | **TS-04** | `scanIntelligence.ts` | 방화벽/프로필 클러스터 오분류 방지, 3단계 로드맵 정렬, 이전 스캔 Diff 판정, 프로필 저장/삭제 | 4 |
 | **TS-05** | `gitHubUpdaterService.ts` | GitHub HTTPS 화이트리스트 URL 검증, Electron/Tauri Setup·Portable `.exe` 선택, SemVer 2.0.0 비교 | 3 |
 | **TS-06** | `fixCommandCatalog.ts` | WinPE 오프라인 복구 27종 정합성 및 대상 드라이브 경로 전환, `.reg` 백업 키 추출·인용부호 이스케이프 | 3 |
@@ -70,6 +70,7 @@
 | **TS-57** | `reportServerService.ts`, `ExceptionServerSyncPanel.tsx`, `FalsePositiveExceptionManagerModal.tsx` | 오탐지 예외 중앙 서버 동기화 설정·연결 테스트·비비밀 상태 기록·안전 교체 확인 및 안전 API 연동 검증 | 2 |
 | **TS-58** | `fixFailureDiagnosisService.ts`, `RecoveryGuidanceAlertPanel.tsx`, `AccessibleStatusBanner.tsx`, `ExtraTab.tsx` | `ALTERNATIVE_FIX_MAP` 카탈로그 실존 전수 검증, 권한/DISM/WMI 실패 가이드·격리 및 전역 원클릭 복구 알림 UI 연동 검증 | 2 |
 | **TS-59** | `fixFailureDiagnosisService.ts`, `reportServerService.ts`, `systemApi.ts`, `main.js`, `AccessibleStatusBanner.tsx`, `RecoveryGuidanceAlertPanel.tsx`, `FalsePositiveExceptionManagerModal.tsx`, `DiagnosticScanProgressPanel.tsx` | `v0.47.1` 심층 감사 회귀 검증(최적화 CLI 명령 정확도·드라이브 정규화, 외부 URL/호스트/`autoRegisteredMeta` 검증, 멀티부팅 오프라인 배너·복사 오류 안내·동기화 가드) | 3 |
+| **TS-60** | `windowsLogDiagnosticsService.ts`, `previewProbeCatalog.ts`, `windowsAutoScanner.ts` | `v0.48.0` 확장 Windows 기록 18종 통합(11개 순수 파서, 카탈로그 키·드라이브 검증, `Security.evtx` 건수 전용 비식별 및 WinPE CMD 폴백) | 3 |
 
 ---
 
@@ -93,11 +94,11 @@
 - **TS-02-3 (디스크 ↔ 로컬 스토리지 `fixCutoffs` `maxIso` 병합)**: `hydrateRemediationBaselineFromDisk()` 실행 시 디스크 측의 더 최신 `fixCutoffs['sfc']`와 로컬 측의 더 최신 `fixCutoffs['dism']`가 손실 없이 모두 최신 타임스탬프로 병합되는지 검증한다.
 
 ### TS-03. 자동 스캔 프로브 정합성 및 도메인 관리 (`windowsAutoScanner.ts`)
-- **TS-03-1 (프로브 카운트 정합성)**: `getProbeCountSummary(false)`가 `{ quick: 49, deep: 92 }`, `getProbeCountSummary(true)`가 `{ quick: 49, deep: 90 }`을 정확히 반환하는지 검증한다.
-- **TS-03-2 (`deepOnly` 게이트 일치 검증)**: `chk_livekernel_dumps`와 `chk_ntfs_dirty_bit`가 프로브 스펙상 `deepOnly: true`로 표기되어 빠른 점검(49개)에서 제외되고 심층 점검(92개)에만 포함되는지, 또한 Live 스캔 코드도 동일하게 `depth === 'deep'` 분기 내부에 위치하고 `C:\hiberfil.sys` 하드코딩 없이 동적 `$sysDrv`를 사용하는지 검증한다.
+- **TS-03-1 (프로브 카운트 정합성)**: `getProbeCountSummary(false)`가 `{ quick: 49, deep: 110 }`, `getProbeCountSummary(true)`가 `{ quick: 49, deep: 108 }`을 정확히 반환하는지 검증한다.
+- **TS-03-2 (`deepOnly` 게이트 일치 검증)**: `chk_livekernel_dumps`와 `chk_ntfs_dirty_bit`가 프로브 스펙상 `deepOnly: true`로 표기되어 빠른 점검(49개)에서 제외되고 심층 점검(110개)에만 포함되는지, 또한 Live 스캔 코드도 동일하게 `depth === 'deep'` 분기 내부에 위치하고 `C:\hiberfil.sys` 하드코딩 없이 동적 `$sysDrv`를 사용하는지 검증한다.
 - **TS-03-3 (레거시 도메인 ID 확장)**: `normalizeScanDomainList(['service_net', 'integrity_boot', 'update_store', 'invalid_domain'])` 호출 시 중복 없이 5개 현대 도메인(`update_store`, `network_dns`, `peripherals_audio`, `bsod_driver`, `integrity_disk`)으로 정규화되는지 검증한다.
 - **TS-03-4 (예상 스캔 시간 산출)**: 빈 배열은 `{ minSec: 0, maxSec: 0, probeCount: 0 }`, Live 심층 전체 선택은 `quick` 및 `skipHeavyChecks=true`보다 높은 예상 시간과 `probeCount`를 반환하는지 검증한다.
-- **TS-03-5 (전체 프리뷰 자동 스캔 End-to-End 실행)**: `runWindowsAutoScan(ALL_SCAN_DOMAIN_IDS, ...)`을 `quick`/`deep`으로 각각 실행해 49개 / 92개 프로브가 누락 없이 수행되고 `resolvedPreviewKeys`가 정상 제외되는지 검증한다.
+- **TS-03-5 (전체 프리뷰 자동 스캔 End-to-End 실행)**: `runWindowsAutoScan(ALL_SCAN_DOMAIN_IDS, ...)`을 `quick`/`deep`으로 각각 실행해 49개 / 110개 프로브가 누락 없이 수행되고 `resolvedPreviewKeys`가 정상 제외되는지 검증한다.
 
 ### TS-04. 근본 원인 클러스터링 · Diff 비교 · 프로필 관리 (`scanIntelligence.ts`)
 - **TS-04-1 (방화벽/임시 프로필 오분류 차단)**: `sec_firewall_profile_disabled`와 `app_temp_profile`이 `network_dns`가 아닌 각각 `security_policy`, `os_driver_crash`(또는 비네트워크 그룹)으로 분류되고, `chk_net_profile`만 `network_dns`로 분류되는지 검증한다.
@@ -343,4 +344,10 @@
 - **TS-59-1 (최적화 CLI 명령 정확도 및 오프라인 드라이브 정규화)**: `enableUltimatePerformance`(`powercfg`), `winPurify`(`cleanmgr /sagerun:1`), `repairServices`(`LanmanServer`)가 정확한 복구 명령을 생성하는지, 오프라인 `DISM /Image:`가 이중 백슬래시 없이 `D:\`로 정규화되고 비정상 드라이브 문자열 혼입을 차단하는지 검증한다.
 - **TS-59-2 (외부 URL · 서버 호스트 · `autoRegisteredMeta` 보안 검증)**: `validateServerHost` 및 `main.js` `validateOutboundServerTarget`의 링크-로컬(`169.254.*`), 지정되지 않은 주소(`::`), IPv4 매핑 메타데이터(`::ffff:169.254.*`), `fe80:*` 차단 및 사내 LAN/로컬호스트 허용을 검증하며, `openExternalUrl`/`open-external-url`의 `URL` 파싱 기반 스킴 허용 목록과 `sanitizeServerAutoRegisteredMeta` 프로토타입 예약 키 방어를 검증한다.
 - **TS-59-3 (멀티부팅 오프라인 배너 · 복사 실패 안내 · 동기화 가드 및 라인 한도 유지)**: `AccessibleStatusBanner` 및 `DiagnosticScanProgressPanel`의 `getRuntimeScanContext(targetDrive)` 연동, `elevateSeqRef`/`mountedRef`/비연관 오류 자동 확장 제한, `RecoveryGuidanceAlertPanel` `recovery-alert-copy-error` 노출, `FalsePositiveExceptionManagerModal`의 `syncBusyRef`/`mountedRef` 및 `AutoDiagnosticsPanel.tsx` 라인 한도(`< 3250`) 유지를 검증한다.
+
+### TS-60. `v0.48.0` 확장 Windows 기록·문서 18종 통합 진단 (`windowsLogDiagnosticsService.ts`, `previewProbeCatalog.ts`, `windowsAutoScanner.ts`)
+- **TS-60-1 (11개 순수 로그 파서 정합성)**: `SrtTrail.txt`, `ntbtlog.txt`, `dism.log`, `CompatData*.xml`, `setupact.log`, `BlueBox.log`, `Report.wer`, `NetSetup.LOG`, `powercfg` HTML(`energy`/`battery`/`sleepstudy`) 파서가 오류 코드·차단 항목·결함 모듈·배터리 효율·절전 과소모 세션을 정확히 추출하는지 검증한다.
+- **TS-60-2 (카탈로그 실존·드라이브 정규화·`Security.evtx` 비식별 처리)**: 확장 18종 프로브의 ID 중복 없음 및 `FIX_COMMAND_CATALOG` 키 실존, `sanitizeWinDrivePrefix` 정규화 및 `Security.evtx` 건수 요약 전용 표기(계정명 미수집)를 검증한다.
+- **TS-60-3 (WinPE CMD 폴백 · 런타임 정확도 회귀 및 라인 한도 유지)**: PowerShell 없는 WinPE 환경의 파일형 로그 CMD 폴백(`SrtTrail.txt` `0x0` 제외, `ntbtlog.txt` UTF-16LE `type` 파이프, `$WINDOWS.~BT` `setupact.log`, `.evtx` 거짓 정상 배제), 한국어 `powercfg` 배터리 리포트 파싱, PowerShell 실패 경고 표출, `chk_winpe_target_missing` 가드 및 `AutoDiagnosticsPanel.tsx` 라인 한도(`< 3250`) 유지를 검증한다.
+
 

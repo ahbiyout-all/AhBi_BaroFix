@@ -39,6 +39,12 @@ import {
   PREVIEW_PROBE_SPECS,
   HEAVY_INTEGRITY_CHECK_IDS
 } from '@/services/previewProbeCatalog';
+import {
+  EXTENDED_LOG_PROBES,
+  buildExtendedLogOfflineCmdParts,
+  parseExtendedLogOfflineCmdBundle,
+  runExtendedWindowsLogScan
+} from '@/services/windowsLogDiagnosticsService';
 
 const psDateFilterPrelude = (varName: string, isoCutoff?: string | null): string => {
   if (!isoCutoff) return `${varName} = $null`;
@@ -208,57 +214,57 @@ export const SCAN_DOMAINS_META: ScanDomainMeta[] = [
     id: 'update_store',
     titleKo: 'Windows 업데이트 · 스토어 · 설치',
     titleEn: 'Windows Update, Store & Installer',
-    descKo: 'WU/BITS/CryptSvc, 0x800 오류, 정책, CBS/Panther, 최근 KB, EFI 공간, 시간 동기화',
-    descEn: 'WU/BITS/CryptSvc, 0x800 errors, policies, CBS/Panther, recent KB, EFI ESP & time sync'
+    descKo: 'WU/BITS/CryptSvc, 0x800, CBS/Panther/CompatData, Setup.evtx, BlueBox/ETL, BITS 로그, KB·EFI',
+    descEn: 'WU/BITS/CryptSvc, 0x800, CBS/Panther/CompatData, Setup.evtx, BlueBox/ETL, BITS log, KB & EFI'
   },
   {
     id: 'network_dns',
     titleKo: '네트워크 · 인터넷 · DNS',
     titleEn: 'Network, Internet & DNS',
-    descKo: 'DHCP/NLA, WinHTTP/프록시, DNS·TCP 자동 튜닝, Wi-Fi, Hosts, NDIS, 프로필',
-    descEn: 'DHCP/NLA, WinHTTP/proxy, DNS & TCP auto-tuning, WLAN, Hosts, NDIS & profiles'
+    descKo: 'DHCP/NLA, WinHTTP, DNS·TCP 튜닝, Wi-Fi/WLAN 로그, Hosts, NDIS, NetSetup.LOG',
+    descEn: 'DHCP/NLA, WinHTTP, DNS & TCP, WLAN Operational, Hosts, NDIS & NetSetup.LOG'
   },
   {
     id: 'bsod_driver',
     titleKo: '블루스크린(BSOD) 코드 · 커널 · 드라이버',
     titleEn: 'BSOD Stop Codes, Kernel & Drivers',
-    descKo: 'BSOD 스톱 코드·.dmp, WHEA 하드웨어, LKE 141/117, 덤프 설정, fltMC 미니필터, GPU·PnP',
-    descEn: 'BSOD stop codes & .dmp, WHEA faults, LKE 141/117, dump config, fltMC, GPU & PnP'
+    descKo: 'BSOD·.dmp, WHEA, LKE, fltMC, ntbtlog.txt, CodeIntegrity 서명·HVCI 차단, GPU·PnP',
+    descEn: 'BSOD & .dmp, WHEA, LKE, fltMC, ntbtlog.txt, CodeIntegrity/HVCI blocks, GPU & PnP'
   },
   {
     id: 'apps_runtime',
     titleKo: '응용프로그램 · 런타임 · 셸 충돌',
     titleEn: 'Apps, Runtime & Shell Crashes',
-    descKo: '앱 충돌(1000/1002/.NET), WER 보고서, FontCache, 시작메뉴·탐색기, 임시 프로필(.bak)',
-    descEn: 'App crashes (1000/1002/.NET), WER logs, FontCache, Start/Shell & temp profile (.bak)'
+    descKo: '앱 충돌(1000/1002/.NET), WER 용량·Report.wer 파싱, 신뢰성 모니터, FontCache, 임시 프로필',
+    descEn: 'App crashes, WER size & Report.wer parser, Reliability Monitor, FontCache & temp profile'
   },
   {
     id: 'integrity_disk',
     titleKo: '시스템 무결성 · 디스크 · 복원',
     titleEn: 'OS Integrity, Disk & Restore',
-    descKo: 'pending.xml, SMART·SSD 수명/온도, NTFS Dirty, BCD/WinRE, VSS 복원지점, DISM · WMI',
-    descEn: 'pending.xml, SMART/SSD wear & temp, NTFS Dirty, BCD/WinRE, VSS points, DISM & WMI'
+    descKo: 'SrtTrail.txt, dism.log, Kernel-Boot, Wininit/chkdsk, pending.xml, SMART, NTFS, BCD/WinRE, DISM·WMI',
+    descEn: 'SrtTrail.txt, dism.log, Kernel-Boot, Wininit/chkdsk, pending.xml, SMART, NTFS, BCD/WinRE, DISM & WMI'
   },
   {
     id: 'perf_power',
     titleKo: '성능 · 부팅 · 캐시 · 전원',
     titleEn: 'Performance, Boot, Cache & Power',
-    descKo: '부팅 지연, 시작/RAM/페이지파일, powercfg 절전 방해, TEMP/DirectX, TdrDelay, 안정성 지수',
-    descEn: 'Boot delay, Startup/RAM/Pagefile, powercfg wake/blockers, TEMP/DX, TdrDelay & reliability'
+    descKo: '부팅 지연, 시작/RAM/페이지파일, powercfg 리포트 파싱·SRUDB.dat, TEMP/DX, 안정성 지수',
+    descEn: 'Boot delay, Startup/RAM/Pagefile, powercfg reports & SRUDB.dat, TEMP/DX & reliability'
   },
   {
     id: 'peripherals_audio',
     titleKo: '오디오 · 블루투스 · 프린터 · 시간',
     titleEn: 'Audio, Bluetooth, Printer & Time',
-    descKo: 'Windows 오디오, Bluetooth, 인쇄 스풀러, PrintService 오류 로그, w32time, 한글/터치 IME',
-    descEn: 'Windows Audio, Bluetooth, Print Spooler, PrintService event log, w32time & IME'
+    descKo: 'Windows 오디오, Bluetooth, 스풀러/PrintService, DeviceSetupManager·Kernel-PnP, w32time, IME',
+    descEn: 'Audio, Bluetooth, Spooler/PrintService, DeviceSetupManager/Kernel-PnP, w32time & IME'
   },
   {
     id: 'security_shell',
     titleKo: '보안(Defender) · 정책 · 탐색기',
     titleEn: 'Security, Policy & Explorer',
-    descKo: 'Defender 실시간·위험 예외, 방화벽 프로필, SecureBoot·TPM·VBS, 예약 작업, SMBv1·UAC',
-    descEn: 'Defender RT/exclusions, Firewall profiles, SecureBoot/TPM/VBS, Tasks, SMBv1 & UAC'
+    descKo: 'Defender 실시간·Operational 로그, 방화벽, SecureBoot·TPM·VBS, TaskScheduler·Security 감사',
+    descEn: 'Defender RT & Operational log, Firewall, SecureBoot/TPM/VBS, TaskScheduler & Security audit'
   }
 ];
 
@@ -6054,6 +6060,10 @@ const scanDomainOfflineWinPECmd = async (
     );
   }
 
+  if (depth === 'deep') {
+    cmdParts.push(...buildExtendedLogOfflineCmdParts(domain, safeDrive));
+  }
+
   const res = await systemApi.runCmd(cmdParts.join(' & ')).catch(() => null);
   const rawOut = String(res?.output || '');
 
@@ -6752,6 +6762,15 @@ const scanDomainOfflineWinPECmd = async (
         safeToBatch: true,
         estimatedSec: 5
       });
+    }
+  }
+
+  if (depth === 'deep') {
+    const extBundle = parseExtendedLogOfflineCmdBundle(domain, sec, safeDrive);
+    if (extBundle.checks.length > 0) {
+      checks.push(...extBundle.checks);
+      issues.push(...extBundle.issues);
+      diagnosticEvents.push(...extBundle.diagnosticEvents);
     }
   }
 
@@ -8280,6 +8299,8 @@ export interface ScanProgressPayload {
   estimatedMaxSec?: number;
 }
 
+export { EXTENDED_LOG_PROBES };
+
 export const scanWindowsDomain = async (
   domain: ScanDomainId,
   depth: ScanDepth,
@@ -8291,27 +8312,86 @@ export const scanWindowsDomain = async (
   if (!ctx.isLive) {
     return scanDomainPreview(domain, depth, resolvedPreviewKeys, skipHeavyChecks);
   }
+  let baseResult: DomainScanResult;
   if (ctx.isOfflineTarget) {
-    return scanDomainOfflineWinPE(domain, depth, ctx.targetDrive, skipHeavyChecks);
+    baseResult = await scanDomainOfflineWinPE(domain, depth, ctx.targetDrive, skipHeavyChecks);
+  } else {
+    switch (domain) {
+      case 'update_store':
+        baseResult = await scanUpdateAndStoreLive(depth);
+        break;
+      case 'network_dns':
+        baseResult = await scanNetworkAndDnsLive(depth);
+        break;
+      case 'bsod_driver':
+        baseResult = await scanBsodAndDriversLive(depth);
+        break;
+      case 'apps_runtime':
+        baseResult = await scanAppsAndRuntimeLive(depth);
+        break;
+      case 'integrity_disk':
+        baseResult = await scanIntegrityAndDiskLive(depth, skipHeavyChecks);
+        break;
+      case 'perf_power':
+        baseResult = await scanPerfAndPowerLive(depth);
+        break;
+      case 'peripherals_audio':
+        baseResult = await scanPeripheralsAndAudioLive(depth);
+        break;
+      case 'security_shell':
+        baseResult = await scanSecurityAndShellLive(depth);
+        break;
+    }
   }
-  switch (domain) {
-    case 'update_store':
-      return scanUpdateAndStoreLive(depth);
-    case 'network_dns':
-      return scanNetworkAndDnsLive(depth);
-    case 'bsod_driver':
-      return scanBsodAndDriversLive(depth);
-    case 'apps_runtime':
-      return scanAppsAndRuntimeLive(depth);
-    case 'integrity_disk':
-      return scanIntegrityAndDiskLive(depth, skipHeavyChecks);
-    case 'perf_power':
-      return scanPerfAndPowerLive(depth);
-    case 'peripherals_audio':
-      return scanPeripheralsAndAudioLive(depth);
-    case 'security_shell':
-      return scanSecurityAndShellLive(depth);
+
+  const usedCmdFallback = baseResult.checks.some(
+    (c) =>
+      c.id === 'chk_winpe_probe_status' ||
+      c.id === 'chk_winpe_target_missing' ||
+      /\(CMD\)/.test(c.labelKo)
+  );
+  if (depth === 'deep' && !usedCmdFallback) {
+    const extStart = Date.now();
+    const cutoff = getEffectiveDomainEventCutoff(domain);
+    const cutoffIso =
+      domain === 'bsod_driver'
+        ? cutoff.bsodCutoffIso
+        : domain === 'perf_power'
+          ? cutoff.bootPerfCutoffIso
+          : cutoff.runtimeEventCutoffIso || cutoff.activeCutoffIso;
+    const ext = await runExtendedWindowsLogScan(domain, {
+      depth,
+      isOfflineTarget: ctx.isOfflineTarget,
+      targetDrive: ctx.targetDrive,
+      baselineCutoffIso: cutoffIso || undefined
+    });
+    const existingIds = new Set(baseResult.checks.map((c) => c.id));
+    const newChecks = ext.checks.filter((c) => !existingIds.has(c.id));
+    if (newChecks.length > 0) {
+      const mergedChecks = [...baseResult.checks, ...newChecks];
+      const existingIssueIds = new Set(baseResult.issues.map((i) => i.id));
+      const mergedIssues = [
+        ...baseResult.issues,
+        ...ext.issues.filter((i) => !existingIssueIds.has(i.id))
+      ];
+      const mergedEvents = [
+        ...(baseResult.diagnosticEvents || []),
+        ...ext.diagnosticEvents
+      ];
+      return {
+        ...baseResult,
+        totalChecks: mergedChecks.length,
+        healthyCount: mergedChecks.filter((c) => c.status === 'passed').length,
+        healthPercent: computeDomainHealthPercent(mergedChecks),
+        checks: mergedChecks,
+        issues: mergedIssues,
+        diagnosticEvents: mergedEvents.length > 0 ? mergedEvents : undefined,
+        durationMs: baseResult.durationMs + (Date.now() - extStart)
+      };
+    }
   }
+
+  return baseResult;
 };
 
 export const buildFullScanReport = (

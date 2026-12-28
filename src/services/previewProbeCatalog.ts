@@ -1,6 +1,7 @@
 import type { ScanDepth, ScanDomainId, ScanIssue } from '@/services/windowsAutoScanner';
+import { EXTENDED_LOG_PREVIEW_SPECS } from '@/services/windowsLogDiagnosticsService';
 
-// Preview simulation probes (full parity across all 8 domains: 92 deep / 49 quick)
+// Preview simulation probes (full parity across all 8 domains: 110 deep / 49 quick)
 export interface PreviewProbeSpec {
   domain: ScanDomainId;
   checkId: string;
@@ -971,7 +972,8 @@ export const PREVIEW_PROBE_SPECS: PreviewProbeSpec[] = [
     healthyMeasuredKo: '위험 예외 없음 · 방화벽 전 프로필 활성',
     healthyMeasuredEn: 'No broad exclusions · Firewall active',
     deepOnly: true
-  }
+  },
+  ...EXTENDED_LOG_PREVIEW_SPECS
 ];
 
 export const HEAVY_INTEGRITY_CHECK_IDS = new Set<string>(['chk_dism_health', 'chk_wmi_repo']);

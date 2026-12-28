@@ -46,6 +46,23 @@ import {
   type ScanIssue
 } from '@/services/windowsAutoScanner';
 import {
+  EXTENDED_LOG_PREVIEW_SPECS,
+  EXTENDED_LOG_PROBES,
+  buildExtendedLogOfflineCmdParts,
+  mapExtendedLogDataToResults,
+  parseBlueBoxLogText,
+  parseCompatDataXml,
+  parseDismLogText,
+  parseExtendedLogOfflineCmdBundle,
+  parseNetSetupLogText,
+  parseNtbtlogText,
+  parsePowerCfgReportHtml,
+  parseReportWerText,
+  parseSetupActLogText,
+  parseSrtTrailText,
+  sanitizeWinDrivePrefix
+} from '@/services/windowsLogDiagnosticsService';
+import {
   buildRootCauseClusters,
   computeScanComparisonDiff,
   deleteCustomScanProfile,
@@ -444,9 +461,9 @@ describe('TS-03: Windows Auto Scanner Probe Parity & Domain Normalization', () =
     resetTestEnvironment();
   });
 
-  it('TS-03-1: probe counts strictly match 49 quick / 92 deep / 90 skipHeavy', () => {
-    assert.deepEqual(getProbeCountSummary(false), { quick: 49, deep: 92 });
-    assert.deepEqual(getProbeCountSummary(true), { quick: 49, deep: 90 });
+  it('TS-03-1: probe counts strictly match 49 quick / 110 deep / 108 skipHeavy', () => {
+    assert.deepEqual(getProbeCountSummary(false), { quick: 49, deep: 110 });
+    assert.deepEqual(getProbeCountSummary(true), { quick: 49, deep: 108 });
   });
 
   it('TS-03-2: chk_livekernel_dumps & chk_ntfs_dirty_bit are deepOnly and live code uses dynamic sysDrv', () => {
@@ -495,8 +512,8 @@ describe('TS-03: Windows Auto Scanner Probe Parity & Domain Normalization', () =
     const skipHeavyEst = estimateScanDurationRange(ALL_SCAN_DOMAIN_IDS, 'deep', true, false, true);
 
     assert.equal(quickEst.probeCount, 49);
-    assert.equal(deepEst.probeCount, 92);
-    assert.equal(skipHeavyEst.probeCount, 90);
+    assert.equal(deepEst.probeCount, 110);
+    assert.equal(skipHeavyEst.probeCount, 108);
     assert.ok(quickEst.maxSec <= deepEst.maxSec);
     assert.ok(skipHeavyEst.maxSec < deepEst.maxSec);
     assert.ok(deepEst.minSec <= deepEst.maxSec);
@@ -516,7 +533,7 @@ describe('TS-03: Windows Auto Scanner Probe Parity & Domain Normalization', () =
       'deep'
     );
     assert.ok(deepReport);
-    assert.equal(deepReport.totalChecks, 92);
+    assert.equal(deepReport.totalChecks, 110);
     assert.equal(
       deepReport.issues.some((i) => i.recommendedFixKey === 'clearBitsQueue'),
       false
@@ -2352,7 +2369,7 @@ describe('TS-20: Intune/MDM & Entra ID detection, offline hive policy linkage, a
     assert.ok(hiveDrawerCode.includes('displayedReport.policyContext?.isMdmOrPolicyManaged'));
   });
 
-  it('TS-20-3: confirms bsodStopCodeCatalog and previewProbeCatalog extractions preserve re-exports and 49/92 counts', () => {
+  it('TS-20-3: confirms bsodStopCodeCatalog and previewProbeCatalog extractions preserve re-exports and 49/110 counts', () => {
     assert.ok(
       fs.existsSync(path.join(ROOT_DIR, 'src', 'services', 'bsodStopCodeCatalog.ts'))
     );
@@ -2361,8 +2378,8 @@ describe('TS-20: Intune/MDM & Entra ID detection, offline hive policy linkage, a
     );
     assert.ok(Object.keys(BSOD_STOP_CODE_CATALOG).length >= 30);
     assert.equal(PREVIEW_PROBE_SPECS.filter((s) => !s.deepOnly).length, 49);
-    assert.equal(PREVIEW_PROBE_SPECS.length, 92);
-    assert.deepEqual(getProbeCountSummary(false), { quick: 49, deep: 92 });
+    assert.equal(PREVIEW_PROBE_SPECS.length, 110);
+    assert.deepEqual(getProbeCountSummary(false), { quick: 49, deep: 110 });
 
     const scannerCode = fs.readFileSync(
       path.join(ROOT_DIR, 'src', 'services', 'windowsAutoScanner.ts'),
@@ -7083,3 +7100,157 @@ describe('TS-59: v0.47.1 Self-Reflection Audit, URL/Host/Prototype Hardening & R
     assert.ok(diagLines < 3250, `AutoDiagnosticsPanel exceeded limit: ${diagLines}`);
   });
 });
+
+describe('TS-60: v0.48.0 Extended Windows Log & Artifact Diagnostics (18 New Deep Probes)', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+  });
+
+  it('TS-60-1: parses SrtTrail, ntbtlog, dism.log, CompatData XML, setupact, BlueBox, Report.wer, NetSetup, and powercfg HTML cleanly', () => {
+    const srt = parseSrtTrailText(
+      'Root cause found: Boot critical file ci.dll is corrupt.\nError code = 0x490\nError code = 0x0'
+    );
+    assert.equal(srt.errorCount, 2);
+    assert.equal(srt.errorCode, '0x490');
+    assert.ok(srt.rootCause.includes('ci.dll'));
+
+    const ntbt = parseNtbtlogText(
+      'BOOTLOG_LOADED \\SystemRoot\\System32\\drivers\\acpi.sys\nBOOTLOG_NOT_LOADED @oem12.inf,%desc%\nBOOTLOG_NOT_LOADED dxgkrnl.sys'
+    );
+    assert.equal(ntbt.notLoadedCount, 2);
+    assert.ok(ntbt.sampleDrivers.includes('dxgkrnl.sys'));
+
+    const dism = parseDismLogText(
+      '2026-12-28 01:00:00, Error DISM DISM Package Manager: HRESULT=0x800f081f\n2026-12-28 01:00:01, Info HRESULT=0x00000000'
+    );
+    assert.equal(dism.errorCount, 1);
+    assert.equal(dism.lastErrorCode, '0x800f081f');
+
+    const compat = parseCompatDataXml(
+      '<CompatReport><Program Name="LegacyAntivirus" BlockingType="Hard" /><DriverPackage Name="olddrv.inf" BlockingType="None" /></CompatReport>'
+    );
+    assert.equal(compat.blockerCount, 1);
+    assert.deepEqual(compat.sampleBlockers, ['LegacyAntivirus']);
+
+    const setupAct = parseSetupActLogText('2026-12-28 01:00:00, Error MOUPG Failed 0xc1900101');
+    assert.equal(setupAct.errorCount, 1);
+    assert.equal(setupAct.lastErrorCode, '0xc1900101');
+
+    const blueBox = parseBlueBoxLogText('SetupBox hr=0x80070070 Error: Disk full');
+    assert.equal(blueBox.errorCount, 1);
+    assert.equal(blueBox.lastErrorCode, '0x80070070');
+
+    const wer = parseReportWerText(
+      'EventType=APPCRASH\nAppName=chrome.exe\nSig[3].Value=ntdll.dll\nSig[6].Value=c0000005'
+    );
+    assert.equal(wer.appName, 'chrome.exe');
+    assert.equal(wer.faultModule, 'ntdll.dll');
+    assert.equal(wer.exceptionCode, 'c0000005');
+
+    const netSetup = parseNetSetupLogText(
+      'NetpJoinDomainOnDs: status: 0x0\nNetpDoDomainJoin: failed with error 0x54b'
+    );
+    assert.equal(netSetup.errorCount, 1);
+    assert.equal(netSetup.lastErrorCode, '0x54b');
+
+    const energy = parsePowerCfgReportHtml('<div>7 Errors, 12 Warnings</div>', 'energy');
+    assert.equal(energy.energyErrors, 7);
+    assert.equal(energy.energyWarnings, 12);
+
+    const bat = parsePowerCfgReportHtml(
+      '<table><tr><td>DESIGN CAPACITY</td><td>50,000 mWh</td></tr><tr><td>FULL CHARGE CAPACITY</td><td>35,000 mWh</td></tr></table>',
+      'battery'
+    );
+    assert.equal(bat.batteryHealthPct, 70);
+
+    const sleep = parsePowerCfgReportHtml('<tr class="sleep-state-red"></tr><tr class="excessive-drain"></tr>', 'sleepstudy');
+    assert.equal(sleep.sleepRedSessions, 2);
+  });
+
+  it('TS-60-2: registers all 18 extended deep probes with valid catalog fixKeys and safe drive normalization', () => {
+    assert.equal(EXTENDED_LOG_PROBES.length, 18);
+    assert.equal(EXTENDED_LOG_PREVIEW_SPECS.length, 18);
+    const seen = new Set<string>();
+    for (const probe of EXTENDED_LOG_PROBES) {
+      assert.ok(!seen.has(probe.checkId), `Duplicate checkId: ${probe.checkId}`);
+      seen.add(probe.checkId);
+      assert.ok(
+        probe.recommendedFixKey in FIX_COMMAND_CATALOG,
+        `Missing fixKey in catalog: ${probe.recommendedFixKey}`
+      );
+    }
+    assert.equal(sanitizeWinDrivePrefix('d:\\\\'), 'D:');
+    assert.equal(sanitizeWinDrivePrefix('D:& calc.exe'), 'C:');
+    assert.equal(sanitizeWinDrivePrefix('e'), 'E:');
+
+    const mapped = mapExtendedLogDataToResults(
+      'security_shell',
+      { defThreat: 1, defStop: 1, taskErr: 6, secFail: 12, secLock: 2 },
+      false,
+      'C:'
+    );
+    assert.equal(mapped.checks.length, 2);
+    assert.equal(mapped.issues.length, 2);
+    assert.ok(mapped.issues.some((i) => i.evidenceEn.includes('no usernames')));
+  });
+
+  it('TS-60-3: supports WinPE CMD fallback for file-based logs and keeps AutoDiagnosticsPanel under 3250 lines', () => {
+    const srtParts = buildExtendedLogOfflineCmdParts('integrity_disk', 'D:');
+    assert.ok(srtParts.some((p) => p.includes('SrtTrail.txt') && p.includes('Error code = 0x0')));
+    assert.ok(srtParts.some((p) => p.includes('dism.log') && p.includes('HRESULT=0x0')));
+
+    const ntbtParts = buildExtendedLogOfflineCmdParts('bsod_driver', 'D:');
+    assert.ok(ntbtParts.some((p) => p.includes('type "D:\\Windows\\ntbtlog.txt"')));
+
+    const wuParts = buildExtendedLogOfflineCmdParts('update_store', 'D:');
+    assert.ok(wuParts.some((p) => p.includes('$WINDOWS.~BT\\Sources\\Panther\\setupact.log')));
+
+    const parsed = parseExtendedLogOfflineCmdBundle(
+      'integrity_disk',
+      { EXT_SRTTRAIL: '2', EXT_DISMLOG: '3' },
+      'D:'
+    );
+    assert.deepEqual(
+      parsed.checks.map((c) => c.id),
+      ['chk_srttrail_log', 'chk_dism_log_file']
+    );
+    assert.ok(parsed.checks.some((c) => c.id === 'chk_srttrail_log' && c.status === 'failed'));
+    assert.ok(parsed.checks.some((c) => c.id === 'chk_dism_log_file' && c.status === 'warning'));
+    assert.ok(parsed.issues.some((i) => i.id === 'int_srttrail_failure'));
+    assert.ok(parsed.issues.some((i) => i.id === 'int_dism_log_errors'));
+
+    const bsodCmd = parseExtendedLogOfflineCmdBundle('bsod_driver', { EXT_NTBTLOG: '0' }, 'D:');
+    assert.deepEqual(bsodCmd.checks.map((c) => c.id), ['chk_ntbtlog_boot_drivers']);
+
+    const netCmd = parseExtendedLogOfflineCmdBundle('network_dns', { EXT_NETSETUP: '0' }, 'D:');
+    assert.deepEqual(netCmd.checks.map((c) => c.id), ['chk_netsetup_log']);
+
+    const wuCmd = parseExtendedLogOfflineCmdBundle('update_store', { EXT_SETUPACT: '0', EXT_BLUEBOX: '0' }, 'D:');
+    assert.deepEqual(wuCmd.checks.map((c) => c.id), ['chk_panther_compat_log', 'chk_mosetup_wu_etl']);
+
+    const koBat = parsePowerCfgReportHtml(
+      '<table><tr><td>설계 용량</td><td>60,000 mWh</td></tr><tr><td>전체 충전 용량</td><td>45,000 mWh</td></tr></table>',
+      'battery'
+    );
+    assert.equal(koBat.batteryHealthPct, 75);
+
+    const extSrc = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'services', 'windowsLogDiagnosticsService.ts'),
+      'utf8'
+    );
+    assert.ok(!extSrc.includes('(?!0x0+\\\\b)(0x[0-9a-fA-F]+)'), 'Backtracking regex must not remain in PS scripts');
+    assert.ok(extSrc.includes('chk_ext_logs_probe_status_'), 'PS failure must report warning instead of fake green');
+
+    const scannerSrc = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'services', 'windowsAutoScanner.ts'),
+      'utf8'
+    );
+    assert.ok(scannerSrc.includes("c.id === 'chk_winpe_target_missing'"), 'Missing OS drive must skip extended PS scan');
+
+    const diagLines = fs
+      .readFileSync(path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'), 'utf8')
+      .split(/\r?\n/).length;
+    assert.ok(diagLines < 3250, `AutoDiagnosticsPanel exceeded limit: ${diagLines}`);
+  });
+});
+

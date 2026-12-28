@@ -1,3 +1,39 @@
+# 🛠 AhBi_BaroFix v0.48.1 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.48.1 (Extended Log Runtime Accuracy & WinPE Fallback Hotfix)
+- **배포일**: 2026년 12월 28일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 확장 Windows 로그 진단 7건 런타임 결함 수정 (`windowsLogDiagnosticsService.ts`, `windowsAutoScanner.ts`)
+- **`SrtTrail.txt` `Error code = 0x0` 오탐 수정 (Live/오프라인 PowerShell · WinPE CMD)**: 공백 역추적 정규식(`(?!0x0+\b)`)을 제거하고 `0x0` 정상 종료 코드를 명시적으로 제외해 정상 부팅 기록이 치명적 실패로 오판되는 문제를 해결했습니다.
+- **`CompatData*.xml` 속성 순서 및 `BlockType` 호환 수정**: `Name` 속성이 `BlockingType`보다 먼저 나오거나 `BlockType="Hard"`로 기록되는 실제 Windows XML 형식을 모두 탐지하도록 개선했습니다.
+- **`NetSetup.LOG` 오류 코드 필터 정확도 보강**: 3자리 이상의 `0x1..4*` Win32 오류 코드를 포함하고, 같은 줄에 `0x0`이 섞인 실제 실패 행이 누락되지 않도록 수정했습니다.
+- **`powercfg` 한국어 HTML 리포트 파싱 지원**: `설계 용량` / `전체 충전 용량` 및 `N개의 오류` / `N개의 경고` 한국어 Windows 출력 형식을 TS 파서와 Live/오프라인 PowerShell 모두에 반영했습니다.
+- **거짓 정상 방지 (PowerShell 실패 · WinPE CMD `.evtx` 미검사 · OS 미존재 드라이브)**: PowerShell 실행/JSON 파싱 실패 시 가짜 정상 대신 경고 상태(`chk_ext_logs_probe_status_*`)를 표시하고, WinPE CMD 폴백에서는 `ntbtlog.txt`(UTF-16LE)를 `type` 파이프로 읽으며 `$WINDOWS.~BT\Sources\Panther\setupact.log`를 함께 점검하고 CMD가 읽을 수 없는 `.evtx` 항목을 거짓 정상으로 출력하지 않도록 수정했습니다. 또한 대상 드라이브에 `Windows\System32`가 없을 때(`chk_winpe_target_missing`) 확장 스캔이 중복 실행되지 않도록 차단했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.48.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.48.0 (Full Windows Log & Artifact Diagnostics Expansion — 110 Deep / 49 Quick Probes)
+- **배포일**: 2026년 12월 28일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 미참조 Windows 기록 문서·이벤트 채널 18종 전면 통합 (`windowsLogDiagnosticsService.ts`, `previewProbeCatalog.ts`, `windowsAutoScanner.ts`)
+- **심층 스캔 확장 (92개 → 110개 / 빠른 점검 49개 유지 / `DISM·WMI 고속 제외` 108개)**: 신규 모듈 `windowsLogDiagnosticsService.ts`에 순수 TypeScript 파서와 Live PowerShell · 오프라인/WinPE PowerShell · WinPE 무-PowerShell CMD 폴백(파일형 로그)을 통합했습니다.
+  - **부팅 · 복구 (4종)**: `SrtTrail.txt`(시동 복구 실패 원인), `ntbtlog.txt`(`BOOTLOG_NOT_LOADED`), `Kernel-Boot/Operational`, `Wininit`/`Chkdsk` (`Application` ID `1001`)
+  - **업데이트 · 설치 (4종)**: `Setup.evtx`(KB 실패/롤백), `Panther\setupact.log` & `CompatData*.xml`(업그레이드 호환성 차단), `MoSetup\BlueBox.log` & `WindowsUpdate\*.etl`(`ReportingEvents.log` 폴백), `BITS-Client/Operational`
+  - **네트워크 · 드라이버 (3종)**: `NetSetup.LOG`, `WLAN-AutoConfig/Operational`, `CodeIntegrity/Operational`(서명·HVCI 차단)
+  - **충돌 · 안정성 (2종)**: `WER\ReportArchive\*\Report.wer` **내용 파싱**(반복 충돌 앱·결함 모듈·예외 코드), `Win32_ReliabilityRecords`(신뢰성 모니터 14일, 실시간 전용)
+  - **전원 · 장치 · 보안 (5종)**: 기존 `powercfg` 리포트(`energy`/`battery`/`sleepstudy`) HTML 파싱 + `SRUDB.dat` 누적 용량, `DeviceSetupManager/Admin` & `Kernel-PnP/Configuration`, `Windows Defender/Operational`(탐지·격리·보호 중단), `TaskScheduler/Operational` & `Security.evtx`(4625/4740 **건수 요약만**, 계정명·자격증명 비수집)
+- **단위 테스트 확장 (`TS-60`, 총 60개 스위트 · 157종)**: 11개 로그 파서 정합성, 18종 카탈로그·`FIX_COMMAND_CATALOG` 키 검증, 드라이브 문자열 정규화, `Security.evtx` 건수 전용 비식별 처리 및 WinPE CMD 폴백을 검증하고 `TS-03`/`TS-20-3` 기준을 `49 / 110 / 108`로 갱신했습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.47.1 (PATCH) 노트 (Patch Notes)
 
 ## 📅 패치 개요
