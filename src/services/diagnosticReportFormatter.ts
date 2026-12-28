@@ -1,4 +1,4 @@
-import type { FullScanReport } from '@/services/windowsAutoScanner';
+import type { FullScanReport, ScanIssue, ScanSeverity } from '@/services/windowsAutoScanner';
 import { SCAN_DOMAINS_META } from '@/services/windowsAutoScanner';
 import type { ScanComparisonDiff } from '@/services/scanIntelligence';
 import type { PolicyLockOverrideEntry } from '@/services/environmentContextService';
@@ -872,5 +872,104 @@ export const formatDiagnosticSummaryText = (
       : '※ This plain-text summary is formatted for easy reading and record keeping.',
     divider
   );
+  return lines.join('\r\n');
+};
+
+export const buildDetailedErrorSummaryText = (
+  report: FullScanReport,
+  issues: ScanIssue[] = report.issues,
+  isKo: boolean = false
+): string => {
+  const divider = '============================================================';
+  const subDivider = '------------------------------------------------------------';
+  const modeLabel = report.isWinPE
+    ? `WinPE Offline (${report.targetDrive || 'C:'})`
+    : report.isOfflineTarget
+    ? `Multi-Boot Offline (${report.targetDrive || 'C:'})`
+    : report.isLiveRuntime
+    ? `LIVE OS (${report.targetDrive || 'C:'})`
+    : `PREVIEW (${report.targetDrive || 'C:'})`;
+  const buildStr = `${report.telemetry.osBuild}${report.telemetry.osUbr ? `.${report.telemetry.osUbr}` : ''}`;
+  const verStr = report.telemetry.osDisplayVersion ? ` ${report.telemetry.osDisplayVersion}` : '';
+
+  const severityOrder: Record<ScanSeverity, number> = { critical: 0, warning: 1, info: 2 };
+  const sortedIssues = [...issues].sort((a, b) => severityOrder[a.severity] - severityOrder[b.severity]);
+  const criticalCount = sortedIssues.filter((i) => i.severity === 'critical').length;
+  const warningCount = sortedIssues.filter((i) => i.severity === 'warning').length;
+  const infoCount = sortedIssues.filter((i) => i.severity === 'info').length;
+
+  const abnormalChecks: Array<{
+    domainTitle: string;
+    status: 'failed' | 'warning';
+    label: string;
+    measured: string;
+  }> = [];
+  for (const dom of report.domainSummaries) {
+    const meta = SCAN_DOMAINS_META.find((m) => m.id === dom.domain);
+    const domainTitle = meta
+      ? (isKo ? meta.titleKo.split('·')[0].trim() : meta.titleEn.split(',')[0].trim())
+      : dom.domain;
+    for (const chk of dom.checks || []) {
+      if (chk.status === 'failed' || chk.status === 'warning') {
+        abnormalChecks.push({
+          domainTitle,
+          status: chk.status,
+          label: isKo ? chk.labelKo : chk.labelEn,
+          measured: isKo ? chk.measuredKo : chk.measuredEn
+        });
+      }
+    }
+  }
+
+  const failedProbeCount = abnormalChecks.filter((c) => c.status === 'failed').length;
+  const warningProbeCount = abnormalChecks.filter((c) => c.status === 'warning').length;
+
+  const lines: string[] = [
+    divider,
+    isKo ? 'AhBi_BaroFix 상세 시스템 오류 리포트' : 'AhBi_BaroFix Detailed System Error Report',
+    divider,
+    `${isKo ? '점검 시각' : 'Timestamp'}: ${report.timestamp}`,
+    `${isKo ? '스캔 환경' : 'Runtime Mode'}: ${modeLabel} · ${report.scanDepth.toUpperCase()} · ${(report.durationMs / 1000).toFixed(1)}s`,
+    `${isKo ? '운영체제' : 'OS Build'}: ${report.telemetry.osCaption}${verStr} (Build ${buildStr})`,
+    `${isKo ? '시스템 리소스' : 'Telemetry'}: RAM ${report.telemetry.ramUsedPercent}% (${report.telemetry.ramTotalGb}GB) · ${report.targetDrive || 'C:'} Free ${report.telemetry.cFreeGb}/${report.telemetry.cTotalGb}GB (${report.telemetry.cFreePercent}%) · ${isKo ? '재부팅 대기' : 'Pending Reboot'}: ${report.telemetry.pendingReboot ? 'YES' : 'NO'}`,
+    `${isKo ? '종합 점수' : 'Health Score'}: ${report.overallHealthScore}/100 (${report.totalHealthy}/${report.totalChecks} ${isKo ? '정상 통과' : 'passed'})`,
+    `${isKo ? '심각도 분포' : 'Severity Breakdown'}: Critical ${criticalCount} · Warning ${warningCount} · Info ${infoCount} · ${isKo ? '실패 프로브' : 'Failed Probes'} ${failedProbeCount} · ${isKo ? '경고 프로브' : 'Warning Probes'} ${warningProbeCount}`
+  ];
+
+  lines.push('', isKo ? '[1. 비정상 / 실패 진단 프로브]' : '[1. Failed & Warning Probes]', subDivider);
+  if (abnormalChecks.length === 0) {
+    lines.push(isKo ? '- 실패하거나 경고로 기록된 프로브가 없습니다.' : '- No failed or warning probes recorded.');
+  } else {
+    abnormalChecks.forEach((chk, idx) => {
+      lines.push(`${idx + 1}. [${chk.status.toUpperCase()}] [${chk.domainTitle}] ${chk.label}`);
+      lines.push(`   ${isKo ? '측정값' : 'Measured'}: ${chk.measured}`);
+    });
+  }
+
+  lines.push('', isKo ? '[2. 상세 오류 및 권장 조치 내역]' : '[2. Detailed Issues & Remediation]', subDivider);
+  if (sortedIssues.length === 0) {
+    lines.push(
+      isKo
+        ? '- 감지된 활성 오류가 없습니다. 모든 점검 항목이 정상 상태입니다.'
+        : '- No errors found. All inspected diagnostic areas passed cleanly.'
+    );
+  } else {
+    sortedIssues.forEach((iss, idx) => {
+      const meta = SCAN_DOMAINS_META.find((m) => m.id === iss.domain);
+      const domTitle = meta
+        ? (isKo ? meta.titleKo.split('·')[0].trim() : meta.titleEn.split(',')[0].trim())
+        : iss.domain;
+      lines.push(`${idx + 1}. [${iss.severity.toUpperCase()}] [${domTitle}] ${isKo ? iss.titleKo : iss.titleEn}`);
+      lines.push(`   ${isKo ? '근거' : 'Evidence'}: ${isKo ? iss.evidenceKo : iss.evidenceEn}`);
+      lines.push(`   ${isKo ? '영향' : 'Impact'}: ${isKo ? iss.impactKo : iss.impactEn}`);
+      lines.push(
+        `   ${isKo ? '권장 조치 키' : 'Recommended Fix'}: ${iss.recommendedFixKey}${
+          iss.needsReboot ? (isKo ? ' (재부팅 필요)' : ' (Reboot required)') : ''
+        }`
+      );
+    });
+  }
+
+  lines.push('', divider);
   return lines.join('\r\n');
 };

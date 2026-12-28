@@ -507,7 +507,9 @@ export const summarizeProbeFailures = (
 
   for (const dom of summaries) {
     const chks = dom.checks || [];
-    const failedChks = chks.filter((c) => PROBE_FAILURE_CHECK_IDS.has(c.id));
+    const failedChks = chks.filter(
+      (c) => PROBE_FAILURE_CHECK_IDS.has(c.id) || c.id.startsWith('chk_domain_exception_')
+    );
     const isDomProbeFailure = chks.length === 0 || (failedChks.length > 0 && failedChks.length === chks.length);
     if (isDomProbeFailure) {
       failedDomainCount += 1;
@@ -822,6 +824,9 @@ const fetchSystemTelemetryLive = async (): Promise<SystemTelemetrySnapshot> => {
       thirdPartyFwNames: fwDetected,
       virtualAdapters: virtDetected
     };
+  }
+  if (!res.success && res.error) {
+    throw new Error(res.error);
   }
   return {
     osCaption: 'Windows Workstation',
@@ -8601,37 +8606,56 @@ export const runWindowsAutoScan = async (
   const ctx = getRuntimeScanContext(overrideTargetDrive);
   const isLive = ctx.isLive;
 
-  const telemetry: SystemTelemetrySnapshot = isLive
-    ? ctx.isOfflineTarget
-      ? await fetchSystemTelemetryOfflineWinPE(ctx.targetDrive, ctx.isWinPE)
-      : await fetchSystemTelemetryLive()
-    : {
-        osCaption: `Windows 11 Pro (Preview · ${ctx.targetDrive})`,
-        osBuild: '22631',
-        osDisplayVersion: '23H2',
-        osUbr: '4460',
-        cpuModel: '12th Gen Intel(R) Core(TM) i7-12700K',
-        gpuSummary: 'NVIDIA GeForce RTX 4070',
-        recentHotfixes: ['KB5046633 (2026-11-12)', 'KB5044285 (2026-10-08)'],
-        shadowCopyCount: 2,
-        uptimeHours: 14.2,
-        ramTotalGb: 32.0,
-        ramUsedPercent: 46,
-        cFreeGb: 148.5,
-        cTotalGb: 476.0,
-        cFreePercent: 31,
-        pendingReboot: false,
-        boardModel: 'Preview Workstation Board',
-        biosVersion: 'F24',
-        biosDate: '2026-04',
-        ramSummary: '2 DIMM · 5600MT/s',
-        secureBoot: 'Enabled',
-        tpmSummary: 'TPM Ready',
-        bitLockerStatus: 'Off',
-        vbsStatus: 'Running',
-        reliabilityScore: 9.4,
-        batteryHealthPct: null
+  let telemetry: SystemTelemetrySnapshot;
+  let telemetryErrorMsg: string | null = null;
+  if (isLive) {
+    try {
+      telemetry = ctx.isOfflineTarget
+        ? await fetchSystemTelemetryOfflineWinPE(ctx.targetDrive, ctx.isWinPE)
+        : await fetchSystemTelemetryLive();
+    } catch (err) {
+      telemetryErrorMsg = err instanceof Error ? err.message : String(err || 'Telemetry collection failed');
+      telemetry = {
+        osCaption: ctx.isOfflineTarget ? `Windows (Offline · ${ctx.targetDrive})` : 'Windows Workstation',
+        osBuild: 'Unknown',
+        uptimeHours: 0,
+        ramTotalGb: 0,
+        ramUsedPercent: 0,
+        cFreeGb: 0,
+        cTotalGb: 0,
+        cFreePercent: 0,
+        pendingReboot: false
       };
+    }
+  } else {
+    telemetry = {
+      osCaption: `Windows 11 Pro (Preview · ${ctx.targetDrive})`,
+      osBuild: '22631',
+      osDisplayVersion: '23H2',
+      osUbr: '4460',
+      cpuModel: '12th Gen Intel(R) Core(TM) i7-12700K',
+      gpuSummary: 'NVIDIA GeForce RTX 4070',
+      recentHotfixes: ['KB5046633 (2026-11-12)', 'KB5044285 (2026-10-08)'],
+      shadowCopyCount: 2,
+      uptimeHours: 14.2,
+      ramTotalGb: 32.0,
+      ramUsedPercent: 46,
+      cFreeGb: 148.5,
+      cTotalGb: 476.0,
+      cFreePercent: 31,
+      pendingReboot: false,
+      boardModel: 'Preview Workstation Board',
+      biosVersion: 'F24',
+      biosDate: '2026-04',
+      ramSummary: '2 DIMM · 5600MT/s',
+      secureBoot: 'Enabled',
+      tpmSummary: 'TPM Ready',
+      bitLockerStatus: 'Off',
+      vbsStatus: 'Running',
+      reliabilityScore: 9.4,
+      batteryHealthPct: null
+    };
+  }
 
   const resultsByIndex: Array<DomainScanResult | undefined> = new Array(selectedDomains.length);
   const total = selectedDomains.length;
@@ -8682,7 +8706,69 @@ export const runWindowsAutoScan = async (
       domainStates[domain] = 'running';
       emitProgress(domain);
 
-      const result = await scanWindowsDomain(domain, depth, resolvedPreviewKeys, ctx.targetDrive, skipHeavyChecks);
+      const domainStartedAt = Date.now();
+      let result: DomainScanResult;
+      try {
+        result = await scanWindowsDomain(domain, depth, resolvedPreviewKeys, ctx.targetDrive, skipHeavyChecks);
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : String(err || 'Unknown scanner error');
+        const meta = SCAN_DOMAINS_META.find((m) => m.id === domain);
+        const domTitleKo = meta ? meta.titleKo.split('·')[0].trim() : domain;
+        const domTitleEn = meta ? meta.titleEn.split(',')[0].trim() : domain;
+        result = {
+          domain,
+          totalChecks: 1,
+          healthyCount: 0,
+          healthPercent: 0,
+          checks: [
+            {
+              id: `chk_domain_exception_${domain}`,
+              labelKo: `${domTitleKo} 진단 엔진 실행`,
+              labelEn: `${domTitleEn} Scanner Execution`,
+              measuredKo: `점검 중 예기치 않은 오류: ${errMsg}`,
+              measuredEn: `Unexpected error during probe: ${errMsg}`,
+              status: 'failed'
+            }
+          ],
+          issues: [
+            {
+              id: `domain_exception_${domain}`,
+              domain,
+              severity: 'warning',
+              titleKo: `${domTitleKo} 영역 자동 점검 중 오류 발생`,
+              titleEn: `${domTitleEn} Diagnostic Probe Encountered an Error`,
+              evidenceKo: `진단 예외: ${errMsg}`,
+              evidenceEn: `Probe exception: ${errMsg}`,
+              impactKo: '해당 영역의 점검이 중단되었으나 나머지 영역은 계속 진행되었습니다.',
+              impactEn: 'This domain probe aborted with an error while remaining domains continued.',
+              recommendedFixKey: 'dism',
+              needsReboot: false,
+              safeToBatch: false,
+              estimatedSec: 30
+            }
+          ],
+          durationMs: Date.now() - domainStartedAt
+        };
+      }
+
+      if (idx === 0 && telemetryErrorMsg) {
+        result = {
+          ...result,
+          envSuppressedNotes: [
+            ...(result.envSuppressedNotes || []),
+            {
+              id: 'telemetry_fetch_fallback',
+              domain,
+              category: 'telemetry_fallback',
+              titleKo: '시스템 기본 정보(Telemetry) 일부 수집 제한',
+              titleEn: 'Partial System Telemetry Collection Fallback',
+              detailKo: `기본 시스템 정보 수집 중 예외가 발생하여 안전 기본값으로 진단을 계속했습니다: ${telemetryErrorMsg}`,
+              detailEn: `System telemetry collection threw an error; diagnostics continued with safe fallback values: ${telemetryErrorMsg}`
+            }
+          ]
+        };
+      }
+
       activeDomainsSet.delete(domain);
       if (shouldCancel?.()) return;
 
@@ -8719,5 +8805,6 @@ export {
   formatDiagnosticReportMarkdown,
   formatDiagnosticReportHtml,
   formatDiagnosticReportJson,
-  formatDiagnosticReportCsv
+  formatDiagnosticReportCsv,
+  buildDetailedErrorSummaryText
 } from '@/services/diagnosticReportFormatter';

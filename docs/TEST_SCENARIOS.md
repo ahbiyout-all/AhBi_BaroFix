@@ -1,7 +1,7 @@
 # 🧪 AhBi_BaroFix 단위 테스트 시나리오 (Unit Test Scenarios)
 
-**문서 식별자**: `DOC-AHBI-TEST-SCENARIOS-v0.49.0`  
-**기준 버전**: AhBi_BaroFix v0.49.0 (총 61개 스위트 · 159종 단위 테스트)  
+**문서 식별자**: `DOC-AHBI-TEST-SCENARIOS-v0.50.0`  
+**기준 버전**: AhBi_BaroFix v0.50.0 (총 62개 스위트 · 162종 단위 테스트)  
 **테스트 러너**: `npm test` (`scripts/run_unit_tests.mjs` ➔ `esbuild` TS 번들 + Node.js `node:test` / `node:assert/strict`)  
 **테스트 스위트 경로**: `tests/core.unit.test.ts`
 
@@ -71,6 +71,9 @@
 | **TS-58** | `fixFailureDiagnosisService.ts`, `RecoveryGuidanceAlertPanel.tsx`, `AccessibleStatusBanner.tsx`, `ExtraTab.tsx` | `ALTERNATIVE_FIX_MAP` 카탈로그 실존 전수 검증, 권한/DISM/WMI 실패 가이드·격리 및 전역 원클릭 복구 알림 UI 연동 검증 | 2 |
 | **TS-59** | `fixFailureDiagnosisService.ts`, `reportServerService.ts`, `systemApi.ts`, `main.js`, `AccessibleStatusBanner.tsx`, `RecoveryGuidanceAlertPanel.tsx`, `FalsePositiveExceptionManagerModal.tsx`, `DiagnosticScanProgressPanel.tsx` | `v0.47.1` 심층 감사 회귀 검증(최적화 CLI 명령 정확도·드라이브 정규화, 외부 URL/호스트/`autoRegisteredMeta` 검증, 멀티부팅 오프라인 배너·복사 오류 안내·동기화 가드) | 3 |
 | **TS-60** | `windowsLogDiagnosticsService.ts`, `previewProbeCatalog.ts`, `windowsAutoScanner.ts` | `v0.48.0` 확장 Windows 기록 18종 통합(11개 순수 파서, 카탈로그 키·드라이브 검증, `Security.evtx` 건수 전용 비식별 및 WinPE CMD 폴백) | 3 |
+
+| **TS-61** | `EngineerMenuBar.tsx`, `powerShellCommands.ts`, `package-lock.json` | `v0.49.0` 상단 바 Windows 시스템 복원 지점 버튼, 안전 가드, 실패 정직 반환 및 CI Lockfile 동기화 검증 | 2 |
+| **TS-62** | `vite.config.ts`, `windowsAutoScanner.ts`, `diagnosticReportFormatter.ts`, `DiagnosticScanProgressPanel.tsx`, `DiagnosticResultsSummaryView.tsx` | `v0.50.0` 프리뷰 호스트 허용·순환 청크 해소, 스캔 예외 격리, 실시간 진행/오류 스트림 및 상세 오류 리포트 복사 검증 | 3 |
 
 ---
 
@@ -353,5 +356,11 @@
 ### TS-61. `v0.49.0` 상단 바 Windows 시스템 복원 지점 버튼 및 CI Lockfile 동기화 (`EngineerMenuBar.tsx`, `powerShellCommands.ts`, `package-lock.json`)
 - **TS-61-1 (상단 바 복원 지점 버튼 안전 연동 및 상태 표시)**: `header-create-restore-point-btn` 렌더링, `createRestorePoint(false)` 호출, `getRuntimeScanContext(targetDrive)` 오프라인 비활성화, `activeTaskLock`/`setStatusBanner`(`fixKey: 'createRestorePoint'`) 연동, 중복 클릭/언마운트 가드 및 네이티브 팝업 미사용·`AutoDiagnosticsPanel.tsx` 라인 한도 유지를 검증한다.
 - **TS-61-2 (실패 정직 반환 및 `package-lock.json` 정합성)**: `repair-create-custom-restore-point`의 `-ErrorAction Stop`/`success = $false`/`exit 1` 반환과 `package.json`·`package-lock.json` 버전 일치 및 `recharts` Lockfile 등재를 검증한다.
+
+### TS-62. `v0.50.0` 프리뷰 실행/순환 청크 수정 · 자동 진단 예외 격리 · 실시간 진행/상세 오류 리포트 (`vite.config.ts`, `windowsAutoScanner.ts`, `diagnosticReportFormatter.ts`, `DiagnosticScanProgressPanel.tsx`, `DiagnosticResultsSummaryView.tsx`)
+- **TS-62-1 (텔레메트리 예외 격리 및 `chk_domain_exception_*` 실패 판정)**: Live 스캔 중 `runPowerShell` 텔레메트리 오류가 발생해도 `runWindowsAutoScan`이 중단되지 않고 `telemetry_fetch_fallback` 노트를 기록하며 완료되는지, 그리고 `summarizeProbeFailures`가 `chk_domain_exception_*`를 실패 프로브로 정확히 집계하는지 검증한다.
+- **TS-62-2 (`buildDetailedErrorSummaryText` 정합성)**: 무오류 스캔과 치명/안내 혼합 오류·실패 프로브 스캔 각각에 대해 심각도 정렬(`[CRITICAL]` 우선), 프로브/상세 이슈 섹션, 근거·영향·권장 조치 키 및 재부팅 필요 표시가 정확히 포맷되는지 검증한다.
+- **TS-62-3 (프리뷰 호스트·순환 청크 해소 · 실시간 스트림 · 요약 복사 버튼 및 라인 한도 유지)**: `vite.config.ts`의 `allowedHosts: true` 및 정확한 `react|react-dom|scheduler` 청크 분리, `DiagnosticScanProgressPanel` 라이브 지표/오류 피드, `DiagnosticResultsSummaryView` 심각도 분포·원클릭 복사 버튼·`mountedRef`·안전 API 준수 및 `AutoDiagnosticsPanel.tsx` 라인 한도(`< 3250`) 유지를 검증한다.
+
 
 

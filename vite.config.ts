@@ -20,6 +20,7 @@ export default defineConfig(({ mode }) => {
         port: parseInt(process.env.PORT || '3000', 10),
         host: '0.0.0.0',
         strictPort: true,
+        allowedHosts: true,
         cors: true,
         headers: {
           'Access-Control-Allow-Origin': '*',
@@ -47,22 +48,23 @@ export default defineConfig(({ mode }) => {
         rollupOptions: {
           output: {
             manualChunks: (id) => {
-              if (id.includes('node_modules')) {
-                if (id.includes('react') || id.includes('react-dom')) {
+              const norm = id.replace(/\\/g, '/');
+              if (norm.includes('/node_modules/')) {
+                if (/\/node_modules\/(react|react-dom|scheduler)\//.test(norm)) {
                   return 'vendor-react';
                 }
-                if (id.includes('lucide-react')) {
+                if (norm.includes('/node_modules/lucide-react/')) {
                   return 'vendor-icons';
                 }
-                if (id.includes('motion')) {
+                if (norm.includes('/node_modules/motion/') || norm.includes('/node_modules/framer-motion/')) {
                   return 'vendor-motion';
                 }
-                if (id.includes('zustand')) {
+                if (norm.includes('/node_modules/zustand/')) {
                   return 'vendor-state';
                 }
                 return 'vendor-commons';
               }
-              if (id.includes('src/services/systemApi') || id.includes('src/services/systemBootstrapper') || id.includes('src/services/logService')) {
+              if (norm.includes('/src/services/systemApi') || norm.includes('/src/services/systemBootstrapper') || norm.includes('/src/services/logService')) {
                 return 'core-services';
               }
             },

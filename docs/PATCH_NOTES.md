@@ -1,3 +1,22 @@
+# 🛠 AhBi_BaroFix v0.50.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.50.0 (App Preview & Chunk Cycle Fix, Real-Time Scan Stream & Detailed Error Reporting)
+- **배포일**: 2026년 12월 28일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 프리뷰 호스트 차단(HTTP 403) 및 프로덕션 순환 청크 흑백 화면 오류 수정 (`vite.config.ts`)
+- **리버스 프록시 호스트 허용 (`allowedHosts: true`)**: Vite 7 개발 서버가 외부 프리뷰 도메인(`*.run.app`)의 `Host` 헤더를 HTTP 403으로 차단해 앱이 실행되지 않던 문제를 해결했습니다.
+- **`vendor-react` 순환 참조 해소**: `manualChunks`의 문자열 부분 일치(`id.includes('react')`)로 인해 `react-redux`·`react-is`·`use-sync-external-store` 등이 `vendor-react`와 `vendor-commons` 간 ESM 순환 청크(`vendor-commons <-> vendor-react`)를 만들어 백/흑 빈 화면이 발생하던 문제를 정확한 경로 정규식(`/\/node_modules\/(react|react-dom|scheduler)\//`)으로 수정했습니다.
+
+### 2. 자동 시스템 상태 진단 결함 격리 · 실시간 진행 스트림 · 상세 오류 리포트 (`windowsAutoScanner.ts`, `diagnosticReportFormatter.ts`, `DiagnosticScanProgressPanel.tsx`, `DiagnosticResultsSummaryView.tsx`)
+- **진단 엔진 예외 격리 (`runWindowsAutoScan`)**: 텔레메트리 수집 또는 개별 도메인 스캔 도중 예외가 발생해도 전체 자동 스캔이 중단되지 않도록 격리해 안전 기본값(`telemetry_fetch_fallback`) 및 명시적 실패 프로브(`chk_domain_exception_*`)와 경고 이슈를 생성하고 나머지 영역 진단을 끝까지 완수합니다.
+- **실시간 진행 지표 및 발견 오류 라이브 피드 (`DiagnosticScanProgressPanel.tsx`)**: 완료된 영역부터 통과/경고·실패 프로브와 치명(Critical) 이슈 집계를 실시간 표시하고(`scan-live-metrics-strip`), 스크롤 가능한 라이브 피드(`live-diagnostic-findings-feed`)로 발견된 오류와 실패 프로브를 즉시 보여줍니다.
+- **심각도 분포 및 원클릭 상세 오류 리포트 복사 (`DiagnosticResultsSummaryView.tsx`, `diagnosticReportFormatter.ts`)**: 요약 화면에 심각도 분포(`Critical`/`Warning`/`Info`/실패·경고 프로브)를 상시 표시하고, `buildDetailedErrorSummaryText` 포매터로 프로브 측정값·근거·영향·권장 조치 키까지 구조화된 상세 오류 리포트를 클립보드로 원클릭 복사할 수 있습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.49.0 (MINOR) 노트 (Patch Notes)
 
 ## 📅 패치 개요

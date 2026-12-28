@@ -43,7 +43,8 @@ export type EnvironmentSuppressedNoteCategory =
   | 'pending_reboot'
   | 'security_stack'
   | 'hybrid_gpu'
-  | 'legacy_os';
+  | 'legacy_os'
+  | 'telemetry_fallback';
 
 export interface EnvironmentSuppressedNote {
   id: string;

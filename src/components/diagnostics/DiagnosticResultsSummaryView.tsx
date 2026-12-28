@@ -1,7 +1,9 @@
 import React from 'react';
 import {
+  Check,
   CheckCircle2,
   ChevronDown,
+  Copy,
   GitCompare,
   Layers,
   ListChecks,
@@ -19,6 +21,7 @@ import {
   ScanHistoryEntry,
   ScanIssue
 } from '@/services/windowsAutoScanner';
+import { buildDetailedErrorSummaryText } from '@/services/diagnosticReportFormatter';
 import { ScanComparisonDiff } from '@/services/scanIntelligence';
 import {
   HOME_OFFICE_EXCLUSION_CATALOG,
@@ -104,6 +107,20 @@ export const DiagnosticResultsSummaryView: React.FC<DiagnosticResultsSummaryView
   );
   const [showExclusionDrawer, setShowExclusionDrawer] = React.useState(false);
   const [showExceptionManager, setShowExceptionManager] = React.useState(false);
+  const [copyErrorReportState, setCopyErrorReportState] = React.useState<'idle' | 'copied' | 'error'>('idle');
+  const mountedRef = React.useRef(true);
+  const copyTimerRef = React.useRef<number | null>(null);
+
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
 
   React.useEffect(() => subscribeHomeOfficeExclusionChange(setHomeOfficePrefs), []);
 
@@ -139,6 +156,39 @@ export const DiagnosticResultsSummaryView: React.FC<DiagnosticResultsSummaryView
   const displayedIssueCount = isHomeOfficeActive
     ? homeOfficeResult.actionable.length
     : activeReportIssues.length;
+
+  const criticalIssueCount = activeReportIssues.filter((i) => i.severity === 'critical').length;
+  const warningIssueCount = activeReportIssues.filter((i) => i.severity === 'warning').length;
+  const infoIssueCount = activeReportIssues.filter((i) => i.severity === 'info').length;
+  const failedProbeCount = React.useMemo(
+    () =>
+      report.domainSummaries.reduce(
+        (sum, dom) => sum + (dom.checks || []).filter((c) => c.status === 'failed').length,
+        0
+      ),
+    [report.domainSummaries]
+  );
+
+  const handleCopyDetailedErrorReport = async () => {
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+    try {
+      if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+        throw new Error('Clipboard API unavailable');
+      }
+      const text = buildDetailedErrorSummaryText(report, activeReportIssues, isKo);
+      await navigator.clipboard.writeText(text);
+      if (mountedRef.current) setCopyErrorReportState('copied');
+    } catch {
+      if (mountedRef.current) setCopyErrorReportState('error');
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      if (mountedRef.current) setCopyErrorReportState('idle');
+      copyTimerRef.current = null;
+    }, 3000);
+  };
 
   return (
     <div className="space-y-4">
@@ -909,6 +959,43 @@ export const DiagnosticResultsSummaryView: React.FC<DiagnosticResultsSummaryView
             )}
             <button
               type="button"
+              data-testid="summary-copy-error-report-btn"
+              onClick={() => void handleCopyDetailedErrorReport()}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                copyErrorReportState === 'copied'
+                  ? isLight
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                    : 'bg-emerald-950/40 border-emerald-500/40 text-emerald-300'
+                  : copyErrorReportState === 'error'
+                  ? isLight
+                    ? 'bg-rose-50 border-rose-300 text-rose-800'
+                    : 'bg-rose-950/40 border-rose-500/40 text-rose-300'
+                  : isLight
+                  ? 'bg-white border-slate-300 text-slate-800 hover:bg-slate-100'
+                  : 'bg-white/10 border-white/15 text-slate-100 hover:bg-white/15'
+              }`}
+            >
+              {copyErrorReportState === 'copied' ? (
+                <Check className="w-3.5 h-3.5 text-emerald-500" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {copyErrorReportState === 'copied'
+                  ? isKo
+                    ? '오류 리포트 복사됨'
+                    : 'Report Copied'
+                  : copyErrorReportState === 'error'
+                  ? isKo
+                    ? '복사 실패'
+                    : 'Copy Failed'
+                  : isKo
+                  ? '진단 상세 리포트 복사'
+                  : 'Copy Diagnostic Report'}
+              </span>
+            </button>
+            <button
+              type="button"
               onClick={onSwitchToDetails}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold whitespace-nowrap cursor-pointer ${
                 isLight ? 'bg-white border-slate-300 text-slate-800 hover:bg-slate-100' : 'bg-white/10 border-white/15 text-slate-100 hover:bg-white/15'
@@ -922,7 +1009,7 @@ export const DiagnosticResultsSummaryView: React.FC<DiagnosticResultsSummaryView
       ) : (
         <div className={`p-4 rounded-xl border space-y-3 ${isLight ? 'bg-indigo-50/45 border-indigo-200' : 'bg-indigo-950/20 border-indigo-500/25'}`}>
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="space-y-0.5 min-w-0 flex-1">
+            <div className="space-y-1 min-w-0 flex-1">
               <div className="flex items-center gap-2">
                 <Layers className={`w-4 h-4 shrink-0 ${isLight ? 'text-indigo-700' : 'text-indigo-400'}`} />
                 <h3 className="text-xs font-bold">
@@ -934,6 +1021,24 @@ export const DiagnosticResultsSummaryView: React.FC<DiagnosticResultsSummaryView
                     ? `Executive Summary: ${homeOfficeResult.actionable.length} Actionable · ${homeOfficeResult.excluded.length} Benign Excluded (${safeBatchIssues.length} Safe to Batch)`
                     : `Executive Summary: ${activeReportIssues.length} Active Issue(s) (${safeBatchIssues.length} Safe to Batch)`}
                 </h3>
+              </div>
+              <div
+                data-testid="summary-severity-breakdown"
+                className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-mono tabular-nums ${mutedText}`}
+              >
+                <span className={criticalIssueCount > 0 ? (isLight ? 'text-rose-700 font-bold' : 'text-rose-400 font-bold') : ''}>
+                  {isKo ? `심각 ${criticalIssueCount}` : `Critical ${criticalIssueCount}`}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className={warningIssueCount > 0 ? (isLight ? 'text-amber-700 font-semibold' : 'text-amber-300 font-semibold') : ''}>
+                  {isKo ? `주의 ${warningIssueCount}` : `Warning ${warningIssueCount}`}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>{isKo ? `참고 ${infoIssueCount}` : `Info ${infoIssueCount}`}</span>
+                <span aria-hidden="true">·</span>
+                <span className={failedProbeCount > 0 ? (isLight ? 'text-rose-700 font-semibold' : 'text-rose-400 font-semibold') : ''}>
+                  {isKo ? `실패 프로브 ${failedProbeCount}` : `Failed Probes ${failedProbeCount}`}
+                </span>
               </div>
               <p className={`text-xs ${mutedText}`}>
                 {isKo
@@ -955,6 +1060,43 @@ export const DiagnosticResultsSummaryView: React.FC<DiagnosticResultsSummaryView
                   <span>{isKo ? `롤백 백업 (${rollbackCount})` : `Rollback (${rollbackCount})`}</span>
                 </button>
               )}
+              <button
+                type="button"
+                data-testid="summary-copy-error-report-btn"
+                onClick={() => void handleCopyDetailedErrorReport()}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-lg border text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                  copyErrorReportState === 'copied'
+                    ? isLight
+                      ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                      : 'bg-emerald-950/40 border-emerald-500/40 text-emerald-300'
+                    : copyErrorReportState === 'error'
+                    ? isLight
+                      ? 'bg-rose-50 border-rose-300 text-rose-800'
+                      : 'bg-rose-950/40 border-rose-500/40 text-rose-300'
+                    : isLight
+                    ? 'bg-white border-slate-300 text-slate-800 hover:bg-slate-100'
+                    : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
+                }`}
+              >
+                {copyErrorReportState === 'copied' ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-500" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {copyErrorReportState === 'copied'
+                    ? isKo
+                      ? '오류 리포트 복사됨'
+                      : 'Copied Report'
+                    : copyErrorReportState === 'error'
+                    ? isKo
+                      ? '복사 실패'
+                      : 'Copy Failed'
+                    : isKo
+                    ? '상세 오류 리포트 복사'
+                    : 'Copy Error Report'}
+                </span>
+              </button>
               <button
                 type="button"
                 onClick={onSwitchToDetails}

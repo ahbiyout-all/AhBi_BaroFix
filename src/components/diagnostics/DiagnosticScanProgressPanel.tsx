@@ -1,5 +1,5 @@
 import React from 'react';
-import { CheckCircle2, Clock, Loader2, Zap } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Clock, Loader2, XCircle, Zap } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
 import {
   SCAN_DOMAINS_META,
@@ -8,7 +8,8 @@ import {
   getRuntimeScanContext,
   type DomainScanResult,
   type ScanDomainId,
-  type ScanProgressPayload
+  type ScanProgressPayload,
+  type ScanSeverity
 } from '@/services/windowsAutoScanner';
 
 interface DiagnosticScanProgressPanelProps {
@@ -271,6 +272,28 @@ export const DiagnosticScanProgressPanel: React.FC<DiagnosticScanProgressPanelPr
       ? `약 ${estMinSec}~${estMaxSec}초`
       : `~${estMinSec}–${estMaxSec}s`;
 
+  const severityOrder: Record<ScanSeverity, number> = { critical: 0, warning: 1, info: 2 };
+  const liveTotalChecks = streamingDomains.reduce((sum, sd) => sum + sd.totalChecks, 0);
+  const livePassedChecks = streamingDomains.reduce((sum, sd) => sum + sd.healthyCount, 0);
+  const liveAbnormalChecks = streamingDomains.reduce(
+    (sum, sd) =>
+      sum + (sd.checks || []).filter((c) => c.status === 'failed' || c.status === 'warning').length,
+    0
+  );
+  const liveIssues = streamingDomains
+    .flatMap((sd) => sd.issues || [])
+    .sort((a, b) => severityOrder[a.severity] - severityOrder[b.severity]);
+  const liveCriticalCount = liveIssues.filter((i) => i.severity === 'critical').length;
+  const liveFailedProbes = streamingDomains.flatMap((sd) => {
+    const meta = SCAN_DOMAINS_META.find((m) => m.id === sd.domain);
+    const domainTitle = meta
+      ? (isKo ? meta.titleKo.split('·')[0].trim() : meta.titleEn.split(',')[0].trim())
+      : sd.domain;
+    return (sd.checks || [])
+      .filter((c) => c.status === 'failed')
+      .map((c) => ({ domain: sd.domain, domainTitle, check: c }));
+  });
+
   return (
     <div
       role="status"
@@ -473,6 +496,172 @@ export const DiagnosticScanProgressPanel: React.FC<DiagnosticScanProgressPanelPr
           );
         })}
       </div>
+
+      {/* Real-Time Streaming Telemetry & Live Error Feed */}
+      <div
+        data-testid="scan-live-metrics-strip"
+        className={`pt-2 border-t flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums ${
+          isLight ? 'border-slate-200 text-slate-700' : 'border-white/10 text-slate-300'
+        }`}
+      >
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span>
+            {isKo ? `완료 항목 ${liveTotalChecks}` : `Probes ${liveTotalChecks}`}
+          </span>
+          <span aria-hidden="true" className={mutedText}>·</span>
+          <span className={isLight ? 'text-emerald-700 font-semibold' : 'text-emerald-400 font-semibold'}>
+            {isKo ? `정상 ${livePassedChecks}` : `Passed ${livePassedChecks}`}
+          </span>
+          <span aria-hidden="true" className={mutedText}>·</span>
+          <span
+            className={
+              liveAbnormalChecks > 0
+                ? isLight
+                  ? 'text-amber-700 font-semibold'
+                  : 'text-amber-300 font-semibold'
+                : mutedText
+            }
+          >
+            {isKo ? `이상/경고 ${liveAbnormalChecks}` : `Alerts ${liveAbnormalChecks}`}
+          </span>
+          <span aria-hidden="true" className={mutedText}>·</span>
+          <span
+            className={
+              liveIssues.length > 0
+                ? isLight
+                  ? 'text-rose-700 font-bold'
+                  : 'text-rose-400 font-bold'
+                : mutedText
+            }
+          >
+            {isKo ? `발견 오류 ${liveIssues.length}건` : `Issues ${liveIssues.length}`}
+            {liveCriticalCount > 0
+              ? isKo
+                ? ` (심각 ${liveCriticalCount})`
+                : ` (${liveCriticalCount} critical)`
+              : ''}
+          </span>
+        </div>
+        <span className={`text-[10.5px] ${mutedText}`}>
+          {isKo
+            ? `영역 ${streamingDomains.length}/${orderedTargets.length} 완료`
+            : `${streamingDomains.length}/${orderedTargets.length} domains completed`}
+        </span>
+      </div>
+
+      {streamingDomains.length > 0 && (
+        <div
+          data-testid="live-diagnostic-findings-feed"
+          className={`rounded-lg border overflow-hidden ${
+            isLight ? 'bg-white border-slate-200' : 'bg-slate-900/70 border-white/10'
+          }`}
+        >
+          <div
+            className={`px-3 py-1.5 border-b flex items-center justify-between gap-2 text-[11px] font-semibold ${
+              isLight ? 'bg-slate-50 border-slate-200 text-slate-700' : 'bg-slate-950/60 border-white/10 text-slate-200'
+            }`}
+          >
+            <span>
+              {isKo ? '실시간 감지 오류 및 프로브 피드' : 'Real-Time Findings & Error Stream'}
+            </span>
+            <span className={`font-mono tabular-nums text-[10.5px] ${mutedText}`}>
+              {liveIssues.length > 0
+                ? isKo
+                  ? `${liveIssues.length}건 표시`
+                  : `${liveIssues.length} item(s)`
+                : liveFailedProbes.length > 0
+                ? isKo
+                  ? `실패 프로브 ${liveFailedProbes.length}건`
+                  : `${liveFailedProbes.length} failed probe(s)`
+                : isKo
+                ? '현재까지 오류 없음'
+                : 'No errors so far'}
+            </span>
+          </div>
+
+          {liveIssues.length === 0 && liveFailedProbes.length === 0 ? (
+            <div className={`px-3 py-2 text-[11px] flex items-center gap-2 ${mutedText}`}>
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+              <span>
+                {isKo
+                  ? '완료된 영역에서 아직 이상 오류가 감지되지 않았습니다. 남은 영역 스캔이 계속 진행됩니다.'
+                  : 'Completed domains passed without active errors so far; remaining domains are scanning.'}
+              </span>
+            </div>
+          ) : (
+            <div className={`max-h-44 overflow-y-auto custom-scrollbar divide-y ${isLight ? 'divide-slate-100' : 'divide-white/5'}`}>
+              {liveIssues.map((iss) => {
+                const meta = SCAN_DOMAINS_META.find((m) => m.id === iss.domain);
+                const domTitle = meta
+                  ? isKo
+                    ? meta.titleKo.split('·')[0].trim()
+                    : meta.titleEn.split(',')[0].trim()
+                  : iss.domain;
+                const isCrit = iss.severity === 'critical';
+                const isWarn = iss.severity === 'warning';
+                return (
+                  <div key={`${iss.domain}-${iss.id}`} className="px-3 py-2 text-[11px] space-y-0.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 min-w-0 font-semibold">
+                        {isCrit ? (
+                          <XCircle className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+                        ) : (
+                          <AlertTriangle
+                            className={`w-3.5 h-3.5 shrink-0 ${isWarn ? 'text-amber-500' : 'text-sky-500'}`}
+                          />
+                        )}
+                        <span
+                          className={`font-mono text-[10px] font-bold shrink-0 ${
+                            isCrit
+                              ? isLight
+                                ? 'text-rose-700'
+                                : 'text-rose-400'
+                              : isWarn
+                              ? isLight
+                                ? 'text-amber-700'
+                                : 'text-amber-300'
+                              : isLight
+                              ? 'text-sky-700'
+                              : 'text-sky-300'
+                          }`}
+                        >
+                          {iss.severity.toUpperCase()}
+                        </span>
+                        <span className="truncate">{isKo ? iss.titleKo : iss.titleEn}</span>
+                      </span>
+                      <span className={`font-mono text-[10px] shrink-0 ${mutedText}`}>
+                        {domTitle} · {iss.recommendedFixKey}
+                      </span>
+                    </div>
+                    <p className={`text-[10.5px] truncate pl-5 ${mutedText}`}>
+                      {isKo ? iss.evidenceKo : iss.evidenceEn}
+                    </p>
+                  </div>
+                );
+              })}
+
+              {liveIssues.length === 0 &&
+                liveFailedProbes.map(({ domain, domainTitle, check }) => (
+                  <div key={`${domain}-${check.id}`} className="px-3 py-2 text-[11px] space-y-0.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 min-w-0 font-semibold">
+                        <XCircle className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+                        <span className={`font-mono text-[10px] font-bold shrink-0 ${isLight ? 'text-rose-700' : 'text-rose-400'}`}>
+                          FAILED
+                        </span>
+                        <span className="truncate">{isKo ? check.labelKo : check.labelEn}</span>
+                      </span>
+                      <span className={`font-mono text-[10px] shrink-0 ${mutedText}`}>{domainTitle}</span>
+                    </div>
+                    <p className={`text-[10.5px] truncate pl-5 ${mutedText}`}>
+                      {isKo ? check.measuredKo : check.measuredEn}
+                    </p>
+                  </div>
+                ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 };

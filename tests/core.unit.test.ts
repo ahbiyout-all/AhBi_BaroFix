@@ -30,6 +30,7 @@ import {
 } from '@/services/remediationBaselineService';
 import {
   ALL_SCAN_DOMAIN_IDS,
+  buildDetailedErrorSummaryText,
   buildFullScanReport,
   estimateHeavyCheckTimeImpact,
   estimateScanDurationRange,
@@ -7299,5 +7300,258 @@ describe('TS-61: v0.49.0 Top-Bar Windows System Restore Point Button & CI Lockfi
     assert.ok(lock.packages?.['node_modules/recharts'], 'recharts must be present in package-lock.json');
   });
 });
+
+describe('TS-62: v0.50.0 Preview Host Fix, Fault-Isolated Auto-Scan, Real-Time Progress & Detailed Error Reporting', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+  });
+
+  it('TS-62-1: isolates telemetry failures cleanly in runWindowsAutoScan and flags chk_domain_exception_* in summarizeProbeFailures', async () => {
+    clearCachedBootstrapData();
+    useAppStore.setState({
+      isWinPE: false,
+      hasPowerShell: true,
+      bootDrive: 'C',
+      targetDrive: 'C',
+      isBootstrapReady: true
+    });
+    (globalThis as any).window.electron = {
+      checkIsAdmin: async () => true,
+      runPowerShell: async (script: string) => {
+        if (script.includes('scAvNames') || script.includes('TotalVisibleMemorySize')) {
+          throw new Error('Telemetry IPC timeout');
+        }
+        return { success: true, output: '{}' };
+      }
+    };
+
+    const streamingCallbacks: number[] = [];
+    const report = await runWindowsAutoScan(
+      ['network_dns'],
+      () => {},
+      undefined,
+      undefined,
+      'quick',
+      (_doneDom, allSoFar) => {
+        streamingCallbacks.push(allSoFar.length);
+      }
+    );
+
+    assert.ok(report, 'runWindowsAutoScan must complete cleanly even when telemetry throws');
+    assert.equal(report.telemetry.osBuild, 'Unknown');
+    assert.ok(streamingCallbacks.includes(1), 'onDomainComplete must stream partial domain results');
+    const fallbackNote = report.environmentContext?.suppressedNotes.find(
+      (n) => n.id === 'telemetry_fetch_fallback'
+    );
+    assert.ok(fallbackNote, 'telemetry_fetch_fallback note must be recorded on telemetry failure');
+    assert.ok(fallbackNote.detailEn.includes('Telemetry IPC timeout'));
+
+    const probeSummary = summarizeProbeFailures([
+      {
+        domain: 'update_store',
+        totalChecks: 1,
+        healthyCount: 0,
+        healthPercent: 0,
+        checks: [
+          {
+            id: 'chk_domain_exception_update_store',
+            labelKo: '업데이트 진단 엔진 실행',
+            labelEn: 'Windows Update Scanner Execution',
+            measuredKo: '예기치 않은 런타임 오류',
+            measuredEn: 'Unexpected scanner exception: Disk handle lost',
+            status: 'failed'
+          }
+        ],
+        issues: [],
+        durationMs: 12
+      }
+    ]);
+    assert.equal(probeSummary.failedDomainCount, 1);
+    assert.equal(probeSummary.anyProbeFailed, true);
+    assert.equal(probeSummary.allProbesFailed, true);
+    assert.ok(probeSummary.firstErrorEn.includes('Disk handle lost'));
+  });
+
+  it('TS-62-2: formats detailed error reports cleanly for both healthy and error-laden scans', () => {
+    const cleanReport = buildFullScanReport(
+      ['network_dns'],
+      [
+        {
+          domain: 'network_dns',
+          totalChecks: 1,
+          healthyCount: 1,
+          healthPercent: 100,
+          checks: [
+            {
+              id: 'chk_dns_ok',
+              labelKo: 'DNS 응답 확인',
+              labelEn: 'DNS Resolution Check',
+              measuredKo: '정상 응답',
+              measuredEn: 'Healthy',
+              status: 'passed'
+            }
+          ],
+          issues: [],
+          durationMs: 15
+        }
+      ],
+      {
+        osCaption: 'Microsoft Windows 11 Pro',
+        osBuild: '26100',
+        osDisplayVersion: '24H2',
+        osUbr: '1742',
+        uptimeHours: 2.0,
+        ramTotalGb: 32,
+        ramUsedPercent: 35,
+        cFreeGb: 250,
+        cTotalGb: 500,
+        cFreePercent: 50,
+        pendingReboot: false
+      },
+      'quick',
+      true,
+      15,
+      false,
+      'C:',
+      false
+    );
+
+    const cleanTxtEn = buildDetailedErrorSummaryText(cleanReport, cleanReport.issues, false);
+    assert.ok(cleanTxtEn.includes('Critical 0 · Warning 0 · Info 0 · Failed Probes 0 · Warning Probes 0'));
+    assert.ok(cleanTxtEn.includes('No errors found. All inspected diagnostic areas passed cleanly.'));
+
+    const criticalIssue: ScanIssue = {
+      id: 'iss_dism_corrupt',
+      domain: 'integrity_disk',
+      severity: 'critical',
+      titleKo: '시스템 파일 손상 감지',
+      titleEn: 'System File Corruption Detected',
+      evidenceKo: 'CBS 손상 로그 발견',
+      evidenceEn: 'CBS corruption entries found',
+      impactKo: '시스템 업데이트 실패 유발',
+      impactEn: 'Causes Windows Update failures',
+      recommendedFixKey: 'dism',
+      needsReboot: true,
+      safeToBatch: true,
+      estimatedSec: 60
+    };
+    const infoIssue: ScanIssue = {
+      id: 'iss_dns_info',
+      domain: 'network_dns',
+      severity: 'info',
+      titleKo: 'DNS 캐시 안내',
+      titleEn: 'DNS Cache Info',
+      evidenceKo: '오래된 캐시 항목',
+      evidenceEn: 'Stale cache entries',
+      impactKo: '경미한 지연 가능',
+      impactEn: 'Minor lookup delay possible',
+      recommendedFixKey: 'dnsFlush',
+      needsReboot: false,
+      safeToBatch: true,
+      estimatedSec: 5
+    };
+
+    const errorReport = buildFullScanReport(
+      ['network_dns', 'integrity_disk'],
+      [
+        {
+          domain: 'network_dns',
+          totalChecks: 1,
+          healthyCount: 0,
+          healthPercent: 50,
+          checks: [
+            {
+              id: 'chk_dns_warn',
+              labelKo: 'DNS 응답 지연',
+              labelEn: 'DNS Latency',
+              measuredKo: '180ms',
+              measuredEn: '180ms',
+              status: 'warning'
+            }
+          ],
+          issues: [infoIssue],
+          durationMs: 20
+        },
+        {
+          domain: 'integrity_disk',
+          totalChecks: 1,
+          healthyCount: 0,
+          healthPercent: 0,
+          checks: [
+            {
+              id: 'chk_sfc_fail',
+              labelKo: '시스템 파일 검사',
+              labelEn: 'SFC Integrity',
+              measuredKo: '손상 발견',
+              measuredEn: 'Corruption detected',
+              status: 'failed'
+            }
+          ],
+          issues: [criticalIssue],
+          durationMs: 30
+        }
+      ],
+      cleanReport.telemetry,
+      'deep',
+      true,
+      50,
+      false,
+      'C:',
+      false
+    );
+
+    const errTxtKo = buildDetailedErrorSummaryText(errorReport, errorReport.issues, true);
+    assert.ok(errTxtKo.includes('Critical 1 · Warning 0 · Info 1 · 실패 프로브 1 · 경고 프로브 1'));
+    assert.ok(errTxtKo.includes('[1. 비정상 / 실패 진단 프로브]'));
+    assert.ok(errTxtKo.includes('[2. 상세 오류 및 권장 조치 내역]'));
+    assert.ok(errTxtKo.includes('시스템 파일 손상 감지'));
+    assert.ok(errTxtKo.includes('dism (재부팅 필요)'));
+    assert.ok(
+      errTxtKo.indexOf('[CRITICAL]') < errTxtKo.indexOf('[INFO]'),
+      'Critical issues must be sorted ahead of Info issues'
+    );
+  });
+
+  it('TS-62-3: fixes preview host blocking & circular chunks, streams live errors, adds summary error report export, and preserves line limit', () => {
+    const viteCfg = fs.readFileSync(path.join(ROOT_DIR, 'vite.config.ts'), 'utf8');
+    assert.ok(viteCfg.includes('allowedHosts: true'), 'vite server must allow preview hosts');
+    assert.ok(
+      viteCfg.includes('/\\/node_modules\\/(react|react-dom|scheduler)\\//.test(norm)'),
+      'vendor-react chunk rule must match exact react/react-dom/scheduler paths to avoid circular chunk cycles'
+    );
+
+    const progressPanel = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticScanProgressPanel.tsx'),
+      'utf8'
+    );
+    assert.ok(progressPanel.includes('scan-live-metrics-strip'));
+    assert.ok(progressPanel.includes('live-diagnostic-findings-feed'));
+    assert.equal(progressPanel.includes('window.alert'), false);
+    assert.equal(progressPanel.includes('window.confirm'), false);
+    assert.equal(progressPanel.includes('window.open'), false);
+    assert.equal(progressPanel.includes('dangerouslySetInnerHTML'), false);
+    assert.equal(progressPanel.includes('border-l-4'), false);
+
+    const summaryView = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticResultsSummaryView.tsx'),
+      'utf8'
+    );
+    assert.ok(summaryView.includes('summary-severity-breakdown'));
+    assert.ok(summaryView.includes('summary-copy-error-report-btn'));
+    assert.ok(summaryView.includes('buildDetailedErrorSummaryText'));
+    assert.ok(summaryView.includes('mountedRef'));
+    assert.equal(summaryView.includes('window.alert'), false);
+    assert.equal(summaryView.includes('window.confirm'), false);
+    assert.equal(summaryView.includes('window.open'), false);
+    assert.equal(summaryView.includes('dangerouslySetInnerHTML'), false);
+    assert.equal(summaryView.includes('border-l-4'), false);
+
+    const diagLines = fs
+      .readFileSync(path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'), 'utf8')
+      .split(/\r?\n/).length;
+    assert.ok(diagLines < 3250, `AutoDiagnosticsPanel exceeded limit: ${diagLines}`);
+  });
+});
+
 
 
