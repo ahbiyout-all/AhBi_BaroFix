@@ -1224,8 +1224,9 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
   return (
     <div className="space-y-4">
       {/* Header & Action Bar */}
-      <div className={`p-4 sm:p-5 rounded-2xl border space-y-4 ${cardClass}`}>
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+      <div className={`p-4 sm:p-5 rounded-2xl border space-y-3.5 ${cardClass}`}>
+        {/* Top Row: Title, Verdict & Draft/History Controls */}
+        <div className="flex flex-col md:flex-row md:items-start justify-between gap-3">
           <div className="space-y-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <ClipboardCheck className={`w-5 h-5 shrink-0 ${isLight ? 'text-indigo-700' : 'text-indigo-400'}`} />
@@ -1242,17 +1243,44 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
             </div>
             <p className={`text-xs ${mutedText}`}>
               {isKo
-                ? '컴퓨터 판매점의 조립·Windows 설치 완료 후 사양과 이상 없음 검수 결과를 A4 확인서로 출력하거나 고객 전달용 요약본으로 저장합니다.'
-                : 'Generate and print an A4 handover certificate confirming a new PC build or OS installation passed final inspection.'}
+                ? '조립·OS 설치 점검 후 사양·시리얼과 검수 결과를 A4 확인서·영수증으로 출력하거나 매장 PC로 전송합니다.'
+                : 'Generate and print an A4 handover certificate or receipt confirming PC build specs, serials, and inspection status.'}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            <button type="button" onClick={handleSaveRecord} className={`${secondaryBtnClass} whitespace-nowrap`}>
+              <Save className="w-3.5 h-3.5" />
+              <span>{isKo ? '발급 이력 저장' : 'Save Record'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowHistory((prev) => !prev)}
+              className={`${secondaryBtnClass} whitespace-nowrap`}
+            >
+              <History className="w-3.5 h-3.5" />
+              <span>{isKo ? `발급 이력 (${history.length})` : `History (${history.length})`}</span>
+            </button>
+            <button type="button" onClick={handleResetDraft} className={`${secondaryBtnClass} whitespace-nowrap`}>
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>{isKo ? '새 검수서' : 'New Draft'}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Grouped Workflow Action Bar */}
+        <div
+          className={`p-2.5 rounded-xl border flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 ${
+            isLight ? 'bg-slate-50/90 border-slate-200' : 'bg-slate-950/50 border-white/10'
+          }`}
+        >
+          {/* Left: Scan, Template & Quick File/LAN Tools */}
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               disabled={isScanning}
               onClick={handleRunQuickDeliveryScan}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer transition-colors disabled:opacity-55"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold whitespace-nowrap cursor-pointer transition-colors disabled:opacity-55"
             >
               {isScanning ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1274,7 +1302,7 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
               <button
                 type="button"
                 onClick={() => applyReport(latestScanReport)}
-                className={secondaryBtnClass}
+                className={`${secondaryBtnClass} whitespace-nowrap`}
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 <span>{isKo ? '최근 진단 불러오기' : 'Import Last Scan'}</span>
@@ -1283,53 +1311,29 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
 
             <button
               type="button"
-              onClick={handleOpenPreview}
-              data-testid="delivery-preview-button"
-              className={secondaryBtnClass}
-            >
-              <Eye className="w-3.5 h-3.5" />
-              <span>{isKo ? 'A4 미리보기' : 'A4 Preview'}</span>
-            </button>
-
-            <button
-              type="button"
               onClick={() => setShowTemplateModal(true)}
               data-testid="delivery-custom-template-button"
-              className={secondaryBtnClass}
+              className={`${secondaryBtnClass} whitespace-nowrap`}
             >
               <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-500" />
               <span>{isKo ? '양식 · 영수증' : 'Templates & Receipt'}</span>
             </button>
 
-            <button
-              type="button"
-              disabled={isExportingPdf}
-              onClick={handleExportPdf}
-              data-testid="delivery-export-pdf-button"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold cursor-pointer transition-colors disabled:opacity-55 disabled:cursor-not-allowed"
-            >
-              {isExportingPdf ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <FileDown className="w-3.5 h-3.5" />
-              )}
-              <span>
-                {isExportingPdf
-                  ? isKo
-                    ? 'PDF 생성 중...'
-                    : 'Exporting PDF...'
-                  : isKo
-                  ? 'PDF 내보내기'
-                  : 'Export PDF'}
-              </span>
-            </button>
+            <span
+              aria-hidden="true"
+              className={`hidden sm:inline-block h-5 w-px mx-1 ${isLight ? 'bg-slate-300' : 'bg-white/15'}`}
+            />
 
             <button
               type="button"
               disabled={isSendingServer}
               onClick={() => void handleSendToServer()}
               data-testid="delivery-send-server-button"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold cursor-pointer transition-colors disabled:opacity-55 disabled:cursor-not-allowed"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-bold whitespace-nowrap cursor-pointer transition-colors disabled:opacity-55 disabled:cursor-not-allowed ${
+                isLight
+                  ? 'border-violet-300 bg-violet-50 hover:bg-violet-100 text-violet-700'
+                  : 'border-violet-400/35 bg-violet-500/15 hover:bg-violet-500/25 text-violet-200'
+              }`}
             >
               {isSendingServer ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1352,63 +1356,82 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
                   ? '서버 IP 주소 설정'
                   : 'Configure Server IP'
               }
-              className={secondaryBtnClass}
+              className={`${secondaryBtnClass} whitespace-nowrap`}
             >
               <Server className="w-3.5 h-3.5 text-violet-500" />
               <span>{serverConfig.host || (isKo ? '서버 IP' : 'Server IP')}</span>
+            </button>
+
+            <span
+              aria-hidden="true"
+              className={`hidden sm:inline-block h-5 w-px mx-1 ${isLight ? 'bg-slate-300' : 'bg-white/15'}`}
+            />
+
+            <button type="button" onClick={handleExportHtml} className={`${secondaryBtnClass} whitespace-nowrap`}>
+              <Download className="w-3.5 h-3.5" />
+              <span>{isKo ? 'HTML 저장' : 'Save HTML'}</span>
+            </button>
+            <button type="button" onClick={handleExportText} className={`${secondaryBtnClass} whitespace-nowrap`}>
+              <FileText className="w-3.5 h-3.5" />
+              <span>{isKo ? '요약 TXT 저장' : 'Save Summary'}</span>
+            </button>
+            <button type="button" onClick={handleCopySummary} className={`${secondaryBtnClass} whitespace-nowrap`}>
+              <Copy className="w-3.5 h-3.5" />
+              <span>{isKo ? '요약 복사' : 'Copy Summary'}</span>
+            </button>
+          </div>
+
+          {/* Right: Customer Output Actions */}
+          <div
+            className={`flex flex-wrap items-center gap-1.5 shrink-0 pt-2 xl:pt-0 border-t xl:border-t-0 ${
+              isLight ? 'border-slate-200' : 'border-white/10'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={handleOpenPreview}
+              data-testid="delivery-preview-button"
+              className={`${secondaryBtnClass} whitespace-nowrap`}
+            >
+              <Eye className="w-3.5 h-3.5" />
+              <span>{isKo ? 'A4 미리보기' : 'A4 Preview'}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isExportingPdf}
+              onClick={handleExportPdf}
+              data-testid="delivery-export-pdf-button"
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold whitespace-nowrap cursor-pointer transition-colors disabled:opacity-55 disabled:cursor-not-allowed ${
+                isLight
+                  ? 'border-sky-300 bg-sky-50 hover:bg-sky-100 text-sky-800'
+                  : 'border-sky-400/35 bg-sky-500/15 hover:bg-sky-500/25 text-sky-200'
+              }`}
+            >
+              {isExportingPdf ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <FileDown className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {isExportingPdf
+                  ? isKo
+                    ? 'PDF 생성 중...'
+                    : 'Exporting PDF...'
+                  : isKo
+                  ? 'PDF 내보내기'
+                  : 'Export PDF'}
+              </span>
             </button>
 
             <button
               type="button"
               onClick={handlePrintCertificate}
               data-testid="delivery-print-button"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer transition-colors"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold whitespace-nowrap cursor-pointer transition-colors"
             >
               <Printer className="w-3.5 h-3.5" />
               <span>{isKo ? 'A4 보고서 인쇄' : 'Print A4 Report'}</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Secondary Export / History Bar */}
-        <div
-          className={`pt-3 border-t flex flex-wrap items-center justify-between gap-2 ${
-            isLight ? 'border-slate-200' : 'border-white/10'
-          }`}
-        >
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button type="button" onClick={handleExportHtml} className={secondaryBtnClass}>
-              <Download className="w-3.5 h-3.5" />
-              <span>{isKo ? 'HTML 저장' : 'Save HTML'}</span>
-            </button>
-            <button type="button" onClick={handleExportText} className={secondaryBtnClass}>
-              <FileText className="w-3.5 h-3.5" />
-              <span>{isKo ? '요약 TXT 저장' : 'Save Summary'}</span>
-            </button>
-            <button type="button" onClick={handleCopySummary} className={secondaryBtnClass}>
-              <Copy className="w-3.5 h-3.5" />
-              <span>{isKo ? '요약 복사' : 'Copy Summary'}</span>
-            </button>
-            <button type="button" onClick={handleSaveRecord} className={secondaryBtnClass}>
-              <Save className="w-3.5 h-3.5" />
-              <span>{isKo ? '발급 이력 저장' : 'Save Record'}</span>
-            </button>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setShowHistory((prev) => !prev)}
-              className={secondaryBtnClass}
-            >
-              <History className="w-3.5 h-3.5" />
-              <span>
-                {isKo ? `발급 이력 (${history.length})` : `History (${history.length})`}
-              </span>
-            </button>
-            <button type="button" onClick={handleResetDraft} className={secondaryBtnClass}>
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>{isKo ? '새 검수서' : 'New Draft'}</span>
             </button>
           </div>
         </div>
