@@ -106,25 +106,6 @@ declare global {
         data?: any;
         error?: string;
       }>;
-      pullExceptionsFromServer?: (target: { host: string; port: number; useHttps?: boolean; pairingKey?: string }) => Promise<{
-        success: boolean;
-        statusCode?: number;
-        latencyMs?: number;
-        data?: any;
-        error?: string;
-      }>;
-      pushExceptionsToServer?: (payload: {
-        target: { host: string; port: number; useHttps?: boolean; pairingKey?: string };
-        bundle: any;
-        mode?: 'merge' | 'replace';
-      }) => Promise<{
-        success: boolean;
-        statusCode?: number;
-        latencyMs?: number;
-        data?: any;
-        error?: string;
-      }>;
-      getServerSharedExceptions?: () => Promise<{ success: boolean; bundle?: any; error?: string }>;
       getReportServerStatus?: () => Promise<any>;
       startReportServer?: (port?: number) => Promise<{ success: boolean; port?: number; lanIps?: string[]; alreadyRunning?: boolean; error?: string }>;
       stopReportServer?: () => Promise<{ success: boolean; error?: string }>;
@@ -135,10 +116,6 @@ declare global {
         maxRecords?: number;
         newKey?: string;
         clearKey?: boolean;
-        autoBackupEnabled?: boolean;
-        autoBackupIntervalHours?: number;
-        backupKeepCount?: number;
-        backupDir?: string | null;
       }) => Promise<{
         success: boolean;
         port?: number;
@@ -146,22 +123,11 @@ declare global {
         retentionDays?: number;
         maxRecords?: number;
         hasKey?: boolean;
-        autoBackupEnabled?: boolean;
-        autoBackupIntervalHours?: number;
-        backupKeepCount?: number;
-        backupDir?: string | null;
         error?: string;
       }>;
       listServerReports?: (filter?: { kind?: string; verdict?: string; q?: string; page?: number; pageSize?: number }) => Promise<any>;
       getServerReportDetail?: (id: string) => Promise<{ success: boolean; record?: any; error?: string }>;
       deleteServerReport?: (id: string) => Promise<{ success: boolean; error?: string }>;
-      createServerBackup?: (reason?: 'manual' | 'auto') => Promise<{ success: boolean; backup?: any; error?: string }>;
-      listServerBackups?: () => Promise<{ success: boolean; backupDir?: string; items?: any[]; totalBytes?: number; error?: string }>;
-      restoreServerBackup?: (payload: { filename: string; mode: 'merge' | 'replace' }) => Promise<{ success: boolean; mode?: string; restoredCount?: number; totalCount?: number; safetyBackupFilename?: string | null; error?: string }>;
-      deleteServerBackup?: (filename: string) => Promise<{ success: boolean; error?: string }>;
-      exportServerBackupFile?: () => Promise<{ success: boolean; canceled?: boolean; backup?: any; error?: string }>;
-      importServerBackupFile?: (mode?: 'merge' | 'replace') => Promise<{ success: boolean; canceled?: boolean; mode?: string; restoredCount?: number; totalCount?: number; safetyBackupFilename?: string | null; error?: string }>;
-      chooseServerBackupDir?: () => Promise<{ success: boolean; canceled?: boolean; backupDir?: string; error?: string }>;
       platform: string;
     };
   }

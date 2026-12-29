@@ -34,9 +34,6 @@ contextBridge.exposeInMainWorld('electron', {
   getAppEdition: () => ipcRenderer.invoke('get-app-edition'),
   testReportServer: (target) => ipcRenderer.invoke('test-report-server', target),
   sendReportToServer: (payload) => ipcRenderer.invoke('send-report-to-server', payload),
-  pullExceptionsFromServer: (target) => ipcRenderer.invoke('pull-exceptions-from-server', target),
-  pushExceptionsToServer: (payload) => ipcRenderer.invoke('push-exceptions-to-server', payload),
-  getServerSharedExceptions: () => ipcRenderer.invoke('get-server-shared-exceptions'),
   getReportServerStatus: () => ipcRenderer.invoke('get-report-server-status'),
   startReportServer: (port) => ipcRenderer.invoke('start-report-server', port),
   stopReportServer: () => ipcRenderer.invoke('stop-report-server'),
@@ -44,12 +41,5 @@ contextBridge.exposeInMainWorld('electron', {
   listServerReports: (filter) => ipcRenderer.invoke('list-server-reports', filter),
   getServerReportDetail: (id) => ipcRenderer.invoke('get-server-report-detail', id),
   deleteServerReport: (id) => ipcRenderer.invoke('delete-server-report', id),
-  createServerBackup: (reason) => ipcRenderer.invoke('create-server-backup', reason),
-  listServerBackups: () => ipcRenderer.invoke('list-server-backups'),
-  restoreServerBackup: (payload) => ipcRenderer.invoke('restore-server-backup', payload),
-  deleteServerBackup: (filename) => ipcRenderer.invoke('delete-server-backup', filename),
-  exportServerBackupFile: () => ipcRenderer.invoke('export-server-backup-file'),
-  importServerBackupFile: (mode) => ipcRenderer.invoke('import-server-backup-file', mode),
-  chooseServerBackupDir: () => ipcRenderer.invoke('choose-server-backup-dir'),
   platform: process.platform
 });

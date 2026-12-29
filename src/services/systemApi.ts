@@ -616,7 +616,6 @@ const getWebMockResponse = (action: string, script?: string): string => {
   if (normAction === 'startup-fetch-items') {
     return JSON.stringify([
       { Id: "HKCU_Run_OneDrive", Name: "OneDrive", Command: "C:\\Users\\MockUser\\OneDrive.exe", Location: "HKCU\\Run", Type: "REGISTRY", IsEnabled: true, RawLocation: "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run" },
-      { Id: "HKLM_Run_AhBiYout", Name: "AhBiYoutHelper", Command: "C:\\Program Files\\AhBiYout\\bin\\ahbiyout_core.exe --daemon", Location: "HKLM\\Run", Type: "REGISTRY", IsEnabled: true, RawLocation: "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run" },
       { Id: "Svc_Discord", Name: "DiscordUpdate", Command: "C:\\Users\\MockUser\\AppData\\Local\\Discord\\Update.exe --processStart", Location: "Services", Type: "SERVICE", IsEnabled: false, RawLocation: "System Services" }
     ]);
   }
@@ -2206,40 +2205,6 @@ export const systemApi = {
     };
   },
 
-  pullExceptionsFromServer: async (target: { host: string; port: number; useHttps?: boolean; pairingKey?: string }) => {
-    if (typeof window !== 'undefined' && window.electron && typeof window.electron.pullExceptionsFromServer === 'function') {
-      return await window.electron.pullExceptionsFromServer(target);
-    }
-    return {
-      success: false,
-      error: '서버 중앙 동기화는 데스크톱 앱(Electron) 환경에서 지원됩니다.'
-    };
-  },
-
-  pushExceptionsToServer: async (
-    target: { host: string; port: number; useHttps?: boolean; pairingKey?: string },
-    bundle: any,
-    mode: 'merge' | 'replace' = 'merge'
-  ) => {
-    if (typeof window !== 'undefined' && window.electron && typeof window.electron.pushExceptionsToServer === 'function') {
-      return await window.electron.pushExceptionsToServer({ target, bundle, mode });
-    }
-    return {
-      success: false,
-      error: '서버 중앙 동기화는 데스크톱 앱(Electron) 환경에서 지원됩니다.'
-    };
-  },
-
-  getServerSharedExceptions: async () => {
-    if (typeof window !== 'undefined' && window.electron && typeof window.electron.getServerSharedExceptions === 'function') {
-      return await window.electron.getServerSharedExceptions();
-    }
-    return {
-      success: false,
-      error: '서버 수신 기능은 설치형(Install) 버전에서만 사용할 수 있습니다.'
-    };
-  },
-
   getReportServerStatus: async () => {
     if (typeof window !== 'undefined' && window.electron && typeof window.electron.getReportServerStatus === 'function') {
       return await window.electron.getReportServerStatus();
@@ -2279,10 +2244,6 @@ export const systemApi = {
     maxRecords?: number;
     newKey?: string;
     clearKey?: boolean;
-    autoBackupEnabled?: boolean;
-    autoBackupIntervalHours?: number;
-    backupKeepCount?: number;
-    backupDir?: string | null;
   }) => {
     if (typeof window !== 'undefined' && window.electron && typeof window.electron.updateReportServerConfig === 'function') {
       return await window.electron.updateReportServerConfig(patch);
@@ -2309,55 +2270,6 @@ export const systemApi = {
       return await window.electron.deleteServerReport(id);
     }
     return { success: false, error: '서버 수신 기능은 설치형(Install) 버전에서만 사용할 수 있습니다.' };
-  },
-
-  createServerBackup: async (reason: 'manual' | 'auto' = 'manual') => {
-    if (typeof window !== 'undefined' && window.electron && typeof window.electron.createServerBackup === 'function') {
-      return await window.electron.createServerBackup(reason);
-    }
-    return { success: false, error: '서버 백업 기능은 설치형(Install) 버전에서만 사용할 수 있습니다.' };
-  },
-
-  listServerBackups: async () => {
-    if (typeof window !== 'undefined' && window.electron && typeof window.electron.listServerBackups === 'function') {
-      return await window.electron.listServerBackups();
-    }
-    return { success: false, error: '서버 백업 기능은 설치형(Install) 버전에서만 사용할 수 있습니다.', items: [], backupDir: '', totalBytes: 0 };
-  },
-
-  restoreServerBackup: async (filename: string, mode: 'merge' | 'replace' = 'merge') => {
-    if (typeof window !== 'undefined' && window.electron && typeof window.electron.restoreServerBackup === 'function') {
-      return await window.electron.restoreServerBackup({ filename, mode });
-    }
-    return { success: false, error: '서버 복원 기능은 설치형(Install) 버전에서만 사용할 수 있습니다.' };
-  },
-
-  deleteServerBackup: async (filename: string) => {
-    if (typeof window !== 'undefined' && window.electron && typeof window.electron.deleteServerBackup === 'function') {
-      return await window.electron.deleteServerBackup(filename);
-    }
-    return { success: false, error: '서버 백업 기능은 설치형(Install) 버전에서만 사용할 수 있습니다.' };
-  },
-
-  exportServerBackupFile: async () => {
-    if (typeof window !== 'undefined' && window.electron && typeof window.electron.exportServerBackupFile === 'function') {
-      return await window.electron.exportServerBackupFile();
-    }
-    return { success: false, error: '서버 백업 기능은 설치형(Install) 버전에서만 사용할 수 있습니다.' };
-  },
-
-  importServerBackupFile: async (mode: 'merge' | 'replace' = 'merge') => {
-    if (typeof window !== 'undefined' && window.electron && typeof window.electron.importServerBackupFile === 'function') {
-      return await window.electron.importServerBackupFile(mode);
-    }
-    return { success: false, error: '서버 복원 기능은 설치형(Install) 버전에서만 사용할 수 있습니다.' };
-  },
-
-  chooseServerBackupDir: async () => {
-    if (typeof window !== 'undefined' && window.electron && typeof window.electron.chooseServerBackupDir === 'function') {
-      return await window.electron.chooseServerBackupDir();
-    }
-    return { success: false, error: '서버 백업 기능은 설치형(Install) 버전에서만 사용할 수 있습니다.' };
   },
 
   quitApp: async () => {

@@ -11,6 +11,58 @@ export interface AppliedBaselineEntry {
   afterReboot?: boolean;
 }
 
+export type StateTargetKind = 'registry' | 'filesystem' | 'service' | 'mixed';
+
+export interface StateArtifactSnapshot {
+  kind: 'registry' | 'filesystem';
+  target: string;
+  exists: boolean;
+  valueHash?: string;
+  lastWriteTimeIso?: string;
+  sizeBytes?: number;
+}
+
+export interface RemediationStateCacheEntry {
+  issueId: string;
+  fixKey: string;
+  domain: ScanDomainId;
+  targetKind: StateTargetKind;
+  evidenceFingerprint: string;
+  capturedAt: string;
+  targetDrive?: string;
+  artifacts?: StateArtifactSnapshot[];
+  ttlHours?: number;
+  needsReboot?: boolean;
+}
+
+export type BaselineReconcileReason =
+  | 'artifact_unchanged'
+  | 'evidence_fingerprint_match'
+  | 'reboot_pending_cached';
+
+export interface BaselineReconciledIssueRecord {
+  id: string;
+  domain: ScanDomainId;
+  fixKey: string;
+  targetKind: StateTargetKind;
+  reason: BaselineReconcileReason;
+  capturedAt: string;
+}
+
+export interface StateCacheTargetSpec {
+  kind: StateTargetKind;
+  /** Registry keys (optional `|ValueName` suffix to fingerprint a single value). */
+  registry?: string[];
+  /** Windows-drive-relative filesystem paths (no leading backslash). */
+  files?: string[];
+  /** Matching check IDs to flip to passed when issue is reconciled. */
+  checkIds?: string[];
+  /** Default cache TTL in hours. */
+  defaultTtlHours?: number;
+  /** True when safe to reconcile by unchanged evidence fingerprint alone (immutable logs/artifacts). */
+  allowFingerprintOnly?: boolean;
+}
+
 export interface RemediationBaselineState {
   version: 1;
   lastRemediationAt?: string;
@@ -18,6 +70,7 @@ export interface RemediationBaselineState {
   domainCutoffs: Partial<Record<ScanDomainId, string>>;
   fixCutoffs: Record<string, string>;
   recentFixes: AppliedBaselineEntry[];
+  issueStateCache?: Record<string, RemediationStateCacheEntry>;
 }
 
 export interface DomainEventCutoff {
@@ -280,11 +333,14 @@ export const getAffectedDomainsForFix = (fixKey: string): ScanDomainId[] => {
   return [];
 };
 
+const MAX_STATE_CACHE_ENTRIES = 120;
+
 const createEmptyBaseline = (): RemediationBaselineState => ({
   version: 1,
   domainCutoffs: {},
   fixCutoffs: {},
-  recentFixes: []
+  recentFixes: [],
+  issueStateCache: {}
 });
 
 const isDesktopWindowsBridge = (): boolean => {
@@ -315,7 +371,11 @@ export const readRemediationBaseline = (): RemediationBaselineState => {
       lastRebootResumedAt: parsed.lastRebootResumedAt,
       domainCutoffs: parsed.domainCutoffs && typeof parsed.domainCutoffs === 'object' ? parsed.domainCutoffs : {},
       fixCutoffs: parsed.fixCutoffs && typeof parsed.fixCutoffs === 'object' ? parsed.fixCutoffs : {},
-      recentFixes: Array.isArray(parsed.recentFixes) ? parsed.recentFixes : []
+      recentFixes: Array.isArray(parsed.recentFixes) ? parsed.recentFixes : [],
+      issueStateCache:
+        parsed.issueStateCache && typeof parsed.issueStateCache === 'object'
+          ? parsed.issueStateCache
+          : {}
     };
   } catch {
     return createEmptyBaseline();
@@ -374,6 +434,28 @@ export const hydrateRemediationBaselineFromDisk = async (): Promise<RemediationB
         const bestFix = maxIso(disk.fixCutoffs?.[fk], local.fixCutoffs?.[fk]);
         if (bestFix) mergedFixCutoffs[fk] = bestFix;
       }
+      const mergedStateCache: Record<string, RemediationStateCacheEntry> = {};
+      const cacheKeys = new Set([
+        ...Object.keys(disk.issueStateCache || {}),
+        ...Object.keys(local.issueStateCache || {})
+      ]);
+      for (const ck of cacheKeys) {
+        const dEntry = disk.issueStateCache?.[ck];
+        const lEntry = local.issueStateCache?.[ck];
+        if (dEntry && !lEntry) {
+          mergedStateCache[ck] = dEntry;
+        } else if (lEntry && !dEntry) {
+          mergedStateCache[ck] = lEntry;
+        } else if (dEntry && lEntry) {
+          const bestTs = maxIso(dEntry.capturedAt, lEntry.capturedAt);
+          mergedStateCache[ck] = bestTs === lEntry.capturedAt ? lEntry : dEntry;
+        }
+      }
+      const trimmedStateCache = Object.fromEntries(
+        Object.entries(mergedStateCache)
+          .sort((a, b) => Date.parse(b[1].capturedAt || '') - Date.parse(a[1].capturedAt || ''))
+          .slice(0, MAX_STATE_CACHE_ENTRIES)
+      );
       const merged: RemediationBaselineState = {
         version: 1,
         lastRemediationAt: maxIso(disk.lastRemediationAt, local.lastRemediationAt) || undefined,
@@ -383,7 +465,8 @@ export const hydrateRemediationBaselineFromDisk = async (): Promise<RemediationB
         recentFixes: (local.recentFixes.length >= (disk.recentFixes?.length || 0)
           ? local.recentFixes
           : disk.recentFixes || []
-        ).slice(0, 40)
+        ).slice(0, 40),
+        issueStateCache: trimmedStateCache
       };
       safeStorage.setItem(REMEDIATION_BASELINE_STORAGE_KEY, JSON.stringify(merged));
       return merged;
@@ -394,7 +477,7 @@ export const hydrateRemediationBaselineFromDisk = async (): Promise<RemediationB
   return local;
 };
 
-export const recordFixAppliedBaseline = (
+const computeFixAppliedBaseline = (
   fixKey: string,
   explicitDomains?: ScanDomainId[],
   appliedAtIso: string = new Date().toISOString()
@@ -421,20 +504,38 @@ export const recordFixAppliedBaseline = (
     ...current.recentFixes.filter((r) => !(r.fixKey === fixKey && r.appliedAt === appliedAtIso))
   ].slice(0, 40);
 
-  const nextState: RemediationBaselineState = {
+  return {
     version: 1,
     lastRemediationAt: maxIso(current.lastRemediationAt, appliedAtIso) || appliedAtIso,
     lastRebootResumedAt: current.lastRebootResumedAt,
     domainCutoffs: nextDomainCutoffs,
     fixCutoffs: nextFixCutoffs,
-    recentFixes: nextRecentFixes
+    recentFixes: nextRecentFixes,
+    issueStateCache: current.issueStateCache || {}
   };
+};
 
+export const recordFixAppliedBaseline = (
+  fixKey: string,
+  explicitDomains?: ScanDomainId[],
+  appliedAtIso: string = new Date().toISOString()
+): RemediationBaselineState => {
+  const nextState = computeFixAppliedBaseline(fixKey, explicitDomains, appliedAtIso);
   void persistBaselineToDisk(nextState);
   return nextState;
 };
 
-export const recordPostRebootBaselineCutoff = (
+export const recordFixAppliedBaselineAndPersist = async (
+  fixKey: string,
+  explicitDomains?: ScanDomainId[],
+  appliedAtIso: string = new Date().toISOString()
+): Promise<RemediationBaselineState> => {
+  const nextState = computeFixAppliedBaseline(fixKey, explicitDomains, appliedAtIso);
+  await persistBaselineToDisk(nextState);
+  return nextState;
+};
+
+const computePostRebootBaselineCutoff = (
   fixKeys: string[],
   domains: ScanDomainId[],
   resumedAtIso: string = new Date().toISOString()
@@ -455,16 +556,34 @@ export const recordPostRebootBaselineCutoff = (
     nextFixCutoffs[fk] = maxIso(nextFixCutoffs[fk], resumedAtIso) || resumedAtIso;
   }
 
-  const nextState: RemediationBaselineState = {
+  return {
     version: 1,
     lastRemediationAt: maxIso(current.lastRemediationAt, resumedAtIso) || resumedAtIso,
     lastRebootResumedAt: maxIso(current.lastRebootResumedAt, resumedAtIso) || resumedAtIso,
     domainCutoffs: nextDomainCutoffs,
     fixCutoffs: nextFixCutoffs,
-    recentFixes: current.recentFixes
+    recentFixes: current.recentFixes,
+    issueStateCache: current.issueStateCache || {}
   };
+};
 
+export const recordPostRebootBaselineCutoff = (
+  fixKeys: string[],
+  domains: ScanDomainId[],
+  resumedAtIso: string = new Date().toISOString()
+): RemediationBaselineState => {
+  const nextState = computePostRebootBaselineCutoff(fixKeys, domains, resumedAtIso);
   void persistBaselineToDisk(nextState);
+  return nextState;
+};
+
+export const recordPostRebootBaselineCutoffAndPersist = async (
+  fixKeys: string[],
+  domains: ScanDomainId[],
+  resumedAtIso: string = new Date().toISOString()
+): Promise<RemediationBaselineState> => {
+  const nextState = computePostRebootBaselineCutoff(fixKeys, domains, resumedAtIso);
+  await persistBaselineToDisk(nextState);
   return nextState;
 };
 
@@ -506,6 +625,54 @@ export const getEffectiveDomainEventCutoff = (domain: ScanDomainId): DomainEvent
   };
 };
 
+export const REMEDIATION_BASELINE_RESET_EVENT = 'ahbi-remediation-baseline-reset';
+
+export interface RemediationBaselineResetDetail {
+  rescanFull?: boolean;
+}
+
+export interface RemediationBaselineSummary {
+  lastRemediationAt?: string;
+  domainCutoffCount: number;
+  fixCutoffCount: number;
+  stateCacheCount: number;
+  hasAnyData: boolean;
+}
+
+export const getRemediationBaselineSummary = (
+  state: RemediationBaselineState = readRemediationBaseline()
+): RemediationBaselineSummary => {
+  const domainCutoffCount = Object.keys(state.domainCutoffs || {}).length;
+  const fixCutoffCount = Object.keys(state.fixCutoffs || {}).length;
+  const stateCacheCount = Object.keys(state.issueStateCache || {}).length;
+  const hasAnyData = Boolean(
+    state.lastRemediationAt ||
+      state.lastRebootResumedAt ||
+      domainCutoffCount > 0 ||
+      fixCutoffCount > 0 ||
+      stateCacheCount > 0 ||
+      (state.recentFixes && state.recentFixes.length > 0)
+  );
+  return {
+    lastRemediationAt: state.lastRemediationAt,
+    domainCutoffCount,
+    fixCutoffCount,
+    stateCacheCount,
+    hasAnyData
+  };
+};
+
+export const emitRemediationBaselineReset = (
+  detail: RemediationBaselineResetDetail = {}
+): void => {
+  if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return;
+  try {
+    window.dispatchEvent(new CustomEvent(REMEDIATION_BASELINE_RESET_EVENT, { detail }));
+  } catch {
+    // ignore dispatch failure in constrained environments
+  }
+};
+
 export const clearRemediationBaseline = async (): Promise<void> => {
   safeStorage.removeItem(REMEDIATION_BASELINE_STORAGE_KEY);
   if (!isDesktopWindowsBridge()) return;
@@ -521,3 +688,938 @@ export const clearRemediationBaseline = async (): Promise<void> => {
     // ignore cleanup failure
   }
 };
+
+export const HISTORICAL_FILE_LOG_ISSUE_IDS: ReadonlySet<string> = new Set([
+  'wu_cbs_panther_errors',
+  'wu_panther_compat_blockers',
+  'wu_mosetup_etl_errors',
+  'net_netsetup_log_errors',
+  'drv_ntbtlog_not_loaded',
+  'app_wer_recurring_crash',
+  'int_srttrail_failure',
+  'int_dism_log_errors',
+  'perf_powercfg_srum_alert'
+]);
+
+export const isHistoricalFileLogIssueId = (issueId: string): boolean =>
+  HISTORICAL_FILE_LOG_ISSUE_IDS.has(issueId);
+
+export type VerificationAuditOutcome =
+  | 'resolved'
+  | 'pending_reboot'
+  | 'historical_log_only'
+  | 'still_detected'
+  | 'failed';
+
+export interface VerificationAuditTarget {
+  id: string;
+  domain: ScanDomainId;
+  titleKo: string;
+  titleEn: string;
+  recommendedFixKey: string;
+  needsReboot?: boolean;
+}
+
+export interface VerificationCompletedFixLike {
+  fixKey: string;
+  succeeded: boolean;
+  needsReboot?: boolean;
+}
+
+export interface VerificationReportLike {
+  issues: Array<{
+    id: string;
+    domain: ScanDomainId;
+    titleKo: string;
+    titleEn: string;
+    recommendedFixKey: string;
+  }>;
+  domainSummaries: Array<{
+    domain: ScanDomainId;
+    historicalExcludedCount?: number;
+    checks: Array<{ historicalExcludedCount?: number }>;
+  }>;
+}
+
+export interface VerificationAuditEntry {
+  id: string;
+  fixKey: string;
+  titleKo: string;
+  titleEn: string;
+  domain: ScanDomainId;
+  outcome: VerificationAuditOutcome;
+  historicalExcludedCount: number;
+  detailKo: string;
+  detailEn: string;
+}
+
+export const buildVerificationAudit = (
+  targets: VerificationAuditTarget[],
+  completedFixes: VerificationCompletedFixLike[],
+  verifiedReport: VerificationReportLike,
+  opts?: { isPostReboot?: boolean; isRebootFix?: (fixKey: string) => boolean }
+): VerificationAuditEntry[] => {
+  const seen = new Set<string>();
+  const fixSucceededMap = new Map<string, boolean>();
+  const fixRebootMap = new Map<string, boolean>();
+  for (const cf of completedFixes) {
+    fixSucceededMap.set(cf.fixKey, cf.succeeded);
+    if (cf.needsReboot) fixRebootMap.set(cf.fixKey, true);
+  }
+
+  const domainExcludedMap = new Map<ScanDomainId, number>();
+  for (const ds of verifiedReport.domainSummaries) {
+    const cnt =
+      ds.historicalExcludedCount ??
+      ds.checks.reduce((acc, c) => acc + (c.historicalExcludedCount || 0), 0);
+    domainExcludedMap.set(ds.domain, cnt);
+  }
+
+  const isPostReboot = Boolean(opts?.isPostReboot);
+  const items: VerificationAuditEntry[] = [];
+
+  for (const target of targets) {
+    const dedupeKey = `${target.id}::${target.recommendedFixKey}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+
+    const fixStatus = fixSucceededMap.get(target.recommendedFixKey);
+    const affectedDomains = Array.from(
+      new Set<ScanDomainId>([target.domain, ...getAffectedDomainsForFix(target.recommendedFixKey)])
+    );
+    const histExcluded = affectedDomains.reduce(
+      (acc, dom) => acc + (domainExcludedMap.get(dom) || 0),
+      0
+    );
+
+    if (fixStatus === false) {
+      items.push({
+        id: target.id,
+        fixKey: target.recommendedFixKey,
+        titleKo: target.titleKo,
+        titleEn: target.titleEn,
+        domain: target.domain,
+        outcome: 'failed',
+        historicalExcludedCount: histExcluded,
+        detailKo: '복구 명령 적용에 실패하여 해결 여부를 확정할 수 없습니다.',
+        detailEn: 'Remediation command failed; resolution cannot be confirmed.'
+      });
+      continue;
+    }
+
+    const exactMatch = verifiedReport.issues.find((iss) => iss.id === target.id);
+    const liveSameFixMatch = !exactMatch
+      ? verifiedReport.issues.find(
+          (iss) =>
+            iss.recommendedFixKey === target.recommendedFixKey &&
+            iss.domain === target.domain &&
+            !isHistoricalFileLogIssueId(iss.id)
+        )
+      : undefined;
+    const stillMatched = exactMatch || liveSameFixMatch;
+
+    if (!stillMatched) {
+      items.push({
+        id: target.id,
+        fixKey: target.recommendedFixKey,
+        titleKo: target.titleKo,
+        titleEn: target.titleEn,
+        domain: target.domain,
+        outcome: 'resolved',
+        historicalExcludedCount: histExcluded,
+        detailKo:
+          histExcluded > 0
+            ? `해결 확인 완료 · 수정 이전 과거 이벤트/로그 ${histExcluded}건 자동 제외됨`
+            : '재검증 스캔에서 해당 문제가 더 이상 감지되지 않습니다.',
+        detailEn:
+          histExcluded > 0
+            ? `Confirmed resolved · ${histExcluded} pre-fix historical event/log record(s) excluded`
+            : 'Confirmed resolved; no longer detected in post-fix verification scan.'
+      });
+      continue;
+    }
+
+    const needsReboot = Boolean(
+      target.needsReboot ||
+        fixRebootMap.get(target.recommendedFixKey) ||
+        opts?.isRebootFix?.(target.recommendedFixKey)
+    );
+
+    if (needsReboot && !isPostReboot) {
+      items.push({
+        id: target.id,
+        fixKey: target.recommendedFixKey,
+        titleKo: target.titleKo,
+        titleEn: target.titleEn,
+        domain: target.domain,
+        outcome: 'pending_reboot',
+        historicalExcludedCount: histExcluded,
+        detailKo: `복구 적용 완료 · 재부팅 후 최종 반영됩니다 (${stillMatched.titleKo})`,
+        detailEn: `Fix applied; reboot required to finalize (${stillMatched.titleEn})`
+      });
+      continue;
+    }
+
+    if (isHistoricalFileLogIssueId(stillMatched.id)) {
+      items.push({
+        id: target.id,
+        fixKey: target.recommendedFixKey,
+        titleKo: target.titleKo,
+        titleEn: target.titleEn,
+        domain: target.domain,
+        outcome: 'historical_log_only',
+        historicalExcludedCount: histExcluded,
+        detailKo: `실제 복구 명령은 실행되었으나 과거 파일 로그가 남아 있습니다 (${stillMatched.titleKo})`,
+        detailEn: `Fix completed, but leftover file-based log record remains (${stillMatched.titleEn})`
+      });
+      continue;
+    }
+
+    items.push({
+      id: target.id,
+      fixKey: target.recommendedFixKey,
+      titleKo: target.titleKo,
+      titleEn: target.titleEn,
+      domain: target.domain,
+      outcome: 'still_detected',
+      historicalExcludedCount: histExcluded,
+      detailKo: `재검증에서도 동일 증상이 감지됨 (${stillMatched.titleKo})`,
+      detailEn: `Symptom still detected after verification (${stillMatched.titleEn})`
+    });
+  }
+  return items;
+};
+
+export const STATE_CACHE_TARGETS: Record<string, StateCacheTargetSpec> = {
+  wu_cbs_panther_errors: {
+    kind: 'filesystem',
+    files: ['Windows\\Logs\\CBS\\CBS.log', 'Windows\\Panther\\setuperr.log'],
+    checkIds: ['chk_cbs_panther_logs'],
+    defaultTtlHours: 168,
+    allowFingerprintOnly: true
+  },
+  wu_panther_compat_blockers: {
+    kind: 'filesystem',
+    files: ['Windows\\Panther\\compatscancache.dat', '$WINDOWS.~BT\\Sources\\Panther\\setupact.log'],
+    checkIds: ['chk_panther_compat_log'],
+    defaultTtlHours: 168,
+    allowFingerprintOnly: true
+  },
+  wu_mosetup_etl_errors: {
+    kind: 'filesystem',
+    files: ['Windows\\Logs\\MoSetup\\BlueBox.log'],
+    checkIds: ['chk_mosetup_wu_etl'],
+    defaultTtlHours: 168,
+    allowFingerprintOnly: true
+  },
+  net_hosts_bloat: {
+    kind: 'filesystem',
+    files: ['Windows\\System32\\drivers\\etc\\hosts'],
+    checkIds: ['chk_hosts_file'],
+    defaultTtlHours: 168,
+    allowFingerprintOnly: true
+  },
+  net_netsetup_log_errors: {
+    kind: 'filesystem',
+    files: ['Windows\\debug\\NetSetup.LOG'],
+    checkIds: ['chk_netsetup_log'],
+    defaultTtlHours: 168,
+    allowFingerprintOnly: true
+  },
+  net_winhttp_proxy: {
+    kind: 'registry',
+    registry: ['HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\Connections|WinHttpSettings'],
+    checkIds: ['chk_winhttp_proxy'],
+    defaultTtlHours: 24,
+    allowFingerprintOnly: false
+  },
+  net_tcp_autotuning_off: {
+    kind: 'registry',
+    registry: ['HKLM\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters'],
+    checkIds: ['chk_dns_servers_and_tcp'],
+    defaultTtlHours: 24,
+    allowFingerprintOnly: false
+  },
+  drv_ntbtlog_not_loaded: {
+    kind: 'filesystem',
+    files: ['Windows\\ntbtlog.txt'],
+    checkIds: ['chk_ntbtlog_boot_drivers'],
+    defaultTtlHours: 168,
+    allowFingerprintOnly: true
+  },
+  drv_setupapi_failures: {
+    kind: 'filesystem',
+    files: ['Windows\\INF\\setupapi.dev.log'],
+    checkIds: ['chk_setupapi_log'],
+    defaultTtlHours: 168,
+    allowFingerprintOnly: true
+  },
+  bsod_dump_logging_disabled: {
+    kind: 'registry',
+    registry: ['HKLM\\SYSTEM\\CurrentControlSet\\Control\\CrashControl|CrashDumpEnabled'],
+    checkIds: ['chk_bsod_dump_config'],
+    defaultTtlHours: 24,
+    allowFingerprintOnly: false
+  },
+  bsod_minidump_disabled_offline: {
+    kind: 'registry',
+    registry: ['HKLM\\SYSTEM\\CurrentControlSet\\Control\\CrashControl|CrashDumpEnabled'],
+    checkIds: ['chk_bsod_dump_config', 'chk_boot_storage_drivers'],
+    defaultTtlHours: 24,
+    allowFingerprintOnly: false
+  },
+  perf_crash_dumps: {
+    kind: 'filesystem',
+    files: ['Windows\\Minidump', 'Windows\\MEMORY.DMP'],
+    checkIds: ['chk_crash_dumps'],
+    defaultTtlHours: 168,
+    allowFingerprintOnly: true
+  },
+  app_wer_recurring_crash: {
+    kind: 'filesystem',
+    files: ['ProgramData\\Microsoft\\Windows\\WER\\ReportArchive'],
+    checkIds: ['chk_wer_report_content'],
+    defaultTtlHours: 168,
+    allowFingerprintOnly: true
+  },
+  perf_wer_bloat: {
+    kind: 'filesystem',
+    files: ['ProgramData\\Microsoft\\Windows\\WER\\ReportArchive'],
+    checkIds: ['chk_wer_logs'],
+    defaultTtlHours: 168,
+    allowFingerprintOnly: true
+  },
+  app_temp_profile_bak: {
+    kind: 'registry',
+    registry: ['HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList'],
+    checkIds: ['chk_profile_list_bak'],
+    defaultTtlHours: 24,
+    allowFingerprintOnly: false
+  },
+  int_pending_xml: {
+    kind: 'filesystem',
+    files: ['Windows\\WinSxS\\pending.xml'],
+    checkIds: ['chk_pending_xml'],
+    defaultTtlHours: 24,
+    allowFingerprintOnly: false
+  },
+  int_srttrail_failure: {
+    kind: 'filesystem',
+    files: ['Windows\\System32\\LogFiles\\Srt\\SrtTrail.txt'],
+    checkIds: ['chk_srttrail_log'],
+    defaultTtlHours: 168,
+    allowFingerprintOnly: true
+  },
+  int_dism_log_errors: {
+    kind: 'filesystem',
+    files: ['Windows\\Logs\\DISM\\dism.log'],
+    checkIds: ['chk_dism_log_file'],
+    defaultTtlHours: 168,
+    allowFingerprintOnly: true
+  },
+  int_dism_repairable: {
+    kind: 'mixed',
+    files: ['Windows\\Logs\\DISM\\dism.log', 'Windows\\WinSxS\\pending.xml'],
+    checkIds: ['chk_dism_health'],
+    defaultTtlHours: 24,
+    allowFingerprintOnly: false
+  },
+  int_windows_old: {
+    kind: 'filesystem',
+    files: ['Windows.old'],
+    checkIds: ['chk_windows_old'],
+    defaultTtlHours: 168,
+    allowFingerprintOnly: false
+  },
+  int_bcd_recovery_disabled: {
+    kind: 'registry',
+    registry: ['HKLM\\BCD00000000'],
+    checkIds: ['chk_bcd_boot_config'],
+    defaultTtlHours: 24,
+    allowFingerprintOnly: false
+  },
+  int_bcd_security_relaxed: {
+    kind: 'registry',
+    registry: ['HKLM\\BCD00000000'],
+    checkIds: ['chk_bcd_boot_config'],
+    defaultTtlHours: 24,
+    allowFingerprintOnly: false
+  },
+  perf_fast_startup_conflict: {
+    kind: 'registry',
+    registry: ['HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power|HiberbootEnabled'],
+    checkIds: ['chk_fast_startup'],
+    defaultTtlHours: 24,
+    allowFingerprintOnly: false
+  },
+  perf_hiberfil_bloat: {
+    kind: 'filesystem',
+    files: ['hiberfil.sys'],
+    checkIds: ['chk_hiberfil'],
+    defaultTtlHours: 24,
+    allowFingerprintOnly: false
+  },
+  perf_temp_bloat: {
+    kind: 'filesystem',
+    files: ['Windows\\Temp'],
+    checkIds: ['chk_temp_mb'],
+    defaultTtlHours: 168,
+    allowFingerprintOnly: true
+  },
+  perf_prefetch_bloat: {
+    kind: 'filesystem',
+    files: ['Windows\\Prefetch'],
+    checkIds: ['chk_prefetch'],
+    defaultTtlHours: 168,
+    allowFingerprintOnly: true
+  },
+  perf_powercfg_srum_alert: {
+    kind: 'filesystem',
+    files: ['Windows\\System32\\sru\\SRUDB.dat'],
+    checkIds: ['chk_powercfg_and_srum'],
+    defaultTtlHours: 168,
+    allowFingerprintOnly: true
+  },
+  sec_smb1_enabled: {
+    kind: 'registry',
+    registry: ['HKLM\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Parameters|SMB1'],
+    checkIds: ['chk_smb1_proto'],
+    defaultTtlHours: 24,
+    allowFingerprintOnly: false
+  },
+  sec_taskmgr_locked: {
+    kind: 'registry',
+    registry: ['HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System|DisableTaskMgr'],
+    checkIds: ['chk_taskmgr_policy'],
+    defaultTtlHours: 24,
+    allowFingerprintOnly: false
+  },
+  sec_uac_disabled: {
+    kind: 'registry',
+    registry: ['HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System|EnableLUA'],
+    checkIds: ['chk_uac_policy'],
+    defaultTtlHours: 24,
+    allowFingerprintOnly: false
+  },
+  sec_driver_testsig: {
+    kind: 'registry',
+    registry: ['HKLM\\SYSTEM\\CurrentControlSet\\Control\\CI\\Config'],
+    checkIds: ['chk_driver_sig_policy'],
+    defaultTtlHours: 24,
+    allowFingerprintOnly: false
+  },
+  sec_defender_risky_exclusions: {
+    kind: 'registry',
+    registry: ['HKLM\\SOFTWARE\\Microsoft\\Windows Defender\\Exclusions\\Paths'],
+    checkIds: ['chk_defender_exclusions_firewall'],
+    defaultTtlHours: 24,
+    allowFingerprintOnly: false
+  },
+  sec_firewall_profile_disabled: {
+    kind: 'registry',
+    registry: ['HKLM\\SYSTEM\\CurrentControlSet\\Services\\SharedAccess\\Parameters\\FirewallPolicy'],
+    checkIds: ['chk_defender_exclusions_firewall'],
+    defaultTtlHours: 24,
+    allowFingerprintOnly: false
+  },
+  periph_ime_disabled: {
+    kind: 'registry',
+    registry: ['HKCU\\Software\\Microsoft\\CTF'],
+    checkIds: ['chk_ime_svc'],
+    defaultTtlHours: 24,
+    allowFingerprintOnly: false
+  }
+};
+
+export const normalizeTargetDriveKey = (targetDrive?: string): string => {
+  const m = String(targetDrive || 'C').trim().toUpperCase().match(/^([A-Z])/);
+  return m ? m[1] : 'C';
+};
+
+export const buildStateCacheKey = (issueId: string, targetDrive?: string): string =>
+  `${normalizeTargetDriveKey(targetDrive)}:${String(issueId || '').trim()}`;
+
+/** Deterministic FNV-1a 32-bit hex hash (zero Node crypto dependency). */
+export const computeStableStateHash = (input: string): string => {
+  let hash = 0x811c9dc5;
+  const str = String(input || '');
+  for (let i = 0; i < str.length; i++) {
+    hash ^= str.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, '0');
+};
+
+export const buildIssueEvidenceFingerprint = (
+  issue: { id: string; evidenceKo?: string; evidenceEn?: string },
+  targetDrive?: string
+): string => {
+  const norm = (s?: string) => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const payload = `${normalizeTargetDriveKey(targetDrive)}|${issue.id}|${norm(issue.evidenceKo)}|${norm(issue.evidenceEn)}`;
+  return computeStableStateHash(payload);
+};
+
+const toPsRegistryPath = (regPath: string): string => {
+  if (regPath.startsWith('HKLM\\')) return 'Registry::HKEY_LOCAL_MACHINE\\' + regPath.slice(5);
+  if (regPath.startsWith('HKCU\\')) return 'Registry::HKEY_CURRENT_USER\\' + regPath.slice(5);
+  return regPath;
+};
+
+const escapePsSingleQuoted = (val: string): string => String(val || '').replace(/'/g, "''");
+
+/**
+ * Probes live Windows registry keys & filesystem artifacts for a list of issue IDs
+ * in a SINGLE batched read-only PowerShell call (returns {} when bridge is unavailable
+ * or when no issue has mapped artifact paths).
+ */
+export const collectLiveArtifactsForIssues = async (
+  issueIds: string[],
+  targetDrive?: string,
+  isOfflineTarget: boolean = false
+): Promise<Record<string, StateArtifactSnapshot[]>> => {
+  if (!isDesktopWindowsBridge()) return {};
+  const uniqueIds = Array.from(new Set(issueIds.filter((id) => Boolean(STATE_CACHE_TARGETS[id]))));
+  if (uniqueIds.length === 0) return {};
+
+  const driveLetter = normalizeTargetDriveKey(targetDrive);
+  const probeItems: Array<{ issueId: string; kind: 'registry' | 'filesystem'; target: string }> = [];
+  for (const id of uniqueIds) {
+    const spec = STATE_CACHE_TARGETS[id];
+    if (!spec) continue;
+    for (const rel of spec.files || []) {
+      probeItems.push({ issueId: id, kind: 'filesystem', target: rel });
+    }
+    if (!isOfflineTarget) {
+      for (const reg of spec.registry || []) {
+        probeItems.push({ issueId: id, kind: 'registry', target: reg });
+      }
+    }
+  }
+  if (probeItems.length === 0) return {};
+
+  const specJson = JSON.stringify(
+    probeItems.map((p) => ({
+      i: p.issueId,
+      k: p.kind,
+      t: p.target,
+      p: p.kind === 'filesystem' ? `${driveLetter}:\\${p.target}` : toPsRegistryPath(p.target.split('|')[0]),
+      v: p.kind === 'registry' && p.target.includes('|') ? p.target.split('|')[1] : ''
+    }))
+  );
+  const safeSpec = escapePsSingleQuoted(specJson);
+
+  const ps = `
+    $ErrorActionPreference = 'SilentlyContinue'
+    $specs = ConvertFrom-Json '${safeSpec}'
+    $out = @()
+    foreach ($s in $specs) {
+      $exists = $false
+      $sig = ''
+      $mtime = $null
+      $size = $null
+      if ($s.k -eq 'filesystem') {
+        $item = Get-Item -LiteralPath $s.p -Force -ErrorAction SilentlyContinue
+        if ($item) {
+          $exists = $true
+          $mtime = $item.LastWriteTimeUtc.ToString('o')
+          if (-not $item.PSIsContainer) {
+            $size = [int64]$item.Length
+            $sig = "$($item.Length)|$mtime"
+          } else {
+            $children = @(Get-ChildItem -LiteralPath $s.p -Force -ErrorAction SilentlyContinue | Select-Object -First 40)
+            $size = [int64]$children.Count
+            $latest = ($children | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1)
+            if ($latest) { $mtime = $latest.LastWriteTimeUtc.ToString('o') }
+            $sig = "DIR|$size|$mtime"
+          }
+        }
+      } elseif ($s.k -eq 'registry') {
+        if (Test-Path -LiteralPath $s.p) {
+          $props = Get-ItemProperty -LiteralPath $s.p -ErrorAction SilentlyContinue
+          if ($s.v) {
+            if ($props -and ($props.PSObject.Properties.Name -contains $s.v)) {
+              $exists = $true
+              $val = $props.($s.v)
+              if ($val -is [byte[]]) { $sig = [Convert]::ToBase64String($val) }
+              else { $sig = [string]$val }
+            }
+          } else {
+            $exists = $true
+            if ($props) {
+              $pairs = @($props.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' } | Sort-Object Name | ForEach-Object {
+                $pv = $_.Value
+                if ($pv -is [byte[]]) { "$($_.Name)=$([Convert]::ToBase64String($pv))" } else { "$($_.Name)=$pv" }
+              })
+              $sig = ($pairs -join ';')
+            }
+          }
+        }
+      }
+      $out += @{
+        issueId = [string]$s.i
+        kind = [string]$s.k
+        target = [string]$s.t
+        exists = [bool]$exists
+        sig = [string]$sig
+        lastWriteTimeIso = $mtime
+        sizeBytes = $size
+      }
+    }
+    $out | ConvertTo-Json -Depth 4 -Compress
+  `.trim();
+
+  try {
+    const res = await systemApi.runPowerShell(ps, 'Baseline:StateProbe');
+    if (!res.success || !res.output) return {};
+    const trimmed = res.output.trim();
+    if (!trimmed.startsWith('[') && !trimmed.startsWith('{')) return {};
+    const parsedRaw = JSON.parse(trimmed);
+    const list: Array<{
+      issueId?: string;
+      kind?: 'registry' | 'filesystem';
+      target?: string;
+      exists?: boolean;
+      sig?: string;
+      lastWriteTimeIso?: string | null;
+      sizeBytes?: number | null;
+    }> = Array.isArray(parsedRaw) ? parsedRaw : [parsedRaw];
+
+    const grouped: Record<string, StateArtifactSnapshot[]> = {};
+    for (const row of list) {
+      if (!row || !row.issueId || !row.kind || !row.target) continue;
+      const snap: StateArtifactSnapshot = {
+        kind: row.kind,
+        target: row.target,
+        exists: Boolean(row.exists),
+        valueHash: row.exists && row.sig ? computeStableStateHash(row.sig) : undefined,
+        lastWriteTimeIso: row.lastWriteTimeIso || undefined,
+        sizeBytes: typeof row.sizeBytes === 'number' && Number.isFinite(row.sizeBytes) ? row.sizeBytes : undefined
+      };
+      if (!grouped[row.issueId]) grouped[row.issueId] = [];
+      grouped[row.issueId].push(snap);
+    }
+    return grouped;
+  } catch {
+    return {};
+  }
+};
+
+const upsertStateCacheEntries = (
+  current: RemediationBaselineState,
+  entries: RemediationStateCacheEntry[]
+): RemediationBaselineState => {
+  const nextCache: Record<string, RemediationStateCacheEntry> = {
+    ...(current.issueStateCache || {})
+  };
+  for (const entry of entries) {
+    const key = buildStateCacheKey(entry.issueId, entry.targetDrive);
+    nextCache[key] = entry;
+  }
+  const trimmedCache = Object.fromEntries(
+    Object.entries(nextCache)
+      .sort((a, b) => Date.parse(b[1].capturedAt || '') - Date.parse(a[1].capturedAt || ''))
+      .slice(0, MAX_STATE_CACHE_ENTRIES)
+  );
+  return {
+    ...current,
+    issueStateCache: trimmedCache
+  };
+};
+
+export const recordIssueStateCacheEntryAndPersist = async (
+  entry: RemediationStateCacheEntry
+): Promise<RemediationBaselineState> => {
+  const next = upsertStateCacheEntries(readRemediationBaseline(), [entry]);
+  await persistBaselineToDisk(next);
+  return next;
+};
+
+export const recordIssueStateCacheBatchAndPersist = async (
+  entries: RemediationStateCacheEntry[]
+): Promise<RemediationBaselineState> => {
+  if (entries.length === 0) return readRemediationBaseline();
+  const next = upsertStateCacheEntries(readRemediationBaseline(), entries);
+  await persistBaselineToDisk(next);
+  return next;
+};
+
+/**
+ * Captures the post-fix registry/filesystem state snapshot (when live & mapped)
+ * and persists the Remediation Baseline state cache entry to disk.
+ */
+export const recordIssueStateAfterFixAndPersist = async (
+  issue: {
+    id: string;
+    domain: ScanDomainId;
+    recommendedFixKey: string;
+    evidenceKo?: string;
+    evidenceEn?: string;
+    needsReboot?: boolean;
+  },
+  opts?: {
+    targetDrive?: string;
+    isOfflineTarget?: boolean;
+    capturedAtIso?: string;
+    liveArtifacts?: StateArtifactSnapshot[];
+  }
+): Promise<RemediationBaselineState> => {
+  const spec = STATE_CACHE_TARGETS[issue.id];
+  const driveLetter = normalizeTargetDriveKey(opts?.targetDrive);
+  const capturedAt = opts?.capturedAtIso || new Date().toISOString();
+  let artifacts = opts?.liveArtifacts;
+  if (!artifacts && spec) {
+    const collected = await collectLiveArtifactsForIssues(
+      [issue.id],
+      driveLetter,
+      Boolean(opts?.isOfflineTarget)
+    );
+    artifacts = collected[issue.id];
+  }
+  const entry: RemediationStateCacheEntry = {
+    issueId: issue.id,
+    fixKey: issue.recommendedFixKey,
+    domain: issue.domain,
+    targetKind: spec?.kind || 'service',
+    evidenceFingerprint: buildIssueEvidenceFingerprint(issue, driveLetter),
+    capturedAt,
+    targetDrive: driveLetter,
+    artifacts: artifacts && artifacts.length > 0 ? artifacts : undefined,
+    ttlHours: spec?.defaultTtlHours ?? (issue.needsReboot ? 24 : 48),
+    needsReboot: Boolean(issue.needsReboot)
+  };
+  return await recordIssueStateCacheEntryAndPersist(entry);
+};
+
+export interface ReconcileCheckLike {
+  id: string;
+  labelKo: string;
+  labelEn: string;
+  measuredKo: string;
+  measuredEn: string;
+  status: 'passed' | 'warning' | 'failed';
+  deepOnly?: boolean;
+  historicalExcludedCount?: number;
+  baselineReconciled?: boolean;
+}
+
+export interface ReconcileIssueLike {
+  id: string;
+  domain: ScanDomainId;
+  severity: 'critical' | 'warning' | 'info';
+  titleKo: string;
+  titleEn: string;
+  evidenceKo: string;
+  evidenceEn: string;
+  recommendedFixKey: string;
+  needsReboot?: boolean;
+  policyLocked?: boolean;
+}
+
+export interface ReconcileDomainResultLike<
+  TCheck extends ReconcileCheckLike = ReconcileCheckLike,
+  TIssue extends ReconcileIssueLike = ReconcileIssueLike
+> {
+  domain: ScanDomainId;
+  totalChecks: number;
+  healthyCount: number;
+  healthPercent: number;
+  checks: TCheck[];
+  issues: TIssue[];
+  historicalExcludedCount?: number;
+  baselineReconciledCount?: number;
+  baselineReconciledIssues?: BaselineReconciledIssueRecord[];
+}
+
+const defaultDomainHealthPercent = (checks: ReconcileCheckLike[]): number => {
+  if (checks.length === 0) return 100;
+  let score = 100;
+  for (const c of checks) {
+    if (c.status === 'failed') score -= Math.round(100 / Math.max(checks.length, 5)) + 5;
+    else if (c.status === 'warning') score -= Math.round(60 / Math.max(checks.length, 5));
+  }
+  return Math.max(0, Math.min(100, score));
+};
+
+const areArtifactSnapshotsUnchanged = (
+  cached: StateArtifactSnapshot[],
+  live: StateArtifactSnapshot[],
+  capturedAtMs: number
+): boolean => {
+  if (cached.length === 0 || live.length === 0) return false;
+  const liveMap = new Map<string, StateArtifactSnapshot>();
+  for (const item of live) {
+    liveMap.set(`${item.kind}::${item.target}`, item);
+  }
+  for (const c of cached) {
+    const l = liveMap.get(`${c.kind}::${c.target}`);
+    if (!l) return false;
+    // File or registry key newly appeared or disappeared -> real state change
+    if (c.exists !== l.exists) return false;
+    if (!c.exists && !l.exists) continue;
+    if (c.kind === 'registry') {
+      if (c.valueHash !== l.valueHash) return false;
+    } else {
+      // Filesystem artifact: any newer write or size/hash change invalidates the cache
+      if (l.lastWriteTimeIso) {
+        const lMtimeMs = Date.parse(l.lastWriteTimeIso);
+        if (!Number.isNaN(lMtimeMs) && lMtimeMs > capturedAtMs) return false;
+      }
+      if (c.sizeBytes !== undefined && l.sizeBytes !== undefined && c.sizeBytes !== l.sizeBytes) {
+        return false;
+      }
+      if (c.valueHash && l.valueHash && c.valueHash !== l.valueHash) {
+        return false;
+      }
+    }
+  }
+  return true;
+};
+
+/**
+ * Pure post-scan reconciliation step that compares detected domain issues against
+ * the persisted Remediation Baseline state cache to prevent duplicate re-detection
+ * of already-fixed registry/filesystem states without hiding regressions or critical faults.
+ */
+export const reconcileDomainResultWithBaselineCache = <
+  TResult extends ReconcileDomainResultLike<any, any>
+>(
+  result: TResult,
+  opts?: {
+    baselineState?: RemediationBaselineState;
+    targetDrive?: string;
+    nowMs?: number;
+    liveArtifactsByIssue?: Record<string, StateArtifactSnapshot[]>;
+    computeHealthPercent?: (checks: ReconcileCheckLike[]) => number;
+  }
+): Omit<TResult, 'checks'> & {
+  checks: Array<TResult['checks'][number] & { baselineReconciled?: boolean }>;
+  baselineReconciledCount?: number;
+  baselineReconciledIssues?: BaselineReconciledIssueRecord[];
+} => {
+  const baseline = opts?.baselineState || readRemediationBaseline();
+  const cache = baseline.issueStateCache;
+  if (!cache || Object.keys(cache).length === 0 || result.issues.length === 0) {
+    return result;
+  }
+
+  const driveLetter = normalizeTargetDriveKey(opts?.targetDrive);
+  const nowMs = opts?.nowMs ?? Date.now();
+  const reconciled: BaselineReconciledIssueRecord[] = [];
+  const checkIdsToMarkPassed = new Set<string>();
+  const keptIssues = [];
+
+  for (const issue of result.issues) {
+    // Never suppress policy-locked findings
+    if (issue.policyLocked) {
+      keptIssues.push(issue);
+      continue;
+    }
+    const spec = STATE_CACHE_TARGETS[issue.id];
+    const cacheKey = buildStateCacheKey(issue.id, driveLetter);
+    const cached = cache[cacheKey];
+
+    // Hard safety gate: only reconcile known mapped targets with a matching-drive cache entry
+    if (!spec || !cached || normalizeTargetDriveKey(cached.targetDrive) !== driveLetter) {
+      keptIssues.push(issue);
+      continue;
+    }
+
+    const capturedAtMs = Date.parse(cached.capturedAt);
+    const ttlHours = cached.ttlHours ?? spec.defaultTtlHours ?? 24;
+    if (Number.isNaN(capturedAtMs) || nowMs - capturedAtMs > ttlHours * 3600 * 1000) {
+      keptIssues.push(issue);
+      continue;
+    }
+
+    let reason: BaselineReconcileReason | null = null;
+    const liveArtifacts = opts?.liveArtifactsByIssue?.[issue.id];
+
+    if (cached.artifacts && cached.artifacts.length > 0 && liveArtifacts && liveArtifacts.length > 0) {
+      const unchanged = areArtifactSnapshotsUnchanged(cached.artifacts, liveArtifacts, capturedAtMs);
+      if (unchanged) {
+        const isPendingReboot = Boolean(cached.needsReboot || issue.needsReboot);
+        const allCleared = liveArtifacts.every((a) => !a.exists);
+        if (isPendingReboot) {
+          reason = 'reboot_pending_cached';
+        } else if (spec.kind === 'filesystem' || allCleared) {
+          reason = 'artifact_unchanged';
+        }
+        // For non-reboot live registry/mixed targets still detected as bad with unchanged valueHash,
+        // DO NOT mask a potentially failed fix.
+      }
+      // If live artifacts changed/regressed, DO NOT fall back to fingerprint suppression!
+    } else {
+      const currentFp = buildIssueEvidenceFingerprint(issue, driveLetter);
+      if (currentFp === cached.evidenceFingerprint) {
+        if (cached.needsReboot || issue.needsReboot) {
+          reason = 'reboot_pending_cached';
+        } else if (spec.allowFingerprintOnly) {
+          reason = 'evidence_fingerprint_match';
+        }
+      }
+    }
+
+    if (!reason) {
+      keptIssues.push(issue);
+      continue;
+    }
+
+    reconciled.push({
+      id: issue.id,
+      domain: issue.domain,
+      fixKey: cached.fixKey,
+      targetKind: cached.targetKind,
+      reason,
+      capturedAt: cached.capturedAt
+    });
+    for (const cid of spec.checkIds || []) {
+      checkIdsToMarkPassed.add(cid);
+    }
+  }
+
+  if (reconciled.length === 0) {
+    return result;
+  }
+
+  // Never flip a shared check ID to passed if another unreconciled issue still maps to it
+  for (const remaining of keptIssues) {
+    const remSpec = STATE_CACHE_TARGETS[remaining.id];
+    for (const cid of remSpec?.checkIds || []) {
+      checkIdsToMarkPassed.delete(cid);
+    }
+  }
+
+  const nextChecks = result.checks.map((chk) => {
+    if (!checkIdsToMarkPassed.has(chk.id) || chk.status === 'passed') {
+      return chk;
+    }
+    const suffixKo = ' (기준선 캐시 일치 · 중복 제외)';
+    const suffixEn = ' (Baseline cache matched · deduped)';
+    return {
+      ...chk,
+      status: 'passed' as const,
+      baselineReconciled: true,
+      measuredKo: chk.measuredKo.includes('기준선 캐시') ? chk.measuredKo : `${chk.measuredKo}${suffixKo}`,
+      measuredEn: chk.measuredEn.includes('Baseline cache') ? chk.measuredEn : `${chk.measuredEn}${suffixEn}`
+    };
+  });
+
+  const calcHealth = opts?.computeHealthPercent || defaultDomainHealthPercent;
+  const mergedReconciledList = [
+    ...(result.baselineReconciledIssues || []),
+    ...reconciled
+  ];
+  const mergedReconciledCount = (result.baselineReconciledCount || 0) + reconciled.length;
+
+  return {
+    ...result,
+    checks: nextChecks,
+    issues: keptIssues,
+    healthyCount: nextChecks.filter((c) => c.status === 'passed').length,
+    healthPercent: calcHealth(nextChecks),
+    baselineReconciledCount: mergedReconciledCount,
+    baselineReconciledIssues: mergedReconciledList
+  };
+};
+
+

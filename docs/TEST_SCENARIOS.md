@@ -1,7 +1,7 @@
 # 🧪 AhBi_BaroFix 단위 테스트 시나리오 (Unit Test Scenarios)
 
-**문서 식별자**: `DOC-AHBI-TEST-SCENARIOS-v0.50.0`  
-**기준 버전**: AhBi_BaroFix v0.50.0 (총 62개 스위트 · 162종 단위 테스트)  
+**문서 식별자**: `DOC-AHBI-TEST-SCENARIOS-v0.61.0`  
+**기준 버전**: AhBi_BaroFix v0.61.0 (총 71개 스위트 · 182종 단위 테스트)  
 **테스트 러너**: `npm test` (`scripts/run_unit_tests.mjs` ➔ `esbuild` TS 번들 + Node.js `node:test` / `node:assert/strict`)  
 **테스트 스위트 경로**: `tests/core.unit.test.ts`
 
@@ -74,6 +74,15 @@
 
 | **TS-61** | `EngineerMenuBar.tsx`, `powerShellCommands.ts`, `package-lock.json` | `v0.49.0` 상단 바 Windows 시스템 복원 지점 버튼, 안전 가드, 실패 정직 반환 및 CI Lockfile 동기화 검증 | 2 |
 | **TS-62** | `vite.config.ts`, `windowsAutoScanner.ts`, `diagnosticReportFormatter.ts`, `DiagnosticScanProgressPanel.tsx`, `DiagnosticResultsSummaryView.tsx` | `v0.50.0` 프리뷰 호스트 허용·순환 청크 해소, 스캔 예외 격리, 실시간 진행/오류 스트림 및 상세 오류 리포트 복사 검증 | 3 |
+| **TS-63** | `remediationBaselineService.ts`, `windowsAutoScanner.ts`, `windowsLogDiagnosticsService.ts`, `ExtraTab.tsx`, `AutoDiagnosticsPanel.tsx`, `DiagnosticVerificationSummary.tsx`, `rebootResumeService.ts` | `v0.51.0` 사후 검증 강화(미필터 이벤트/파일 로그 컷오프, 비동기 기준선 영속성, `auto_scan` 명시적 성공 판정, 4상태 검증 감사 및 UI 분포) 검증 | 3 |
+| **TS-64** | `remediationBaselineService.ts`, `windowsAutoScanner.ts`, `AutoDiagnosticsPanel.tsx`, `DiagnosticVerificationSummary.tsx` | `v0.52.0` 레지스트리·파일 시스템 상태 캐시(Remediation Baseline) 대조, 단일 배치 프로브, 회귀·정책·비재부팅 실패 은폐 차단 및 UI 요약 검증 | 3 |
+| **TS-65** | `remediationBaselineService.ts`, `SettingsModal.tsx`, `ExtraTab.tsx`, `AutoDiagnosticsPanel.tsx` | `v0.53.0` 수정 항목 베이스라인 캐시 수동 초기화(2단계 확인), `activeTaskLock` 가드, `auto_scan` 전환 및 전체 재검사 이벤트 동기화 검증 | 2 |
+| **TS-66** | `App.tsx`, `useSystem.ts`, `mockDataStore.ts`, `systemApi.ts` | `v0.54.0`~`v0.55.0` `CommandTerminal` 및 `lastCommands` 완전 제거·허위 데몬 시작 항목 정리 검증 | 2 |
+| **TS-67** | `FalsePositiveExceptionManagerModal.tsx`, `package.json` | `v0.56.0` 오탐지 통계 차트(`recharts`)·중앙 서버 동기화 패널 제거 및 핵심 예외 CRUD 보존 검증 | 1 |
+| **TS-68** | `ServerInboxTab.tsx`, `ExtraTab.tsx` | `v0.58.0` 경량 HTTP 수신·바로 인쇄 전용 `ServerInboxTab` 복구 및 백업/예외동기화 UI 제거 유지 검증 | 1 |
+| **TS-69** | `printTemplateService.ts`, `CustomPrintTemplateModal.tsx`, `ServerInboxTab.tsx`, `DeliveryReportTab.tsx` | `v0.59.0` 커스텀 출고 검수서/수리 영수증 템플릿 모달, 금액 합산, HTML 이스케이프 및 A4/80mm 출력 검증 | 2 |
+| **TS-70** | `deliveryInspectionService.ts`, `DeliveryNumberingRulesModal.tsx`, `DeliveryReportTab.tsx`, `printTemplateService.ts` | `v0.60.0` 출고 검수서 생성 파일 이름 규칙 프리셋, 빈 토큰 축약 및 Windows 예약어/경로탈출 방어 검증 | 2 |
+| **TS-71** | `fixFailureDiagnosisService.ts`, `fixCommandCatalog.ts`, `ExtraTab.tsx`, `deliveryInspectionService.ts`, `printTemplateService.ts`, `ServerInboxTab.tsx`, `main.js` | `v0.61.0` 복구 성공 판정 정확도, Windows 부품 시리얼(S/N) 자동 추출, 수신함 편집 후 인쇄, 매장·템플릿 통합 및 미사용 백업/예외동기화 백엔드 정리 검증 | 4 |
 
 ---
 
@@ -362,5 +371,46 @@
 - **TS-62-2 (`buildDetailedErrorSummaryText` 정합성)**: 무오류 스캔과 치명/안내 혼합 오류·실패 프로브 스캔 각각에 대해 심각도 정렬(`[CRITICAL]` 우선), 프로브/상세 이슈 섹션, 근거·영향·권장 조치 키 및 재부팅 필요 표시가 정확히 포맷되는지 검증한다.
 - **TS-62-3 (프리뷰 호스트·순환 청크 해소 · 실시간 스트림 · 요약 복사 버튼 및 라인 한도 유지)**: `vite.config.ts`의 `allowedHosts: true` 및 정확한 `react|react-dom|scheduler` 청크 분리, `DiagnosticScanProgressPanel` 라이브 지표/오류 피드, `DiagnosticResultsSummaryView` 심각도 분포·원클릭 복사 버튼·`mountedRef`·안전 API 준수 및 `AutoDiagnosticsPanel.tsx` 라인 한도(`< 3250`) 유지를 검증한다.
 
+### TS-63. `v0.51.0` 사후 검증 강화 (컷오프 필터링 · 비동기 기준선 영속성 · 4상태 검증 감사)
+- **TS-63-1 (정확 ID 매칭 4상태 검증 감사 및 디스크 기준선 영속성 대기)**: `buildVerificationAudit`가 동일 `recommendedFixKey` 공유 무관 과거 로그를 오탐하지 않고 `resolved` / `pending_reboot` / `historical_log_only` / `still_detected` / `failed` 5개 결과를 정확히 분류하는지, 그리고 `recordFixAppliedBaselineAndPersist` / `recordPostRebootBaselineCutoffAndPersist`가 디스크 저장을 `await` 완료하는지 검증한다.
+- **TS-63-2 (Live/오프라인 이벤트·파일 로그 컷오프 필터링)**: `windowsAutoScanner.ts`(`CBS.log`, `Panther\setuperr.log`, `profileEvtCount`, `diskExcludedCount`, `printExcludedCount`, `ext.historicalExcludedCount`) 및 `windowsLogDiagnosticsService.ts`(`$extExcluded`, `LastWriteTime`, `opts.baselineCutoffIso`)의 기준선 컷오프 필터 연동을 검증한다.
+- **TS-63-3 (`auto_scan` 명시적 성공 판정 · 검증 분포 UI 및 라인 한도 유지)**: `ExtraTab.tsx`의 `sourceOverride === 'auto_scan'` 명시적 성공 판정·`await` 저장, `DiagnosticVerificationSummary.tsx`의 `verify-audit-breakdown`·`verify-item-outcome-*`·안전 API 준수, `rebootResumeService.ts` 비동기 영속성 및 `AutoDiagnosticsPanel.tsx` 라인 한도(`< 3250`) 유지를 검증한다.
 
+### TS-64. `v0.52.0` 레지스트리·파일 시스템 상태 캐시(Remediation Baseline) 대조 강화
+- **TS-64-1 (안정 지문 해시 · 상태 캐시 저장 · 디스크 병합)**: `computeStableStateHash` 결정론적 해시, `buildIssueEvidenceFingerprint` 정규화, 실제 체크 ID 매핑 정합성(`STATE_CACHE_TARGETS`), `recordIssueStateAfterFixAndPersist` 저장 및 `hydrateRemediationBaselineFromDisk` 최신 `capturedAt` 기준 병합을 검증한다.
+- **TS-64-2 (대조 중복 제거 및 안전 가드 검증)**: 동일 파일 아티팩트 중복 제거(핵심 `int_smart_warning` 보존), 파일 변경/신규 쓰기·TTL 만료·다른 드라이브·`policyLocked`·비재부팅 레지스트리 미변경 실패의 은폐 차단, 그리고 재부팅 대기 레지스트리 상태의 안전한 캐시 일치를 검증한다.
+- **TS-64-3 (스캐너·UI 연동 및 안전 한도 유지)**: `windowsAutoScanner.ts` 단일 배치 프로브 및 리포트 집계, `AutoDiagnosticsPanel.tsx` 사후 상태 저장·캐시 건수 표시·라인 한도(`< 3250`), `DiagnosticVerificationSummary.tsx` 중복 제외 안내 배너 및 안전 API 준수를 검증한다.
 
+### TS-65. `v0.53.0` 수정 항목 베이스라인 캐시 수동 초기화 및 전체 재검사 동기화
+- **TS-65-1 (요약 집계 · 초기화 · 이벤트 디스패치)**: `getRemediationBaselineSummary`가 빈 상태/저장 상태를 정확히 집계하는지, `emitRemediationBaselineReset({ rescanFull })`이 `REMEDIATION_BASELINE_RESET_EVENT` 커스텀 이벤트를 안전하게 발행하는지, `clearRemediationBaseline` 후 요약이 비워지는지 검증한다.
+- **TS-65-2 (설정 모달 · 탭 전환 · 진단 패널 UI 안전 연동)**: `SettingsModal.tsx`의 2단계 확인 UI(`settings-baseline-reset-section`, `settings-confirm-reset-and-rescan-btn`, `settings-confirm-reset-baseline-btn`, `settings-cancel-reset-baseline-btn`), `activeTaskLock`/`mountedRef` 가드, 네이티브 팝업/`dangerouslySetInnerHTML`/`border-l-4` 미사용, `ExtraTab.tsx` `auto_scan` 전환 및 `AutoDiagnosticsPanel.tsx` `baseline-reset-and-rescan-btn`·라인 한도(`< 3250`) 유지를 검증한다.
+
+### TS-66. `v0.54.0`~`v0.55.0` `CommandTerminal` 완전 제거 및 허위 데몬 모의 항목 정리
+- **TS-66-1 (`CommandTerminal` · `lastCommands` 완전 제거)**: `src/components/CommandTerminal.tsx` 파일 삭제와 `App.tsx`/`useSystem.ts` 내 `CommandTerminal`·`lastCommands`·`setLastCommands` 미참조를 검증한다.
+- **TS-66-2 (허위 데몬 모의 항목 제거)**: `mockDataStore.ts` 및 `systemApi.ts`에서 존재하지 않는 `AhBiYout Helper Daemon`/`ahbiyout_core.exe --daemon`/`HKLM_Run_AhBiYout` 항목이 삭제되었는지 검증한다.
+
+### TS-67. `v0.56.0` 오탐지 통계 차트 · 중앙 동기화 패널 · `recharts` 제거
+- **TS-67-1 (경량화 및 핵심 CRUD 보존)**: `ExceptionCategoryStatsChart.tsx`, `ExceptionServerSyncPanel.tsx` 삭제 및 `FalsePositiveExceptionManagerModal.tsx`의 `list`/`add` 2탭 유지·`stats`/`sync`/`recharts` 미포함을 검증한다.
+
+### TS-68. `v0.58.0` 경량 HTTP 수신·바로 인쇄 전용 `ServerInboxTab` 복구 및 백업/동기화 배제
+- **TS-68-1 (단일 포트 수신·바로 인쇄 UI 및 부가 블로트 제거)**: `ServerInboxTab.tsx`의 `startReportServer`/`printHtmlViaHiddenIframe`/`sandbox=""` 연동과 `ServerBackupCard`/`createServerBackup`/`pullExceptionsFromServer` 미참조를 검증한다.
+
+### TS-69. `v0.59.0` 커스텀 출고 검수서/수리 영수증 템플릿 모달 및 A4/80mm 미리보기
+- **TS-69-1 (템플릿 저장·금액 합산·HTML 이스케이프·A4/80mm 렌더링)**: `saveCustomPrintTemplate`, `calculateRepairTotal`, `formatCustomRepairReceiptHtml`, `formatCustomDeliveryCertificateHtml`, `buildCustomPrintPdfFilename` 검증.
+- **TS-69-2 (모달 및 탭 안전 연동)**: `CustomPrintTemplateModal.tsx`의 `sandbox=""`/`Escape`/안전 API 준수와 `ServerInboxTab.tsx`/`DeliveryReportTab.tsx` 연동을 검증한다.
+
+### TS-70. `v0.60.0` 출고 검수서 생성 파일 이름 규칙 미리 설정
+- **TS-70-1 (패턴 포맷팅·빈 토큰 정리·예약어/경로 탈출 방어)**: `saveDeliveryNumberingRules`, `formatDeliveryFilenameByRule`, `buildDeliveryExportFilename`, `previewDeliveryFilename`의 토큰 치환과 Windows 예약어(`CON`)·경로 탈출(`..`) 정제를 검증한다.
+- **TS-70-2 (모달·내보내기 경로 연동)**: `DeliveryNumberingRulesModal.tsx`, `DeliveryReportTab.tsx`, `printTemplateService.ts` 연동을 검증한다.
+
+### TS-71. `v0.61.0` 복구 정확도 · 부품 시리얼(S/N) 자동 추출 · 수신함 편집 후 인쇄 · 템플릿/백엔드 정리
+- **TS-71-1 (허위 성공 방지 및 하드닝된 복구 명령)**: `resolveFixExecutionResult`의 `::ERROR::` 마커·비정상 종료 코드·치명적 native 출력 차단(`3010` 허용), `FIX_COMMAND_CATALOG` 및 `ExtraTab.tsx`/`main.js` 연동을 검증한다.
+- **TS-71-2 (OEM 더미 시리얼 정제 및 CIM/WMI 하드웨어 사양·S/N 추출)**: `sanitizeHardwareSerial`, `parseHardwarePartSerialsPayload`(CPU/메인보드/BIOS 폴백/RAM/비USB 스토리지/GPU), `buildPreviewHardwarePartSerials`, `buildPartSerialRowsFromDeliveryData`를 검증한다.
+- **TS-71-3 (매장·커스텀 템플릿 양방향 동기화 및 수신함 `편집 후 인쇄`)**: `saveCustomPrintTemplate` ↔ `loadShopProfile`, `syncShopFieldsToCustomTemplateStorage`, `buildTemplateDraftFromReceivedReport`(출고/진단 보고서), `ServerInboxTab`/`CustomPrintTemplateModal`(`report_edit`)/`DeliveryReportTab`/`SettingsModal` 연동을 검증한다.
+- **TS-71-4 (미사용 서버 백업·예외동기화 백엔드 완전 제거 및 라인 한도 유지)**: `main.js`, `preload.js`, `systemApi.ts`, `types.ts`, `reportServerService.ts`에서 `.ahbibak.gz` 및 `/api/exceptions` 제거 여부와 `/api/reports` 수신 유지, `AutoDiagnosticsPanel.tsx < 3250`줄 준수를 검증한다.
+
+### TS-72. `v0.61.1` 심층 감사 회귀 검증 (인쇄 보안 · 모달/파일명 격리 · S/N 영속성 · PS 하드닝)
+- **TS-72-1 (인쇄 HTML 속성 이스케이프 및 `seedOverrides` 파일명 적용)**: `buildCustomPrintPdfFilename`의 `overrides`(고객명·문서번호·일자·태그) 토큰 치환 및 `printTemplateService.ts` 직인·서명 이미지 URL의 `escapePrintHtml` 정제를 검증한다.
+- **TS-72-2 (`CustomPrintTemplateModal` · `ServerInboxTab` 세션 격리 및 언마운트 가드)**: `report_edit` 모드 초기화 시 원본 시드 복원·`#tpl-save-btn` 비노출·`template` 복귀 시 `'shop'` 탭 재설정·`seedOverrides` PDF 파일명 전달과 `ServerInboxTab`의 `editReportSession` 초기화·`localShop` 직인/서명 폴백·`mountedRef` 가드를 검증한다.
+- **TS-72-3 (`boardSerial` 영속화 및 `DeliveryReportTab` 상태·타이머 정리)**: `parseHardwarePartSerialsPayload`/`buildPreviewHardwarePartSerials`의 `specsPatch.boardSerial` 반환 및 `DeliveryReportTab.tsx`의 `noticeTimerRef` 정리·초안 초기화/이력 불러오기 시 `extractedPartSerials`/`boardSerial`/`excludedUsbCount` 동기화를 검증한다.
+- **TS-72-4 (`fixCommandCatalog` Defender/서비스 복구 명령 하드닝)**: `resetDefenderSigs`의 `Platform\*\MpCmdRun.exe` 우선 탐색·미존재 예외·`$LASTEXITCODE` 검사와 `repairServices`의 `Get-Service` 상태 점검·기존 `net start` 실패 차단 제거를 검증한다.

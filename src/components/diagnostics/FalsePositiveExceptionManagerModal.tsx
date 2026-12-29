@@ -1,23 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
-  BarChart3,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  CloudDownload,
-  CloudUpload,
   ListFilter,
   Plus,
   Search,
-  Server,
   ShieldAlert,
   ShieldCheck,
   Trash2,
   X
 } from 'lucide-react';
-import { ExceptionCategoryStatsChart } from '@/components/diagnostics/ExceptionCategoryStatsChart';
-import { ExceptionServerSyncPanel } from '@/components/diagnostics/ExceptionServerSyncPanel';
 import { SCAN_DOMAINS_META, type ScanDomainId, type ScanIssue } from '@/services/windowsAutoScanner';
 import {
   HOME_OFFICE_CATEGORY_META,
@@ -30,26 +24,13 @@ import {
   clearAutoRegisteredExceptions,
   clearCustomExclusionEntries,
   evaluateHomeOfficeIssueExclusion,
-  exportHomeOfficeSyncBundle,
   getEffectiveHomeOfficeExcludedIds,
   getHomeOfficeExclusionDisplayMeta,
   isProtectedCriticalIssueId,
-  mergeSyncedHomeOfficePayload,
   removeAutoRegisteredException,
   removeCustomExclusionEntry,
   toggleHomeOfficeRule
 } from '@/services/homeOfficeExclusionService';
-import {
-  ExceptionSyncStatusRecord,
-  ServerEndpointConfig,
-  buildServerBaseUrl,
-  clearExceptionSyncStatus,
-  loadExceptionSyncStatus,
-  loadServerEndpoint,
-  pullHomeOfficeExceptionsFromServer,
-  pushHomeOfficeExceptionsToServer,
-  saveExceptionSyncStatus
-} from '@/services/reportServerService';
 
 export interface FalsePositiveExceptionManagerModalProps {
   isOpen: boolean;
@@ -59,7 +40,7 @@ export interface FalsePositiveExceptionManagerModalProps {
   prefs: HomeOfficeExclusionPrefs;
   reportIssues?: ScanIssue[];
   reportScanId?: string;
-  initialTab?: 'list' | 'add' | 'stats' | 'sync';
+  initialTab?: 'list' | 'add';
 }
 
 type SourceFilter = 'all' | 'manual' | 'auto' | 'builtin';
@@ -92,24 +73,16 @@ export const FalsePositiveExceptionManagerModal: React.FC<FalsePositiveException
   isKo,
   prefs,
   reportIssues = [],
-  reportScanId,
   initialTab = 'list'
 }) => {
-  const [activeTab, setActiveTab] = useState<'list' | 'add' | 'stats' | 'sync'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'list' | 'add'>(initialTab);
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
   const [categoryFilter, setCategoryFilter] = useState<HomeOfficeExclusionCategory | 'all'>('all');
   const [search, setSearch] = useState('');
   const [confirmClear, setConfirmClear] = useState<'manual' | 'auto' | null>(null);
-  const [confirmReplaceAction, setConfirmReplaceAction] = useState<'pull' | 'push' | null>(null);
-  const [serverEndpoint, setServerEndpoint] = useState<ServerEndpointConfig>(() => loadServerEndpoint());
-  const [syncStatus, setSyncStatus] = useState<ExceptionSyncStatusRecord | null>(() => loadExceptionSyncStatus());
-  const [syncBusy, setSyncBusy] = useState(false);
   const [showGuardDetails, setShowGuardDetails] = useState(false);
-  const [scrollToTop10Token, setScrollToTop10Token] = useState(0);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
-  const mountedRef = useRef(true);
-  const syncBusyRef = useRef(false);
 
   // Manual add form state
   const [formId, setFormId] = useState('');
@@ -124,9 +97,6 @@ export const FalsePositiveExceptionManagerModal: React.FC<FalsePositiveException
     if (!isOpen) return;
     setActiveTab(initialTab);
     setConfirmClear(null);
-    setConfirmReplaceAction(null);
-    setServerEndpoint(loadServerEndpoint());
-    setSyncStatus(loadExceptionSyncStatus());
     setShowGuardDetails(false);
     setFormError(null);
     setNotice(null);
@@ -136,10 +106,6 @@ export const FalsePositiveExceptionManagerModal: React.FC<FalsePositiveException
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (confirmReplaceAction) {
-        setConfirmReplaceAction(null);
-        return;
-      }
       if (confirmClear) {
         setConfirmClear(null);
         return;
@@ -148,12 +114,10 @@ export const FalsePositiveExceptionManagerModal: React.FC<FalsePositiveException
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, confirmReplaceAction, confirmClear, onClose]);
+  }, [isOpen, confirmClear, onClose]);
 
   useEffect(() => {
-    mountedRef.current = true;
     return () => {
-      mountedRef.current = false;
       if (noticeTimerRef.current !== null) {
         window.clearTimeout(noticeTimerRef.current);
         noticeTimerRef.current = null;
@@ -292,158 +256,6 @@ export const FalsePositiveExceptionManagerModal: React.FC<FalsePositiveException
       return hay.includes(q);
     });
   }, [unifiedRows, sourceFilter, categoryFilter, search]);
-
-  const persistSyncStatus = (record: Omit<ExceptionSyncStatusRecord, 'lastSyncedAt'> & { lastSyncedAt?: string }) => {
-    try {
-      const saved = saveExceptionSyncStatus(record);
-      setSyncStatus(saved);
-    } catch {
-      // Ignore storage write errors
-    }
-  };
-
-  const handleServerPull = async (
-    mode: 'merge' | 'replace' = 'merge',
-    overrideEndpoint?: ServerEndpointConfig
-  ) => {
-    if (syncBusyRef.current) return;
-    const ep = overrideEndpoint || loadServerEndpoint();
-    setServerEndpoint(ep);
-    if (!ep.host) {
-      setActiveTab('sync');
-      flash(
-        false,
-        isKo
-          ? '먼저 [서버 동기화] 탭에서 보고서 수신 서버 IP 주소를 설정해 주세요.'
-          : 'Configure a report server IP in the Server Sync tab first.'
-      );
-      return;
-    }
-    const targetUrl = buildServerBaseUrl(ep);
-    syncBusyRef.current = true;
-    setSyncBusy(true);
-    try {
-      const res = await pullHomeOfficeExceptionsFromServer(ep);
-      if (!mountedRef.current) return;
-      if (!res.success || !res.bundle) {
-        const errMsg = res.error || (isKo ? '서버에서 가져오지 못했습니다.' : 'Pull failed.');
-        persistSyncStatus({
-          lastAction: 'pull',
-          lastStatus: 'error',
-          lastEndpoint: targetUrl,
-          lastMode: mode,
-          lastError: errMsg
-        });
-        flash(false, errMsg);
-        return;
-      }
-      const bundleObj = res.bundle as {
-        revision?: number;
-        customEntries?: unknown[];
-        filterStatsHistory?: unknown[];
-      };
-      const merged = mergeSyncedHomeOfficePayload(res.bundle as any, mode, prefs);
-      persistSyncStatus({
-        lastAction: 'pull',
-        lastStatus: 'ok',
-        lastEndpoint: targetUrl,
-        lastMode: mode,
-        lastRevision: typeof bundleObj.revision === 'number' ? bundleObj.revision : undefined,
-        addedManualCount: merged.addedManualCount,
-        addedStatsCount: merged.addedStatsCount,
-        serverManualCount: Array.isArray(bundleObj.customEntries) ? bundleObj.customEntries.length : undefined,
-        serverStatsCount: Array.isArray(bundleObj.filterStatsHistory)
-          ? bundleObj.filterStatsHistory.length
-          : undefined
-      });
-      flash(
-        true,
-        isKo
-          ? mode === 'replace'
-            ? `서버 기준으로 교체 완료: 사용자 예외 ${merged.addedManualCount}건 · 누적 통계 ${merged.addedStatsCount}회차 적용됨`
-            : `서버 동기화 완료: 사용자 예외 +${merged.addedManualCount}종 · 누적 통계 +${merged.addedStatsCount}회차 병합됨`
-          : mode === 'replace'
-          ? `Replaced local data from server: ${merged.addedManualCount} manual rule(s), ${merged.addedStatsCount} scan(s).`
-          : `Synced from server: +${merged.addedManualCount} manual rule(s), +${merged.addedStatsCount} scan(s).`
-      );
-    } finally {
-      syncBusyRef.current = false;
-      if (mountedRef.current) {
-        setSyncBusy(false);
-      }
-    }
-  };
-
-  const handleServerPush = async (
-    mode: 'merge' | 'replace' = 'merge',
-    overrideEndpoint?: ServerEndpointConfig
-  ) => {
-    if (syncBusyRef.current) return;
-    const ep = overrideEndpoint || loadServerEndpoint();
-    setServerEndpoint(ep);
-    if (!ep.host) {
-      setActiveTab('sync');
-      flash(
-        false,
-        isKo
-          ? '먼저 [서버 동기화] 탭에서 보고서 수신 서버 IP 주소를 설정해 주세요.'
-          : 'Configure a report server IP in the Server Sync tab first.'
-      );
-      return;
-    }
-    const targetUrl = buildServerBaseUrl(ep);
-    syncBusyRef.current = true;
-    setSyncBusy(true);
-    try {
-      const bundle = exportHomeOfficeSyncBundle(prefs, ep.senderLabel || undefined);
-      const res = await pushHomeOfficeExceptionsToServer(bundle as unknown as Record<string, unknown>, mode, ep);
-      if (!mountedRef.current) return;
-      if (!res.success || !res.bundle) {
-        const errMsg = res.error || (isKo ? '서버로 올리지 못했습니다.' : 'Push failed.');
-        persistSyncStatus({
-          lastAction: 'push',
-          lastStatus: 'error',
-          lastEndpoint: targetUrl,
-          lastMode: mode,
-          lastError: errMsg
-        });
-        flash(false, errMsg);
-        return;
-      }
-      const bundleObj = res.bundle as {
-        revision?: number;
-        customEntries?: unknown[];
-        filterStatsHistory?: unknown[];
-      };
-      const rev = typeof bundleObj.revision === 'number' ? bundleObj.revision : undefined;
-      persistSyncStatus({
-        lastAction: 'push',
-        lastStatus: 'ok',
-        lastEndpoint: targetUrl,
-        lastMode: mode,
-        lastRevision: rev,
-        serverManualCount: Array.isArray(bundleObj.customEntries) ? bundleObj.customEntries.length : undefined,
-        serverStatsCount: Array.isArray(bundleObj.filterStatsHistory)
-          ? bundleObj.filterStatsHistory.length
-          : undefined
-      });
-      flash(
-        true,
-        isKo
-          ? mode === 'replace'
-            ? `서버 중앙 저장소를 현재 PC 데이터로 교체했습니다.${rev ? ` (리비전 r${rev})` : ''}`
-            : `서버 중앙 저장소로 병합 동기화했습니다.${rev ? ` (리비전 r${rev})` : ''}`
-          : mode === 'replace'
-          ? `Replaced server central exceptions.${rev ? ` (r${rev})` : ''}`
-          : `Uploaded and merged exceptions to server.${rev ? ` (r${rev})` : ''}`
-      );
-    } finally {
-      syncBusyRef.current = false;
-      if (mountedRef.current) {
-        setSyncBusy(false);
-      }
-    }
-  };
 
   const candidateIssues = useMemo(() => {
     const catalogIds = new Set<string>();
@@ -721,41 +533,6 @@ export const FalsePositiveExceptionManagerModal: React.FC<FalsePositiveException
               <Plus className="w-3.5 h-3.5" />
               <span>{isKo ? '수동 추가' : 'Add Manual'}</span>
             </button>
-            <button
-              type="button"
-              data-testid="fp-manager-tab-stats"
-              onClick={() => {
-                setActiveTab('stats');
-                setConfirmClear(null);
-                setConfirmReplaceAction(null);
-                setFormError(null);
-              }}
-              className={`py-3 text-xs font-bold border-b-2 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                activeTab === 'stats'
-                  ? 'border-teal-600 text-teal-600 dark:text-teal-400'
-                  : `border-transparent ${mutedText} hover:text-teal-500`
-              }`}
-            >
-              <BarChart3 className="w-3.5 h-3.5" />
-              <span>{isKo ? '통계 · 차트' : 'Stats & Chart'}</span>
-            </button>
-            <button
-              type="button"
-              data-testid="fp-manager-tab-sync"
-              onClick={() => {
-                setActiveTab('sync');
-                setConfirmClear(null);
-                setFormError(null);
-              }}
-              className={`py-3 text-xs font-bold border-b-2 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                activeTab === 'sync'
-                  ? 'border-teal-600 text-teal-600 dark:text-teal-400'
-                  : `border-transparent ${mutedText} hover:text-teal-500`
-              }`}
-            >
-              <Server className="w-3.5 h-3.5" />
-              <span>{isKo ? '서버 동기화' : 'Server Sync'}</span>
-            </button>
           </div>
 
           {activeTab === 'list' && (manualCount > 0 || autoCount > 0) && (
@@ -887,24 +664,6 @@ export const FalsePositiveExceptionManagerModal: React.FC<FalsePositiveException
                   {showGuardDetails ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                 </button>
               )}
-              <button
-                type="button"
-                data-testid="fp-manager-open-top10-btn"
-                onClick={() => {
-                  setActiveTab('stats');
-                  setConfirmClear(null);
-                  setFormError(null);
-                  setScrollToTop10Token((n) => n + 1);
-                }}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
-                  isLight
-                    ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
-                    : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
-                }`}
-              >
-                <BarChart3 className="w-3.5 h-3.5" />
-                <span>{isKo ? 'TOP 10 차트' : 'Top 10'}</span>
-              </button>
             </div>
           </div>
 
@@ -1473,68 +1232,6 @@ export const FalsePositiveExceptionManagerModal: React.FC<FalsePositiveException
           </form>
         )}
 
-        {activeTab === 'stats' && (
-          <ExceptionCategoryStatsChart
-            isLight={isLight}
-            isKo={isKo}
-            prefs={prefs}
-            reportIssues={reportIssues}
-            reportScanId={reportScanId}
-            onStatsCleared={() =>
-              flash(
-                true,
-                isKo
-                  ? '카테고리별 누적 필터링 통계를 초기화했습니다.'
-                  : 'Cleared cumulative filter statistics.'
-              )
-            }
-            onSelectCategory={(cat) => {
-              setCategoryFilter(cat);
-              setSourceFilter('all');
-              setActiveTab('list');
-            }}
-            onExportNotice={(ok, message) => flash(ok, message)}
-            scrollToTop10Token={scrollToTop10Token}
-          />
-        )}
-
-        {activeTab === 'sync' && (
-          <ExceptionServerSyncPanel
-            isLight={isLight}
-            isKo={isKo}
-            endpoint={serverEndpoint}
-            syncStatus={syncStatus}
-            syncBusy={syncBusy}
-            localManualCount={manualCount}
-            localAutoCount={autoCount}
-            localStatsCount={(prefs.filterStatsHistory || []).length}
-            confirmReplaceAction={confirmReplaceAction}
-            onConfirmReplaceActionChange={setConfirmReplaceAction}
-            onEndpointSaved={(saved) => setServerEndpoint(saved)}
-            onStatusChange={(next) => {
-              if (!next) {
-                clearExceptionSyncStatus();
-                setSyncStatus(null);
-              } else {
-                persistSyncStatus(next);
-              }
-            }}
-            onClearStatus={() => {
-              clearExceptionSyncStatus();
-              setSyncStatus(null);
-              flash(
-                true,
-                isKo
-                  ? '동기화 상태 기록을 비웠습니다.'
-                  : 'Cleared sync status history.'
-              );
-            }}
-            onPull={handleServerPull}
-            onPush={handleServerPush}
-            onNotice={flash}
-          />
-        )}
-
         {/* Footer */}
         <div className={`px-6 py-3 border-t flex flex-wrap items-center justify-between gap-2 ${surfaceBg} ${hairline}`}>
           <div className="flex items-center gap-2 text-xs min-w-0">
@@ -1546,91 +1243,6 @@ export const FalsePositiveExceptionManagerModal: React.FC<FalsePositiveException
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              data-testid="fp-manager-footer-sync-status"
-              onClick={() => {
-                setActiveTab('sync');
-                setConfirmClear(null);
-                setFormError(null);
-              }}
-              className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-                !serverEndpoint.host
-                  ? isLight
-                    ? 'text-amber-800 hover:bg-amber-50'
-                    : 'text-amber-300 hover:bg-amber-950/30'
-                  : syncStatus?.lastStatus === 'error'
-                  ? isLight
-                    ? 'text-rose-700 hover:bg-rose-50'
-                    : 'text-rose-300 hover:bg-rose-950/30'
-                  : syncStatus?.lastStatus === 'ok'
-                  ? isLight
-                    ? 'text-emerald-700 hover:bg-emerald-50'
-                    : 'text-emerald-300 hover:bg-emerald-950/30'
-                  : `${mutedText} hover:underline`
-              }`}
-              title={isKo ? '보고서 서버 동기화 설정 열기' : 'Open server sync settings'}
-            >
-              <span
-                aria-hidden="true"
-                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                  !serverEndpoint.host
-                    ? 'bg-amber-500'
-                    : syncStatus?.lastStatus === 'error'
-                    ? 'bg-rose-500'
-                    : syncStatus?.lastStatus === 'ok'
-                    ? 'bg-emerald-500'
-                    : 'bg-slate-400'
-                }`}
-              />
-              <span className="font-mono">
-                {!serverEndpoint.host
-                  ? isKo
-                    ? '서버 미설정'
-                    : 'Server unset'
-                  : syncStatus?.lastStatus === 'error'
-                  ? isKo
-                    ? '동기화 오류'
-                    : 'Sync error'
-                  : syncStatus?.lastStatus === 'ok' && typeof syncStatus.lastRevision === 'number'
-                  ? isKo
-                    ? `동기화 r${syncStatus.lastRevision}`
-                    : `Synced r${syncStatus.lastRevision}`
-                  : syncStatus?.lastStatus === 'ok'
-                  ? isKo
-                    ? '연결됨'
-                    : 'Connected'
-                  : serverEndpoint.host}
-              </span>
-            </button>
-            <button
-              type="button"
-              data-testid="fp-manager-sync-pull-btn"
-              disabled={syncBusy}
-              onClick={() => void handleServerPull('merge')}
-              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold whitespace-nowrap cursor-pointer disabled:opacity-50 ${
-                isLight
-                  ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
-                  : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
-              }`}
-            >
-              <CloudDownload className="w-3.5 h-3.5" />
-              <span>{isKo ? '서버에서 받기' : 'Sync Pull'}</span>
-            </button>
-            <button
-              type="button"
-              data-testid="fp-manager-sync-push-btn"
-              disabled={syncBusy}
-              onClick={() => void handleServerPush('merge')}
-              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold whitespace-nowrap cursor-pointer disabled:opacity-50 ${
-                isLight
-                  ? 'bg-white border-teal-300 text-teal-800 hover:bg-teal-50'
-                  : 'bg-teal-950/40 border-teal-500/35 text-teal-200 hover:bg-teal-900/40'
-              }`}
-            >
-              <CloudUpload className="w-3.5 h-3.5" />
-              <span>{isKo ? '서버로 올리기' : 'Sync Push'}</span>
-            </button>
             <button
               type="button"
               onClick={onClose}

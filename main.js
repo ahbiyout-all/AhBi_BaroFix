@@ -404,7 +404,6 @@ app.whenReady().then(async () => {
       if (cfg.autoStart) {
         startReportServerInstance(cfg.port).catch(() => {});
       }
-      startReportServerBackupScheduler();
     }
   } catch {}
   app.on('activate', () => {
@@ -415,7 +414,6 @@ app.whenReady().then(async () => {
 app.on('will-quit', () => {
   if (process.env.API_KEY) delete process.env.API_KEY;
   try {
-    stopReportServerBackupScheduler();
     stopReportServerInstance();
   } catch {}
 });
@@ -2185,11 +2183,6 @@ const REPORT_SERVER_DEFAULT_PORT = 47820;
 const REPORT_SERVER_MAX_BODY_BYTES = 5 * 1024 * 1024;
 const REPORT_ALLOWED_KINDS = new Set(['delivery', 'diagnostic', 'audit']);
 const REPORT_ID_REGEX = /^[a-zA-Z0-9_-]{4,64}$/;
-const REPORT_BACKUP_FORMAT = 'ahbi_report_server_backup_v1';
-const REPORT_BACKUP_FILE_REGEX = /^ahbi_server_backup_[a-zA-Z0-9_-]{6,64}\.ahbibak\.gz$/;
-const REPORT_BACKUP_MAX_UNCOMPRESSED_BYTES = 250 * 1024 * 1024;
-const REPORT_BACKUP_MAX_RECORD_BYTES = 10 * 1024 * 1024;
-const REPORT_BACKUP_CHECK_INTERVAL_MS = 30 * 60 * 1000;
 const REPORT_RATE_LIMIT_WINDOW_MS = 60 * 1000;
 const REPORT_RATE_LIMIT_MAX_REQ = 60;
 
@@ -2197,7 +2190,6 @@ let reportServerHttp = null;
 let reportServerPort = null;
 let reportServerStartedAt = null;
 let reportServerLastError = null;
-let reportServerBackupTimer = null;
 const reportRateLimitMap = new Map();
 
 function isWinPEEnvironment() {
@@ -2318,31 +2310,14 @@ function verifyPairingKey(plainKey, cfg) {
   }
 }
 
-function sanitizeBackupDir(rawDir) {
-  if (typeof rawDir !== 'string') return null;
-  const trimmed = rawDir.trim();
-  if (!trimmed || trimmed.includes('\0') || trimmed.length > 260) return null;
-  if (!path.isAbsolute(trimmed)) return null;
-  const resolved = path.resolve(trimmed);
-  const parsed = path.parse(resolved);
-  if (resolved === parsed.root) return null;
-  return resolved;
-}
-
 function getReportServerPaths() {
   const baseDir = getReportServerBaseDir();
   return {
     baseDir,
     configPath: path.join(baseDir, 'config.json'),
     indexPath: path.join(baseDir, 'index.json'),
-    recordsDir: path.join(baseDir, 'records'),
-    defaultBackupDir: path.join(baseDir, 'backups')
+    recordsDir: path.join(baseDir, 'records')
   };
-}
-
-function getEffectiveBackupDir(cfg) {
-  const { defaultBackupDir } = getReportServerPaths();
-  return sanitizeBackupDir(cfg && cfg.backupDir) || defaultBackupDir;
 }
 
 function readReportServerConfig() {
@@ -2354,12 +2329,7 @@ function readReportServerConfig() {
     maxRecords: 5000,
     keySalt: null,
     keyHash: null,
-    duplicatesSkipped: 0,
-    autoBackupEnabled: true,
-    autoBackupIntervalHours: 24,
-    backupKeepCount: 14,
-    backupDir: null,
-    lastBackupAt: null
+    duplicatesSkipped: 0
   };
   try {
     if (!fs.existsSync(configPath)) return defaults;
@@ -2367,8 +2337,6 @@ function readReportServerConfig() {
     const portNum = Number(raw.port);
     const retNum = Number(raw.retentionDays);
     const maxNum = Number(raw.maxRecords);
-    const intervalNum = Number(raw.autoBackupIntervalHours);
-    const keepNum = Number(raw.backupKeepCount);
     return {
       port: Number.isInteger(portNum) && portNum >= 1024 && portNum <= 65535 ? portNum : REPORT_SERVER_DEFAULT_PORT,
       autoStart: Boolean(raw.autoStart),
@@ -2376,12 +2344,7 @@ function readReportServerConfig() {
       maxRecords: Number.isInteger(maxNum) && maxNum >= 50 && maxNum <= 50000 ? maxNum : 5000,
       keySalt: typeof raw.keySalt === 'string' ? raw.keySalt : null,
       keyHash: typeof raw.keyHash === 'string' ? raw.keyHash : null,
-      duplicatesSkipped: Number.isFinite(Number(raw.duplicatesSkipped)) ? Math.max(0, Number(raw.duplicatesSkipped)) : 0,
-      autoBackupEnabled: typeof raw.autoBackupEnabled === 'boolean' ? raw.autoBackupEnabled : true,
-      autoBackupIntervalHours: Number.isInteger(intervalNum) && intervalNum >= 1 && intervalNum <= 168 ? intervalNum : 24,
-      backupKeepCount: Number.isInteger(keepNum) && keepNum >= 1 && keepNum <= 100 ? keepNum : 14,
-      backupDir: sanitizeBackupDir(raw.backupDir),
-      lastBackupAt: typeof raw.lastBackupAt === 'string' ? raw.lastBackupAt : null
+      duplicatesSkipped: Number.isFinite(Number(raw.duplicatesSkipped)) ? Math.max(0, Number(raw.duplicatesSkipped)) : 0
     };
   } catch {
     return defaults;
@@ -2392,390 +2355,6 @@ function saveReportServerConfig(nextCfg) {
   const { configPath } = getReportServerPaths();
   writeAtomicFileSync(configPath, JSON.stringify(nextCfg, null, 2));
   return nextCfg;
-}
-
-function computeBackupBundleChecksum(indexEntries, records) {
-  const canonical = JSON.stringify({ index: indexEntries, records });
-  return crypto.createHash('sha256').update(canonical).digest('hex');
-}
-
-function formatBackupTimestamp(now = new Date()) {
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-}
-
-function resolveSafeBackupPath(backupDir, filename) {
-  const safeName = String(filename || '').trim();
-  if (!REPORT_BACKUP_FILE_REGEX.test(safeName)) return null;
-  const baseResolved = path.resolve(backupDir);
-  const fullPath = path.resolve(backupDir, safeName);
-  if (!fullPath.startsWith(baseResolved + path.sep)) return null;
-  return fullPath;
-}
-
-function buildBackupFilename(reason = 'manual', now = new Date()) {
-  const safeReason = ['manual', 'auto', 'pre_restore'].includes(reason) ? reason : 'manual';
-  const suffix = crypto.randomBytes(2).toString('hex');
-  return `ahbi_server_backup_${formatBackupTimestamp(now)}_${safeReason}_${suffix}.ahbibak.gz`;
-}
-
-function parseReasonFromBackupFilename(filename) {
-  if (String(filename).includes('_pre_restore_')) return 'pre_restore';
-  if (String(filename).includes('_auto_')) return 'auto';
-  return 'manual';
-}
-
-function pruneOldServerBackups(backupDir, keepCount) {
-  try {
-    if (!fs.existsSync(backupDir)) return;
-    const files = fs
-      .readdirSync(backupDir)
-      .filter((f) => REPORT_BACKUP_FILE_REGEX.test(f))
-      .map((name) => {
-        const full = path.join(backupDir, name);
-        let mtimeMs = 0;
-        try {
-          mtimeMs = fs.statSync(full).mtimeMs;
-        } catch {}
-        return { name, full, mtimeMs };
-      })
-      .sort((a, b) => b.mtimeMs - a.mtimeMs);
-    const limit = Math.max(1, Math.min(100, Number(keepCount) || 14));
-    for (const stale of files.slice(limit)) {
-      try { fs.unlinkSync(stale.full); } catch {}
-    }
-  } catch {}
-}
-
-function readBackupBundleHeader(filePath) {
-  try {
-    const raw = fs.readFileSync(filePath);
-    const jsonText = zlib.gunzipSync(raw, { maxOutputLength: REPORT_BACKUP_MAX_UNCOMPRESSED_BYTES }).toString('utf8');
-    const parsed = JSON.parse(jsonText);
-    if (!parsed || parsed.format !== REPORT_BACKUP_FORMAT) return null;
-    return {
-      createdAt: typeof parsed.createdAt === 'string' ? parsed.createdAt : null,
-      reason: typeof parsed.reason === 'string' ? parsed.reason : 'manual',
-      recordCount: Array.isArray(parsed.records) ? parsed.records.length : Number(parsed.recordCount) || 0,
-      checksumSha256: typeof parsed.checksumSha256 === 'string' ? parsed.checksumSha256 : null,
-      appVersion: typeof parsed.appVersion === 'string' ? parsed.appVersion : null
-    };
-  } catch {
-    return null;
-  }
-}
-
-function listReportServerBackupsInternal() {
-  const cfg = readReportServerConfig();
-  const backupDir = getEffectiveBackupDir(cfg);
-  if (!fs.existsSync(backupDir)) return { backupDir, items: [], totalBytes: 0 };
-  const items = [];
-  let totalBytes = 0;
-  try {
-    const names = fs.readdirSync(backupDir).filter((f) => REPORT_BACKUP_FILE_REGEX.test(f));
-    for (const filename of names) {
-      const fullPath = resolveSafeBackupPath(backupDir, filename);
-      if (!fullPath) continue;
-      try {
-        const stat = fs.statSync(fullPath);
-        if (!stat.isFile()) continue;
-        totalBytes += stat.size;
-        const header = readBackupBundleHeader(fullPath);
-        items.push({
-          filename,
-          sizeBytes: stat.size,
-          createdAt: (header && header.createdAt) || new Date(stat.mtimeMs).toISOString(),
-          reason: (header && header.reason) || parseReasonFromBackupFilename(filename),
-          recordCount: header ? header.recordCount : 0,
-          checksumShort: header && header.checksumSha256 ? header.checksumSha256.slice(0, 12) : '',
-          valid: Boolean(header)
-        });
-      } catch {}
-    }
-  } catch {}
-  items.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
-  return { backupDir, items, totalBytes };
-}
-
-function buildReportServerBackupPayload(reason = 'manual') {
-  const cfg = readReportServerConfig();
-  const indexEntries = readReportIndex();
-  const records = [];
-  const validIndex = [];
-  for (const meta of indexEntries) {
-    if (!meta || !REPORT_ID_REGEX.test(String(meta.id || '')) || !/^\d{4}-\d{2}$/.test(String(meta.shard || ''))) {
-      continue;
-    }
-    const filePath = resolveSafeRecordPath(meta.shard, meta.id);
-    if (!filePath || !fs.existsSync(filePath)) continue;
-    try {
-      const gzBuf = fs.readFileSync(filePath);
-      records.push({
-        id: meta.id,
-        shard: meta.shard,
-        dataBase64Gz: gzBuf.toString('base64')
-      });
-      validIndex.push(meta);
-    } catch {}
-  }
-  const nowIso = new Date().toISOString();
-  const safeReason = ['manual', 'auto', 'pre_restore'].includes(reason) ? reason : 'manual';
-  const checksumSha256 = computeBackupBundleChecksum(validIndex, records);
-  let appVersion = '0.0.0';
-  try {
-    appVersion = app.getVersion();
-  } catch {}
-  return {
-    bundle: {
-      format: REPORT_BACKUP_FORMAT,
-      createdAt: nowIso,
-      appVersion,
-      reason: safeReason,
-      recordCount: records.length,
-      checksumSha256,
-      config: {
-        port: cfg.port,
-        autoStart: cfg.autoStart,
-        retentionDays: cfg.retentionDays,
-        maxRecords: cfg.maxRecords,
-        duplicatesSkipped: cfg.duplicatesSkipped
-      },
-      index: validIndex,
-      records
-    },
-    cfg
-  };
-}
-
-function createReportServerBackup(reason = 'manual', explicitDestPath = null) {
-  const edition = detectAppEdition();
-  if (!edition.isInstalledEdition) {
-    return { success: false, error: '서버 백업 기능은 설치형(Install) 버전에서만 사용할 수 있습니다.' };
-  }
-  try {
-    const { bundle, cfg } = buildReportServerBackupPayload(reason);
-    const compressed = zlib.gzipSync(Buffer.from(JSON.stringify(bundle), 'utf8'));
-    let filePath = explicitDestPath;
-    let filename = '';
-    if (!filePath) {
-      const backupDir = getEffectiveBackupDir(cfg);
-      fs.mkdirSync(backupDir, { recursive: true });
-      filename = buildBackupFilename(reason);
-      filePath = resolveSafeBackupPath(backupDir, filename);
-      if (!filePath) return { success: false, error: '안전한 백업 파일 경로를 생성하지 못했습니다.' };
-    } else {
-      filename = path.basename(filePath);
-    }
-    writeAtomicFileSync(filePath, compressed);
-    if (!explicitDestPath) {
-      const backupDir = getEffectiveBackupDir(cfg);
-      pruneOldServerBackups(backupDir, cfg.backupKeepCount);
-      cfg.lastBackupAt = bundle.createdAt;
-      saveReportServerConfig(cfg);
-    }
-    return {
-      success: true,
-      backup: {
-        filename,
-        filePath,
-        createdAt: bundle.createdAt,
-        reason: bundle.reason,
-        recordCount: bundle.recordCount,
-        sizeBytes: compressed.length,
-        checksumShort: bundle.checksumSha256.slice(0, 12)
-      }
-    };
-  } catch (err) {
-    return { success: false, error: `백업 생성 실패: ${err && err.message ? err.message : String(err)}` };
-  }
-}
-
-function verifyAndParseBackupFile(filePath) {
-  if (!filePath || !fs.existsSync(filePath)) {
-    return { ok: false, error: '백업 파일이 존재하지 않습니다.' };
-  }
-  try {
-    const stat = fs.statSync(filePath);
-    if (!stat.isFile() || stat.size <= 0) {
-      return { ok: false, error: '유효하지 않은 백업 파일입니다.' };
-    }
-    const raw = fs.readFileSync(filePath);
-    const jsonText = zlib.gunzipSync(raw, { maxOutputLength: REPORT_BACKUP_MAX_UNCOMPRESSED_BYTES }).toString('utf8');
-    const parsed = JSON.parse(jsonText);
-    if (!parsed || parsed.format !== REPORT_BACKUP_FORMAT) {
-      return { ok: false, error: '지원되지 않는 백업 파일 형식입니다.' };
-    }
-    if (!Array.isArray(parsed.index) || !Array.isArray(parsed.records)) {
-      return { ok: false, error: '백업 인덱스 또는 레코드 데이터가 손상되었습니다.' };
-    }
-    if (typeof parsed.checksumSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(parsed.checksumSha256)) {
-      return { ok: false, error: '백업 무결성 체크섬이 누락되었거나 형식이 올바르지 않습니다.' };
-    }
-    const expectedHash = computeBackupBundleChecksum(parsed.index, parsed.records);
-    const a = Buffer.from(expectedHash, 'hex');
-    const b = Buffer.from(parsed.checksumSha256, 'hex');
-    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-      return { ok: false, error: '백업 무결성 검증(SHA-256)에 실패했습니다. 파일이 손상되었거나 변조되었습니다.' };
-    }
-    // Validate every record entry and decompress check before touching live data
-    const recordMap = new Map();
-    for (const rec of parsed.records) {
-      if (
-        !rec ||
-        !REPORT_ID_REGEX.test(String(rec.id || '')) ||
-        !/^\d{4}-\d{2}$/.test(String(rec.shard || '')) ||
-        typeof rec.dataBase64Gz !== 'string'
-      ) {
-        return { ok: false, error: '백업 내 레코드 메타데이터가 올바르지 않습니다.' };
-      }
-      const gzBuf = Buffer.from(rec.dataBase64Gz, 'base64');
-      zlib.gunzipSync(gzBuf, { maxOutputLength: REPORT_BACKUP_MAX_RECORD_BYTES });
-      recordMap.set(rec.id, { id: rec.id, shard: rec.shard, gzBuf });
-    }
-    const validIndex = parsed.index.filter(
-      (meta) =>
-        meta &&
-        REPORT_ID_REGEX.test(String(meta.id || '')) &&
-        /^\d{4}-\d{2}$/.test(String(meta.shard || '')) &&
-        recordMap.has(meta.id)
-    );
-    return { ok: true, bundle: parsed, validIndex, recordMap };
-  } catch (err) {
-    return { ok: false, error: `백업 파일 검증 실패: ${err && err.message ? err.message : String(err)}` };
-  }
-}
-
-function restoreReportServerBackupFromFile(filePath, mode = 'merge') {
-  const edition = detectAppEdition();
-  if (!edition.isInstalledEdition) {
-    return { success: false, error: '서버 복원 기능은 설치형(Install) 버전에서만 사용할 수 있습니다.' };
-  }
-  const safeMode = mode === 'replace' ? 'replace' : 'merge';
-  const verified = verifyAndParseBackupFile(filePath);
-  if (!verified.ok) return { success: false, error: verified.error };
-
-  // Always take a pre-restore safety snapshot before modifying live records
-  const safetyRes = createReportServerBackup('pre_restore');
-  if (!safetyRes.success) {
-    return { success: false, error: `복원 전 안전 백업 생성 실패로 복원을 중단했습니다: ${safetyRes.error}` };
-  }
-
-  try {
-    const currentEntries = readReportIndex();
-    const { validIndex, recordMap } = verified;
-    let nextEntries = [];
-    let restoredCount = 0;
-
-    // Deduplicate incoming backup index entries by id (highest revision, then latest receivedAt)
-    const dedupIncomingMap = new Map();
-    for (const meta of validIndex) {
-      const prev = dedupIncomingMap.get(meta.id);
-      if (!prev) {
-        dedupIncomingMap.set(meta.id, meta);
-        continue;
-      }
-      const prevRev = Number(prev.revision) || 1;
-      const metaRev = Number(meta.revision) || 1;
-      if (metaRev > prevRev || (metaRev === prevRev && String(meta.receivedAt || '') > String(prev.receivedAt || ''))) {
-        dedupIncomingMap.set(meta.id, meta);
-      }
-    }
-    const uniqueIncoming = Array.from(dedupIncomingMap.values());
-
-    if (safeMode === 'replace') {
-      const incomingShardById = new Map(uniqueIncoming.map((e) => [e.id, e.shard]));
-      for (const meta of uniqueIncoming) {
-        const rec = recordMap.get(meta.id);
-        const dest = resolveSafeRecordPath(meta.shard, meta.id);
-        if (!rec || !dest) continue;
-        writeAtomicFileSync(dest, rec.gzBuf);
-        nextEntries.push(meta);
-        restoredCount += 1;
-      }
-      // Remove stale or moved-shard records only after writes succeed
-      for (const oldMeta of currentEntries) {
-        const nextShard = incomingShardById.get(oldMeta.id);
-        if (!nextShard || nextShard !== oldMeta.shard) {
-          const oldPath = resolveSafeRecordPath(oldMeta.shard, oldMeta.id);
-          if (oldPath && fs.existsSync(oldPath)) {
-            try { fs.unlinkSync(oldPath); } catch {}
-          }
-        }
-      }
-    } else {
-      // Safe merge: keep existing records and apply missing, higher-revision, or same-revision newer entries
-      const byId = new Map(currentEntries.map((e) => [e.id, e]));
-      for (const meta of uniqueIncoming) {
-        const existing = byId.get(meta.id);
-        const incomingRev = Number(meta.revision) || 1;
-        const existingRev = existing ? Number(existing.revision) || 1 : 0;
-        const shouldApply =
-          !existing ||
-          incomingRev > existingRev ||
-          (incomingRev === existingRev && String(meta.receivedAt || '') > String(existing.receivedAt || ''));
-        if (!shouldApply) continue;
-        const rec = recordMap.get(meta.id);
-        const dest = resolveSafeRecordPath(meta.shard, meta.id);
-        if (!rec || !dest) continue;
-        writeAtomicFileSync(dest, rec.gzBuf);
-        if (existing && existing.shard !== meta.shard) {
-          const oldPath = resolveSafeRecordPath(existing.shard, existing.id);
-          if (oldPath && fs.existsSync(oldPath)) {
-            try { fs.unlinkSync(oldPath); } catch {}
-          }
-        }
-        byId.set(meta.id, meta);
-        restoredCount += 1;
-      }
-      nextEntries = Array.from(byId.values());
-    }
-
-    nextEntries.sort((a, b) => String(b.receivedAt || '').localeCompare(String(a.receivedAt || '')));
-    writeReportIndex(nextEntries);
-    return {
-      success: true,
-      mode: safeMode,
-      restoredCount,
-      totalCount: nextEntries.length,
-      safetyBackupFilename: safetyRes.backup ? safetyRes.backup.filename : null
-    };
-  } catch (err) {
-    return { success: false, error: `백업 복원 중 오류 발생: ${err && err.message ? err.message : String(err)}` };
-  }
-}
-
-function maybeRunAutoReportServerBackup() {
-  try {
-    const edition = detectAppEdition();
-    if (!edition.isInstalledEdition) return;
-    const cfg = readReportServerConfig();
-    if (!cfg.autoBackupEnabled) return;
-    const entries = readReportIndex();
-    if (!entries || entries.length === 0) return;
-    const intervalMs = Math.max(1, Number(cfg.autoBackupIntervalHours) || 24) * 3600 * 1000;
-    const lastMs = cfg.lastBackupAt ? Date.parse(cfg.lastBackupAt) || 0 : 0;
-    if (Date.now() - lastMs >= intervalMs) {
-      createReportServerBackup('auto');
-    }
-  } catch {}
-}
-
-function startReportServerBackupScheduler() {
-  stopReportServerBackupScheduler();
-  maybeRunAutoReportServerBackup();
-  reportServerBackupTimer = setInterval(() => {
-    maybeRunAutoReportServerBackup();
-  }, REPORT_BACKUP_CHECK_INTERVAL_MS);
-  if (reportServerBackupTimer && typeof reportServerBackupTimer.unref === 'function') {
-    reportServerBackupTimer.unref();
-  }
-}
-
-function stopReportServerBackupScheduler() {
-  if (reportServerBackupTimer) {
-    clearInterval(reportServerBackupTimer);
-    reportServerBackupTimer = null;
-  }
 }
 
 function readReportIndex() {
@@ -3069,256 +2648,6 @@ function sendJsonResponse(res, statusCode, payload) {
   res.end(body);
 }
 
-function getExceptionSyncFilePath() {
-  return path.join(getReportServerBaseDir(), 'exception_sync.json');
-}
-
-const EXCEPTION_SYNC_MAX_BODY_BYTES = 2 * 1024 * 1024;
-const EXCEPTION_SYNC_MAX_STATS = 60;
-const EXCEPTION_SYNC_MAX_CUSTOM = 200;
-const EXCEPTION_VALID_CATS = new Set(['dev_diag', 'cache_cleanup', 'perf_tuning', 'optional_service']);
-const EXCEPTION_ID_RE = /^[A-Za-z0-9_.:-]{2,100}$/;
-
-function sanitizeServerSyncInt(v) {
-  const n = Number(v);
-  if (!Number.isFinite(n) || n < 0) return 0;
-  return Math.min(9999, Math.floor(n));
-}
-
-function sanitizeServerCustomEntries(raw) {
-  if (!Array.isArray(raw)) return [];
-  const seen = new Set();
-  const out = [];
-  for (const item of raw) {
-    if (out.length >= EXCEPTION_SYNC_MAX_CUSTOM) break;
-    if (!item || typeof item !== 'object') continue;
-    const id = String(item.id || '').trim();
-    if (!EXCEPTION_ID_RE.test(id)) continue;
-    const key = id.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push({
-      id,
-      title: String(item.title || id).trim().slice(0, 120) || id,
-      category: EXCEPTION_VALID_CATS.has(item.category) ? item.category : 'optional_service',
-      scope: item.scope === 'home' ? 'home' : 'both',
-      domain: typeof item.domain === 'string' ? item.domain.trim().slice(0, 40) : undefined,
-      reason: typeof item.reason === 'string' && item.reason.trim() ? item.reason.trim().slice(0, 300) : undefined,
-      addedAt: typeof item.addedAt === 'string' ? item.addedAt : new Date().toISOString(),
-      source: 'manual'
-    });
-  }
-  return out;
-}
-
-function sanitizeServerStatsHistory(raw) {
-  if (!Array.isArray(raw)) return [];
-  const seen = new Set();
-  const out = [];
-  for (const item of raw) {
-    if (!item || typeof item !== 'object') continue;
-    const scanId = String(item.scanId || '').trim().slice(0, 120);
-    if (!scanId || seen.has(scanId)) continue;
-    seen.add(scanId);
-    const rc = item.counts && typeof item.counts === 'object' ? item.counts : {};
-    const counts = {
-      dev_diag: sanitizeServerSyncInt(rc.dev_diag),
-      cache_cleanup: sanitizeServerSyncInt(rc.cache_cleanup),
-      perf_tuning: sanitizeServerSyncInt(rc.perf_tuning),
-      optional_service: sanitizeServerSyncInt(rc.optional_service)
-    };
-    const totalFiltered = counts.dev_diag + counts.cache_cleanup + counts.perf_tuning + counts.optional_service;
-    const rg = item.guardedCounts && typeof item.guardedCounts === 'object' ? item.guardedCounts : {};
-    const guardedCounts = {
-      dev_diag: sanitizeServerSyncInt(rg.dev_diag),
-      cache_cleanup: sanitizeServerSyncInt(rg.cache_cleanup),
-      perf_tuning: sanitizeServerSyncInt(rg.perf_tuning),
-      optional_service: sanitizeServerSyncInt(rg.optional_service)
-    };
-    const totalGuarded =
-      guardedCounts.dev_diag + guardedCounts.cache_cleanup + guardedCounts.perf_tuning + guardedCounts.optional_service;
-    if (totalFiltered <= 0 && totalGuarded <= 0) continue;
-
-    const itemCounts = {};
-    if (item.itemCounts && typeof item.itemCounts === 'object') {
-      const pairs = Object.entries(item.itemCounts)
-        .filter(([k, v]) => EXCEPTION_ID_RE.test(k) && sanitizeServerSyncInt(v) > 0)
-        .map(([k, v]) => [k, sanitizeServerSyncInt(v)])
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 60);
-      for (const [k, v] of pairs) itemCounts[k] = v;
-    }
-
-    const recordedAt = typeof item.recordedAt === 'string' && item.recordedAt.trim() ? item.recordedAt : new Date().toISOString();
-    out.push({
-      scanId,
-      recordedAt,
-      label: typeof item.label === 'string' && item.label.trim() ? item.label.trim().slice(0, 24) : recordedAt.slice(0, 10),
-      counts,
-      totalFiltered,
-      ...(totalGuarded > 0 ? { guardedCounts, totalGuarded } : {}),
-      ...(Object.keys(itemCounts).length > 0 ? { itemCounts } : {})
-    });
-  }
-  out.sort((a, b) => String(a.recordedAt).localeCompare(String(b.recordedAt)));
-  return out.slice(-EXCEPTION_SYNC_MAX_STATS);
-}
-
-function sanitizeServerAutoRegisteredMeta(raw) {
-  const out = {};
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
-  const blocked = new Set(['__proto__', 'constructor', 'prototype']);
-  let count = 0;
-  for (const [key, val] of Object.entries(raw)) {
-    if (count >= 120) break;
-    if (blocked.has(key) || !EXCEPTION_ID_RE.test(key)) continue;
-    if (!val || typeof val !== 'object' || Array.isArray(val)) continue;
-    const entry = {};
-    if (typeof val.titleKo === 'string') entry.titleKo = val.titleKo.trim().slice(0, 120);
-    if (typeof val.titleEn === 'string') entry.titleEn = val.titleEn.trim().slice(0, 120);
-    if (typeof val.reason === 'string') entry.reason = val.reason.trim().slice(0, 240);
-    if (typeof val.domain === 'string') entry.domain = val.domain.trim().slice(0, 40);
-    if (typeof val.category === 'string' && EXCEPTION_VALID_CATS.has(val.category)) {
-      entry.category = val.category;
-    }
-    if (typeof val.registeredAt === 'string') entry.registeredAt = val.registeredAt.slice(0, 40);
-    if (typeof val.count === 'number' && Number.isFinite(val.count)) {
-      entry.count = sanitizeServerSyncInt(val.count);
-    }
-    if (typeof val.scanCount === 'number' && Number.isFinite(val.scanCount)) {
-      entry.scanCount = sanitizeServerSyncInt(val.scanCount);
-    }
-    out[key] = entry;
-    count += 1;
-  }
-  return out;
-}
-
-function readServerExceptionSyncState() {
-  const filePath = getExceptionSyncFilePath();
-  try {
-    if (!fs.existsSync(filePath)) {
-      return {
-        schemaVersion: 1,
-        revision: 0,
-        profile: 'off',
-        autoRegisterHighFp: true,
-        enabledIds: [],
-        disabledIds: [],
-        autoRegisteredIds: [],
-        autoRegisteredMeta: {},
-        customEntries: [],
-        filterStatsHistory: [],
-        updatedAt: null,
-        sourceLabel: ''
-      };
-    }
-    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    return {
-      schemaVersion: 1,
-      revision: sanitizeServerSyncInt(parsed?.revision),
-      profile: parsed?.profile === 'home_office' || parsed?.profile === 'home' ? parsed.profile : 'off',
-      autoRegisterHighFp: typeof parsed?.autoRegisterHighFp === 'boolean' ? parsed.autoRegisterHighFp : true,
-      enabledIds: Array.isArray(parsed?.enabledIds) ? parsed.enabledIds.filter((x) => typeof x === 'string' && EXCEPTION_ID_RE.test(x)).slice(0, 120) : [],
-      disabledIds: Array.isArray(parsed?.disabledIds) ? parsed.disabledIds.filter((x) => typeof x === 'string' && EXCEPTION_ID_RE.test(x)).slice(0, 120) : [],
-      autoRegisteredIds: Array.isArray(parsed?.autoRegisteredIds) ? parsed.autoRegisteredIds.filter((x) => typeof x === 'string' && EXCEPTION_ID_RE.test(x)).slice(0, 120) : [],
-      autoRegisteredMeta: sanitizeServerAutoRegisteredMeta(parsed?.autoRegisteredMeta),
-      customEntries: sanitizeServerCustomEntries(parsed?.customEntries),
-      filterStatsHistory: sanitizeServerStatsHistory(parsed?.filterStatsHistory),
-      updatedAt: typeof parsed?.updatedAt === 'string' ? parsed.updatedAt : null,
-      sourceLabel: typeof parsed?.sourceLabel === 'string' ? parsed.sourceLabel.slice(0, 60) : ''
-    };
-  } catch {
-    return {
-      schemaVersion: 1,
-      revision: 0,
-      profile: 'off',
-      autoRegisterHighFp: true,
-      enabledIds: [],
-      disabledIds: [],
-      autoRegisteredIds: [],
-      autoRegisteredMeta: {},
-      customEntries: [],
-      filterStatsHistory: [],
-      updatedAt: null,
-      sourceLabel: ''
-    };
-  }
-}
-
-function writeMergedServerExceptionSyncState(incoming, mode, clientIp) {
-  const cur = readServerExceptionSyncState();
-  const safeCustom = sanitizeServerCustomEntries(incoming?.customEntries);
-  const safeStats = sanitizeServerStatsHistory(incoming?.filterStatsHistory);
-  const safeEnabled = Array.isArray(incoming?.enabledIds)
-    ? incoming.enabledIds.filter((x) => typeof x === 'string' && EXCEPTION_ID_RE.test(x)).slice(0, 120)
-    : [];
-  const safeDisabled = Array.isArray(incoming?.disabledIds)
-    ? incoming.disabledIds.filter((x) => typeof x === 'string' && EXCEPTION_ID_RE.test(x)).slice(0, 120)
-    : [];
-  const safeAutoIds = Array.isArray(incoming?.autoRegisteredIds)
-    ? incoming.autoRegisteredIds.filter((x) => typeof x === 'string' && EXCEPTION_ID_RE.test(x)).slice(0, 120)
-    : [];
-  const safeAutoMeta = sanitizeServerAutoRegisteredMeta(incoming?.autoRegisteredMeta);
-  const nextProfile = incoming?.profile === 'home_office' || incoming?.profile === 'home' ? incoming.profile : 'off';
-
-  let nextState;
-  if (mode === 'replace') {
-    nextState = {
-      schemaVersion: 1,
-      revision: cur.revision + 1,
-      profile: nextProfile,
-      autoRegisterHighFp: typeof incoming?.autoRegisterHighFp === 'boolean' ? incoming.autoRegisterHighFp : true,
-      enabledIds: Array.from(new Set(safeEnabled)),
-      disabledIds: Array.from(new Set(safeDisabled)),
-      autoRegisteredIds: Array.from(new Set(safeAutoIds)),
-      autoRegisteredMeta: safeAutoMeta,
-      customEntries: safeCustom,
-      filterStatsHistory: safeStats,
-      updatedAt: new Date().toISOString(),
-      sourceLabel: String(incoming?.sourceLabel || incoming?.hostname || clientIp || '').slice(0, 60)
-    };
-  } else {
-    const customMap = new Map(cur.customEntries.map((c) => [c.id.toLowerCase(), c]));
-    for (const c of safeCustom) {
-      if (!customMap.has(c.id.toLowerCase())) {
-        customMap.set(c.id.toLowerCase(), c);
-      }
-    }
-    const scanMap = new Map(cur.filterStatsHistory.map((s) => [s.scanId, s]));
-    for (const s of safeStats) {
-      if (!scanMap.has(s.scanId)) {
-        scanMap.set(s.scanId, s);
-      }
-    }
-    const mergedHistory = Array.from(scanMap.values())
-      .sort((a, b) => String(a.recordedAt).localeCompare(String(b.recordedAt)))
-      .slice(-EXCEPTION_SYNC_MAX_STATS);
-    const mergedEnabled = Array.from(new Set([...cur.enabledIds, ...safeEnabled]));
-    const mergedDisabled = Array.from(new Set([...cur.disabledIds, ...safeDisabled])).filter(
-      (id) => !mergedEnabled.includes(id)
-    );
-    nextState = {
-      schemaVersion: 1,
-      revision: cur.revision + 1,
-      profile: cur.profile === 'off' && nextProfile !== 'off' ? nextProfile : cur.profile,
-      autoRegisterHighFp:
-        typeof incoming?.autoRegisterHighFp === 'boolean' ? incoming.autoRegisterHighFp : cur.autoRegisterHighFp,
-      enabledIds: mergedEnabled,
-      disabledIds: mergedDisabled,
-      autoRegisteredIds: Array.from(new Set([...cur.autoRegisteredIds, ...safeAutoIds])).slice(0, 120),
-      autoRegisteredMeta: sanitizeServerAutoRegisteredMeta({ ...cur.autoRegisteredMeta, ...safeAutoMeta }),
-      customEntries: Array.from(customMap.values()).slice(0, EXCEPTION_SYNC_MAX_CUSTOM),
-      filterStatsHistory: mergedHistory,
-      updatedAt: new Date().toISOString(),
-      sourceLabel: String(incoming?.sourceLabel || incoming?.hostname || clientIp || '').slice(0, 60)
-    };
-  }
-
-  writeAtomicFileSync(getExceptionSyncFilePath(), JSON.stringify(nextState, null, 2));
-  return nextState;
-}
-
 function stopReportServerInstance() {
   if (reportServerHttp) {
     try {
@@ -3425,57 +2754,6 @@ function startReportServerInstance(requestedPort) {
           pageSize: reqUrl.searchParams.get('pageSize') || 25
         });
         return sendJsonResponse(res, 200, { ok: true, ...paged });
-      }
-
-      if (reqUrl.pathname === '/api/exceptions' && req.method === 'GET') {
-        const curCfg = readReportServerConfig();
-        const suppliedKey = String(req.headers['x-ahbi-key'] || '');
-        if (!verifyPairingKey(suppliedKey, curCfg)) {
-          return sendJsonResponse(res, 401, { ok: false, error: '인증 키가 올바르지 않습니다.' });
-        }
-        const syncState = readServerExceptionSyncState();
-        return sendJsonResponse(res, 200, { ok: true, bundle: syncState });
-      }
-
-      if (reqUrl.pathname === '/api/exceptions' && req.method === 'POST') {
-        if (!checkReportRateLimit(clientIp)) {
-          return sendJsonResponse(res, 429, { ok: false, error: 'Too many requests. Please retry shortly.' });
-        }
-        const curCfg = readReportServerConfig();
-        const suppliedKey = String(req.headers['x-ahbi-key'] || '');
-        if (!verifyPairingKey(suppliedKey, curCfg)) {
-          return sendJsonResponse(res, 401, { ok: false, error: '인증 키가 올바르지 않습니다.' });
-        }
-        const chunks = [];
-        let totalBytes = 0;
-        let aborted = false;
-        req.on('data', (chunk) => {
-          if (aborted) return;
-          totalBytes += chunk.length;
-          if (totalBytes > EXCEPTION_SYNC_MAX_BODY_BYTES) {
-            aborted = true;
-            sendJsonResponse(res, 413, { ok: false, error: 'Exception sync payload exceeds 2MB limit.' });
-            req.destroy();
-            return;
-          }
-          chunks.push(chunk);
-        });
-        req.on('end', () => {
-          if (aborted) return;
-          try {
-            const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-            const mode = parsed && parsed.mode === 'replace' ? 'replace' : 'merge';
-            const bundle = parsed && parsed.bundle && typeof parsed.bundle === 'object' ? parsed.bundle : parsed;
-            const saved = writeMergedServerExceptionSyncState(bundle, mode, clientIp);
-            return sendJsonResponse(res, 200, { ok: true, mode, bundle: saved });
-          } catch {
-            return sendJsonResponse(res, 400, { ok: false, error: 'Malformed JSON body.' });
-          }
-        });
-        req.on('error', () => {
-          if (!aborted) sendJsonResponse(res, 400, { ok: false, error: 'Request stream error.' });
-        });
-        return;
       }
 
       return sendJsonResponse(res, 404, { ok: false, error: 'Not found' });
@@ -3647,41 +2925,10 @@ ipcMain.handle('send-report-to-server', async (_event, { target, report } = {}) 
   return performServerHttpRequest(`${validated.baseUrl}/api/reports`, 'POST', enriched, target?.pairingKey);
 });
 
-ipcMain.handle('pull-exceptions-from-server', async (_event, target) => {
-  const validated = validateOutboundServerTarget(target);
-  if (!validated.ok) return { success: false, error: validated.error };
-  return performServerHttpRequest(`${validated.baseUrl}/api/exceptions`, 'GET', undefined, target?.pairingKey);
-});
-
-ipcMain.handle('push-exceptions-to-server', async (_event, { target, bundle, mode } = {}) => {
-  const validated = validateOutboundServerTarget(target);
-  if (!validated.ok) return { success: false, error: validated.error };
-  if (!bundle || typeof bundle !== 'object') {
-    return { success: false, error: '동기화할 예외 설정 데이터가 올바르지 않습니다.' };
-  }
-  const enriched = {
-    mode: mode === 'replace' ? 'replace' : 'merge',
-    bundle: {
-      ...bundle,
-      sourceLabel: bundle.sourceLabel || os.hostname()
-    }
-  };
-  return performServerHttpRequest(`${validated.baseUrl}/api/exceptions`, 'POST', enriched, target?.pairingKey);
-});
-
-ipcMain.handle('get-server-shared-exceptions', () => {
-  const edition = detectAppEdition();
-  if (!edition.isInstalledEdition) {
-    return { success: false, error: '서버 수신 기능은 설치형(Install) 버전에서만 사용할 수 있습니다.' };
-  }
-  return { success: true, bundle: readServerExceptionSyncState() };
-});
-
 ipcMain.handle('get-report-server-status', () => {
   const edition = detectAppEdition();
   const cfg = readReportServerConfig();
   const entries = edition.isInstalledEdition ? readReportIndex() : [];
-  const backupInfo = edition.isInstalledEdition ? listReportServerBackupsInternal() : null;
   return {
     edition,
     running: Boolean(reportServerHttp),
@@ -3694,19 +2941,7 @@ ipcMain.handle('get-report-server-status', () => {
     lastError: reportServerLastError,
     lanIps: edition.isInstalledEdition ? getLocalLanIPv4Addresses() : [],
     storageDir: edition.isInstalledEdition ? getReportServerBaseDir() : null,
-    stats: edition.isInstalledEdition ? buildReportServerStats(entries, cfg) : null,
-    backup: edition.isInstalledEdition
-      ? {
-          autoBackupEnabled: cfg.autoBackupEnabled,
-          autoBackupIntervalHours: cfg.autoBackupIntervalHours,
-          backupKeepCount: cfg.backupKeepCount,
-          backupDir: cfg.backupDir,
-          effectiveBackupDir: backupInfo ? backupInfo.backupDir : getEffectiveBackupDir(cfg),
-          lastBackupAt: cfg.lastBackupAt,
-          backupCount: backupInfo ? backupInfo.items.length : 0,
-          totalBackupBytes: backupInfo ? backupInfo.totalBytes : 0
-        }
-      : null
+    stats: edition.isInstalledEdition ? buildReportServerStats(entries, cfg) : null
   };
 });
 
@@ -3751,32 +2986,6 @@ ipcMain.handle('update-report-server-config', async (_event, patch = {}) => {
     }
     cfg.maxRecords = m;
   }
-  if (patch.autoBackupEnabled !== undefined) cfg.autoBackupEnabled = Boolean(patch.autoBackupEnabled);
-  if (patch.autoBackupIntervalHours !== undefined) {
-    const iv = Number(patch.autoBackupIntervalHours);
-    if (!Number.isInteger(iv) || iv < 1 || iv > 168) {
-      return { success: false, error: '자동 백업 주기는 1~168시간 사이여야 합니다.' };
-    }
-    cfg.autoBackupIntervalHours = iv;
-  }
-  if (patch.backupKeepCount !== undefined) {
-    const kc = Number(patch.backupKeepCount);
-    if (!Number.isInteger(kc) || kc < 1 || kc > 100) {
-      return { success: false, error: '백업 보관 개수는 1~100개 사이여야 합니다.' };
-    }
-    cfg.backupKeepCount = kc;
-  }
-  if (patch.backupDir !== undefined) {
-    if (patch.backupDir === null || patch.backupDir === '') {
-      cfg.backupDir = null;
-    } else {
-      const safeDir = sanitizeBackupDir(patch.backupDir);
-      if (!safeDir) {
-        return { success: false, error: '올바른 절대 경로의 백업 폴더를 지정해 주세요.' };
-      }
-      cfg.backupDir = safeDir;
-    }
-  }
   if (patch.clearKey) {
     cfg.keySalt = null;
     cfg.keyHash = null;
@@ -3805,135 +3014,8 @@ ipcMain.handle('update-report-server-config', async (_event, patch = {}) => {
     autoStart: cfg.autoStart,
     retentionDays: cfg.retentionDays,
     maxRecords: cfg.maxRecords,
-    hasKey: Boolean(cfg.keyHash),
-    autoBackupEnabled: cfg.autoBackupEnabled,
-    autoBackupIntervalHours: cfg.autoBackupIntervalHours,
-    backupKeepCount: cfg.backupKeepCount,
-    backupDir: cfg.backupDir
+    hasKey: Boolean(cfg.keyHash)
   };
-});
-
-ipcMain.handle('create-server-backup', (_event, reason) => {
-  return createReportServerBackup(reason === 'auto' ? 'auto' : 'manual');
-});
-
-ipcMain.handle('list-server-backups', () => {
-  const edition = detectAppEdition();
-  if (!edition.isInstalledEdition) {
-    return { success: false, error: '서버 백업 기능은 설치형(Install) 버전에서만 사용할 수 있습니다.' };
-  }
-  const info = listReportServerBackupsInternal();
-  return { success: true, ...info };
-});
-
-ipcMain.handle('restore-server-backup', (_event, payload = {}) => {
-  const edition = detectAppEdition();
-  if (!edition.isInstalledEdition) {
-    return { success: false, error: '서버 복원 기능은 설치형(Install) 버전에서만 사용할 수 있습니다.' };
-  }
-  const safePayload = payload && typeof payload === 'object' ? payload : {};
-  const cfg = readReportServerConfig();
-  const backupDir = getEffectiveBackupDir(cfg);
-  const targetPath = resolveSafeBackupPath(backupDir, safePayload.filename);
-  if (!targetPath) {
-    return { success: false, error: '유효하지 않은 백업 파일명입니다.' };
-  }
-  return restoreReportServerBackupFromFile(targetPath, safePayload.mode);
-});
-
-ipcMain.handle('delete-server-backup', (_event, filename) => {
-  const edition = detectAppEdition();
-  if (!edition.isInstalledEdition) {
-    return { success: false, error: '서버 백업 기능은 설치형(Install) 버전에서만 사용할 수 있습니다.' };
-  }
-  const cfg = readReportServerConfig();
-  const backupDir = getEffectiveBackupDir(cfg);
-  const targetPath = resolveSafeBackupPath(backupDir, filename);
-  if (!targetPath || !fs.existsSync(targetPath)) {
-    return { success: false, error: '삭제할 백업 파일을 찾을 수 없습니다.' };
-  }
-  try {
-    fs.unlinkSync(targetPath);
-    return { success: true };
-  } catch (err) {
-    return { success: false, error: `백업 삭제 실패: ${err && err.message ? err.message : String(err)}` };
-  }
-});
-
-ipcMain.handle('export-server-backup-file', async () => {
-  const edition = detectAppEdition();
-  if (!edition.isInstalledEdition) {
-    return { success: false, error: '서버 백업 기능은 설치형(Install) 버전에서만 사용할 수 있습니다.' };
-  }
-  try {
-    const parentWin = BrowserWindow.getFocusedWindow() || mainWindow || undefined;
-    const defaultName = buildBackupFilename('manual');
-    const dialogResult = await dialog.showSaveDialog(parentWin, {
-      title: '서버 보고서 백업 파일 저장',
-      defaultPath: defaultName,
-      filters: [
-        { name: 'AhBi 서버 백업 (*.ahbibak.gz)', extensions: ['gz'] },
-        { name: 'All Files', extensions: ['*'] }
-      ]
-    });
-    if (dialogResult.canceled || !dialogResult.filePath) {
-      return { success: false, canceled: true };
-    }
-    return createReportServerBackup('manual', dialogResult.filePath);
-  } catch (err) {
-    return { success: false, error: `외부 백업 저장 실패: ${err && err.message ? err.message : String(err)}` };
-  }
-});
-
-ipcMain.handle('import-server-backup-file', async (_event, mode = 'merge') => {
-  const edition = detectAppEdition();
-  if (!edition.isInstalledEdition) {
-    return { success: false, error: '서버 복원 기능은 설치형(Install) 버전에서만 사용할 수 있습니다.' };
-  }
-  try {
-    const parentWin = BrowserWindow.getFocusedWindow() || mainWindow || undefined;
-    const dialogResult = await dialog.showOpenDialog(parentWin, {
-      title: '복원할 서버 백업 파일 선택',
-      properties: ['openFile'],
-      filters: [
-        { name: 'AhBi 서버 백업 (*.ahbibak.gz)', extensions: ['gz'] },
-        { name: 'All Files', extensions: ['*'] }
-      ]
-    });
-    if (dialogResult.canceled || !dialogResult.filePaths || dialogResult.filePaths.length === 0) {
-      return { success: false, canceled: true };
-    }
-    return restoreReportServerBackupFromFile(dialogResult.filePaths[0], mode);
-  } catch (err) {
-    return { success: false, error: `외부 백업 복원 실패: ${err && err.message ? err.message : String(err)}` };
-  }
-});
-
-ipcMain.handle('choose-server-backup-dir', async () => {
-  const edition = detectAppEdition();
-  if (!edition.isInstalledEdition) {
-    return { success: false, error: '서버 백업 기능은 설치형(Install) 버전에서만 사용할 수 있습니다.' };
-  }
-  try {
-    const parentWin = BrowserWindow.getFocusedWindow() || mainWindow || undefined;
-    const dialogResult = await dialog.showOpenDialog(parentWin, {
-      title: '서버 자동 백업 저장 폴더 선택 (외장/다른 드라이브 권장)',
-      properties: ['openDirectory', 'createDirectory']
-    });
-    if (dialogResult.canceled || !dialogResult.filePaths || dialogResult.filePaths.length === 0) {
-      return { success: false, canceled: true };
-    }
-    const safeDir = sanitizeBackupDir(dialogResult.filePaths[0]);
-    if (!safeDir) {
-      return { success: false, error: '드라이브 최상위 대신 하위 폴더를 선택해 주세요.' };
-    }
-    const cfg = readReportServerConfig();
-    cfg.backupDir = safeDir;
-    saveReportServerConfig(cfg);
-    return { success: true, backupDir: safeDir };
-  } catch (err) {
-    return { success: false, error: `백업 폴더 선택 실패: ${err && err.message ? err.message : String(err)}` };
-  }
 });
 
 ipcMain.handle('list-server-reports', (_event, filter = {}) => {
@@ -4071,9 +3153,15 @@ ${command}
       
       const cleanStderr = stderr.replace(/#< CLIXML[\s\S]*$/, '').trim();
       const hasErrorMarker = stdout.includes('::ERROR::');
+      const markerLine = hasErrorMarker
+        ? (stdout.split(/\r?\n/).find((l) => l.includes('::ERROR::')) || '').replace(/^.*::ERROR::\s*/i, '').trim()
+        : '';
       const failedProcess = code !== 0;
       const succeeded = !hasErrorMarker && !failedProcess;
-      const errorMsg = cleanStderr || (!succeeded && !hasErrorMarker ? `Process exited with code ${code ?? -1}` : '');
+      const errorMsg =
+        cleanStderr ||
+        markerLine ||
+        (!succeeded ? `Process exited with code ${code ?? -1}` : '');
       resolve({ 
         success: succeeded, 
         output: stdout.trim(), 

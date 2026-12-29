@@ -1,11 +1,17 @@
 import React, { useEffect, useState } from 'react';
-import { Hash, RotateCcw, Save, X } from 'lucide-react';
+import { FileText, Hash, RotateCcw, Save, X } from 'lucide-react';
 import {
+  DELIVERY_FILENAME_PRESETS,
+  DELIVERY_FILENAME_TOKENS,
   DELIVERY_NUMBER_TOKENS,
+  DeliveryFilenameRule,
+  DeliveryFilenameSeparator,
   DeliveryNumberKind,
   DeliveryNumberRule,
   DeliveryNumberingRules,
+  createDefaultFilenameRule,
   createDefaultNumberingRules,
+  previewDeliveryFilename,
   previewNextNumber,
   resetDeliveryNumberingRules,
   saveDeliveryNumberingRules
@@ -17,6 +23,14 @@ interface DeliveryNumberingRulesModalProps {
   isLight: boolean;
   isKo: boolean;
   rules: DeliveryNumberingRules;
+  sampleContext?: {
+    shopName?: string;
+    customerName?: string;
+    certificateNo?: string;
+    orderNo?: string;
+    tag?: string;
+    inspectionDate?: string;
+  };
   onSaved: (rules: DeliveryNumberingRules, options?: { applyNow?: boolean }) => void;
 }
 
@@ -66,6 +80,7 @@ export const DeliveryNumberingRulesModal: React.FC<DeliveryNumberingRulesModalPr
   isLight,
   isKo,
   rules,
+  sampleContext,
   onSaved
 }) => {
   const [draft, setDraft] = useState<DeliveryNumberingRules>(rules);
@@ -121,6 +136,29 @@ export const DeliveryNumberingRulesModal: React.FC<DeliveryNumberingRulesModalPr
         [kind]: { ...prev[kind], pattern: nextPattern }
       };
     });
+  };
+
+  const currentFilenameRule: DeliveryFilenameRule =
+    draft.filenameRule ?? createDefaultFilenameRule(isKo);
+
+  const updateFilenameRule = (patch: Partial<DeliveryFilenameRule>) => {
+    setDraft((prev) => ({
+      ...prev,
+      filenameRule: {
+        ...(prev.filenameRule ?? createDefaultFilenameRule(isKo)),
+        ...patch
+      }
+    }));
+  };
+
+  const appendFilenameToken = (token: string) => {
+    const sep = currentFilenameRule.separator || '_';
+    const current = currentFilenameRule.pattern || '';
+    const glue = current && !current.endsWith('_') && !current.endsWith('-') && !current.endsWith(' ') ? sep : '';
+    const next = `${current}${glue}${token}`;
+    if (next.length <= 96) {
+      updateFilenameRule({ pattern: next });
+    }
   };
 
   const handleSave = () => {
@@ -320,7 +358,7 @@ export const DeliveryNumberingRulesModal: React.FC<DeliveryNumberingRulesModalPr
       data-testid="delivery-numbering-rules-modal"
       role="dialog"
       aria-modal="true"
-      aria-label={isKo ? '문서번호 · 주문번호 규칙 설정' : 'Document & Order Numbering Rules'}
+      aria-label={isKo ? '문서번호 · 주문번호 · 파일명 규칙 설정' : 'Numbering & Filename Rules'}
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-3 sm:p-5"
       onClick={onClose}
     >
@@ -336,7 +374,7 @@ export const DeliveryNumberingRulesModal: React.FC<DeliveryNumberingRulesModalPr
           <div className="flex items-center gap-2 min-w-0">
             <Hash className={`w-4 h-4 shrink-0 ${isLight ? 'text-indigo-600' : 'text-indigo-400'}`} />
             <h3 className="text-sm font-bold truncate">
-              {isKo ? '매장 문서번호 · 주문번호 규칙 설정' : 'Shop Document & Order Numbering Rules'}
+              {isKo ? '매장 문서번호 · 주문번호 · 파일명 규칙 설정' : 'Shop Numbering & Filename Rules'}
             </h3>
           </div>
           <button
@@ -353,6 +391,140 @@ export const DeliveryNumberingRulesModal: React.FC<DeliveryNumberingRulesModalPr
         <div className="flex-1 overflow-y-auto p-4 space-y-3">
           {renderRuleEditor('certificate')}
           {renderRuleEditor('order')}
+
+          {/* Delivery Report Filename Rule Editor */}
+          <div
+            className={`p-3.5 rounded-xl border space-y-3 ${sectionClass}`}
+            data-testid="filename-rule-editor"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <FileText className={`w-3.5 h-3.5 shrink-0 ${isLight ? 'text-indigo-600' : 'text-indigo-400'}`} />
+                <div>
+                  <h4 className="text-xs font-bold">
+                    {isKo ? '출고 검수서 생성 파일 이름 규칙' : 'Generated Report Filename Rule'}
+                  </h4>
+                  <p className={`text-[11px] ${mutedText}`}>
+                    {isKo
+                      ? 'PDF·HTML 저장 시 자동으로 붙는 파일 이름 형식을 매장 기준으로 미리 설정합니다.'
+                      : 'Preset how PDF/HTML delivery report filenames are generated on save.'}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className={`px-3 py-2 rounded-lg border space-y-1 ${isLight ? 'bg-indigo-50/70 border-indigo-200' : 'bg-indigo-500/10 border-indigo-400/25'}`}>
+              <div className={`text-[10.5px] font-semibold ${isLight ? 'text-indigo-900' : 'text-indigo-200'}`}>
+                {isKo ? '생성 파일 이름 미리보기' : 'Filename Preview'}
+              </div>
+              <div
+                className={`font-mono text-xs font-bold break-all ${isLight ? 'text-indigo-700' : 'text-indigo-300'}`}
+                data-testid="filename-rule-preview"
+              >
+                {previewDeliveryFilename(currentFilenameRule, sampleContext, 'pdf', isKo)}
+              </div>
+              <div className={`font-mono text-[10.5px] break-all ${mutedText}`}>
+                {previewDeliveryFilename(currentFilenameRule, sampleContext, 'html', isKo)}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <label className="space-y-1">
+                <span className={`text-[11px] font-semibold ${mutedText}`}>
+                  {isKo ? '접두어 ({PREFIX})' : 'Prefix ({PREFIX})'}
+                </span>
+                <input
+                  id="filename-rule-prefix-input"
+                  type="text"
+                  className={`${inputClass}`}
+                  value={currentFilenameRule.prefix}
+                  maxLength={24}
+                  placeholder={isKo ? '출고검수서' : 'PC_Delivery_Report'}
+                  onChange={(e) => updateFilenameRule({ prefix: e.target.value })}
+                />
+              </label>
+
+              <label className="space-y-1 sm:col-span-2">
+                <span className={`text-[11px] font-semibold ${mutedText}`}>
+                  {isKo ? '구분자' : 'Separator'}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {(
+                    [
+                      ['_', isKo ? '밑줄 (_)' : 'Underscore (_)'],
+                      ['-', isKo ? '하이픈 (-)' : 'Hyphen (-)'],
+                      [' ', isKo ? '공백 ( )' : 'Space ( )']
+                    ] as Array<[DeliveryFilenameSeparator, string]>
+                  ).map(([sep, label]) => (
+                    <button
+                      key={sep}
+                      type="button"
+                      onClick={() => updateFilenameRule({ separator: sep })}
+                      className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer transition-colors ${
+                        currentFilenameRule.separator === sep
+                          ? 'bg-indigo-600 border-indigo-600 text-white'
+                          : isLight
+                          ? 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                          : 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </label>
+            </div>
+
+            <label className="block space-y-1">
+              <span className={`text-[11px] font-semibold ${mutedText}`}>
+                {isKo ? '파일 이름 패턴' : 'Filename Pattern'}
+              </span>
+              <input
+                id="filename-rule-pattern-input"
+                type="text"
+                className={`${inputClass} font-mono`}
+                value={currentFilenameRule.pattern}
+                maxLength={96}
+                placeholder="{PREFIX}_{DATE}_{CUSTOMER}_{CERT}"
+                onChange={(e) => updateFilenameRule({ pattern: e.target.value })}
+              />
+            </label>
+
+            <div className="space-y-1.5">
+              <div className={`text-[11px] font-semibold ${mutedText}`}>
+                {isKo ? '클릭하여 토큰 추가 (빈 값은 자동 생략):' : 'Click to insert token (empty values omitted):'}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {DELIVERY_FILENAME_TOKENS.map((token) => (
+                  <button
+                    key={`fn-${token}`}
+                    type="button"
+                    onClick={() => appendFilenameToken(token)}
+                    className={chipBtnClass}
+                  >
+                    {token}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5 pt-0.5">
+              {DELIVERY_FILENAME_PRESETS.map((preset) => (
+                <button
+                  key={`fn-preset-${preset.id}`}
+                  type="button"
+                  onClick={() => updateFilenameRule({ pattern: preset.pattern })}
+                  className={
+                    isLight
+                      ? 'px-2 py-1 rounded-md border border-slate-200 bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium cursor-pointer transition-colors'
+                      : 'px-2 py-1 rounded-md border border-white/10 bg-white/5 hover:bg-white/10 text-slate-300 text-[11px] font-medium cursor-pointer transition-colors'
+                  }
+                >
+                  {isKo ? preset.labelKo : preset.labelEn}
+                </button>
+              ))}
+            </div>
+          </div>
 
           <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer pt-1">
             <input

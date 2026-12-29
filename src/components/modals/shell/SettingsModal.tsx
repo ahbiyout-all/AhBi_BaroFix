@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertCircle, CheckCircle2, Moon, Save, Settings, SlidersHorizontal, Store, Sun, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Moon, RotateCcw, Save, ScanSearch, Settings, SlidersHorizontal, Store, Sun, X } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
 import { THEMES } from '@/constants';
 import {
@@ -7,6 +7,7 @@ import {
   loadShopProfile,
   saveShopProfile
 } from '@/services/deliveryInspectionService';
+import { syncShopFieldsToCustomTemplateStorage } from '@/services/printTemplateService';
 import {
   SHOP_PROFILE_CHANGE_EVENT,
   ShopImageKind,
@@ -18,6 +19,13 @@ import {
   loadHomeOfficeExclusionPrefs,
   subscribeHomeOfficeExclusionChange
 } from '@/services/homeOfficeExclusionService';
+import {
+  REMEDIATION_BASELINE_RESET_EVENT,
+  RemediationBaselineSummary,
+  clearRemediationBaseline,
+  emitRemediationBaselineReset,
+  getRemediationBaselineSummary
+} from '@/services/remediationBaselineService';
 import { FalsePositiveExceptionManagerModal } from '@/components/diagnostics/FalsePositiveExceptionManagerModal';
 
 interface SettingsModalProps {
@@ -34,7 +42,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   initialTab = 'shop'
 }) => {
   const isKo = lang === 'KO';
-  const { themeId, setThemeId, setLang, uiMode, setUiMode } = useAppStore();
+  const { themeId, setThemeId, setLang, uiMode, setUiMode, activeTaskLock } = useAppStore();
   const isLight = Boolean(THEMES[themeId]?.isLight);
 
   const [activeTab, setActiveTab] = useState<'shop' | 'general'>(initialTab);
@@ -42,15 +50,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [homeOfficePrefs, setHomeOfficePrefs] = useState<HomeOfficeExclusionPrefs>(() =>
     loadHomeOfficeExclusionPrefs()
   );
+  const [baselineSummary, setBaselineSummary] = useState<RemediationBaselineSummary>(() =>
+    getRemediationBaselineSummary()
+  );
+  const [confirmBaselineReset, setConfirmBaselineReset] = useState(false);
+  const [isResettingBaseline, setIsResettingBaseline] = useState(false);
   const [showFpManager, setShowFpManager] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!isOpen) return;
     setActiveTab(initialTab);
     setShop(loadShopProfile());
     setHomeOfficePrefs(loadHomeOfficeExclusionPrefs());
+    setBaselineSummary(getRemediationBaselineSummary());
+    setConfirmBaselineReset(false);
     setNotice(null);
   }, [isOpen, initialTab]);
 
@@ -64,9 +87,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     const handleProfileSync = () => {
       setShop(loadShopProfile());
     };
+    const handleBaselineSync = () => {
+      setBaselineSummary(getRemediationBaselineSummary());
+    };
     window.addEventListener(SHOP_PROFILE_CHANGE_EVENT, handleProfileSync);
+    window.addEventListener(REMEDIATION_BASELINE_RESET_EVENT, handleBaselineSync);
     return () => {
       window.removeEventListener(SHOP_PROFILE_CHANGE_EVENT, handleProfileSync);
+      window.removeEventListener(REMEDIATION_BASELINE_RESET_EVENT, handleBaselineSync);
     };
   }, [isOpen]);
 
@@ -100,8 +128,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const handleSaveShopInfo = () => {
     const saved = saveShopProfile(shop);
     setShop(saved);
+    syncShopFieldsToCustomTemplateStorage(saved);
     emitShopProfileChange(saved);
-    flash(true, isKo ? '매장 기본 정보를 저장했습니다.' : 'Shop profile saved.');
+    flash(true, isKo ? '매장 기본 정보와 출력 템플릿을 함께 저장했습니다.' : 'Shop profile and print template saved.');
   };
 
   const handleImageChange = (kind: ShopImageKind, dataUrl: string | undefined) => {
@@ -134,6 +163,41 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           ? '등록된 담당자 사인 이미지를 삭제했습니다.'
           : 'Technician signature removed.'
       );
+    }
+  };
+
+  const handleResetBaseline = async (rescanFull: boolean) => {
+    if (isResettingBaseline || activeTaskLock) return;
+    setIsResettingBaseline(true);
+    try {
+      await clearRemediationBaseline();
+      if (!mountedRef.current) return;
+      setBaselineSummary(getRemediationBaselineSummary());
+      setConfirmBaselineReset(false);
+      emitRemediationBaselineReset({ rescanFull });
+      if (rescanFull) {
+        onClose();
+      } else {
+        flash(
+          true,
+          isKo
+            ? '수정 항목 베이스라인 캐시를 초기화했습니다. 다음 검사부터 전체 항목을 처음부터 점검합니다.'
+            : 'Remediation baseline cache cleared. Next scan will run a fresh full check.'
+        );
+      }
+    } catch {
+      if (mountedRef.current) {
+        flash(
+          false,
+          isKo
+            ? '베이스라인 캐시 초기화 중 오류가 발생했습니다.'
+            : 'Failed to reset remediation baseline cache.'
+        );
+      }
+    } finally {
+      if (mountedRef.current) {
+        setIsResettingBaseline(false);
+      }
     }
   };
 
@@ -445,6 +509,98 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               >
                 {isKo ? '조회 · 추가/삭제' : 'Manage List'}
               </button>
+            </div>
+
+            <div
+              data-testid="settings-baseline-reset-section"
+              className={`pt-3 border-t space-y-2.5 ${isLight ? 'border-slate-200' : 'border-white/10'}`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-bold">
+                    {isKo ? '수정 항목 베이스라인 캐시 초기화' : 'Reset Remediation Baseline Cache'}
+                  </div>
+                  <div
+                    data-testid="settings-baseline-summary"
+                    className={`text-[11px] tabular-nums ${mutedText}`}
+                  >
+                    {baselineSummary.hasAnyData
+                      ? isKo
+                        ? `${baselineSummary.lastRemediationAt ? `최근 기준: ${new Date(baselineSummary.lastRemediationAt).toLocaleString()} · ` : ''}${baselineSummary.domainCutoffCount}개 영역 · 상태 캐시 ${baselineSummary.stateCacheCount}건`
+                        : `${baselineSummary.lastRemediationAt ? `Last baseline: ${new Date(baselineSummary.lastRemediationAt).toLocaleString()} · ` : ''}${baselineSummary.domainCutoffCount} domain(s) · ${baselineSummary.stateCacheCount} state cache`
+                      : isKo
+                      ? '저장된 수정 기준선 및 상태 캐시가 없습니다.'
+                      : 'No saved remediation baseline or state cache.'}
+                  </div>
+                </div>
+                {!confirmBaselineReset && (
+                  <button
+                    type="button"
+                    data-testid="settings-reset-baseline-btn"
+                    disabled={isResettingBaseline || Boolean(activeTaskLock)}
+                    onClick={() => setConfirmBaselineReset(true)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed ${
+                      isLight
+                        ? 'border-sky-300 bg-sky-50 hover:bg-sky-100 text-sky-900'
+                        : 'border-sky-500/40 bg-sky-950/40 hover:bg-sky-900/50 text-sky-200'
+                    }`}
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>{isKo ? '캐시 초기화' : 'Reset Cache'}</span>
+                  </button>
+                )}
+              </div>
+
+              {confirmBaselineReset && (
+                <div
+                  className={`p-3 rounded-lg border space-y-2 text-xs ${
+                    isLight
+                      ? 'bg-amber-50 border-amber-200 text-amber-950'
+                      : 'bg-amber-950/35 border-amber-500/40 text-amber-100'
+                  }`}
+                >
+                  <p className="text-[11px] leading-relaxed">
+                    {isKo
+                      ? '이전에 수정 완료로 기록된 기준선 시각과 레지스트리·파일 상태 캐시를 모두 삭제합니다. 이후 스캔부터 과거 기록과 전체 상태를 처음부터 다시 검사합니다.'
+                      : 'This removes all saved post-fix cutoffs and registry/filesystem state cache entries so the next scan checks the entire system from scratch.'}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="settings-confirm-reset-and-rescan-btn"
+                      disabled={isResettingBaseline || Boolean(activeTaskLock)}
+                      onClick={() => void handleResetBaseline(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      <ScanSearch className="w-3.5 h-3.5" />
+                      <span>{isKo ? '초기화 후 전체 검사 시작' : 'Reset & Run Full Scan'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="settings-confirm-reset-baseline-btn"
+                      disabled={isResettingBaseline || Boolean(activeTaskLock)}
+                      onClick={() => void handleResetBaseline(false)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer disabled:opacity-50 ${
+                        isLight
+                          ? 'bg-white border-amber-300 text-amber-900 hover:bg-amber-100'
+                          : 'bg-white/5 border-amber-400/40 text-amber-100 hover:bg-white/10'
+                      }`}
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>{isKo ? '캐시만 초기화' : 'Reset Only'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="settings-cancel-reset-baseline-btn"
+                      disabled={isResettingBaseline}
+                      onClick={() => setConfirmBaselineReset(false)}
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer ${mutedText} hover:underline`}
+                    >
+                      {isKo ? '취소' : 'Cancel'}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}

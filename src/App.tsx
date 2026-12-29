@@ -31,14 +31,12 @@ import { hydrateRemediationBaselineFromDisk } from '@/services/remediationBaseli
 import { ALL_SCAN_DOMAIN_IDS } from '@/services/windowsAutoScanner';
 import { RotateCcw, Loader2 } from 'lucide-react';
 
-// Lazy Loaded One-Click Misc Fixes Module & Command Terminal
+// Lazy Loaded One-Click Misc Fixes Module
 const ExtraTab = React.lazy(() => import('@/tabs/ExtraTab'));
-const CommandTerminal = React.lazy(() => import('@/components/CommandTerminal'));
 
 const App: React.FC = () => {
   const {
     lang,
-    uiMode,
     activeTab,
     themeId,
     highContrast,
@@ -71,7 +69,6 @@ const App: React.FC = () => {
   
   const {
     executionLogs,
-    lastCommands,
     editionId,
     showRebootToast,
     setShowRebootToast,
@@ -774,13 +771,6 @@ ${exePath}
                 </MicroAppErrorBoundary>
               </React.Suspense>
             </div>
-            {uiMode === 'expert' && (
-              <div className={`pt-6 border-t border-white/5 opacity-60 hover:opacity-100 transition-opacity`}>
-                <React.Suspense fallback={null}>
-                  <CommandTerminal commands={lastCommands} />
-                </React.Suspense>
-              </div>
-            )}
           </div>
         </div>
       </main>

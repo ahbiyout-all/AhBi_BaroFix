@@ -52,12 +52,15 @@ import {
   DeliveryStorageMediaType,
   DeliveryTextTemplate,
   DeliveryTextTemplateKind,
+  HardwareSerialPartRow,
   advanceNumberIfMatches,
   applyBulkChecklistStatus,
   applyChecklistPreset,
   applyExcludedIdsToChecklist,
   applyScanReportToDeliveryDraft,
+  buildDeliveryExportFilename,
   buildDeliveryPdfFilename,
+  buildPartSerialRowsFromDeliveryData,
   clearDeliveryHistory,
   collectStorageDevicesForDelivery,
   computeDeliveryVerdict,
@@ -69,6 +72,7 @@ import {
   deleteCustomChecklistPreset,
   deleteDeliveryRecord,
   deleteDeliveryTextTemplate,
+  extractHardwarePartSerials,
   fillDefaultChecklistNotes,
   filterOutUsbStorageDevices,
   formatDeliveryCertificateHtml,
@@ -96,6 +100,7 @@ import {
   sortStorageDevicesOsFirst,
   toggleChecklistItemExcluded
 } from '@/services/deliveryInspectionService';
+import { syncShopFieldsToCustomTemplateStorage } from '@/services/printTemplateService';
 import { systemApi } from '@/services/systemApi';
 import {
   buildDeliveryServerPayload,
@@ -105,6 +110,7 @@ import {
 } from '@/services/reportServerService';
 import { ServerSyncModal } from '@/components/ServerSyncModal';
 import { DeliveryNumberingRulesModal } from '@/components/delivery/DeliveryNumberingRulesModal';
+import { CustomPrintTemplateModal } from '@/components/delivery/CustomPrintTemplateModal';
 import {
   SHOP_PROFILE_CHANGE_EVENT,
   ShopStampSignatureUploader,
@@ -134,11 +140,6 @@ const triggerTextDownload = (filename: string, content: string, mimeType: string
   }
 };
 
-const safeFilePart = (raw: string, fallback: string): string => {
-  const cleaned = raw.trim().replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40);
-  return cleaned || fallback;
-};
-
 const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
   lang,
   isLight,
@@ -157,6 +158,9 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
   const [storageDevices, setStorageDevices] = useState<DeliveryStorageDevice[]>([]);
   const [excludedUsbCount, setExcludedUsbCount] = useState(0);
   const [isDetectingStorage, setIsDetectingStorage] = useState(false);
+  const [extractedPartSerials, setExtractedPartSerials] = useState<HardwareSerialPartRow[]>([]);
+  const [boardSerial, setBoardSerial] = useState('');
+  const [isExtractingSerials, setIsExtractingSerials] = useState(false);
   const [checklist, setChecklist] = useState<DeliveryCheckItem[]>(() =>
     applyExcludedIdsToChecklist(createDefaultDeliveryChecklist(), loadExcludedChecklistItemIds())
   );
@@ -169,6 +173,7 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
   const [isScanning, setIsScanning] = useState(false);
   const [scanProgressPct, setScanProgressPct] = useState(0);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const noticeTimerRef = React.useRef<number | null>(null);
   const [confirmClearHistory, setConfirmClearHistory] = useState(false);
   const [customPresets, setCustomPresets] = useState<DeliveryChecklistPreset[]>(() =>
     listCustomChecklistPresets()
@@ -195,9 +200,16 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
     loadDeliveryNumberingRules()
   );
   const [showNumberingModal, setShowNumberingModal] = useState(false);
+  const [showTemplateModal, setShowTemplateModal] = useState(false);
 
   React.useEffect(() => {
     void systemApi.getAppEdition().then((ed) => setIsInstalledEdition(Boolean(ed?.isInstalledEdition)));
+    return () => {
+      if (noticeTimerRef.current !== null) {
+        window.clearTimeout(noticeTimerRef.current);
+        noticeTimerRef.current = null;
+      }
+    };
   }, []);
 
   React.useEffect(() => {
@@ -246,8 +258,12 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
     : 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/15 bg-white/5 hover:bg-white/10 text-slate-200 text-xs font-semibold cursor-pointer transition-colors disabled:opacity-45 disabled:cursor-not-allowed';
 
   const flashNotice = (kind: 'ok' | 'err', text: string) => {
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+    }
     setNotice({ kind, text });
-    window.setTimeout(() => {
+    noticeTimerRef.current = window.setTimeout(() => {
+      noticeTimerRef.current = null;
       setNotice((prev) => (prev?.text === text ? null : prev));
     }, 3500);
   };
@@ -255,10 +271,11 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
   const handleSaveShop = () => {
     const saved = saveShopProfile(shop);
     setShop(saved);
+    syncShopFieldsToCustomTemplateStorage(saved);
     emitShopProfileChange(saved);
     flashNotice(
       'ok',
-      isKo ? '판매점 기본 정보가 저장되었습니다.' : 'Shop profile saved for future reports.'
+      isKo ? '판매점 기본 정보가 저장되고 인쇄 템플릿에도 반영되었습니다.' : 'Shop profile saved and synced to print templates.'
     );
   };
 
@@ -480,6 +497,46 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
     );
   };
 
+  const handleExtractHardwareSerials = async () => {
+    if (isExtractingSerials) return;
+    setIsExtractingSerials(true);
+    try {
+      const hw = await extractHardwarePartSerials(targetDrive, isKo);
+      if (hw.parts.length > 0) {
+        setExtractedPartSerials(hw.parts);
+      }
+      if (hw.boardSerial || hw.biosSerial) {
+        setBoardSerial(hw.boardSerial || hw.biosSerial);
+      }
+      if (hw.storageDevices.length > 0) {
+        setStorageDevices(hw.storageDevices);
+        setExcludedUsbCount(hw.excludedUsbCount);
+        syncStorageDerivedFields(hw.storageDevices);
+      }
+      setSpecs((prev) => ({
+        ...prev,
+        ...(hw.specsPatch.cpuModel ? { cpuModel: hw.specsPatch.cpuModel } : {}),
+        ...(hw.specsPatch.boardModel ? { boardModel: hw.specsPatch.boardModel } : {}),
+        ...((hw.boardSerial || hw.biosSerial) ? { boardSerial: hw.boardSerial || hw.biosSerial } : {}),
+        ...(hw.specsPatch.biosVersion ? { biosVersion: hw.specsPatch.biosVersion } : {}),
+        ...(hw.specsPatch.ramSummary ? { ramSummary: hw.specsPatch.ramSummary } : {}),
+        ...(hw.specsPatch.gpuSummary ? { gpuSummary: hw.specsPatch.gpuSummary } : {}),
+        ...(hw.specsPatch.storageSummary ? { storageSummary: hw.specsPatch.storageSummary } : {})
+      }));
+      const serialHits = hw.parts.filter((p) => p.serialNo.trim().length > 0).length;
+      flashNotice(
+        'ok',
+        isKo
+          ? `부품 ${hw.parts.length}종 사양 · 시리얼 ${serialHits}건(보드·RAM·SSD)을 추출했습니다.`
+          : `Extracted ${hw.parts.length} specs and ${serialHits} hardware serial(s).`
+      );
+    } catch {
+      flashNotice('err', isKo ? '하드웨어 S/N 추출에 실패했습니다.' : 'Failed to extract hardware serials.');
+    } finally {
+      setIsExtractingSerials(false);
+    }
+  };
+
   const handleRunQuickDeliveryScan = async () => {
     if (isScanning) return;
     setIsScanning(true);
@@ -488,13 +545,13 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
       source: 'diagnostics',
       labelKo: '출고 검수 자동 진단 실행 중',
       labelEn: 'Running Delivery Inspection Scan',
-      detailKo: '사양 수집 및 8대 영역 이상 여부를 확인하고 있습니다.',
-      detailEn: 'Collecting PC specs and checking all 8 domains.',
+      detailKo: '사양·부품 S/N 수집 및 8대 영역 이상 여부를 확인하고 있습니다.',
+      detailEn: 'Collecting PC specs, S/Ns, and checking all 8 domains.',
       progress: 5,
       cancellable: false
     });
     try {
-      const [result, diskRes] = await Promise.all([
+      const [result, hwRes] = await Promise.all([
         runWindowsAutoScan(
           ALL_SCAN_DOMAIN_IDS,
           (prog) => {
@@ -517,20 +574,27 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
           undefined,
           targetDrive
         ),
-        collectStorageDevicesForDelivery(targetDrive)
+        extractHardwarePartSerials(targetDrive, isKo)
       ]);
       const applied = applyScanReportToDeliveryDraft(checklist, result);
       let nextSpecs = applied.specs;
       let nextChecklist = applied.checklist;
-      setExcludedUsbCount(diskRes.excludedUsbCount);
-      if (diskRes.devices.length > 0) {
-        setStorageDevices(diskRes.devices);
+      if (hwRes.parts.length > 0) {
+        setExtractedPartSerials(hwRes.parts);
+      }
+      const resolvedBoardSerial = hwRes.boardSerial || hwRes.biosSerial;
+      if (resolvedBoardSerial) {
+        setBoardSerial(resolvedBoardSerial);
+      }
+      setExcludedUsbCount(hwRes.excludedUsbCount);
+      if (hwRes.storageDevices.length > 0) {
+        setStorageDevices(hwRes.storageDevices);
         nextSpecs = {
-          ...applied.specs,
-          storageSummary: formatStorageSummaryLine(diskRes.devices, isKo)
+          ...nextSpecs,
+          storageSummary: formatStorageSummaryLine(hwRes.storageDevices, isKo)
         };
-        const osDisk = diskRes.devices.find((d) => d.isOsDisk);
-        const extraCount = diskRes.devices.filter((d) => !d.isOsDisk).length;
+        const osDisk = hwRes.storageDevices.find((d) => d.isOsDisk);
+        const extraCount = hwRes.storageDevices.filter((d) => !d.isOsDisk).length;
         if (osDisk) {
           nextChecklist = applied.checklist.map((item) =>
             item.id === 'hw_storage'
@@ -548,16 +612,22 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
           );
         }
       }
+      if (resolvedBoardSerial) {
+        nextSpecs = {
+          ...nextSpecs,
+          boardSerial: resolvedBoardSerial
+        };
+      }
       setSpecs(nextSpecs);
       setChecklist(nextChecklist);
       setLinkedScan(applied.linkedScan);
       flashNotice(
         'ok',
         isKo
-          ? `출고 검수 스캔(${result.overallHealthScore}/100점) 및 저장장치 ${diskRes.devices.length}개 감지를 반영했습니다.${
-              diskRes.excludedUsbCount > 0 ? ` (담당자용 USB ${diskRes.excludedUsbCount}개 제외)` : ''
+          ? `출고 검수 스캔(${result.overallHealthScore}/100점) 및 저장장치 ${hwRes.storageDevices.length}개·시리얼 감지를 반영했습니다.${
+              hwRes.excludedUsbCount > 0 ? ` (담당자용 USB ${hwRes.excludedUsbCount}개 제외)` : ''
             }`
-          : `Completed inspection scan (${result.overallHealthScore}/100) and detected ${diskRes.devices.length} drive(s).`
+          : `Completed inspection scan (${result.overallHealthScore}/100) and detected ${hwRes.storageDevices.length} drive(s).`
       );
     } catch {
       flashNotice(
@@ -828,6 +898,9 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
     });
     setSpecs(createDefaultDeliverySpecs());
     setStorageDevices([]);
+    setExtractedPartSerials([]);
+    setBoardSerial('');
+    setExcludedUsbCount(0);
     setChecklist(
       applyExcludedIdsToChecklist(createDefaultDeliveryChecklist(), loadExcludedChecklistItemIds())
     );
@@ -877,6 +950,9 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
     setOrder(rec.order);
     setSpecs(rec.specs);
     setStorageDevices(rec.storageDevices || []);
+    setExtractedPartSerials([]);
+    setBoardSerial(rec.specs?.boardSerial || '');
+    setExcludedUsbCount(0);
     setChecklist(rec.checklist);
     setLinkedScan(rec.linkedScan || null);
     setShowHistory(false);
@@ -902,14 +978,26 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
 
   const handleExportHtml = () => {
     const html = formatDeliveryCertificateHtml(buildCurrentPayload(), isKo);
-    const filename = `PC_Delivery_Report_${safeFilePart(order.certificateNo, 'certificate')}.html`;
+    const filename = buildDeliveryExportFilename(
+      order,
+      'html',
+      isKo,
+      { shopName: shop.shopName, format: 'A4' },
+      numberingRules.filenameRule
+    );
     triggerTextDownload(filename, html, 'text/html;charset=utf-8');
     flashNotice('ok', isKo ? '인쇄용 HTML 출고 검수서를 저장했습니다.' : 'Saved HTML certificate.');
   };
 
   const handleExportText = () => {
     const txt = formatDeliverySummaryText(buildCurrentPayload(), isKo);
-    const filename = `PC_Delivery_Summary_${safeFilePart(order.certificateNo, 'summary')}.txt`;
+    const filename = buildDeliveryExportFilename(
+      order,
+      'txt',
+      isKo,
+      { shopName: shop.shopName, format: 'A4' },
+      numberingRules.filenameRule
+    );
     triggerTextDownload(filename, txt, 'text/plain;charset=utf-8');
     flashNotice('ok', isKo ? '고객 전달용 요약 텍스트를 저장했습니다.' : 'Saved text summary.');
   };
@@ -980,7 +1068,12 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
     setIsExportingPdf(true);
     try {
       const html = formatDeliveryCertificateHtml(buildCurrentPayload(), isKo);
-      const filename = buildDeliveryPdfFilename(order, isKo);
+      const filename = buildDeliveryPdfFilename(
+        order,
+        isKo,
+        { shopName: shop.shopName, format: 'A4' },
+        numberingRules.filenameRule
+      );
       const result = await systemApi.exportHtmlToPdf(filename, html);
       if (result.canceled) {
         return;
@@ -1196,6 +1289,16 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
             >
               <Eye className="w-3.5 h-3.5" />
               <span>{isKo ? 'A4 미리보기' : 'A4 Preview'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowTemplateModal(true)}
+              data-testid="delivery-custom-template-button"
+              className={secondaryBtnClass}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-500" />
+              <span>{isKo ? '양식 · 영수증' : 'Templates & Receipt'}</span>
             </button>
 
             <button
@@ -1527,7 +1630,7 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
                 className={secondaryBtnClass}
               >
                 <Hash className="w-3 h-3" />
-                <span>{isKo ? '번호 규칙 설정' : 'Rules'}</span>
+                <span>{isKo ? '번호 · 파일명 규칙' : 'Rules'}</span>
               </button>
               <button
                 type="button"
@@ -1655,16 +1758,39 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
       {/* System Specifications Card */}
       <div className={`p-4 rounded-2xl border space-y-3 ${cardClass}`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-bold">
-            {isKo ? 'PC 주요 사양 (자동 스캔 연동 · 직접 수정 가능)' : 'PC Specifications (Auto-Filled & Editable)'}
-          </h3>
-          {linkedScan && (
-            <span className={`text-[11px] font-mono ${mutedText}`}>
-              {isKo
-                ? `연동 진단: ${linkedScan.overallHealthScore}/100점 (${linkedScan.timestamp})`
-                : `Linked Scan: ${linkedScan.overallHealthScore}/100 (${linkedScan.timestamp})`}
-            </span>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-sm font-bold">
+              {isKo ? 'PC 주요 사양 (자동 스캔 연동 · 직접 수정 가능)' : 'PC Specifications (Auto-Filled & Editable)'}
+            </h3>
+            {boardSerial && (
+              <span className={`text-[11px] font-mono ${mutedText}`}>
+                S/N: {boardSerial}
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {linkedScan && (
+              <span className={`text-[11px] font-mono ${mutedText}`}>
+                {isKo
+                  ? `연동 진단: ${linkedScan.overallHealthScore}/100점 (${linkedScan.timestamp})`
+                  : `Linked Scan: ${linkedScan.overallHealthScore}/100 (${linkedScan.timestamp})`}
+              </span>
+            )}
+            <button
+              type="button"
+              data-testid="delivery-extract-serials-btn"
+              disabled={isExtractingSerials}
+              onClick={() => void handleExtractHardwareSerials()}
+              className={secondaryBtnClass}
+            >
+              {isExtractingSerials ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="w-3.5 h-3.5" />
+              )}
+              <span>{isKo ? '사양·부품 S/N 자동 추출' : 'Extract Specs & S/N'}</span>
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
@@ -2834,7 +2960,12 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
                   {isKo ? 'A4 출고 검수 보고서 미리보기' : 'A4 Delivery Certificate Preview'}
                 </h3>
                 <p className={`text-[11px] truncate ${mutedText}`}>
-                  {buildDeliveryPdfFilename(order, isKo)}
+                  {buildDeliveryPdfFilename(
+                    order,
+                    isKo,
+                    { shopName: shop.shopName, format: 'A4' },
+                    numberingRules.filenameRule
+                  )}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-1.5 shrink-0">
@@ -2908,7 +3039,36 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
         isLight={isLight}
         isKo={isKo}
         rules={numberingRules}
+        sampleContext={{
+          shopName: shop.shopName,
+          customerName: order.customerName,
+          certificateNo: order.certificateNo,
+          orderNo: order.orderNo,
+          tag: order.serialOrTag,
+          inspectionDate: order.inspectionDate
+        }}
         onSaved={handleNumberingRulesSaved}
+      />
+
+      <CustomPrintTemplateModal
+        isOpen={showTemplateModal}
+        onClose={() => setShowTemplateModal(false)}
+        isLight={isLight}
+        isKo={isKo}
+        initialDocType="delivery"
+        seedCustomer={{
+          customerName: order.customerName,
+          customerPhone: order.customerPhone,
+          pcTag: order.serialOrTag || order.orderNo
+        }}
+        seedSerials={
+          extractedPartSerials.length > 0
+            ? extractedPartSerials
+            : buildPartSerialRowsFromDeliveryData(specs, sortedStorageDevices, {
+                isKo,
+                boardSerial
+              })
+        }
       />
     </div>
   );

@@ -6,7 +6,7 @@ import { escapePsString } from '@/services/powerShellCommands';
 import {
   getAffectedDomainsForFix,
   hydrateRemediationBaselineFromDisk,
-  recordPostRebootBaselineCutoff
+  recordPostRebootBaselineCutoffAndPersist
 } from '@/services/remediationBaselineService';
 
 export const REBOOT_RESUME_STORAGE_KEY = 'ahbi_barofix_reboot_resume_v1';
@@ -679,7 +679,7 @@ export const detectAndConsumeRebootResumeSession = async (): Promise<RebootResum
       coveredDomains.add(bi.domain);
     }
   });
-  recordPostRebootBaselineCutoff(succeededFixKeys, Array.from(coveredDomains), resumedAtIso);
+  await recordPostRebootBaselineCutoffAndPersist(succeededFixKeys, Array.from(coveredDomains), resumedAtIso);
 
   const resumedSession: RebootResumeSession = {
     ...session,

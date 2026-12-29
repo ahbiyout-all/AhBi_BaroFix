@@ -24,6 +24,7 @@ export interface ExtendedLogScanBundle {
   checks: ScanCheckDetail[];
   issues: ScanIssue[];
   diagnosticEvents: ExtractedDiagnosticEvent[];
+  historicalExcludedCount?: number;
 }
 
 export const sanitizeWinDrivePrefix = (rawDrive?: string): string => {
@@ -723,26 +724,36 @@ const buildLiveExtendedScript = (
       return `
 $ErrorActionPreference = 'SilentlyContinue'
 ${cutoffLine}
+$extExcluded = 0
 $since = (Get-Date).AddDays(-30)
 if ($cutoff -and $cutoff -gt $since) { $since = $cutoff }
 $setupFail = 0; $setupSample = ''
 try {
-  $se = @(Get-WinEvent -FilterHashtable @{ LogName='Setup'; Id=3,4; StartTime=$since } -MaxEvents 20)
+  $seAll = @(Get-WinEvent -FilterHashtable @{ LogName='Setup'; Id=3,4; StartTime=(Get-Date).AddDays(-30) } -MaxEvents 20)
+  if ($cutoff) {
+    $extExcluded += @($seAll | Where-Object { $_.TimeCreated -le $cutoff }).Count
+    $se = @($seAll | Where-Object { $_.TimeCreated -gt $cutoff })
+  } else { $se = $seAll }
   $setupFail = $se.Count
   if ($setupFail -gt 0) { $setupSample = ($se[0].Message -replace '\\s+',' ').Trim() }
 } catch {}
 $setupActErr = 0; $setupActSample = ''
 foreach ($p in @("$env:SystemDrive\\\`$WINDOWS.~BT\\Sources\\Panther\\setupact.log", "$env:WINDIR\\Panther\\setupact.log")) {
   if (Test-Path $p) {
-    $hits = @(Get-Content $p -Tail 250 | Where-Object { $_ -match ',\\s*Error\\s+' })
-    $setupActErr += $hits.Count
-    if (-not $setupActSample -and $hits.Count -gt 0) { $setupActSample = $hits[-1] }
+    $pf = Get-Item $p -ErrorAction SilentlyContinue
+    if ($cutoff -and $pf -and $pf.LastWriteTime -le $cutoff) { $extExcluded += 1 }
+    else {
+      $hits = @(Get-Content $p -Tail 250 | Where-Object { $_ -match ',\\s*Error\\s+' })
+      $setupActErr += $hits.Count
+      if (-not $setupActSample -and $hits.Count -gt 0) { $setupActSample = $hits[-1] }
+    }
   }
 }
 $compatBlockers = @()
 foreach ($dir in @("$env:SystemDrive\\\`$WINDOWS.~BT\\Sources\\Panther", "$env:WINDIR\\Panther")) {
   if (Test-Path $dir) {
     Get-ChildItem $dir -Filter 'CompatData*.xml' -File | Sort-Object LastWriteTime -Descending | Select-Object -First 3 | ForEach-Object {
+      if ($cutoff -and $_.LastWriteTime -le $cutoff) { $extExcluded += 1; return }
       $xml = Get-Content $_.FullName -Raw
       $ms = [regex]::Matches($xml, '<(?:Program|DriverPackage|Device)\\b([^>]*)>', 'IgnoreCase')
       foreach ($m in $ms) {
@@ -758,9 +769,13 @@ foreach ($dir in @("$env:SystemDrive\\\`$WINDOWS.~BT\\Sources\\Panther", "$env:W
 $blueBoxErr = 0; $blueBoxSample = ''
 $bbPath = "$env:WINDIR\\Logs\\MoSetup\\BlueBox.log"
 if (Test-Path $bbPath) {
-  $bh = @(Get-Content $bbPath -Tail 200 | Where-Object { $_ -match '\\b(?:Error|Failed)\\b|hr=0x[8c]' })
-  $blueBoxErr = $bh.Count
-  if ($blueBoxErr -gt 0) { $blueBoxSample = $bh[-1] }
+  $bbf = Get-Item $bbPath -ErrorAction SilentlyContinue
+  if ($cutoff -and $bbf -and $bbf.LastWriteTime -le $cutoff) { $extExcluded += 1 }
+  else {
+    $bh = @(Get-Content $bbPath -Tail 200 | Where-Object { $_ -match '\\b(?:Error|Failed)\\b|hr=0x[8c]' })
+    $blueBoxErr = $bh.Count
+    if ($blueBoxErr -gt 0) { $blueBoxSample = $bh[-1] }
+  }
 }
 $wuEtlCount = 0; $wuEtlMb = 0
 $wuLogDir = "$env:WINDIR\\Logs\\WindowsUpdate"
@@ -772,7 +787,11 @@ if (Test-Path $wuLogDir) {
 $repEvtErr = 0
 $repEvtPath = "$env:WINDIR\\SoftwareDistribution\\ReportingEvents.log"
 if (Test-Path $repEvtPath) {
-  $repEvtErr = @(Get-Content $repEvtPath -Tail 150 | Where-Object { $_ -match 'Failure|0x800[0-9a-f]{5}' }).Count
+  $ref = Get-Item $repEvtPath -ErrorAction SilentlyContinue
+  if ($cutoff -and $ref -and $ref.LastWriteTime -le $cutoff) { $extExcluded += 1 }
+  else {
+    $repEvtErr = @(Get-Content $repEvtPath -Tail 150 | Where-Object { $_ -match 'Failure|0x800[0-9a-f]{5}' }).Count
+  }
 }
 $bitsErr = 0; $bitsSample = ''
 try {
@@ -786,21 +805,27 @@ try {
   compatBlockers = @($compatBlockers | Select-Object -Unique);
   blueBoxErr = $blueBoxErr; blueBoxSample = $blueBoxSample.Substring(0,[math]::Min(140,$blueBoxSample.Length));
   wuEtlCount = $wuEtlCount; wuEtlMb = $wuEtlMb; repEvtErr = $repEvtErr;
-  bitsErr = $bitsErr; bitsSample = $bitsSample.Substring(0,[math]::Min(140,$bitsSample.Length))
+  bitsErr = $bitsErr; bitsSample = $bitsSample.Substring(0,[math]::Min(140,$bitsSample.Length));
+  extExcluded = $extExcluded
 } | ConvertTo-Json -Compress -Depth 3
 `;
     case 'network_dns':
       return `
 $ErrorActionPreference = 'SilentlyContinue'
 ${cutoffLine}
+$extExcluded = 0
 $since = (Get-Date).AddDays(-14)
 if ($cutoff -and $cutoff -gt $since) { $since = $cutoff }
 $nsErr = 0; $nsSample = ''
 $nsPath = "$env:WINDIR\\debug\\NetSetup.LOG"
 if (Test-Path $nsPath) {
-  $nh = @(Get-Content $nsPath -Tail 220 | Where-Object { $_ -notmatch 'NetpGetComputerObjectDn|successfully' -and -not ($_ -match '\\bstatus\\s*[:=]\\s*(?:0x0+|0)\\b' -and $_ -notmatch '(?:failed|error)') -and $_ -match '(?:failed|error|0x[1-9a-f][0-9a-f]{2,7})' })
-  $nsErr = $nh.Count
-  if ($nsErr -gt 0) { $nsSample = $nh[-1] }
+  $nsf = Get-Item $nsPath -ErrorAction SilentlyContinue
+  if ($cutoff -and $nsf -and $nsf.LastWriteTime -le $cutoff) { $extExcluded += 1 }
+  else {
+    $nh = @(Get-Content $nsPath -Tail 220 | Where-Object { $_ -notmatch 'NetpGetComputerObjectDn|successfully' -and -not ($_ -match '\\bstatus\\s*[:=]\\s*(?:0x0+|0)\\b' -and $_ -notmatch '(?:failed|error)') -and $_ -match '(?:failed|error|0x[1-9a-f][0-9a-f]{2,7})' })
+    $nsErr = $nh.Count
+    if ($nsErr -gt 0) { $nsSample = $nh[-1] }
+  }
 }
 $wlanErr = 0; $wlanSample = ''
 try {
@@ -810,21 +835,27 @@ try {
 } catch {}
 @{
   nsErr = $nsErr; nsSample = $nsSample.Substring(0,[math]::Min(140,$nsSample.Length));
-  wlanErr = $wlanErr; wlanSample = $wlanSample.Substring(0,[math]::Min(140,$wlanSample.Length))
+  wlanErr = $wlanErr; wlanSample = $wlanSample.Substring(0,[math]::Min(140,$wlanSample.Length));
+  extExcluded = $extExcluded
 } | ConvertTo-Json -Compress -Depth 3
 `;
     case 'bsod_driver':
       return `
 $ErrorActionPreference = 'SilentlyContinue'
 ${cutoffLine}
+$extExcluded = 0
 $since = (Get-Date).AddDays(-30)
 if ($cutoff -and $cutoff -gt $since) { $since = $cutoff }
 $ntbtCount = 0; $ntbtDrivers = @()
 $nbPath = "$env:WINDIR\\ntbtlog.txt"
 if (Test-Path $nbPath) {
-  $hits = @(Get-Content $nbPath -Tail 400 | Where-Object { $_ -match 'BOOTLOG_NOT_LOADED' })
-  $ntbtCount = $hits.Count
-  $ntbtDrivers = @($hits | ForEach-Object { ($_ -replace '^.*BOOTLOG_NOT_LOADED\\s+','').Trim() } | Select-Object -Unique -First 4)
+  $nbf = Get-Item $nbPath -ErrorAction SilentlyContinue
+  if ($cutoff -and $nbf -and $nbf.LastWriteTime -le $cutoff) { $extExcluded += 1 }
+  else {
+    $hits = @(Get-Content $nbPath -Tail 400 | Where-Object { $_ -match 'BOOTLOG_NOT_LOADED' })
+    $ntbtCount = $hits.Count
+    $ntbtDrivers = @($hits | ForEach-Object { ($_ -replace '^.*BOOTLOG_NOT_LOADED\\s+','').Trim() } | Select-Object -Unique -First 4)
+  }
 }
 $ciErr = 0; $ciSample = ''
 try {
@@ -834,20 +865,26 @@ try {
 } catch {}
 @{
   ntbtCount = $ntbtCount; ntbtDrivers = $ntbtDrivers;
-  ciErr = $ciErr; ciSample = $ciSample.Substring(0,[math]::Min(140,$ciSample.Length))
+  ciErr = $ciErr; ciSample = $ciSample.Substring(0,[math]::Min(140,$ciSample.Length));
+  extExcluded = $extExcluded
 } | ConvertTo-Json -Compress -Depth 3
 `;
     case 'apps_runtime':
       return `
 $ErrorActionPreference = 'SilentlyContinue'
 ${cutoffLine}
+$extExcluded = 0
 $since = (Get-Date).AddDays(-14)
 if ($cutoff -and $cutoff -gt $since) { $since = $cutoff }
 $werFiles = 0; $werTopApp = ''; $werTopMod = ''; $werTopCode = ''; $werTopCount = 0
 $appCounts = @{}
 $werRoot = "$env:ProgramData\\Microsoft\\Windows\\WER\\ReportArchive"
 if (Test-Path $werRoot) {
-  $reports = @(Get-ChildItem $werRoot -Recurse -Filter 'Report.wer' -File | Sort-Object LastWriteTime -Descending | Select-Object -First 20)
+  $reportsAll = @(Get-ChildItem $werRoot -Recurse -Filter 'Report.wer' -File | Sort-Object LastWriteTime -Descending | Select-Object -First 20)
+  if ($cutoff) {
+    $extExcluded += @($reportsAll | Where-Object { $_.LastWriteTime -le $cutoff }).Count
+    $reports = @($reportsAll | Where-Object { $_.LastWriteTime -gt $cutoff })
+  } else { $reports = $reportsAll }
   $werFiles = $reports.Count
   foreach ($rf in $reports) {
     $txt = Get-Content $rf.FullName -TotalCount 90
@@ -876,35 +913,45 @@ try {
 } catch {}
 @{
   werFiles = $werFiles; werTopApp = $werTopApp; werTopMod = $werTopMod; werTopCode = $werTopCode; werTopCount = $werTopCount;
-  relCrash = $relCrash; relHang = $relHang; relSample = $relSample
+  relCrash = $relCrash; relHang = $relHang; relSample = $relSample;
+  extExcluded = $extExcluded
 } | ConvertTo-Json -Compress -Depth 3
 `;
     case 'integrity_disk':
       return `
 $ErrorActionPreference = 'SilentlyContinue'
 ${cutoffLine}
+$extExcluded = 0
 $since = (Get-Date).AddDays(-30)
 if ($cutoff -and $cutoff -gt $since) { $since = $cutoff }
 $srtErr = 0; $srtCause = ''
 $srtPath = "$env:WINDIR\\System32\\LogFiles\\Srt\\SrtTrail.txt"
 if (Test-Path $srtPath) {
-  $st = Get-Content $srtPath -Tail 250
-  foreach ($ln in $st) {
-    if ($ln -match '(?:Root cause found|근본 원인 발견)\\s*[:：]\\s*(.*)$') {
-      $srtErr += 1
-      if (-not $srtCause -and $Matches[1]) { $srtCause = $Matches[1].Trim() }
-    } elseif ($ln -match '(?:Error code|오류 코드)\\s*=\\s*(0x[0-9a-fA-F]+)' -and $Matches[1] -notmatch '^0x0+$') {
-      $srtErr += 1
-      if (-not $srtCause) { $srtCause = "Error code $($Matches[1])" }
+  $srtf = Get-Item $srtPath -ErrorAction SilentlyContinue
+  if ($cutoff -and $srtf -and $srtf.LastWriteTime -le $cutoff) { $extExcluded += 1 }
+  else {
+    $st = Get-Content $srtPath -Tail 250
+    foreach ($ln in $st) {
+      if ($ln -match '(?:Root cause found|근본 원인 발견)\\s*[:：]\\s*(.*)$') {
+        $srtErr += 1
+        if (-not $srtCause -and $Matches[1]) { $srtCause = $Matches[1].Trim() }
+      } elseif ($ln -match '(?:Error code|오류 코드)\\s*=\\s*(0x[0-9a-fA-F]+)' -and $Matches[1] -notmatch '^0x0+$') {
+        $srtErr += 1
+        if (-not $srtCause) { $srtCause = "Error code $($Matches[1])" }
+      }
     }
   }
 }
 $dismErr = 0; $dismSample = ''
 $dismPath = "$env:WINDIR\\Logs\\DISM\\dism.log"
 if (Test-Path $dismPath) {
-  $dh = @(Get-Content $dismPath -Tail 250 | Where-Object { $_ -match '\\bError\\b' -and $_ -notmatch 'HRESULT=0x0+\\b|Error:\\s*0\\b' -and $_ -match ',\\s*Error\\s+|0x800[0-9a-fA-F]{5}' })
-  $dismErr = $dh.Count
-  if ($dismErr -gt 0) { $dismSample = $dh[-1] }
+  $dismf = Get-Item $dismPath -ErrorAction SilentlyContinue
+  if ($cutoff -and $dismf -and $dismf.LastWriteTime -le $cutoff) { $extExcluded += 1 }
+  else {
+    $dh = @(Get-Content $dismPath -Tail 250 | Where-Object { $_ -match '\\bError\\b' -and $_ -notmatch 'HRESULT=0x0+\\b|Error:\\s*0\\b' -and $_ -match ',\\s*Error\\s+|0x800[0-9a-fA-F]{5}' })
+    $dismErr = $dh.Count
+    if ($dismErr -gt 0) { $dismSample = $dh[-1] }
+  }
 }
 $kbErr = 0; $kbSample = ''
 try {
@@ -922,12 +969,15 @@ try {
   srtErr = $srtErr; srtCause = $srtCause.Substring(0,[math]::Min(120,$srtCause.Length));
   dismErr = $dismErr; dismSample = $dismSample.Substring(0,[math]::Min(140,$dismSample.Length));
   kbErr = $kbErr; kbSample = $kbSample.Substring(0,[math]::Min(140,$kbSample.Length));
-  chkErr = $chkErr; chkSample = $chkSample.Substring(0,[math]::Min(140,$chkSample.Length))
+  chkErr = $chkErr; chkSample = $chkSample.Substring(0,[math]::Min(140,$chkSample.Length));
+  extExcluded = $extExcluded
 } | ConvertTo-Json -Compress -Depth 3
 `;
     case 'perf_power':
       return `
 $ErrorActionPreference = 'SilentlyContinue'
+${cutoffLine}
+$extExcluded = 0
 $srumMb = 0; $srumExists = $false
 $srumPath = "$env:WINDIR\\System32\\sru\\SRUDB.dat"
 if (Test-Path $srumPath) {
@@ -945,6 +995,8 @@ $candidates = @(
 )
 foreach ($c in $candidates) {
   if (Test-Path $c.p) {
+    $cf = Get-Item $c.p -ErrorAction SilentlyContinue
+    if ($cutoff -and $cf -and $cf.LastWriteTime -le $cutoff -and $c.k -ne 'battery') { $extExcluded += 1; continue }
     $foundReports += $c.k
     $raw = Get-Content $c.p -Raw
     if ($c.k -eq 'energy') {
@@ -967,7 +1019,8 @@ foreach ($c in $candidates) {
   srumExists = $srumExists; srumMb = $srumMb;
   energyErr = $energyErr; energyWarn = $energyWarn;
   batHealth = $batHealth; sleepRed = $sleepRed;
-  foundReports = @($foundReports | Select-Object -Unique)
+  foundReports = @($foundReports | Select-Object -Unique);
+  extExcluded = $extExcluded
 } | ConvertTo-Json -Compress -Depth 3
 `;
     case 'peripherals_audio':
@@ -1027,8 +1080,12 @@ try {
   }
 };
 
-const buildOfflineExtendedScript = (domain: ScanDomainId, safeDrive: string): string => {
-  const drvExpr = `$drv = "${safeDrive}"`;
+const buildOfflineExtendedScript = (
+  domain: ScanDomainId,
+  safeDrive: string,
+  baselineCutoffIso?: string | null
+): string => {
+  const drvExpr = `$drv = "${safeDrive}"\n${psCutoffPrelude('$cutoff', baselineCutoffIso)}\n$extExcluded = 0`;
   switch (domain) {
     case 'update_store':
       return `
@@ -1037,22 +1094,28 @@ ${drvExpr}
 $setupFail = 0; $setupSample = ''
 $sePath = "$drv\\Windows\\System32\\winevt\\Logs\\Setup.evtx"
 if (Test-Path $sePath) {
-  $se = @(Get-WinEvent -Path $sePath -MaxEvents 120 | Where-Object { $_.Id -in 3,4 })
+  $seAll = @(Get-WinEvent -Path $sePath -MaxEvents 120 | Where-Object { $_.Id -in 3,4 })
+  if ($cutoff) { $extExcluded += @($seAll | Where-Object { $_.TimeCreated -le $cutoff }).Count; $se = @($seAll | Where-Object { $_.TimeCreated -gt $cutoff }) } else { $se = $seAll }
   $setupFail = $se.Count
   if ($setupFail -gt 0) { $setupSample = ($se[0].Message -replace '\\s+',' ').Trim() }
 }
 $setupActErr = 0; $setupActSample = ''
 foreach ($p in @((Join-Path $drv '$WINDOWS.~BT\\Sources\\Panther\\setupact.log'), "$drv\\Windows\\Panther\\setupact.log")) {
   if (Test-Path $p) {
-    $hits = @(Get-Content $p -Tail 250 | Where-Object { $_ -match ',\\s*Error\\s+' })
-    $setupActErr += $hits.Count
-    if (-not $setupActSample -and $hits.Count -gt 0) { $setupActSample = $hits[-1] }
+    $pf = Get-Item $p -ErrorAction SilentlyContinue
+    if ($cutoff -and $pf -and $pf.LastWriteTime -le $cutoff) { $extExcluded += 1 }
+    else {
+      $hits = @(Get-Content $p -Tail 250 | Where-Object { $_ -match ',\\s*Error\\s+' })
+      $setupActErr += $hits.Count
+      if (-not $setupActSample -and $hits.Count -gt 0) { $setupActSample = $hits[-1] }
+    }
   }
 }
 $compatBlockers = @()
 foreach ($dir in @((Join-Path $drv '$WINDOWS.~BT\\Sources\\Panther'), "$drv\\Windows\\Panther")) {
   if (Test-Path $dir) {
     Get-ChildItem $dir -Filter 'CompatData*.xml' -File | Sort-Object LastWriteTime -Descending | Select-Object -First 3 | ForEach-Object {
+      if ($cutoff -and $_.LastWriteTime -le $cutoff) { $extExcluded += 1; return }
       $xml = Get-Content $_.FullName -Raw
       $ms = [regex]::Matches($xml, '<(?:Program|DriverPackage|Device)\\b([^>]*)>', 'IgnoreCase')
       foreach ($m in $ms) {
@@ -1068,9 +1131,13 @@ foreach ($dir in @((Join-Path $drv '$WINDOWS.~BT\\Sources\\Panther'), "$drv\\Win
 $blueBoxErr = 0; $blueBoxSample = ''
 $bbPath = "$drv\\Windows\\Logs\\MoSetup\\BlueBox.log"
 if (Test-Path $bbPath) {
-  $bh = @(Get-Content $bbPath -Tail 200 | Where-Object { $_ -match '\\b(?:Error|Failed)\\b|hr=0x[8c]' })
-  $blueBoxErr = $bh.Count
-  if ($blueBoxErr -gt 0) { $blueBoxSample = $bh[-1] }
+  $bbf = Get-Item $bbPath -ErrorAction SilentlyContinue
+  if ($cutoff -and $bbf -and $bbf.LastWriteTime -le $cutoff) { $extExcluded += 1 }
+  else {
+    $bh = @(Get-Content $bbPath -Tail 200 | Where-Object { $_ -match '\\b(?:Error|Failed)\\b|hr=0x[8c]' })
+    $blueBoxErr = $bh.Count
+    if ($blueBoxErr -gt 0) { $blueBoxSample = $bh[-1] }
+  }
 }
 $wuEtlCount = 0; $wuEtlMb = 0
 $wuLogDir = "$drv\\Windows\\Logs\\WindowsUpdate"
@@ -1082,12 +1149,17 @@ if (Test-Path $wuLogDir) {
 $repEvtErr = 0
 $repEvtPath = "$drv\\Windows\\SoftwareDistribution\\ReportingEvents.log"
 if (Test-Path $repEvtPath) {
-  $repEvtErr = @(Get-Content $repEvtPath -Tail 150 | Where-Object { $_ -match 'Failure|0x800[0-9a-f]{5}' }).Count
+  $ref = Get-Item $repEvtPath -ErrorAction SilentlyContinue
+  if ($cutoff -and $ref -and $ref.LastWriteTime -le $cutoff) { $extExcluded += 1 }
+  else {
+    $repEvtErr = @(Get-Content $repEvtPath -Tail 150 | Where-Object { $_ -match 'Failure|0x800[0-9a-f]{5}' }).Count
+  }
 }
 $bitsErr = 0; $bitsSample = ''
 $bPath = "$drv\\Windows\\System32\\winevt\\Logs\\Microsoft-Windows-Bits-Client%4Operational.evtx"
 if (Test-Path $bPath) {
-  $be = @(Get-WinEvent -Path $bPath -MaxEvents 120 | Where-Object { $_.Level -in 1,2 })
+  $beAll = @(Get-WinEvent -Path $bPath -MaxEvents 120 | Where-Object { $_.Level -in 1,2 })
+  if ($cutoff) { $extExcluded += @($beAll | Where-Object { $_.TimeCreated -le $cutoff }).Count; $be = @($beAll | Where-Object { $_.TimeCreated -gt $cutoff }) } else { $be = $beAll }
   $bitsErr = $be.Count
   if ($bitsErr -gt 0) { $bitsSample = ($be[0].Message -replace '\\s+',' ').Trim() }
 }
@@ -1097,7 +1169,8 @@ if (Test-Path $bPath) {
   compatBlockers = @($compatBlockers | Select-Object -Unique);
   blueBoxErr = $blueBoxErr; blueBoxSample = $blueBoxSample.Substring(0,[math]::Min(140,$blueBoxSample.Length));
   wuEtlCount = $wuEtlCount; wuEtlMb = $wuEtlMb; repEvtErr = $repEvtErr;
-  bitsErr = $bitsErr; bitsSample = $bitsSample.Substring(0,[math]::Min(140,$bitsSample.Length))
+  bitsErr = $bitsErr; bitsSample = $bitsSample.Substring(0,[math]::Min(140,$bitsSample.Length));
+  extExcluded = $extExcluded
 } | ConvertTo-Json -Compress -Depth 3
 `;
     case 'network_dns':
@@ -1107,20 +1180,26 @@ ${drvExpr}
 $nsErr = 0; $nsSample = ''
 $nsPath = "$drv\\Windows\\debug\\NetSetup.LOG"
 if (Test-Path $nsPath) {
-  $nh = @(Get-Content $nsPath -Tail 220 | Where-Object { $_ -notmatch 'NetpGetComputerObjectDn|successfully' -and -not ($_ -match '\\bstatus\\s*[:=]\\s*(?:0x0+|0)\\b' -and $_ -notmatch '(?:failed|error)') -and $_ -match '(?:failed|error|0x[1-9a-f][0-9a-f]{2,7})' })
-  $nsErr = $nh.Count
-  if ($nsErr -gt 0) { $nsSample = $nh[-1] }
+  $nsf = Get-Item $nsPath -ErrorAction SilentlyContinue
+  if ($cutoff -and $nsf -and $nsf.LastWriteTime -le $cutoff) { $extExcluded += 1 }
+  else {
+    $nh = @(Get-Content $nsPath -Tail 220 | Where-Object { $_ -notmatch 'NetpGetComputerObjectDn|successfully' -and -not ($_ -match '\\bstatus\\s*[:=]\\s*(?:0x0+|0)\\b' -and $_ -notmatch '(?:failed|error)') -and $_ -match '(?:failed|error|0x[1-9a-f][0-9a-f]{2,7})' })
+    $nsErr = $nh.Count
+    if ($nsErr -gt 0) { $nsSample = $nh[-1] }
+  }
 }
 $wlanErr = 0; $wlanSample = ''
 $wPath = "$drv\\Windows\\System32\\winevt\\Logs\\Microsoft-Windows-WLAN-AutoConfig%4Operational.evtx"
 if (Test-Path $wPath) {
-  $we = @(Get-WinEvent -Path $wPath -MaxEvents 120 | Where-Object { $_.Level -in 1,2 })
+  $weAll = @(Get-WinEvent -Path $wPath -MaxEvents 120 | Where-Object { $_.Level -in 1,2 })
+  if ($cutoff) { $extExcluded += @($weAll | Where-Object { $_.TimeCreated -le $cutoff }).Count; $we = @($weAll | Where-Object { $_.TimeCreated -gt $cutoff }) } else { $we = $weAll }
   $wlanErr = $we.Count
   if ($wlanErr -gt 0) { $wlanSample = ($we[0].Message -replace '\\s+',' ').Trim() }
 }
 @{
   nsErr = $nsErr; nsSample = $nsSample.Substring(0,[math]::Min(140,$nsSample.Length));
-  wlanErr = $wlanErr; wlanSample = $wlanSample.Substring(0,[math]::Min(140,$wlanSample.Length))
+  wlanErr = $wlanErr; wlanSample = $wlanSample.Substring(0,[math]::Min(140,$wlanSample.Length));
+  extExcluded = $extExcluded
 } | ConvertTo-Json -Compress -Depth 3
 `;
     case 'bsod_driver':
@@ -1130,20 +1209,26 @@ ${drvExpr}
 $ntbtCount = 0; $ntbtDrivers = @()
 $nbPath = "$drv\\Windows\\ntbtlog.txt"
 if (Test-Path $nbPath) {
-  $hits = @(Get-Content $nbPath -Tail 400 | Where-Object { $_ -match 'BOOTLOG_NOT_LOADED' })
-  $ntbtCount = $hits.Count
-  $ntbtDrivers = @($hits | ForEach-Object { ($_ -replace '^.*BOOTLOG_NOT_LOADED\\s+','').Trim() } | Select-Object -Unique -First 4)
+  $nbf = Get-Item $nbPath -ErrorAction SilentlyContinue
+  if ($cutoff -and $nbf -and $nbf.LastWriteTime -le $cutoff) { $extExcluded += 1 }
+  else {
+    $hits = @(Get-Content $nbPath -Tail 400 | Where-Object { $_ -match 'BOOTLOG_NOT_LOADED' })
+    $ntbtCount = $hits.Count
+    $ntbtDrivers = @($hits | ForEach-Object { ($_ -replace '^.*BOOTLOG_NOT_LOADED\\s+','').Trim() } | Select-Object -Unique -First 4)
+  }
 }
 $ciErr = 0; $ciSample = ''
 $ciPath = "$drv\\Windows\\System32\\winevt\\Logs\\Microsoft-Windows-CodeIntegrity%4Operational.evtx"
 if (Test-Path $ciPath) {
-  $ce = @(Get-WinEvent -Path $ciPath -MaxEvents 120 | Where-Object { $_.Level -in 1,2 })
+  $ceAll = @(Get-WinEvent -Path $ciPath -MaxEvents 120 | Where-Object { $_.Level -in 1,2 })
+  if ($cutoff) { $extExcluded += @($ceAll | Where-Object { $_.TimeCreated -le $cutoff }).Count; $ce = @($ceAll | Where-Object { $_.TimeCreated -gt $cutoff }) } else { $ce = $ceAll }
   $ciErr = $ce.Count
   if ($ciErr -gt 0) { $ciSample = ($ce[0].Message -replace '\\s+',' ').Trim() }
 }
 @{
   ntbtCount = $ntbtCount; ntbtDrivers = $ntbtDrivers;
-  ciErr = $ciErr; ciSample = $ciSample.Substring(0,[math]::Min(140,$ciSample.Length))
+  ciErr = $ciErr; ciSample = $ciSample.Substring(0,[math]::Min(140,$ciSample.Length));
+  extExcluded = $extExcluded
 } | ConvertTo-Json -Compress -Depth 3
 `;
     case 'apps_runtime':
@@ -1154,7 +1239,8 @@ $werFiles = 0; $werTopApp = ''; $werTopMod = ''; $werTopCode = ''; $werTopCount 
 $appCounts = @{}
 $werRoot = "$drv\\ProgramData\\Microsoft\\Windows\\WER\\ReportArchive"
 if (Test-Path $werRoot) {
-  $reports = @(Get-ChildItem $werRoot -Recurse -Filter 'Report.wer' -File | Sort-Object LastWriteTime -Descending | Select-Object -First 20)
+  $reportsAll = @(Get-ChildItem $werRoot -Recurse -Filter 'Report.wer' -File | Sort-Object LastWriteTime -Descending | Select-Object -First 20)
+  if ($cutoff) { $extExcluded += @($reportsAll | Where-Object { $_.LastWriteTime -le $cutoff }).Count; $reports = @($reportsAll | Where-Object { $_.LastWriteTime -gt $cutoff }) } else { $reports = $reportsAll }
   $werFiles = $reports.Count
   foreach ($rf in $reports) {
     $txt = Get-Content $rf.FullName -TotalCount 90
@@ -1175,7 +1261,8 @@ if (Test-Path $werRoot) {
 }
 @{
   werFiles = $werFiles; werTopApp = $werTopApp; werTopMod = $werTopMod; werTopCode = $werTopCode; werTopCount = $werTopCount;
-  offlineUnavailableRel = $true; relCrash = 0; relHang = 0; relSample = ''
+  offlineUnavailableRel = $true; relCrash = 0; relHang = 0; relSample = '';
+  extExcluded = $extExcluded
 } | ConvertTo-Json -Compress -Depth 3
 `;
     case 'integrity_disk':
@@ -1185,35 +1272,45 @@ ${drvExpr}
 $srtErr = 0; $srtCause = ''
 $srtPath = "$drv\\Windows\\System32\\LogFiles\\Srt\\SrtTrail.txt"
 if (Test-Path $srtPath) {
-  $st = Get-Content $srtPath -Tail 250
-  foreach ($ln in $st) {
-    if ($ln -match '(?:Root cause found|근본 원인 발견)\\s*[:：]\\s*(.*)$') {
-      $srtErr += 1
-      if (-not $srtCause -and $Matches[1]) { $srtCause = $Matches[1].Trim() }
-    } elseif ($ln -match '(?:Error code|오류 코드)\\s*=\\s*(0x[0-9a-fA-F]+)' -and $Matches[1] -notmatch '^0x0+$') {
-      $srtErr += 1
-      if (-not $srtCause) { $srtCause = "Error code $($Matches[1])" }
+  $srtf = Get-Item $srtPath -ErrorAction SilentlyContinue
+  if ($cutoff -and $srtf -and $srtf.LastWriteTime -le $cutoff) { $extExcluded += 1 }
+  else {
+    $st = Get-Content $srtPath -Tail 250
+    foreach ($ln in $st) {
+      if ($ln -match '(?:Root cause found|근본 원인 발견)\\s*[:：]\\s*(.*)$') {
+        $srtErr += 1
+        if (-not $srtCause -and $Matches[1]) { $srtCause = $Matches[1].Trim() }
+      } elseif ($ln -match '(?:Error code|오류 코드)\\s*=\\s*(0x[0-9a-fA-F]+)' -and $Matches[1] -notmatch '^0x0+$') {
+        $srtErr += 1
+        if (-not $srtCause) { $srtCause = "Error code $($Matches[1])" }
+      }
     }
   }
 }
 $dismErr = 0; $dismSample = ''
 $dismPath = "$drv\\Windows\\Logs\\DISM\\dism.log"
 if (Test-Path $dismPath) {
-  $dh = @(Get-Content $dismPath -Tail 250 | Where-Object { $_ -match '\\bError\\b' -and $_ -notmatch 'HRESULT=0x0+\\b|Error:\\s*0\\b' -and $_ -match ',\\s*Error\\s+|0x800[0-9a-fA-F]{5}' })
-  $dismErr = $dh.Count
-  if ($dismErr -gt 0) { $dismSample = $dh[-1] }
+  $dismf = Get-Item $dismPath -ErrorAction SilentlyContinue
+  if ($cutoff -and $dismf -and $dismf.LastWriteTime -le $cutoff) { $extExcluded += 1 }
+  else {
+    $dh = @(Get-Content $dismPath -Tail 250 | Where-Object { $_ -match '\\bError\\b' -and $_ -notmatch 'HRESULT=0x0+\\b|Error:\\s*0\\b' -and $_ -match ',\\s*Error\\s+|0x800[0-9a-fA-F]{5}' })
+    $dismErr = $dh.Count
+    if ($dismErr -gt 0) { $dismSample = $dh[-1] }
+  }
 }
 $kbErr = 0; $kbSample = ''
 $kbPath = "$drv\\Windows\\System32\\winevt\\Logs\\Microsoft-Windows-Kernel-Boot%4Operational.evtx"
 if (Test-Path $kbPath) {
-  $ke = @(Get-WinEvent -Path $kbPath -MaxEvents 120 | Where-Object { $_.Level -in 1,2 })
+  $keAll = @(Get-WinEvent -Path $kbPath -MaxEvents 120 | Where-Object { $_.Level -in 1,2 })
+  if ($cutoff) { $extExcluded += @($keAll | Where-Object { $_.TimeCreated -le $cutoff }).Count; $ke = @($keAll | Where-Object { $_.TimeCreated -gt $cutoff }) } else { $ke = $keAll }
   $kbErr = $ke.Count
   if ($kbErr -gt 0) { $kbSample = ($ke[0].Message -replace '\\s+',' ').Trim() }
 }
 $chkErr = 0; $chkSample = ''
 $appEvtx = "$drv\\Windows\\System32\\winevt\\Logs\\Application.evtx"
 if (Test-Path $appEvtx) {
-  $ce = @(Get-WinEvent -Path $appEvtx -MaxEvents 200 | Where-Object { $_.Id -eq 1001 -and $_.ProviderName -match 'Wininit|Chkdsk' -and $_.Message -match 'found problems|bad sectors|corrupt|오류|불량|손상|복구' })
+  $ceAll = @(Get-WinEvent -Path $appEvtx -MaxEvents 200 | Where-Object { $_.Id -eq 1001 -and $_.ProviderName -match 'Wininit|Chkdsk' -and $_.Message -match 'found problems|bad sectors|corrupt|오류|불량|손상|복구' })
+  if ($cutoff) { $extExcluded += @($ceAll | Where-Object { $_.TimeCreated -le $cutoff }).Count; $ce = @($ceAll | Where-Object { $_.TimeCreated -gt $cutoff }) } else { $ce = $ceAll }
   $chkErr = $ce.Count
   if ($chkErr -gt 0) { $chkSample = ($ce[0].Message -replace '\\s+',' ').Trim() }
 }
@@ -1221,7 +1318,8 @@ if (Test-Path $appEvtx) {
   srtErr = $srtErr; srtCause = $srtCause.Substring(0,[math]::Min(120,$srtCause.Length));
   dismErr = $dismErr; dismSample = $dismSample.Substring(0,[math]::Min(140,$dismSample.Length));
   kbErr = $kbErr; kbSample = $kbSample.Substring(0,[math]::Min(140,$kbSample.Length));
-  chkErr = $chkErr; chkSample = $chkSample.Substring(0,[math]::Min(140,$chkSample.Length))
+  chkErr = $chkErr; chkSample = $chkSample.Substring(0,[math]::Min(140,$chkSample.Length));
+  extExcluded = $extExcluded
 } | ConvertTo-Json -Compress -Depth 3
 `;
     case 'perf_power':
@@ -1237,6 +1335,8 @@ if (Test-Path $srumPath) {
 $energyErr = 0; $energyWarn = 0; $batHealth = -1; $sleepRed = 0; $foundReports = @()
 foreach ($c in @(@{ p="$drv\\battery-report.html"; k='battery' }, @{ p="$drv\\sleepstudy-report.html"; k='sleepstudy' }, @{ p="$drv\\energy-report.html"; k='energy' })) {
   if (Test-Path $c.p) {
+    $cf = Get-Item $c.p -ErrorAction SilentlyContinue
+    if ($cutoff -and $cf -and $cf.LastWriteTime -le $cutoff -and $c.k -ne 'battery') { $extExcluded += 1; continue }
     $foundReports += $c.k
     $raw = Get-Content $c.p -Raw
     if ($c.k -eq 'energy') {
@@ -1259,7 +1359,8 @@ foreach ($c in @(@{ p="$drv\\battery-report.html"; k='battery' }, @{ p="$drv\\sl
   srumExists = $srumExists; srumMb = $srumMb;
   energyErr = $energyErr; energyWarn = $energyWarn;
   batHealth = $batHealth; sleepRed = $sleepRed;
-  foundReports = @($foundReports | Select-Object -Unique)
+  foundReports = @($foundReports | Select-Object -Unique);
+  extExcluded = $extExcluded
 } | ConvertTo-Json -Compress -Depth 3
 `;
     case 'peripherals_audio':
@@ -1269,20 +1370,23 @@ ${drvExpr}
 $dsmErr = 0; $dsmSample = ''
 $dsmPath = "$drv\\Windows\\System32\\winevt\\Logs\\Microsoft-Windows-DeviceSetupManager%4Admin.evtx"
 if (Test-Path $dsmPath) {
-  $de = @(Get-WinEvent -Path $dsmPath -MaxEvents 120 | Where-Object { $_.Level -in 1,2 })
+  $deAll = @(Get-WinEvent -Path $dsmPath -MaxEvents 120 | Where-Object { $_.Level -in 1,2 })
+  if ($cutoff) { $extExcluded += @($deAll | Where-Object { $_.TimeCreated -le $cutoff }).Count; $de = @($deAll | Where-Object { $_.TimeCreated -gt $cutoff }) } else { $de = $deAll }
   $dsmErr = $de.Count
   if ($dsmErr -gt 0) { $dsmSample = ($de[0].Message -replace '\\s+',' ').Trim() }
 }
 $pnpCfgErr = 0; $pnpCfgSample = ''
 $pnpPath = "$drv\\Windows\\System32\\winevt\\Logs\\Microsoft-Windows-Kernel-PnP%4Configuration.evtx"
 if (Test-Path $pnpPath) {
-  $pe = @(Get-WinEvent -Path $pnpPath -MaxEvents 120 | Where-Object { $_.Level -in 1,2 })
+  $peAll = @(Get-WinEvent -Path $pnpPath -MaxEvents 120 | Where-Object { $_.Level -in 1,2 })
+  if ($cutoff) { $extExcluded += @($peAll | Where-Object { $_.TimeCreated -le $cutoff }).Count; $pe = @($peAll | Where-Object { $_.TimeCreated -gt $cutoff }) } else { $pe = $peAll }
   $pnpCfgErr = $pe.Count
   if ($pnpCfgErr -gt 0) { $pnpCfgSample = ($pe[0].Message -replace '\\s+',' ').Trim() }
 }
 @{
   dsmErr = $dsmErr; dsmSample = $dsmSample.Substring(0,[math]::Min(120,$dsmSample.Length));
-  pnpCfgErr = $pnpCfgErr; pnpCfgSample = $pnpCfgSample.Substring(0,[math]::Min(120,$pnpCfgSample.Length))
+  pnpCfgErr = $pnpCfgErr; pnpCfgSample = $pnpCfgSample.Substring(0,[math]::Min(120,$pnpCfgSample.Length));
+  extExcluded = $extExcluded
 } | ConvertTo-Json -Compress -Depth 3
 `;
     case 'security_shell':
@@ -1292,7 +1396,8 @@ ${drvExpr}
 $defThreat = 0; $defStop = 0
 $defPath = "$drv\\Windows\\System32\\winevt\\Logs\\Microsoft-Windows-Windows Defender%4Operational.evtx"
 if (Test-Path $defPath) {
-  $dv = @(Get-WinEvent -Path $defPath -MaxEvents 120 | Where-Object { $_.Id -in 1116,1117,5001,5010,5012 })
+  $dvAll = @(Get-WinEvent -Path $defPath -MaxEvents 120 | Where-Object { $_.Id -in 1116,1117,5001,5010,5012 })
+  if ($cutoff) { $extExcluded += @($dvAll | Where-Object { $_.TimeCreated -le $cutoff }).Count; $dv = @($dvAll | Where-Object { $_.TimeCreated -gt $cutoff }) } else { $dv = $dvAll }
   foreach ($e in $dv) {
     if ($e.Id -in 1116,1117) { $defThreat += 1 }
     elseif ($e.Id -in 5001,5010,5012) { $defStop += 1 }
@@ -1301,12 +1406,14 @@ if (Test-Path $defPath) {
 $taskErr = 0
 $tPath = "$drv\\Windows\\System32\\winevt\\Logs\\Microsoft-Windows-TaskScheduler%4Operational.evtx"
 if (Test-Path $tPath) {
-  $taskErr = @(Get-WinEvent -Path $tPath -MaxEvents 120 | Where-Object { $_.Id -in 101,103,203 -and $_.Level -in 1,2 }).Count
+  $teAll = @(Get-WinEvent -Path $tPath -MaxEvents 120 | Where-Object { $_.Id -in 101,103,203 -and $_.Level -in 1,2 })
+  if ($cutoff) { $extExcluded += @($teAll | Where-Object { $_.TimeCreated -le $cutoff }).Count; $taskErr = @($teAll | Where-Object { $_.TimeCreated -gt $cutoff }).Count } else { $taskErr = $teAll.Count }
 }
 $secFail = 0; $secLock = 0
 $sPath = "$drv\\Windows\\System32\\winevt\\Logs\\Security.evtx"
 if (Test-Path $sPath) {
-  $se = @(Get-WinEvent -Path $sPath -MaxEvents 120 | Where-Object { $_.Id -in 4625,4740 })
+  $seAll = @(Get-WinEvent -Path $sPath -MaxEvents 120 | Where-Object { $_.Id -in 4625,4740 })
+  if ($cutoff) { $extExcluded += @($seAll | Where-Object { $_.TimeCreated -le $cutoff }).Count; $se = @($seAll | Where-Object { $_.TimeCreated -gt $cutoff }) } else { $se = $seAll }
   foreach ($e in $se) {
     if ($e.Id -eq 4625) { $secFail += 1 }
     elseif ($e.Id -eq 4740) { $secLock += 1 }
@@ -1314,7 +1421,8 @@ if (Test-Path $sPath) {
 }
 @{
   defThreat = $defThreat; defStop = $defStop;
-  taskErr = $taskErr; secFail = $secFail; secLock = $secLock
+  taskErr = $taskErr; secFail = $secFail; secLock = $secLock;
+  extExcluded = $extExcluded
 } | ConvertTo-Json -Compress -Depth 3
 `;
   }
@@ -1952,7 +2060,13 @@ export const mapExtendedLogDataToResults = (
     }
   }
 
-  return { checks, issues, diagnosticEvents };
+  const historicalExcludedCount = clampInt(d.extExcluded);
+  return {
+    checks,
+    issues,
+    diagnosticEvents,
+    historicalExcludedCount: historicalExcludedCount > 0 ? historicalExcludedCount : undefined
+  };
 };
 
 export const runExtendedWindowsLogScan = async (
@@ -1970,7 +2084,7 @@ export const runExtendedWindowsLogScan = async (
   const safeDrive = sanitizeWinDrivePrefix(opts.targetDrive);
   try {
     const script = opts.isOfflineTarget
-      ? buildOfflineExtendedScript(domain, safeDrive)
+      ? buildOfflineExtendedScript(domain, safeDrive, opts.baselineCutoffIso)
       : buildLiveExtendedScript(domain, opts.baselineCutoffIso);
     const res = await systemApi.runPowerShell(
       script,

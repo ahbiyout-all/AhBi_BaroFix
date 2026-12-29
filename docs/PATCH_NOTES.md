@@ -1,3 +1,220 @@
+# 🛠 AhBi_BaroFix v0.61.1 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.61.1 (Deep Self-Reflection Audit, Modal/Filename Isolation, S/N Persistence, PS Hardening & Docs Sync)
+- **배포일**: 2026년 12월 29일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 인쇄 HTML 속성 이스케이프 · 수신함 `편집 후 인쇄` 모달/파일명 격리 (`printTemplateService.ts`, `CustomPrintTemplateModal.tsx`, `ServerInboxTab.tsx`)
+- `renderFooterAndSignature`의 `stampImageDataUrl`/`signatureImageDataUrl` 속성 출력에 `escapePrintHtml` 정제를 추가하고, 수신함 `buildPrintableDocument`가 로컬 매장 직인·서명 이미지를 폴백으로 포함하도록 보완했습니다.
+- 수신 보고서 `편집 후 인쇄`(`report_edit`) 세션에서 `#tpl-save-btn`을 숨겨 기본 매장 템플릿이 덮어쓰이지 않도록 차단하고, 모달 초기화 시 수신 원본 시드(`seedDraftOverride`) 복원, `template` 모드 재오픈 시 `editorTab`을 `'shop'`으로 재설정하며, PDF 저장 시 `seedOverrides`(고객명·문서번호·일자·태그)를 파일명 규칙에 반영했습니다.
+- `ServerInboxTab`의 비동기 IPC 응답·타이머에 `mountedRef` 언마운트 가드를 보강했습니다.
+
+### 2. 부품 시리얼(S/N) `boardSerial` 영속화 및 상태 초기화 정렬 (`deliveryInspectionService.ts`, `DeliveryReportTab.tsx`)
+- `DeliverySpecsSnapshot`에 선택형 `boardSerial`을 추가하고 하드웨어 S/N 추출·미리보기·빠른 검수 스캔·이력 불러오기/새 문서 초기화 시 `boardSerial`/`extractedPartSerials`/`excludedUsbCount`가 일관되게 보존·초기화되도록 수정했으며, 알림 타이머(`noticeTimerRef`) 언마운트 정리를 추가했습니다.
+
+### 3. 복구 카탈로그 PowerShell 스크립트 안정화 (`fixCommandCatalog.ts`)
+- `resetDefenderSigs`가 `ProgramData\Microsoft\Windows Defender\Platform\*\MpCmdRun.exe` 최신 경로를 우선 탐색하고 바이너리 미존재/종료 코드 실패를 정확히 보고하도록 보강했습니다.
+- `repairServices`가 이미 실행 중인 서비스에 오류를 내는 `net start` 대신 `Get-Service` 상태 점검 및 `Disabled` 자동 해제(`Manual`/`Automatic`) 후 미실행 서비스만 기동하도록 개선했습니다.
+
+### 4. 공식 문서 현행화 및 회귀 단위 테스트 확장 (`docs/*`, `tests/core.unit.test.ts`)
+- `USER_GUIDE.md` 및 `GOOGLE_BLOG_POST.md`에서 은퇴 기능(서버 백업/예외 동기화/통계 차트) 설명을 현행 구조(`수신함 · 인쇄`, `편집 후 인쇄`, 커스텀 템플릿·영수증, S/N 자동 추출, 생성 파일 이름 규칙, 2탭 예외 관리)로 최신화하고 `TS-72`(총 186종) 회귀 테스트를 추가했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.61.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.61.0 (Diagnostics/Fix Accuracy, Auto Hardware S/N Extraction, Inbox Edit-and-Print & Backend Cleanup)
+- **배포일**: 2026년 12월 29일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 진단·복구 정확도 및 오류 해결 개선 (`main.js`, `fixCommandCatalog.ts`, `fixFailureDiagnosisService.ts`, `ExtraTab.tsx`)
+- `executePowerShell`에서 `stderr` 없이 `::ERROR::` 마커만 반환되는 실패를 정상 추출하도록 보강하고, `resolveFixExecutionResult` 판별기를 도입해 `::ERROR::` 출력·`0`/`3010` 이외의 종료 코드(`SFC`, `DISM`, `netsh` 등)·치명적 오류 텍스트가 성공으로 오인되는 문제를 차단했습니다.
+- Windows Update 초기화, 프린터 스풀러, 네트워크/방화벽/전원/WMI/BITS/WinHTTP/WinRE/SMB1 복구 명령이 타임스탬프 백업 폴더(`.old_yyyyMMdd_HHmmss`)와 `Disabled` 서비스 자동 해제·`-ErrorAction Stop` 및 종료 코드 검증을 수행하며, `ExtraTab`이 `getContextualFixCommandSpec`을 우선 실행하도록 정렬했습니다.
+
+### 2. Windows 부품 시리얼(S/N) 자동 추출 및 매장 템플릿 양방향 통합 (`deliveryInspectionService.ts`, `printTemplateService.ts`, `DeliveryReportTab.tsx`, `CustomPrintTemplateModal.tsx`, `SettingsModal.tsx`)
+- CIM/WMI(`Win32_BaseBoard`, `Win32_BIOS`, `Win32_PhysicalMemory`, `Get-Disk`/`Get-PhysicalDisk`, `Win32_Processor`, `Win32_VideoController`)에서 CPU·메인보드·RAM 슬롯별·SSD/NVMe(USB 제외)·GPU 사양과 시리얼 번호를 자동 추출하고 OEM 더미 문자열(`Default string`, `To be filled by O.E.M.` 등)을 걸러 채워주는 **시리얼 자동 추출** 기능을 추가했습니다.
+- 매장 정보(`DeliveryShopProfile`)와 커스텀 인쇄 템플릿(`CustomPrintTemplateConfig`) 간 상호/연락처/주소/담당자/보증 문구를 양방향 실시간 동기화했습니다.
+
+### 3. 수신함 바로 편집 후 인쇄 및 미사용 백업·예외동기화 백엔드 정리 (`ServerInboxTab.tsx`, `main.js`, `preload.js`, `systemApi.ts`, `reportServerService.ts`, `types.ts`)
+- 사장님 PC `수신함 · 인쇄` 탭에 **편집 후 인쇄** 버튼을 추가해 수신된 출고 검수서·자동 진단 보고서를 커스텀 인쇄 모달(`report_edit` 세션 모드)로 바로 불러와 고객·점검·시리얼·수리 금액을 수정하고 기본 저장 템플릿 덮어쓰기 없이 즉시 A4/80mm 인쇄·PDF 저장할 수 있습니다.
+- 화면에서 이미 은퇴한 `.ahbibak.gz` 서버 백업 엔진·스케줄러(7종 IPC)와 `/api/exceptions` 중앙 동기화 라우트·IPC(3종)를 백엔드/프리로더/서비스에서 완전히 제거하고 단일 포트 HTTP 보고서 수신(`/api/health`, `/api/reports`)만 깔끔하게 유지했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.60.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.60.0 (Preset Delivery Report Generated Filename Rules)
+- **배포일**: 2026년 12월 29일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 출고 검수서 생성 파일 이름 규칙 미리 설정 (`deliveryInspectionService.ts`, `DeliveryNumberingRulesModal.tsx`, `DeliveryReportTab.tsx`, `ServerInboxTab.tsx`, `printTemplateService.ts`)
+- 기존 **매장 문서번호 · 주문번호 규칙 설정** 모달(`번호 · 파일명 규칙`)에 **출고 검수서 생성 파일 이름 규칙** 편집기를 추가했습니다.
+- **접두어(`{PREFIX}`), 구분자(`_` / `-` / 공백), 패턴 토큰(`{DATE}`, `{YYYY}`, `{MM}`, `{DD}`, `{HHMM}`, `{SHOP}`, `{CUSTOMER}`, `{CERT}`, `{ORDER}`, `{TAG}`, `{FORMAT}`)** 및 **5종 프리셋**(기본/고객 중심/매장·PC 관리용/주문번호 기준/중복방지)을 실시간 `.pdf`/`.html` 미리보기와 함께 저장할 수 있습니다.
+- Windows 예약 파일명(`CON`, `NUL` 등), 금지 문자, 경로 탈출(`..`), 빈 토큰 중복 구분자를 자동 정제하며, **출고 검수서 PDF/HTML/TXT 저장**, **수신함 PDF 저장**, **커스텀 템플릿/영수증 PDF 저장** 모두에 일괄 적용됩니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.59.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.59.0 (Custom Shop Print Template Modal & Live A4/80mm Receipt Preview)
+- **배포일**: 2026년 12월 29일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 출고 검수서 · 수리 내역 영수증 커스텀 템플릿 설정 모달 추가 (`printTemplateService.ts`, `CustomPrintTemplateModal.tsx`)
+- PC방/컴퓨터 매장 사장님이 **상호명, 사업자등록번호, 연락처, 주소, 담당자, 점검 항목, 부품 시리얼(S/N), 수리·교체 내역 및 금액, 보증/하단 안내 문구**를 직접 편집·저장하고 **A4 표준 문서** 또는 **80mm 감열 영수증** 형식으로 즉시 출력할 수 있는 설정 모달을 추가했습니다.
+- 우측 **실시간 샌드박스 인쇄 미리보기(`iframe sandbox=""`)**에서 출고 검수서와 수리 영수증을 전환해 확인하고, **바로 인쇄 / PDF 저장 / 기본값 복원(2단계 확인)**을 바로 실행할 수 있습니다.
+- `수신함 · 인쇄` 탭(`템플릿 · 영수증`)과 `출고 검수서` 탭(`양식 · 영수증` — 현재 감지된 부품 사양·고객 정보 자동 연동) 모두에서 열 수 있습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.58.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.58.0 (Streamlined HTTP Report Receiver & Direct Print Inbox)
+- **배포일**: 2026년 12월 29일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 단일 포트 HTTP 수신 → 바로 인쇄 전용 수신함 복구 (`ServerInboxTab.tsx`, `ExtraTab.tsx`)
+- 사장님 자리 PC에서 작업장 PC가 전송한 **출고 검수서(및 자동 진단 보고서)**를 단일 HTTP 포트로 수신해 즉시 출력할 수 있도록, 백업·복원·예외 동기화·통계 등 부가 기능을 모두 제외한 **경량 `수신함 · 인쇄` 탭**을 복구했습니다.
+- **수신 대기 중 5초 자동 갱신**, 원클릭 **바로 인쇄**(숨김 `iframe` 기반 A4 인쇄), **샌드박스 A4 미리보기 및 PDF 저장**, **2단계 삭제 확인**, **LAN 수신 주소 원클릭 복사**, **앱 실행 시 자동 시작 토글**, 기존 연결 키 감지 시 **키 해제** 버튼만 포함했습니다.
+- `ServerBackupCard.tsx` 및 예외 서버 동기화·차트 등 저가치 기능은 계속 제거된 상태를 유지합니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.57.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.57.0 (Retire Install-Only LAN Server Inbox & Backup UI)
+- **배포일**: 2026년 12월 29일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 설치형 전용 보고서 수신 서버·백업/복원 UI 제거 (`ServerInboxTab.tsx`, `ServerBackupCard.tsx`, `ExtraTab.tsx`)
+- 실제 수리 현장에서 활용도가 낮은 **내장 서버 수신함 탭(677줄)**과 **서버 백업/복원 관리 카드(653줄)** 파일을 삭제하고 `ExtraTab.tsx`에서 `server_inbox` 탭·`isInstalledEdition` 상태 조회·미사용 `Server` 아이콘을 정리했습니다.
+- 기존 **A4 인쇄/PDF 내보내기**, **진단 리포트 복사/저장**, 그리고 외부 전송용 `ServerSyncModal`은 안전하게 유지됩니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.56.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.56.0 (Remove Over-Engineered Exception Stats Chart, Server Sync UI & Recharts)
+- **배포일**: 2026년 12월 29일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 오탐지 누적 통계 차트 · 중앙 서버 동기화 UI 제거 (`ExceptionCategoryStatsChart.tsx`, `ExceptionServerSyncPanel.tsx`)
+- 수리 도구 본업 대비 과설계된 **통계·차트(Recharts, 981줄)** 및 **예외 중앙 서버 동기화 패널(684줄)** 파일을 삭제하고, `FalsePositiveExceptionManagerModal.tsx`를 **예외 목록 조회 · 수동 추가** 2탭 구조로 단순화했습니다.
+- 핵심 기능인 **예외 목록 검색/필터/토글/삭제, 수동 추가, 핵심 오류 보호 및 실시간 자동 보호(Auto-Guard) 요약 카드**는 그대로 유지됩니다.
+
+### 2. `recharts` 종속성 제거 (`package.json`, `package-lock.json`)
+- 앱 내 유일한 사용처가 삭제됨에 따라 무거운 `recharts` 패키지와 하위 전이 패키지들을 제거하고 `package-lock.json`을 동기화했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.55.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.55.0 (Remove Read-Only PowerShell Script Viewer)
+- **배포일**: 2026년 12월 29일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 읽기 전용 PowerShell 스크립트 뷰어 완전 제거 (`CommandTerminal.tsx`, `App.tsx`, `useSystem.ts`)
+- 전문가 모드 하단에 남아 있던 `CommandTerminal.tsx`(실행된 PowerShell 스크립트 읽기 전용 뷰어) 파일과 `App.tsx`의 지연 로딩·렌더링 블록, `useSystem.ts`의 불필요한 `lastCommands` 상태/갱신 로직을 모두 삭제했습니다.
+- `TS-31-2` 및 `TS-66-1` 테스트를 완전 삭제 검증 기준으로 갱신했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.54.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.54.0 (Remove Fake Sandbox Terminal & Misleading Daemon Mock Entries)
+- **배포일**: 2026년 12월 29일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 가짜 샌드박스 터미널 제거 및 읽기 전용 PowerShell 스크립트 뷰어 전환 (`CommandTerminal.tsx`)
+- **허위 시뮬레이션 전면 제거**: 하드코딩된 가짜 응답(`nginx_proxy`, `Powershell_Sandbox`, `local.ahbiyout`, `192.168.1.100`, 가짜 `sfc /scannow` / `gpupdate` 결과)과 가짜 대화형 프롬프트를 삭제했습니다.
+- **실제 명령어 보기·복사·저장 강화**: 실제 앱이 실행·생성한 PowerShell 명령어만 표시하며, `전체 복사`(실패 안내 포함)와 `.ps1 저장`(`ahbi_barofix_commands.ps1`, `URL.revokeObjectURL` 메모리 해제)을 유지했습니다.
+
+### 2. 존재하지 않는 백그라운드 데몬 모의 항목 정리 (`mockDataStore.ts`, `systemApi.ts`)
+- **오해 유발 항목 제거**: 실제 설치·상주하지 않는 `AhBiYout Helper Daemon` (`ahbiyout_core.exe --daemon`, `REG_AhBiYoutHelper`, `HKLM_Run_AhBiYout`) 모의 시작 프로그램 항목을 삭제했습니다.
+- **네이티브 엔진 보존 확인**: `ahbiyout-core.cpp` 및 `ahbiyout_core.rc`는 `src/native/*.cpp`와 함께 실제 C++ 사이드카(`ahbiyout_core.exe`)로 빌드되는 파일임을 확인하여 그대로 유지했습니다.
+
+### 3. `TS-65-1` 단위 테스트 인자 수정 및 `TS-66` 회귀 검증 추가 (`tests/core.unit.test.ts`)
+- `TS-65-1`의 `recordFixAppliedBaseline`/`recordIssueStateAfterFixAndPersist` 호출 시그니처를 실제 타입과 일치시켰고, `TS-66`으로 가짜 터미널·데몬 항목 재유입을 차단합니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.53.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.53.0 (Manual Remediation Baseline Cache Reset & Full Rescan Trigger)
+- **배포일**: 2026년 12월 29일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 전역 설정 기반 베이스라인 캐시 수동 초기화 UI 신설 (`SettingsModal.tsx`, `remediationBaselineService.ts`)
+- **캐시 요약 및 2단계 안전 확인**: 설정(`일반`) 탭에 현재 저장된 도메인/복구 컷오프·상태 캐시 건수를 보여주는 `settings-baseline-reset-section`을 추가하고, 네이티브 팝업 없는 인라인 2단계 확인 UI로 오작동 초기화를 방지했습니다.
+- **초기화 후 전체 검사 원클릭 연동**: `캐시만 초기화` 및 `초기화 후 전체 검사 시작` 버튼을 제공하며, 작업 실행 중(`activeTaskLock`)에는 버튼이 안전하게 잠깁니다.
+
+### 2. 탭·진단 패널 간 초기화/전체 재검사 실시간 동기화 (`ExtraTab.tsx`, `AutoDiagnosticsPanel.tsx`)
+- **공용 이벤트 버스 (`REMEDIATION_BASELINE_RESET_EVENT`)**: `emitRemediationBaselineReset` 및 `getRemediationBaselineSummary` 헬퍼를 통해 설정 창·자동 진단 패널·서브 탭 전환(`auto_scan`)이 즉시 동기화되어 이전 캐시 없이 8대 영역 심층 전체 검사를 처음부터 수행할 수 있습니다.
+- **진단 패널 바로가기 추가**: 자동 진단 기준선 표시 줄에도 `초기화 후 전체 검사`(`baseline-reset-and-rescan-btn`) 버튼을 함께 제공합니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.52.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.52.0 (Remediation Baseline State Cache & Registry/Filesystem Reconciliation)
+- **배포일**: 2026년 12월 29일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 레지스트리·파일 시스템 상태 캐시(Remediation Baseline) 대조 엔진 신설 (`remediationBaselineService.ts`)
+- **상태 스냅샷 및 지문 캐시 (`issueStateCache`)**: 기존 타임스탬프 컷오프에 더해 수정 완료된 항목의 대상 종류(`registry`/`filesystem`/`mixed`), 정규화 근거 지문(FNV-1a 해시), 실제 레지스트리 값 해시·파일 수정 시각/크기 스냅샷을 드라이브별로 저장하고 디스크 복원 시 최신 시각 기준으로 안전 병합합니다(최대 120건).
+- **단일 배치 읽기 전용 프로브 (`collectLiveArtifactsForIssues`)**: 해당 영역에 캐시된 후보 이슈가 있을 때만 단 1회의 읽기 전용 PowerShell 프로브로 레지스트리/파일 상태를 조회해 불필요한 스캔 지연을 방지합니다.
+- **회귀·정책·실패 은폐 차단 가드 (`reconcileDomainResultWithBaselineCache`)**: 파일 신규 생성/변경(`LastWriteTime`/크기/해시), 레지스트리 값 드리프트, TTL 만료, 다른 대상 드라이브, `policyLocked` 항목, 비재부팅 레지스트리 실패 지속 상태는 절대 숨기지 않으며, 공유 프로브 ID는 잔여 이슈가 없을 때만 `passed`로 전환합니다.
+
+### 2. 자동 스캔 · 사후 검증 파이프라인 통합 (`windowsAutoScanner.ts`, `AutoDiagnosticsPanel.tsx`, `DiagnosticVerificationSummary.tsx`)
+- **도메인·전체 리포트 집계**: `scanWindowsDomain`에서 캐시 대조를 실행해 중복 제거 건수(`baselineReconciledCount`)와 내역(`baselineReconciledIssues`)을 리포트에 기록하고, `AutoDiagnosticsPanel`의 복구 완료 3개 경로에서 사후 상태를 자동 저장합니다.
+- **투명한 캐시 요약 표시**: 기준선 상태 바에 현재 저장된 상태 캐시 건수를 표시하고, 재검증 요약 배너(`verify-baseline-protection-note`)에 레지스트리·파일 상태 캐시로 중복 제외된 건수를 안내합니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.51.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.51.0 (Post-Fix Verification Hardening, File-Log Cutoff Filtering & 4-State Audit)
+- **배포일**: 2026년 12월 29일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 사후 검증 컷오프 필터링 전면 확장 (`windowsAutoScanner.ts`, `windowsLogDiagnosticsService.ts`)
+- **미필터 이벤트·파일 로그 컷오프 반영**: `CBS.log`·`Panther\setuperr.log`, 사용자 프로필 오류(1511/1515), `integrity_disk` NTFS/디스크/컨트롤러 이벤트(`diskExcludedCount`), `peripherals_audio` `PrintService/Admin` 이벤트(`printExcludedCount`)에 복구 기준선(`LastWriteTime`/`TimeCreated`) 필터링을 적용하고 제외 건수를 집계합니다.
+- **확장 로그(Live · 오프라인/WinPE) 컷오프 연동**: `windowsLogDiagnosticsService.ts`의 파일형 로그와 `Setup.evtx` 및 오프라인 스크립트에도 `$cutoff`·`$extExcluded` 필터링을 적용해 복구 이전 과거 기록의 중복 재검출을 줄이고 배터리 등 하드웨어 상태 리포트는 계속 점검합니다.
+
+### 2. 기준선 디스크 영속성 보장 및 `auto_scan` 명시적 성공 판정 (`remediationBaselineService.ts`, `ExtraTab.tsx`, `rebootResumeService.ts`)
+- **비동기 디스크 저장 완료 대기**: `recordFixAppliedBaselineAndPersist` / `recordPostRebootBaselineCutoffAndPersist`를 신설하고 복구 적용·재부팅 복귀 경로에서 `await`로 디스크 반영을 보장해 재부팅/재실행 직후 기준선 유실을 방지했습니다.
+- **묵시적 성공 폴백 제거**: `auto_scan` 경로에서 실행 핸들러가 명시적 `boolean` 또는 `{ success }` 결과를 반환하지 않으면 실패(`false`)로 처리해 미적용 항목이 완료 처리되는 오탐을 차단했습니다.
+
+### 3. 정밀 4상태 검증 감사 및 UI 분포 표시 (`remediationBaselineService.ts`, `AutoDiagnosticsPanel.tsx`, `DiagnosticVerificationSummary.tsx`)
+- **정확 ID 매칭 + 4상태(및 실패) 판정**: 공통 `buildVerificationAudit` 엔진을 `remediationBaselineService.ts`로 이전해 동일 `recommendedFixKey` 공유로 인한 무관 이슈 오탐을 없애고 `해결 확인(resolved)` · `재부팅 대기(pending_reboot)` · `과거 로그 잔존(historical_log_only)` · `실제 미해결(still_detected)` · `적용 실패(failed)` 상태를 구분합니다.
+- **재시도 버튼 정밀 게이트**: 실패 원인 분석 및 대안 재실행 버튼은 실제 오류(`failed`/`still_detected`) 항목에만 노출하며, `AutoDiagnosticsPanel.tsx`의 중복 로직을 제거해 코드 크기를 경량화했습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.50.0 (MINOR) 노트 (Patch Notes)
 
 ## 📅 패치 개요

@@ -25,12 +25,15 @@ import {
   persistResumeSessionToDisk
 } from '@/services/rebootResumeService';
 import {
+  REMEDIATION_BASELINE_RESET_EVENT,
+  type RemediationBaselineResetDetail,
   getAffectedDomainsForFix,
-  recordFixAppliedBaseline
+  recordFixAppliedBaselineAndPersist
 } from '@/services/remediationBaselineService';
 import {
   clearFixExecutionFailure,
-  recordFixExecutionFailure
+  recordFixExecutionFailure,
+  resolveFixExecutionResult
 } from '@/services/fixFailureDiagnosisService';
 
 type ExtraFeatureTab = 'auto_scan' | 'wizard' | 'catalog' | 'favorites' | 'delivery' | 'server_inbox';
@@ -165,7 +168,17 @@ const ExtraTab: React.FC<MiscTabProps> = ({
 
   const [activeActionKey, setActiveActionKey] = React.useState<string | null>(null);
   const [latestScanReport, setLatestScanReport] = React.useState<FullScanReport | null>(null);
-  const [isInstalledEdition, setIsInstalledEdition] = React.useState<boolean>(false);
+  const [isInstalledEdition, setIsInstalledEdition] = React.useState(false);
+  React.useEffect(() => {
+    let active = true;
+    void systemApi.getAppEdition().then((ed) => {
+      if (active) setIsInstalledEdition(Boolean(ed?.isInstalledEdition));
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const [featureTab, setFeatureTab] = React.useState<ExtraFeatureTab>(() => {
     const saved = safeStorage.getItem('ahbiyout_extra_feature_tab');
     if (
@@ -184,21 +197,6 @@ const ExtraTab: React.FC<MiscTabProps> = ({
     setFeatureTab(tab);
     safeStorage.setItem('ahbiyout_extra_feature_tab', tab);
   }, []);
-
-  React.useEffect(() => {
-    let alive = true;
-    void systemApi.getAppEdition().then((ed) => {
-      if (!alive) return;
-      const installed = Boolean(ed?.isInstalledEdition);
-      setIsInstalledEdition(installed);
-      if (!installed && featureTab === 'server_inbox') {
-        handleSelectFeatureTab('auto_scan');
-      }
-    });
-    return () => {
-      alive = false;
-    };
-  }, [featureTab, handleSelectFeatureTab]);
 
   React.useEffect(() => {
     if (!postRebootContinueRequest) return;
@@ -2049,11 +2047,13 @@ const ExtraTab: React.FC<MiscTabProps> = ({
     }
 
     const handler =
-      runtimeCtx.isLive && runtimeCtx.isOfflineTarget && contextualSpec?.offlineSupported
+      contextualSpec && (contextualSpec.offlineSupported || !runtimeCtx.isOfflineTarget)
         ? () =>
             runSystemAction(
               contextualSpec.actionId,
-              { cmd: contextualSpec.cmd, targetDrive: runtimeCtx.targetDrive },
+              runtimeCtx.isOfflineTarget
+                ? { cmd: contextualSpec.cmd, targetDrive: runtimeCtx.targetDrive }
+                : { cmd: contextualSpec.cmd },
               lang === 'KO' ? contextualSpec.loadingKo : contextualSpec.loadingEn
             )
         : handlers[key] ||
@@ -2089,7 +2089,10 @@ const ExtraTab: React.FC<MiscTabProps> = ({
       const res = directRes ?? (pendingActionPromiseRef.current ? await pendingActionPromiseRef.current : undefined);
       const endTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
       const hasResultObj = res && typeof res === 'object' && 'success' in res;
-      const succeeded = typeof res === 'boolean' ? res : hasResultObj ? Boolean(res.success) : true;
+      const outcome = resolveFixExecutionResult(res, {
+        allowVoidSuccess: options?.sourceOverride !== 'auto_scan'
+      });
+      const succeeded = outcome.succeeded;
       const resOutput = hasResultObj && typeof res.output === 'string' ? res.output : undefined;
 
       if (succeeded) {
@@ -2101,7 +2104,7 @@ const ExtraTab: React.FC<MiscTabProps> = ({
         }
         const needsReboot = doesFixRequireReboot(key, resOutput);
         clearFixExecutionFailure(key);
-        recordFixAppliedBaseline(key);
+        await recordFixAppliedBaselineAndPersist(key);
         setFixStatus(key, { status: 'success', timestamp: endTime });
         setStatusBanner({
           id: `${key}-${Date.now()}`,
@@ -2122,8 +2125,7 @@ const ExtraTab: React.FC<MiscTabProps> = ({
         if (needsReboot && !options?.skipAutoRebootPrompt) {
           const titles = getFixDisplayTitles(key);
           const source: RebootResumeSource =
-            options?.sourceOverride ||
-            (featureTab === 'delivery' || featureTab === 'server_inbox' ? 'manual' : featureTab);
+            options?.sourceOverride || (featureTab === 'delivery' || featureTab === 'server_inbox' ? 'manual' : featureTab);
           const affectedDomains = getAffectedDomainsForFix(key);
           const session = createRebootResumeSession({
             source,
@@ -2168,12 +2170,15 @@ const ExtraTab: React.FC<MiscTabProps> = ({
         }
         return true;
       } else {
-        const errMsg = res?.error || (lang === 'KO' ? '권한 부족 또는 시스템 정책으로 인해 실패했습니다.' : 'Action failed due to permissions or policy.');
+        const errMsg =
+          outcome.errorMessage ||
+          res?.error ||
+          (lang === 'KO' ? '권한 부족 또는 시스템 정책으로 인해 실패했습니다.' : 'Action failed due to permissions or policy.');
         recordFixExecutionFailure({
           fixKey: key,
-          error: hasResultObj ? res.error : undefined,
+          error: errMsg,
           output: resOutput,
-          exitCode: hasResultObj && typeof (res as any).exitCode === 'number' ? (res as any).exitCode : null,
+          exitCode: outcome.exitCode ?? (hasResultObj && typeof (res as any).exitCode === 'number' ? (res as any).exitCode : null),
           commandText: contextualSpec?.cmd || catalogFallback?.cmd,
           isAdmin: useAppStore.getState().isAdmin,
           isWinPE: runtimeCtx.isWinPE,
@@ -2230,11 +2235,18 @@ const ExtraTab: React.FC<MiscTabProps> = ({
         void executeHandlerRef.current(fixKey);
       }
     };
+    const onBaselineReset = (e: CustomEvent<RemediationBaselineResetDetail>) => {
+      if (e.detail?.rescanFull) {
+        handleSelectFeatureTab('auto_scan');
+      }
+    };
     window.addEventListener('ahbi-run-builtin-fix' as any, onRunBuiltinFix);
+    window.addEventListener(REMEDIATION_BASELINE_RESET_EVENT as any, onBaselineReset);
     return () => {
       window.removeEventListener('ahbi-run-builtin-fix' as any, onRunBuiltinFix);
+      window.removeEventListener(REMEDIATION_BASELINE_RESET_EVENT as any, onBaselineReset);
     };
-  }, []);
+  }, [handleSelectFeatureTab]);
 
   const categoryMap: Record<string, string> = {
     'REPAIR': 'Shield',
@@ -2397,16 +2409,12 @@ const ExtraTab: React.FC<MiscTabProps> = ({
       labelEn: 'Delivery Report',
       icon: <ClipboardCheck className="w-4 h-4 shrink-0" />
     },
-    ...(isInstalledEdition
-      ? [
-          {
-            id: 'server_inbox' as ExtraFeatureTab,
-            labelKo: '서버 수신함',
-            labelEn: 'Server Inbox',
-            icon: <Server className="w-4 h-4 shrink-0" />
-          }
-        ]
-      : [])
+    {
+      id: 'server_inbox',
+      labelKo: '수신함 · 인쇄',
+      labelEn: 'Inbox & Print',
+      icon: <Server className="w-4 h-4 shrink-0" />
+    }
   ];
 
   return (
@@ -3378,14 +3386,18 @@ const ExtraTab: React.FC<MiscTabProps> = ({
         />
       </div>
 
-      {/* Tab 6 (Install Edition ONLY): LAN Report Server Receiver & Inbox */}
-      {isInstalledEdition && featureTab === 'server_inbox' && (
+      {/* Tab 6: Streamlined HTTP Report Receiver & Direct A4 Printing */}
+      {featureTab === 'server_inbox' && (
         <div
           role="tabpanel"
           id="feature-panel-server_inbox"
           aria-labelledby="feature-tab-server_inbox"
         >
-          <ServerInboxTab lang={lang} isLight={isLight} />
+          <ServerInboxTab
+            lang={lang}
+            isLight={isLight}
+            isInstalledEdition={isInstalledEdition}
+          />
         </div>
       )}
     </div>

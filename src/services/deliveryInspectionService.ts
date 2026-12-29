@@ -41,9 +41,71 @@ export interface DeliveryNumberRule {
   lastSeqDate?: string;
 }
 
+export const DELIVERY_FILENAME_TOKENS = [
+  '{PREFIX}',
+  '{DATE}',
+  '{YYYY}',
+  '{MM}',
+  '{DD}',
+  '{HHMM}',
+  '{SHOP}',
+  '{CUSTOMER}',
+  '{CERT}',
+  '{ORDER}',
+  '{TAG}',
+  '{FORMAT}'
+] as const;
+
+export type DeliveryFilenameSeparator = '_' | '-' | ' ';
+
+export interface DeliveryFilenameRule {
+  prefix: string;
+  pattern: string;
+  separator: DeliveryFilenameSeparator;
+}
+
+export const DELIVERY_FILENAME_PRESETS: Array<{
+  id: string;
+  labelKo: string;
+  labelEn: string;
+  pattern: string;
+}> = [
+  {
+    id: 'default',
+    labelKo: '기본 (접두어+날짜+고객명+문서번호)',
+    labelEn: 'Default (Prefix+Date+Customer+Cert)',
+    pattern: '{PREFIX}_{DATE}_{CUSTOMER}_{CERT}'
+  },
+  {
+    id: 'customer_first',
+    labelKo: '고객 중심 (고객명+날짜+문서번호)',
+    labelEn: 'Customer First (Customer+Date+Cert)',
+    pattern: '{CUSTOMER}_{DATE}_{CERT}'
+  },
+  {
+    id: 'shop_pc_tag',
+    labelKo: '매장·PC 관리용 (매장+PC번호+날짜+문서번호)',
+    labelEn: 'Shop & PC Tag (Shop+Tag+Date+Cert)',
+    pattern: '{SHOP}_{TAG}_{DATE}_{CERT}'
+  },
+  {
+    id: 'order_based',
+    labelKo: '주문번호 기준 (주문번호+고객명+날짜)',
+    labelEn: 'Order Based (Order+Customer+Date)',
+    pattern: '{ORDER}_{CUSTOMER}_{DATE}'
+  },
+  {
+    id: 'timestamp_unique',
+    labelKo: '중복방지 (접두어+날짜시간+고객명+PC번호)',
+    labelEn: 'Unique Timestamp (Prefix+DateTime+Customer+Tag)',
+    pattern: '{PREFIX}_{DATE}_{HHMM}_{CUSTOMER}_{TAG}'
+  }
+];
+
 export interface DeliveryNumberingRules {
   certificate: DeliveryNumberRule;
   order: DeliveryNumberRule;
+  filenameRule?: DeliveryFilenameRule;
 }
 
 export type DeliveryCheckStatus = 'pass' | 'fail' | 'na' | 'pending';
@@ -91,6 +153,7 @@ export interface DeliverySpecsSnapshot {
   ramSummary: string;
   gpuSummary: string;
   boardModel: string;
+  boardSerial?: string;
   biosVersion: string;
   storageSummary: string;
   securityPosture: string;
@@ -224,6 +287,12 @@ export const sanitizeShopImageDataUrl = (raw: unknown): string | undefined => {
   return trimmed;
 };
 
+export const createDefaultFilenameRule = (isKo: boolean = true): DeliveryFilenameRule => ({
+  prefix: isKo ? '출고검수서' : 'PC_Delivery_Report',
+  pattern: '{PREFIX}_{DATE}_{CUSTOMER}_{CERT}',
+  separator: '_'
+});
+
 export const createDefaultNumberingRules = (): DeliveryNumberingRules => ({
   certificate: {
     enabled: true,
@@ -242,7 +311,8 @@ export const createDefaultNumberingRules = (): DeliveryNumberingRules => ({
     seqDigits: 3,
     autoIncrement: true,
     resetSeqDaily: true
-  }
+  },
+  filenameRule: createDefaultFilenameRule(true)
 });
 
 export const sanitizeNumberRulePrefix = (raw: unknown, fallback: string): string => {
@@ -285,6 +355,41 @@ const normalizeNumberRule = (
   };
 };
 
+const WINDOWS_RESERVED_BASENAME_RE = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$/i;
+
+export const sanitizeFilenameSegment = (raw: unknown, maxLen: number = 36): string =>
+  String(raw ?? '')
+    .trim()
+    .replace(/\.\.+/g, '_')
+    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_')
+    .replace(/\s+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^[_.\-\s]+|[_.\-\s]+$/g, '')
+    .slice(0, maxLen);
+
+export const sanitizeFilenameRulePattern = (raw: unknown, fallback: string): string => {
+  const cleaned = String(raw ?? '')
+    .trim()
+    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '')
+    .replace(/\.\.+/g, '')
+    .slice(0, 96);
+  return cleaned || fallback;
+};
+
+export const normalizeFilenameRule = (
+  input: Partial<DeliveryFilenameRule> | undefined,
+  fallback: DeliveryFilenameRule = createDefaultFilenameRule(true)
+): DeliveryFilenameRule => {
+  const sep: DeliveryFilenameSeparator =
+    input?.separator === '-' || input?.separator === ' ' ? input.separator : '_';
+  const rawPrefix = sanitizeFilenameSegment(input?.prefix, 24);
+  return {
+    prefix: rawPrefix || fallback.prefix,
+    pattern: sanitizeFilenameRulePattern(input?.pattern, fallback.pattern),
+    separator: sep
+  };
+};
+
 export const loadDeliveryNumberingRules = (): DeliveryNumberingRules => {
   const defaults = createDefaultNumberingRules();
   try {
@@ -293,10 +398,24 @@ export const loadDeliveryNumberingRules = (): DeliveryNumberingRules => {
     const parsed = JSON.parse(raw);
     return {
       certificate: normalizeNumberRule(parsed?.certificate, defaults.certificate),
-      order: normalizeNumberRule(parsed?.order, defaults.order)
+      order: normalizeNumberRule(parsed?.order, defaults.order),
+      filenameRule: normalizeFilenameRule(parsed?.filenameRule, defaults.filenameRule)
     };
   } catch {
     return defaults;
+  }
+};
+
+export const loadDeliveryFilenameRule = (isKo: boolean = true): DeliveryFilenameRule => {
+  const fallback = createDefaultFilenameRule(isKo);
+  try {
+    const raw = safeStorage.getItem(DELIVERY_NUMBERING_RULES_STORAGE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    if (!parsed?.filenameRule) return fallback;
+    return normalizeFilenameRule(parsed.filenameRule, fallback);
+  } catch {
+    return fallback;
   }
 };
 
@@ -306,7 +425,8 @@ export const saveDeliveryNumberingRules = (
   const defaults = createDefaultNumberingRules();
   const sanitized: DeliveryNumberingRules = {
     certificate: normalizeNumberRule(rules?.certificate, defaults.certificate),
-    order: normalizeNumberRule(rules?.order, defaults.order)
+    order: normalizeNumberRule(rules?.order, defaults.order),
+    filenameRule: normalizeFilenameRule(rules?.filenameRule, defaults.filenameRule)
   };
   safeStorage.setItem(DELIVERY_NUMBERING_RULES_STORAGE_KEY, JSON.stringify(sanitized));
   return sanitized;
@@ -1680,6 +1800,463 @@ $volumes = @(Get-Volume | Where-Object { $_.DriveLetter } | ForEach-Object {
 };
 
 // ---------------------------------------------------------------------------
+// Hardware Part Serial Number Auto-Extraction (Board / BIOS / RAM / Storage)
+// ---------------------------------------------------------------------------
+
+const PLACEHOLDER_HARDWARE_SERIALS = new Set<string>([
+  '',
+  '-',
+  '--',
+  'x',
+  'none',
+  'null',
+  'n/a',
+  'na',
+  'not available',
+  'not applicable',
+  'not specified',
+  'unknown',
+  'invalid',
+  'oem',
+  'o.e.m.',
+  'empty',
+  'default string',
+  'to be filled by o.e.m.',
+  'to be filled by oem',
+  'system serial number',
+  'chassis serial number',
+  'base board serial number',
+  'asset tag',
+  'mb-1234567890',
+  '0123456789',
+  '123456789',
+  '1234567890'
+]);
+
+export const sanitizeHardwareSerial = (raw: unknown): string => {
+  const cleaned = String(raw ?? '')
+    .replace(/\u0000/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80);
+  if (!cleaned) return '';
+  const lower = cleaned.toLowerCase();
+  if (PLACEHOLDER_HARDWARE_SERIALS.has(lower)) return '';
+  if (/^([0xX\-_.*])\1{3,}$/.test(cleaned)) return '';
+  return cleaned;
+};
+
+export interface HardwareSerialPartRow {
+  partName: string;
+  model: string;
+  serialNo: string;
+  source?: string;
+}
+
+export interface HardwarePartSerialExtractionResult {
+  parts: HardwareSerialPartRow[];
+  specsPatch: Partial<DeliverySpecsSnapshot>;
+  storageDevices: DeliveryStorageDevice[];
+  excludedUsbCount: number;
+  boardSerial: string;
+  biosSerial: string;
+  source: 'live_ps' | 'preview';
+}
+
+export const buildPreviewHardwarePartSerials = (
+  isKo: boolean = true
+): HardwarePartSerialExtractionResult => {
+  const storageDevices = buildPreviewStorageDevices();
+  const osDisk = storageDevices.find((d) => d.isOsDisk) || storageDevices[0];
+  return {
+    parts: [
+      {
+        partName: 'CPU',
+        model: 'AMD Ryzen 5 7500F (6C/12T)',
+        serialNo: '',
+        source: 'preview'
+      },
+      {
+        partName: isKo ? '메인보드' : 'Motherboard',
+        model: 'ASUS PRIME B650M-A II',
+        serialNo: '2409MB884120K',
+        source: 'preview'
+      },
+      {
+        partName: isKo ? '메모리 (RAM #1)' : 'RAM #1',
+        model: 'Samsung 16GB 5600MT/s (M323R2GA3BB0-CQK)',
+        serialNo: '3A910F22',
+        source: 'preview'
+      },
+      {
+        partName: isKo ? '메모리 (RAM #2)' : 'RAM #2',
+        model: 'Samsung 16GB 5600MT/s (M323R2GA3BB0-CQK)',
+        serialNo: '3A910F23',
+        source: 'preview'
+      },
+      ...storageDevices.map((d) => ({
+        partName: d.isOsDisk
+          ? `${d.mediaType} (OS)`
+          : d.mediaType,
+        model: `${d.model}${d.totalGb > 0 ? ` · ${d.totalGb}GB` : ''}`,
+        serialNo: sanitizeHardwareSerial(d.serialNumber),
+        source: 'preview'
+      })),
+      {
+        partName: isKo ? '그래픽카드 (GPU)' : 'GPU',
+        model: 'NVIDIA GeForce RTX 4060',
+        serialNo: '',
+        source: 'preview'
+      }
+    ],
+    specsPatch: {
+      cpuModel: 'AMD Ryzen 5 7500F (6C/12T)',
+      boardModel: 'ASUS PRIME B650M-A II',
+      boardSerial: '2409MB884120K',
+      ramSummary: '32GB · 2 DIMM · 5600MT/s',
+      gpuSummary: 'NVIDIA GeForce RTX 4060',
+      storageSummary: formatStorageSummaryLine(storageDevices, isKo),
+      biosVersion: '3024 (2025-11)'
+    },
+    storageDevices,
+    excludedUsbCount: 0,
+    boardSerial: '2409MB884120K',
+    biosSerial: osDisk?.serialNumber || '',
+    source: 'preview'
+  };
+};
+
+export const parseHardwarePartSerialsPayload = (
+  rawJson: string,
+  targetDrive: string = 'C:',
+  isKo: boolean = true
+): HardwarePartSerialExtractionResult => {
+  const emptyResult: HardwarePartSerialExtractionResult = {
+    parts: [],
+    specsPatch: {},
+    storageDevices: [],
+    excludedUsbCount: 0,
+    boardSerial: '',
+    biosSerial: '',
+    source: 'live_ps'
+  };
+  const trimmed = String(rawJson || '').trim();
+  if (!trimmed) return emptyResult;
+  const startIdx = trimmed.indexOf('{');
+  if (startIdx < 0) return emptyResult;
+
+  try {
+    const parsed = JSON.parse(trimmed.slice(startIdx)) as Record<string, any>;
+    const parts: HardwareSerialPartRow[] = [];
+    const specsPatch: Partial<DeliverySpecsSnapshot> = {};
+
+    // CPU
+    const cpuObj = parsed.cpu && typeof parsed.cpu === 'object' ? parsed.cpu : null;
+    const cpuName = String(cpuObj?.Name || '').replace(/\s+/g, ' ').trim();
+    if (cpuName) {
+      const cores = Number(cpuObj?.NumberOfCores) || 0;
+      const threads = Number(cpuObj?.NumberOfLogicalProcessors) || 0;
+      const cpuLabel = cores > 0 && threads > 0 ? `${cpuName} (${cores}C/${threads}T)` : cpuName;
+      specsPatch.cpuModel = cpuLabel;
+      parts.push({
+        partName: 'CPU',
+        model: cpuLabel,
+        serialNo: sanitizeHardwareSerial(cpuObj?.ProcessorId),
+        source: 'Win32_Processor'
+      });
+    }
+
+    // Motherboard + BIOS serial fallback
+    const boardObj = parsed.board && typeof parsed.board === 'object' ? parsed.board : null;
+    const biosObj = parsed.bios && typeof parsed.bios === 'object' ? parsed.bios : null;
+    const boardName = [
+      String(boardObj?.Manufacturer || '').trim(),
+      String(boardObj?.Product || '').trim()
+    ]
+      .filter(Boolean)
+      .join(' ');
+    const boardSerial = sanitizeHardwareSerial(boardObj?.SerialNumber);
+    const biosSerial = sanitizeHardwareSerial(biosObj?.SerialNumber);
+    const resolvedBoardSerial = boardSerial || biosSerial;
+    if (boardName || resolvedBoardSerial) {
+      if (boardName) specsPatch.boardModel = boardName;
+      if (resolvedBoardSerial) specsPatch.boardSerial = resolvedBoardSerial;
+      parts.push({
+        partName: isKo ? '메인보드' : 'Motherboard',
+        model: boardName || (isKo ? '메인보드 정보' : 'System Board'),
+        serialNo: resolvedBoardSerial,
+        source: boardSerial ? 'Win32_BaseBoard' : 'Win32_BIOS'
+      });
+    }
+    const biosVer = String(biosObj?.SMBIOSBIOSVersion || '').trim();
+    const biosDate = String(biosObj?.ReleaseDate || '').trim();
+    if (biosVer) {
+      specsPatch.biosVersion = biosDate ? `${biosVer} (${biosDate})` : biosVer;
+    }
+
+    // RAM DIMMs
+    const rawRams = Array.isArray(parsed.rams) ? parsed.rams : parsed.rams ? [parsed.rams] : [];
+    let totalRamGb = 0;
+    let firstSpeed = 0;
+    const ramRows: HardwareSerialPartRow[] = [];
+    rawRams.forEach((ram: any, idx: number) => {
+      if (!ram || typeof ram !== 'object') return;
+      const capBytes = Number(ram.Capacity) || 0;
+      const capGb = capBytes > 0 ? Math.round((capBytes / 1073741824) * 10) / 10 : 0;
+      totalRamGb += capGb;
+      const speed = Number(ram.Speed) || 0;
+      if (!firstSpeed && speed > 0) firstSpeed = speed;
+      const mfg = String(ram.Manufacturer || '').trim();
+      const partNo = sanitizeHardwareSerial(ram.PartNumber) || String(ram.PartNumber || '').trim();
+      const cleanPartNo = PLACEHOLDER_HARDWARE_SERIALS.has(partNo.toLowerCase()) ? '' : partNo;
+      const sn = sanitizeHardwareSerial(ram.SerialNumber);
+      const modelDesc = [
+        mfg && !/unknown/i.test(mfg) ? mfg : '',
+        capGb > 0 ? `${capGb}GB` : '',
+        speed > 0 ? `${speed}MT/s` : '',
+        cleanPartNo ? `(${cleanPartNo})` : ''
+      ]
+        .filter(Boolean)
+        .join(' ');
+      if (modelDesc || sn) {
+        ramRows.push({
+          partName:
+            rawRams.length > 1
+              ? isKo
+                ? `메모리 (RAM #${idx + 1})`
+                : `RAM #${idx + 1}`
+              : isKo
+              ? '메모리 (RAM)'
+              : 'RAM',
+          model: modelDesc || (isKo ? '시스템 메모리' : 'Memory Module'),
+          serialNo: sn,
+          source: 'Win32_PhysicalMemory'
+        });
+      }
+    });
+    if (ramRows.length > 0) {
+      parts.push(...ramRows);
+      specsPatch.ramSummary = [
+        totalRamGb > 0 ? `${Math.round(totalRamGb)}GB` : '',
+        `${ramRows.length} DIMM`,
+        firstSpeed > 0 ? `${firstSpeed}MT/s` : ''
+      ]
+        .filter(Boolean)
+        .join(' · ');
+    }
+
+    // Non-USB Storage Drives
+    const allDisks = buildStorageDevicesFromNativeDiskInfo(
+      {
+        disks: Array.isArray(parsed.disks) ? parsed.disks : [],
+        partitions: Array.isArray(parsed.partitions) ? parsed.partitions : [],
+        volumes: Array.isArray(parsed.volumes) ? parsed.volumes : []
+      },
+      targetDrive,
+      { includeUsb: true }
+    );
+    const nonUsbDisks = filterOutUsbStorageDevices(allDisks);
+    const excludedUsbCount = Math.max(0, allDisks.length - nonUsbDisks.length);
+    for (const d of nonUsbDisks) {
+      const sizeStr = d.totalGb > 0 ? `${d.totalGb}GB` : '';
+      parts.push({
+        partName: d.isOsDisk ? `${d.mediaType} (OS)` : d.mediaType,
+        model: [d.model, sizeStr].filter(Boolean).join(' · '),
+        serialNo: sanitizeHardwareSerial(d.serialNumber),
+        source: 'Get-Disk'
+      });
+    }
+    if (nonUsbDisks.length > 0) {
+      specsPatch.storageSummary = formatStorageSummaryLine(nonUsbDisks, isKo);
+    }
+
+    // GPU
+    const gpuList = (Array.isArray(parsed.gpus) ? parsed.gpus : parsed.gpus ? [parsed.gpus] : [])
+      .map((g: unknown) => String(g ?? '').trim())
+      .filter(Boolean);
+    if (gpuList.length > 0) {
+      const discrete =
+        gpuList.find((name: string) => /nvidia|geforce|radeon|amd|arc/i.test(name)) || gpuList[0];
+      specsPatch.gpuSummary = gpuList.join(' / ');
+      parts.push({
+        partName: isKo ? '그래픽카드 (GPU)' : 'GPU',
+        model: discrete,
+        serialNo: '',
+        source: 'Win32_VideoController'
+      });
+    }
+
+    return {
+      parts,
+      specsPatch,
+      storageDevices: nonUsbDisks,
+      excludedUsbCount,
+      boardSerial,
+      biosSerial,
+      source: 'live_ps'
+    };
+  } catch {
+    return emptyResult;
+  }
+};
+
+export const extractHardwarePartSerials = async (
+  overrideTargetDrive?: string,
+  isKo: boolean = true
+): Promise<HardwarePartSerialExtractionResult> => {
+  const ctx = getRuntimeScanContext(overrideTargetDrive);
+  const osLetter = normalizeDriveLetterToken(ctx.targetDrive || 'C:') || 'C:';
+
+  if (!ctx.isLive) {
+    return buildPreviewHardwarePartSerials(isKo);
+  }
+
+  try {
+    const psScript = `
+$ErrorActionPreference = 'SilentlyContinue'
+$cpu = Get-CimInstance Win32_Processor | Select-Object -First 1 Name, NumberOfCores, NumberOfLogicalProcessors, ProcessorId
+$bb = Get-CimInstance Win32_BaseBoard | Select-Object -First 1 Manufacturer, Product, SerialNumber
+$bios = Get-CimInstance Win32_BIOS | Select-Object -First 1 SMBIOSBIOSVersion, SerialNumber, ReleaseDate
+$rams = @(Get-CimInstance Win32_PhysicalMemory | ForEach-Object {
+  [PSCustomObject]@{
+    Manufacturer = [string]$_.Manufacturer
+    PartNumber = [string]$_.PartNumber
+    SerialNumber = [string]$_.SerialNumber
+    Capacity = [double]$_.Capacity
+    Speed = [int]$_.Speed
+    DeviceLocator = [string]$_.DeviceLocator
+  }
+})
+$gpus = @(Get-CimInstance Win32_VideoController | ForEach-Object { [string]$_.Name } | Where-Object { $_ })
+$physMap = @{}
+foreach ($pd in @(Get-PhysicalDisk)) {
+  if ($null -ne $pd.DeviceId) { $physMap["$($pd.DeviceId)"] = $pd }
+}
+$disks = @(Get-Disk | ForEach-Object {
+  $pd = $physMap["$($_.Number)"]
+  [PSCustomObject]@{
+    Number = [int]$_.Number
+    FriendlyName = [string]$_.FriendlyName
+    BusType = [string]$_.BusType
+    MediaType = if ($pd) { [string]$pd.MediaType } else { '' }
+    PartitionStyle = [string]$_.PartitionStyle
+    Size = [double]$_.Size
+    IsBoot = [bool]$_.IsBoot
+    IsSystem = [bool]$_.IsSystem
+    HealthStatus = if ($pd -and $pd.HealthStatus) { [string]$pd.HealthStatus } else { [string]$_.HealthStatus }
+    SerialNumber = if ($_.SerialNumber) { [string]$_.SerialNumber } elseif ($pd -and $pd.SerialNumber) { [string]$pd.SerialNumber } else { '' }
+  }
+})
+$partitions = @(Get-Partition | ForEach-Object {
+  [PSCustomObject]@{
+    DiskNumber = [int]$_.DiskNumber
+    DriveLetter = if ($_.DriveLetter) { [string]$_.DriveLetter } else { $null }
+    Type = [string]$_.Type
+    IsBoot = [bool]$_.IsBoot
+    IsSystem = [bool]$_.IsSystem
+  }
+})
+$volumes = @(Get-Volume | Where-Object { $_.DriveLetter } | ForEach-Object {
+  [PSCustomObject]@{
+    DriveLetter = [string]$_.DriveLetter
+    Size = [double]$_.Size
+    SizeRemaining = [double]$_.SizeRemaining
+    HealthStatus = [string]$_.HealthStatus
+  }
+})
+[PSCustomObject]@{
+  cpu = if ($cpu) { @{ Name = [string]$cpu.Name; NumberOfCores = [int]$cpu.NumberOfCores; NumberOfLogicalProcessors = [int]$cpu.NumberOfLogicalProcessors; ProcessorId = [string]$cpu.ProcessorId } } else { $null }
+  board = if ($bb) { @{ Manufacturer = [string]$bb.Manufacturer; Product = [string]$bb.Product; SerialNumber = [string]$bb.SerialNumber } } else { $null }
+  bios = if ($bios) { @{ SMBIOSBIOSVersion = [string]$bios.SMBIOSBIOSVersion; SerialNumber = [string]$bios.SerialNumber; ReleaseDate = if ($bios.ReleaseDate) { try { ([datetime]$bios.ReleaseDate).ToString('yyyy-MM') } catch { '' } } else { '' } } } else { $null }
+  rams = $rams
+  gpus = $gpus
+  disks = $disks
+  partitions = $partitions
+  volumes = $volumes
+} | ConvertTo-Json -Depth 4 -Compress
+`.trim();
+
+    const psRes = await systemApi.runPowerShell(psScript, 'Delivery:ExtractHardwareSerials');
+    if (psRes.success && psRes.output) {
+      const parsed = parseHardwarePartSerialsPayload(psRes.output, osLetter, isKo);
+      if (parsed.parts.length > 0 || parsed.storageDevices.length > 0) {
+        return parsed;
+      }
+    }
+  } catch {
+    // fallback below
+  }
+
+  const diskFallback = await collectStorageDevicesForDelivery(osLetter);
+  const cleanDisks = filterOutUsbStorageDevices(diskFallback.devices);
+  return {
+    parts: cleanDisks.map((d) => ({
+      partName: d.isOsDisk ? `${d.mediaType} (OS)` : d.mediaType,
+      model: [d.model, d.totalGb > 0 ? `${d.totalGb}GB` : ''].filter(Boolean).join(' · '),
+      serialNo: sanitizeHardwareSerial(d.serialNumber),
+      source: 'disk_fallback'
+    })),
+    specsPatch:
+      cleanDisks.length > 0 ? { storageSummary: formatStorageSummaryLine(cleanDisks, isKo) } : {},
+    storageDevices: cleanDisks,
+    excludedUsbCount: diskFallback.excludedUsbCount,
+    boardSerial: '',
+    biosSerial: '',
+    source: 'live_ps'
+  };
+};
+
+export const buildPartSerialRowsFromDeliveryData = (
+  specs?: Partial<DeliverySpecsSnapshot> | null,
+  storageDevices?: DeliveryStorageDevice[] | null,
+  options?: { isKo?: boolean; boardSerial?: string }
+): HardwareSerialPartRow[] => {
+  const isKo = options?.isKo ?? true;
+  const rows: HardwareSerialPartRow[] = [];
+  if (specs?.cpuModel?.trim()) {
+    rows.push({ partName: 'CPU', model: specs.cpuModel.trim(), serialNo: '' });
+  }
+  if (specs?.boardModel?.trim() || options?.boardSerial) {
+    rows.push({
+      partName: isKo ? '메인보드' : 'Motherboard',
+      model: specs?.boardModel?.trim() || (isKo ? '메인보드' : 'Motherboard'),
+      serialNo: sanitizeHardwareSerial(options?.boardSerial)
+    });
+  }
+  if (specs?.ramSummary?.trim()) {
+    rows.push({
+      partName: isKo ? '메모리 (RAM)' : 'RAM',
+      model: specs.ramSummary.trim(),
+      serialNo: ''
+    });
+  }
+  const cleanDisks = filterOutUsbStorageDevices(storageDevices || []);
+  if (cleanDisks.length > 0) {
+    for (const d of cleanDisks) {
+      rows.push({
+        partName: d.isOsDisk ? `${d.mediaType} (OS)` : d.mediaType,
+        model: [d.model, d.totalGb > 0 ? `${d.totalGb}GB` : ''].filter(Boolean).join(' · '),
+        serialNo: sanitizeHardwareSerial(d.serialNumber)
+      });
+    }
+  } else if (specs?.storageSummary?.trim()) {
+    rows.push({
+      partName: isKo ? '저장장치' : 'Storage',
+      model: specs.storageSummary.trim(),
+      serialNo: ''
+    });
+  }
+  if (specs?.gpuSummary?.trim()) {
+    rows.push({
+      partName: isKo ? '그래픽카드 (GPU)' : 'GPU',
+      model: specs.gpuSummary.trim(),
+      serialNo: ''
+    });
+  }
+  return rows;
+};
+
+// ---------------------------------------------------------------------------
 // Local persistence (Shop Profile & Issued Delivery History)
 // ---------------------------------------------------------------------------
 
@@ -1928,26 +2505,126 @@ const getStatusLabel = (status: DeliveryCheckStatus, isKo: boolean): string => {
   }
 };
 
-export const buildDeliveryPdfFilename = (
-  order: Pick<DeliveryOrderMeta, 'certificateNo' | 'customerName' | 'inspectionDate'>,
+export interface DeliveryFilenameContext {
+  certificateNo?: string;
+  orderNo?: string;
+  customerName?: string;
+  inspectionDate?: string;
+  shopName?: string;
+  tag?: string;
+  format?: string;
+  prefixOverride?: string;
+  now?: Date;
+}
+
+export const formatDeliveryFilenameByRule = (
+  rule: Partial<DeliveryFilenameRule> | undefined,
+  ctx: DeliveryFilenameContext,
+  ext: 'pdf' | 'html' | 'txt' = 'pdf',
   isKo: boolean = true
 ): string => {
-  const cleanPart = (raw: string | undefined, maxLen: number): string =>
-    String(raw || '')
-      .trim()
-      .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_')
-      .replace(/\s+/g, '_')
-      .replace(/_+/g, '_')
-      .replace(/^_+|_+$/g, '')
-      .slice(0, maxLen);
+  const normalized = normalizeFilenameRule(rule, createDefaultFilenameRule(isKo));
+  const now = ctx.now || new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const rawDate = String(ctx.inspectionDate || '').replace(/[^0-9]/g, '');
+  const yyyy = rawDate.length >= 4 ? rawDate.slice(0, 4) : String(now.getFullYear());
+  const mm = rawDate.length >= 6 ? rawDate.slice(4, 6) : pad(now.getMonth() + 1);
+  const dd = rawDate.length >= 8 ? rawDate.slice(6, 8) : pad(now.getDate());
+  const dateCompact = `${yyyy}${mm}${dd}`;
+  const hhmm = `${pad(now.getHours())}${pad(now.getMinutes())}`;
 
-  const prefix = isKo ? '출고검수서' : 'PC_Delivery_Report';
-  const datePart = cleanPart(String(order.inspectionDate || '').replace(/-/g, ''), 12);
-  const customerPart = cleanPart(order.customerName, 24);
-  const certPart = cleanPart(order.certificateNo, 36) || 'certificate';
-  const parts = [prefix, datePart, customerPart, certPart].filter(Boolean);
-  return `${parts.join('_')}.pdf`;
+  const tokenMap: Record<string, string> = {
+    '{PREFIX}': sanitizeFilenameSegment(ctx.prefixOverride || normalized.prefix, 24),
+    '{DATE}': dateCompact,
+    '{YYYY}': yyyy,
+    '{MM}': mm,
+    '{DD}': dd,
+    '{HHMM}': hhmm,
+    '{SHOP}': sanitizeFilenameSegment(ctx.shopName, 24),
+    '{CUSTOMER}': sanitizeFilenameSegment(ctx.customerName, 24),
+    '{CERT}': sanitizeFilenameSegment(ctx.certificateNo, 36),
+    '{ORDER}': sanitizeFilenameSegment(ctx.orderNo, 32),
+    '{TAG}': sanitizeFilenameSegment(ctx.tag, 24),
+    '{FORMAT}': sanitizeFilenameSegment(ctx.format, 12)
+  };
+
+  const sep = normalized.separator;
+  const segments = normalized.pattern
+    .split(/[_\-\s]+/)
+    .map((segment) => {
+      let resolved = segment;
+      for (const [token, value] of Object.entries(tokenMap)) {
+        resolved = resolved.split(token).join(value);
+      }
+      return sanitizeFilenameSegment(resolved, 64);
+    })
+    .filter((s) => s.length > 0);
+
+  let rendered = segments.join(sep).slice(0, 120).replace(/^[_.\-\s]+|[_.\-\s]+$/g, '');
+
+  if (!rendered) {
+    rendered = sanitizeFilenameSegment(ctx.certificateNo || ctx.prefixOverride || normalized.prefix, 36) || 'certificate';
+  }
+  if (WINDOWS_RESERVED_BASENAME_RE.test(rendered)) {
+    rendered = `_${rendered}`;
+  }
+  return `${rendered}.${ext}`;
 };
+
+export const previewDeliveryFilename = (
+  rule: Partial<DeliveryFilenameRule> | undefined,
+  sample: Partial<DeliveryFilenameContext> = {},
+  ext: 'pdf' | 'html' | 'txt' = 'pdf',
+  isKo: boolean = true
+): string =>
+  formatDeliveryFilenameByRule(
+    rule,
+    {
+      certificateNo: sample.certificateNo || 'BF-20261229-001',
+      orderNo: sample.orderNo || 'ORD-261229-001',
+      customerName: sample.customerName || (isKo ? '홍길동' : 'Customer'),
+      inspectionDate: sample.inspectionDate || '2026-12-29',
+      shopName: sample.shopName || (isKo ? '청운PC' : 'ShopPC'),
+      tag: sample.tag || 'PC-12',
+      format: sample.format || 'A4',
+      now: sample.now || new Date(2026, 11, 29, 14, 30)
+    },
+    ext,
+    isKo
+  );
+
+export const buildDeliveryExportFilename = (
+  order: Pick<DeliveryOrderMeta, 'certificateNo' | 'customerName' | 'inspectionDate'> &
+    Partial<Pick<DeliveryOrderMeta, 'orderNo' | 'serialOrTag'>>,
+  ext: 'pdf' | 'html' | 'txt',
+  isKo: boolean = true,
+  extras?: { shopName?: string; format?: string },
+  ruleOverride?: Partial<DeliveryFilenameRule>
+): string => {
+  const rule = ruleOverride ?? loadDeliveryFilenameRule(isKo);
+  return formatDeliveryFilenameByRule(
+    rule,
+    {
+      certificateNo: order.certificateNo || 'certificate',
+      orderNo: order.orderNo,
+      customerName: order.customerName,
+      inspectionDate: order.inspectionDate,
+      shopName: extras?.shopName,
+      tag: order.serialOrTag,
+      format: extras?.format
+    },
+    ext,
+    isKo
+  );
+};
+
+export const buildDeliveryPdfFilename = (
+  order: Pick<DeliveryOrderMeta, 'certificateNo' | 'customerName' | 'inspectionDate'> &
+    Partial<Pick<DeliveryOrderMeta, 'orderNo' | 'serialOrTag'>>,
+  isKo: boolean = true,
+  extras?: { shopName?: string; format?: string },
+  ruleOverride?: Partial<DeliveryFilenameRule>
+): string => buildDeliveryExportFilename(order, 'pdf', isKo, extras, ruleOverride);
 
 export const formatDeliveryCertificateHtml = (
   record: Pick<

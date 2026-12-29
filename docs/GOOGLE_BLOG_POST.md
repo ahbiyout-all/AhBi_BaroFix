@@ -1,4 +1,4 @@
-# 📝 AhBi_BaroFix - 구글 블로거(Blogger) 공식 배포 문서 (`v0.50.0`)
+# 📝 AhBi_BaroFix - 구글 블로거(Blogger) 공식 배포 문서 (`v0.61.1`)
 
 > 이 문서는 구글 블로그([https://ahbiyoutvibe.blogspot.com/](https://ahbiyoutvibe.blogspot.com/)) 게시 시 그대로 복사하여 사용할 수 있도록 **[작성 모드 (서식 있는 텍스트)]**와 **[HTML 편집 모드]** 두 가지 형식으로 구성되어 있습니다.  
 > 구성 순서: **제목 → 본문 → 업데이트 → 앱 그림 → 다운로드 → 버전정보 → 시스템 요구 사항 → 제작자 및 공식 채널 안내 → 전체 업데이트 → 추천 태그**
@@ -8,7 +8,7 @@
 ## 1️⃣ [작성 모드 (서식 있는 텍스트)]
 
 ### 1. 제목
-`[공식 배포] AhBi_BaroFix v0.50.0 - Windows 자동 오류 진단 및 182개 원클릭 시스템 복구 스위트 (WinPE · 멀티부팅 지원)`
+`[공식 배포] AhBi_BaroFix v0.61.1 - Windows 자동 오류 진단 및 182개 원클릭 시스템 복구 스위트 (WinPE · 멀티부팅 지원)`
 
 ---
 
@@ -21,7 +21,11 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 
 ---
 
-### 3. 업데이트 (`v0.50.0` 최신 주요 변경 사항)
+### 3. 업데이트 (`v0.61.1` 최신 주요 변경 사항)
+- **심층 자가 점검 감사 · 인쇄 보안·모달 격리·시리얼 영속화·복구 안정성 패치 (`v0.61.1`)**: 인쇄 직인/서명 HTML 속성 이스케이프, 수신함 `편집 후 인쇄`(`report_edit`) 세션 시드 복원·템플릿 덮어쓰기 방지·`seedOverrides` PDF 파일명 적용·언마운트 가드, `boardSerial` 스냅샷 영속화·초안/이력 상태 정렬, `MpCmdRun.exe` 플랫폼 경로 탐색·`repairServices` 상태 검증 하드닝 및 공식 문서 전면 현행화를 완료했습니다. (`TS-72`, 총 186종)
+- **복구 판정 정확도 강화 · 부품 시리얼(S/N) 자동 추출 · 수신함 바로 편집 후 인쇄 · 템플릿/백엔드 통합 정리 (`v0.61.0`)**: `::ERROR::`/종료코드(`0`/`3010`) 기반 허위 성공 차단(`resolveFixExecutionResult`) 및 복구 명령 하드닝, Windows CIM/WMI 기반 CPU·메인보드·RAM·비USB SSD·GPU 부품 S/N 자동 추출(OEM 더미 필터링), 매장 정보 ↔ 커스텀 인쇄 템플릿 양방향 동기화, 수신함 `편집 후 인쇄` 모달 연동 및 미사용 백업/예외동기화 백엔드 정리를 완료했습니다. (`TS-71`, 총 182종)
+- **커스텀 출고 검수서/수리 영수증 모달(A4/80mm), 파일 이름 규칙 & 경량 HTTP `수신함 · 인쇄` (`v0.58.0`~`v0.60.0`)**: 과설계된 예외 차트·중앙 동기화·`recharts`·허위 터미널·서버 백업 UI를 정리(`v0.54.0`~`v0.57.0`)한 뒤, 단일 포트 HTTP `수신 → 바로 인쇄` 전용 `수신함 · 인쇄`를 복구하고, 상호명·연락처·점검·부품 S/N·수리 금액·A4/80mm 감열지 실시간 미리보기를 지원하는 커스텀 출력 템플릿 모달 및 `{PREFIX}`/`{DATE}`/`{CUSTOMER}`/`{CERT}`/`{TAG}` 생성 파일 이름 규칙 편집기를 추가했습니다. (`TS-66`~`TS-70`)
+- **사후 검증 4상태 감사 · 레지스트리/파일 상태 캐시 · 베이스라인 초기화 · 스캔 예외 격리 & 복원 지점 버튼 (`v0.49.0`~`v0.53.0`)**: 상단 바 시스템 복원 지점 버튼 신설(`v0.49.0`), 스캔 예외 격리·실시간 오류 피드·원클릭 리포트 복사(`v0.50.0`), 기준선 컷오프·4상태 검증 감사(`v0.51.0`), 레지스트리/파일 시스템 상태 지문 캐시(`v0.52.0`) 및 설정 모달 2단계 베이스라인 초기화·전체 재검사 동기화(`v0.53.0`)를 적용했습니다. (`TS-61`~`TS-65`)
 - **미참조 Windows 기록 문서·이벤트 채널 18종 전면 통합 (`v0.48.0`)**: `SrtTrail.txt`, `ntbtlog.txt`, `Kernel-Boot`, `Wininit/Chkdsk`, `dism.log`, `Setup.evtx`, `Panther\setupact.log`·`CompatData*.xml`, `MoSetup\BlueBox.log`·`WindowsUpdate\*.etl`, `BITS-Client/Operational`, `NetSetup.LOG`, `WLAN-AutoConfig/Operational`, `CodeIntegrity/Operational`, `WER Report.wer` 내용 파싱, `Win32_ReliabilityRecords`(실시간 전용), 기존 `powercfg` HTML 리포트·`SRUDB.dat`, `DeviceSetupManager`·`Kernel-PnP`, `Windows Defender/Operational`, `TaskScheduler`·`Security.evtx`(4625/4740 건수 전용 비식별)를 심층 스캔(**92개 → 110개 / 빠른 점검 49개 유지**)과 WinPE/오프라인 CMD 폴백에 통합했습니다. (`TS-60`, 총 157종)
 - **심층 자가 점검 감사 · URL/호스트/메타데이터 보안 검증 및 복구 안내 정확도 패치 (`v0.47.1`)**: 외부 링크(`http:`/`https:`/`mailto:`) URL 파싱 검증, 보고서 수신 서버 대상 주소 검증 일원화(링크-로컬·메타데이터 차단 및 LAN/로컬호스트 유지), 예외 동기화 `autoRegisteredMeta` 예약 키·수량 정제, 오프라인 `DISM /Image:` 드라이브 정규화, 최적화 복구 CLI(`powercfg`/`cleanmgr`/`LanmanServer`) 정확도 수정, 멀티부팅 오프라인 감지(`getRuntimeScanContext`), 비연관 오류 자동 확장 제한·클립보드 복사 실패 안내 및 동기화 동시성 가드를 완료했습니다. (`TS-59`, 총 154종)
 - **전역 원클릭 대체 복구 알림 UI · DISM/WMI/최적화 대체 전략 확장 및 심층 감사 수정 (`v0.47.0`)**: 자동 복구 및 `DISM`·`WMI`·배달 최적화·전원·성능 카운터 최적화 중 권한 오류(`0x80070005`·`Error 740`)나 실패 발생 시 하단 상태 배너 위로 단계별 원인·`관리자 권한 즉시 재실행`·`1순위 대안 실행`·CLI 복구 명령 복사(`winmgmt /verifyrepository`, `DISM /StartComponentCleanup`, `0x800f081f` `/Source:WIM:`) 패널을 자동 표시합니다. 또한 스풀러 대안 키(`fixPrintQueue`)·WMI 반환값·실패 근거 격리를 정밀 보완했습니다. (`TS-58`, 총 151종)
@@ -103,18 +107,18 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 - **공식 GitHub Releases 최신 설치 · 포터블 파일 다운로드**:  
   [https://github.com/AhBiYout-all/AhBi_BaroFix/releases/latest](https://github.com/AhBiYout-all/AhBi_BaroFix/releases/latest)
 - **배포 파일명 (설치판 & 포터블)**:
-  - Electron 설치판: `AhBi_BaroFix-Setup-v0.50.0.exe` *(Windows NSIS Unpacked Multi-File 인스톨러)*
-  - Electron 포터블: `AhBi_BaroFix-Portable-v0.50.0.exe` *(무설치 단일 실행 파일)*
-  - Tauri v2 설치판: `AhBi_BaroFix-Tauri-Setup-v0.50.0.exe` *(WebView2 기반 초경량 NSIS 인스톨러)*
-  - Tauri v2 포터블: `AhBi_BaroFix-Tauri-Portable-v0.50.0.exe` *(WebView2 기반 초경량 단일 실행 파일)*
+  - Electron 설치판: `AhBi_BaroFix-Setup-v0.61.1.exe` *(Windows NSIS Unpacked Multi-File 인스톨러)*
+  - Electron 포터블: `AhBi_BaroFix-Portable-v0.61.1.exe` *(무설치 단일 실행 파일)*
+  - Tauri v2 설치판: `AhBi_BaroFix-Tauri-Setup-v0.61.1.exe` *(WebView2 기반 초경량 NSIS 인스톨러)*
+  - Tauri v2 포터블: `AhBi_BaroFix-Tauri-Portable-v0.61.1.exe` *(WebView2 기반 초경량 단일 실행 파일)*
 - **무인(자동) 설치 명령 옵션**:  
-  `AhBi_BaroFix-Setup-v0.50.0.exe /S` 또는 `AhBi_BaroFix-Tauri-Setup-v0.50.0.exe /S`
+  `AhBi_BaroFix-Setup-v0.61.1.exe /S` 또는 `AhBi_BaroFix-Tauri-Setup-v0.61.1.exe /S`
 
 ---
 
 ### 6. 버전정보
 - **앱 이름**: AhBi_BaroFix
-- **최신 버전**: `v0.50.0` (Semantic Versioning 2.0.0)
+- **최신 버전**: `v0.61.1` (Semantic Versioning 2.0.0)
 - **배포 형태**: Windows NSIS Setup 2종 + Single-File Portable 2종 (Electron / Tauri v2)
 - **자동 업데이트**: GitHub Releases API 실시간 SemVer 비교, 환경별(Setup/Portable) 자동 추천 및 데스크톱 인앱 PE 검증 자동 다운로드·설치 지원
 
@@ -227,7 +231,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 ## 2️⃣ [HTML 편집 모드]
 
 > 구글 블로거 글쓰기 화면 상단 좌측의 **연필 아이콘 ➔ HTML 보기**로 전환한 뒤 아래 코드를 전체 복사하여 붙여넣기 하세요.  
-> **제목 입력란**에는 `[공식 배포] AhBi_BaroFix v0.50.0 - Windows 자동 오류 진단 및 182개 원클릭 복구 스위트` 를 입력하세요.
+> **제목 입력란**에는 `[공식 배포] AhBi_BaroFix v0.61.1 - Windows 자동 오류 진단 및 182개 원클릭 복구 스위트` 를 입력하세요.
 
 ```html
 <div style="font-family:'Pretendard','Malgun Gothic',-apple-system,BlinkMacSystemFont,sans-serif;max-width:860px;margin:0 auto;color:#1e293b;line-height:1.75;font-size:15px;">
@@ -235,10 +239,10 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   <!-- 1. 제목 배너 -->
   <div style="background:linear-gradient(135deg,#0f172a 0%,#1e1b4b 55%,#312e81 100%);color:#f8fafc;padding:28px 26px;border-radius:16px;margin-bottom:24px;box-shadow:0 12px 30px rgba(15,23,42,0.18);">
     <div style="display:inline-block;background:rgba(99,102,241,0.28);border:1px solid rgba(129,140,248,0.45);color:#c7d2fe;font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;letter-spacing:0.6px;margin-bottom:10px;">
-      OFFICIAL RELEASE · v0.50.0
+      OFFICIAL RELEASE · v0.61.1
     </div>
     <h1 style="margin:0 0 8px 0;font-size:24px;line-height:1.35;color:#ffffff;font-weight:800;">
-      AhBi_BaroFix v0.50.0 — Windows 자동 오류 진단 &amp; 182개 원클릭 복구 스위트
+      AhBi_BaroFix v0.61.1 — Windows 자동 오류 진단 &amp; 182개 원클릭 복구 스위트
     </h1>
     <p style="margin:0;color:#cbd5e1;font-size:14px;">
       Windows 10/11 실시간 환경과 WinPE · 멀티부팅 오프라인 환경까지 완벽 지원하는 통합 진단 및 자동 복구 도구
@@ -258,10 +262,14 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 
   <!-- 3. 업데이트 (최신 하이라이트) -->
   <h2 style="font-size:19px;color:#0f172a;border-left:4px solid #4f46e5;padding-left:12px;margin:26px 0 12px 0;">
-    2. 최신 업데이트 핵심 요약 (v0.50.0)
+    2. 최신 업데이트 핵심 요약 (v0.61.1)
   </h2>
   <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:18px 20px;margin-bottom:20px;">
     <ul style="margin:0;padding-left:20px;">
+      <li style="margin-bottom:8px;"><strong>심층 자가 점검 감사 &amp; 인쇄/모달/시리얼/복구 안정성 패치 (v0.61.1)</strong>: 인쇄 직인·서명 속성 이스케이프, 수신함 <code>편집 후 인쇄</code>(<code>report_edit</code>) 원본 시드 복원·기본 템플릿 보호·<code>seedOverrides</code> 파일명 적용, <code>boardSerial</code> 영속화 및 <code>MpCmdRun.exe</code>/<code>repairServices</code> 복구 명령 하드닝을 완료했습니다(<code>TS-72</code>, 총 186종).</li>
+      <li style="margin-bottom:8px;"><strong>복구 정확도 개선 · 부품 S/N 자동 추출 · 수신함 편집 후 인쇄 &amp; 백엔드 경량화 (v0.61.0)</strong>: <code>::ERROR::</code>/종료코드 기반 허위 성공 차단, Windows CIM/WMI CPU·메인보드·RAM·SSD·GPU S/N 자동 추출(USB 제외), 매장 ↔ 템플릿 양방향 동기화, 수신함 <code>편집 후 인쇄</code> 및 미사용 서버 백업/예외동기화 제거를 반영했습니다(<code>TS-71</code>, 총 182종).</li>
+      <li style="margin-bottom:8px;"><strong>커스텀 A4/80mm 출력 템플릿 · 파일 이름 규칙 &amp; 경량 HTTP 수신함 복구 (v0.58.0~v0.60.0)</strong>: 과설계 UI·차트·백업 카드를 정리(<code>v0.54.0</code>~<code>v0.57.0</code>)하고, 단일 포트 수신 → 바로 인쇄 전용 <code>수신함 · 인쇄</code>, A4/80mm 출고 검수서·수리 영수증 커스텀 모달 및 생성 파일 이름 패턴 규칙 편집기를 도입했습니다(<code>TS-66</code>~<code>TS-70</code>).</li>
+      <li style="margin-bottom:8px;"><strong>복원 지점 버튼 · 스캔 예외 격리 · 사후 검증 4상태 감사 · 상태 캐시 초기화 (v0.49.0~v0.53.0)</strong>: 상단 바 Windows 시스템 복원 지점 버튼, 실시간 진행/오류 스트림, 기준선 컷오프·4상태 검증 감사, 레지스트리/파일 지문 캐시 및 설정 모달 2단계 베이스라인 초기화를 추가했습니다(<code>TS-61</code>~<code>TS-65</code>).</li>
       <li style="margin-bottom:8px;"><strong>미참조 Windows 기록 문서·이벤트 채널 18종 전면 통합 (v0.48.0)</strong>: <code>SrtTrail.txt</code>, <code>ntbtlog.txt</code>, <code>dism.log</code>, <code>Setup.evtx</code>, <code>CompatData*.xml</code>, <code>BlueBox.log</code>, <code>CodeIntegrity</code>, <code>WER Report.wer</code> 내용 파싱, 신뢰성 모니터, <code>powercfg</code>/<code>SRUDB.dat</code>, <code>Defender/Operational</code>, <code>Security.evtx</code>(건수 요약 전용)까지 <strong>심층 110개 / 빠른 점검 49개</strong>로 확대했습니다(<code>TS-60</code>, 총 157종).</li>
       <li style="margin-bottom:8px;"><strong>심층 자가 점검 감사 &amp; 보안·복구 정확도 패치 (v0.47.1)</strong>: 외부 링크 URL 스킴 검증, 수신 서버 링크-로컬·메타데이터 차단 및 LAN 유지, 예외 동기화 메타데이터 정제, 오프라인 <code>DISM /Image:</code> 드라이브 정규화, 최적화 복구 CLI 정확도 수정, 멀티부팅 오프라인 감지 및 동기화 동시성 가드를 완료했습니다(<code>TS-59</code>, 총 154종).</li>
       <li style="margin-bottom:8px;"><strong>전역 원클릭 대체 복구 알림 UI &amp; DISM/WMI 실패 대응·심층 감사 수정 (v0.47.0)</strong>: 자동 복구·DISM/WMI·최적화 작업 중 권한 오류(<code>0x80070005</code>·<code>Error 740</code>)나 실패가 발생하면 하단 상태 배너 위로 <strong>관리자 권한 재실행</strong>·<strong>1순위 대안 실행</strong>·CLI 명령 복사 패널을 자동 표시하며 스풀러 키(<code>fixPrintQueue</code>)·WMI 반환·실패 근거 격리를 정밀 보완했습니다(<code>TS-58</code>, 총 151종).</li>
@@ -332,7 +340,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   </h2>
   <div style="background:#0f172a;border:1px solid #334155;border-radius:14px;padding:18px;color:#e2e8f0;margin-bottom:20px;">
     <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1e293b;padding-bottom:10px;margin-bottom:14px;font-size:12px;">
-      <span style="font-weight:800;color:#ffffff;">AhBi_BaroFix v0.50.0 — Auto-Diagnostics &amp; One-Click Fix Suite</span>
+      <span style="font-weight:800;color:#ffffff;">AhBi_BaroFix v0.61.1 — Auto-Diagnostics &amp; One-Click Fix Suite</span>
       <span style="background:#10b981;color:#022c22;font-weight:700;padding:2px 8px;border-radius:6px;font-size:11px;">ADMIN READY · WinPE/Live</span>
     </div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;font-size:12px;">
@@ -367,8 +375,8 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
       AhBi_BaroFix Setup &amp; Portable 다운로드 (GitHub Releases)
     </a>
     <p style="margin:12px 0 0 0;font-size:12px;color:#475569;">
-      설치판: <code>AhBi_BaroFix-Setup-v0.50.0.exe</code> · <code>AhBi_BaroFix-Tauri-Setup-v0.50.0.exe</code> (무인 설치 <code>/S</code>)<br/>
-      포터블: <code>AhBi_BaroFix-Portable-v0.50.0.exe</code> · <code>AhBi_BaroFix-Tauri-Portable-v0.50.0.exe</code>
+      설치판: <code>AhBi_BaroFix-Setup-v0.61.1.exe</code> · <code>AhBi_BaroFix-Tauri-Setup-v0.61.1.exe</code> (무인 설치 <code>/S</code>)<br/>
+      포터블: <code>AhBi_BaroFix-Portable-v0.61.1.exe</code> · <code>AhBi_BaroFix-Tauri-Portable-v0.61.1.exe</code>
     </p>
   </div>
 
@@ -384,7 +392,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
       </tr>
       <tr>
         <th style="text-align:left;padding:10px 12px;border:1px solid #e2e8f0;">현재 버전</th>
-        <td style="padding:10px 12px;border:1px solid #e2e8f0;"><strong>v0.50.0</strong> (SemVer 2.0.0)</td>
+        <td style="padding:10px 12px;border:1px solid #e2e8f0;"><strong>v0.61.1</strong> (SemVer 2.0.0)</td>
       </tr>
       <tr style="background:#f8fafc;">
         <th style="text-align:left;padding:10px 12px;border:1px solid #e2e8f0;">패키징 방식</th>
@@ -429,6 +437,17 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   </h2>
   <div style="border:1px solid #e2e8f0;border-radius:12px;padding:16px 20px;margin-bottom:22px;font-size:14px;">
     <ul style="margin:0;padding-left:20px;">
+      <li style="margin-bottom:8px;"><strong>v0.61.1</strong> — 심층 자가 점검 감사 패치: 인쇄 직인·서명 URL 속성 이스케이프, 수신함 <code>편집 후 인쇄</code>(<code>report_edit</code>) 원본 시드 복원·기본 템플릿 보호·<code>seedOverrides</code> PDF 파일명 적용·언마운트 가드, <code>boardSerial</code> 영속화 및 초안/이력 상태 정렬, <code>MpCmdRun.exe</code>/<code>repairServices</code> 복구 명령 하드닝, 문서 현행화 및 <code>TS-72</code>(총 186종) 단위 테스트 확장</li>
+      <li style="margin-bottom:8px;"><strong>v0.61.0</strong> — <code>::ERROR::</code>·종료코드 기반 복구 성공 판별 정확도 개선 및 카탈로그 하드닝, Windows CIM/WMI 부품 S/N(CPU·메인보드·RAM·비USB SSD·GPU) 자동 추출, 매장 프로파일 ↔ 커스텀 인쇄 템플릿 양방향 동기화, 수신함 <code>편집 후 인쇄</code>, 미사용 서버 백업(<code>.ahbibak.gz</code>)·예외동기화 백엔드 완전 제거 및 <code>TS-71</code>(총 182종) 확장</li>
+      <li style="margin-bottom:8px;"><strong>v0.60.0</strong> — 출고 검수서 생성 파일 이름 규칙(<code>{PREFIX}</code>·<code>{DATE}</code>·<code>{CUSTOMER}</code>·<code>{CERT}</code>·<code>{TAG}</code>·5종 프리셋·예약어/경로 탈출 정제) 미리 설정 모달 연동 및 <code>TS-70</code> 확장</li>
+      <li style="margin-bottom:8px;"><strong>v0.59.0</strong> — 매장용 출고 검수서·수리 내역 영수증 커스텀 인쇄 템플릿 모달(<code>A4</code>/<code>80mm</code> 감열지 실시간 샌드박스 미리보기·즉시 인쇄·PDF 저장) 신설 및 <code>TS-69</code> 확장</li>
+      <li style="margin-bottom:8px;"><strong>v0.58.0</strong> — 단일 포트 HTTP <code>수신 → 바로 인쇄</code> 전용 경량 <code>수신함 · 인쇄</code> 탭 복구(5초 자동 갱신·숨김 iframe 즉시 인쇄) 및 <code>TS-68</code> 확장</li>
+      <li style="margin-bottom:8px;"><strong>v0.54.0~v0.57.0</strong> — 허위 터미널/데몬 모의 항목(<code>CommandTerminal</code> 등), 과설계 예외 차트/중앙 동기화 패널(<code>recharts</code> 제거, 2탭 CRUD 유지), 설치형 백업/복원 카드 정리(<code>TS-66</code>~<code>TS-67</code>)</li>
+      <li style="margin-bottom:8px;"><strong>v0.51.0~v0.53.0</strong> — 기준선 컷오프·4상태 사후 검증 감사(<code>TS-63</code>), 레지스트리/파일 시스템 상태 지문 캐시(<code>TS-64</code>), 설정 모달 2단계 베이스라인 초기화 및 전체 재검사 동기화(<code>TS-65</code>) 확장</li>
+      <li style="margin-bottom:8px;"><strong>v0.49.0~v0.50.0</strong> — 상단 바 Windows 시스템 복원 지점 버튼 및 <code>package-lock.json</code> 정합화(<code>TS-61</code>), 스캔 예외 격리·실시간 오류 스트림·상세 오류 리포트 원클릭 복사 및 Vite 순환 청크 해소(<code>TS-62</code>)</li>
+      <li style="margin-bottom:8px;"><strong>v0.48.0</strong> — <code>SrtTrail.txt</code>, <code>ntbtlog.txt</code>, <code>dism.log</code>, <code>Setup.evtx</code>, <code>CompatData*.xml</code>, <code>BlueBox.log</code>, <code>CodeIntegrity</code>, <code>WER Report.wer</code>, <code>powercfg</code>/<code>SRUDB.dat</code> 등 확장 Windows 기록 18종 통합(심층 110개 / 빠른 점검 49개) 및 <code>TS-60</code>(총 157종) 확장</li>
+      <li style="margin-bottom:8px;"><strong>v0.45.0~v0.47.1</strong> — 전역 원클릭 대체 복구 알림 UI·DISM/WMI/최적화 대체 전략 확장, URL/호스트/메타데이터 검증, <code>DISM·WMI 고속 제외</code> 실시간 예상/단축 시간 표시 및 <code>TS-56</code>~<code>TS-59</code> 확장</li>
+      <li style="margin-bottom:8px;"><strong>v0.41.0~v0.44.0</strong> — 오탐지 예외 수동 조회/추가/삭제 관리 대화상자, 실시간 <code>Auto-Guard</code> 요약 카드 및 원클릭 관리자 승격·대체 복구 추천(<code>TS-52</code>~<code>TS-55</code>) 확장</li>
       <li style="margin-bottom:8px;"><strong>v0.40.0</strong> — 가정·사무용 고오탐지 예외 자동 등록 엔진(<code>autoRegisterFalsePositiveExceptions</code>) 및 규칙 확장(44종 → 50종: Defender 정의 지연·48시간 NDIS 경고·오프라인 하이브 CrashControl/TdrDelay·가정용 wscsvc/DNS 캐시 지연), <code>RealTime=false</code> 근거 기반 <code>Auto-Guard</code>, 관리 서랍 토글/<code>자동 등록됨</code> 배지/비우기 및 <code>TS-51</code>(총 134종) 단위 테스트 확장</li>
       <li style="margin-bottom:8px;"><strong>v0.39.1</strong> — 심층 자가 점검 감사 패치: 실패 진단 원시 오류 격리 및 단일 자리 Win32 코드(<code>Error 5</code>/<code>2</code>/<code>3</code>) 추출, 서버 백업 복원 인덱스 중복 제거·리비전 우선 병합·이동 샤드 정리, 백업 카드 오류 알림·클램핑·<code>Escape</code> 취소, 설정 모달 재오픈/이벤트 동기화·오류 배너 아이콘·타이머 정리·보증 기간 클램핑, Base64 패딩 보정 및 <code>TS-50</code>(총 131종) 단위 테스트 확장</li>
       <li style="margin-bottom:8px;"><strong>v0.39.0</strong> — 가정·사무용 고(高)오탐지 자동 필터링 확장(35종 → 44종: CBS/Panther 로그, 이벤트 급증, 일시적 BITS, Hosts, WinHTTP 프록시, NlaSvc, 유휴 msiexec, 가정용 VSS/단발성 드라이버 경고), 연관 실제 오류·용량 부족·<code>critical</code> 등급 동반 시 자동 유지 보호(<code>Auto-Guard</code>), UI 배지·4종 리포트(CSV <code>GUARDED</code>) 연동 및 <code>TS-49</code>(총 128종) 단위 테스트 확장</li>

@@ -1,675 +1,1054 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React from 'react';
 import {
   CheckCircle2,
+  ClipboardCheck,
   Copy,
-  Download,
+  Eye,
+  FileDown,
+  FileEdit,
   Loader2,
   Play,
+  Printer,
+  Receipt,
   RefreshCw,
   Search,
   Server,
-  Shield,
   Square,
+  Stethoscope,
   Trash2,
   X,
-  XCircle
+  AlertCircle
 } from 'lucide-react';
 import { systemApi } from '@/services/systemApi';
 import {
   SERVER_DEFAULT_PORT,
-  ServerIndexEntry,
-  ServerStatsSummary,
-  formatBytesCompact,
-  formatServerRecordsCsv
+  type ServerIndexEntry,
+  type ServerReportKind
 } from '@/services/reportServerService';
-import ServerBackupCard from '@/components/server/ServerBackupCard';
+import {
+  buildDeliveryPdfFilename,
+  formatDeliveryCertificateHtml,
+  loadShopProfile,
+  type DeliveryCheckItem,
+  type DeliveryLinkedScanSummary,
+  type DeliveryOrderMeta,
+  type DeliveryShopProfile,
+  type DeliverySpecsSnapshot,
+  type DeliveryStorageDevice,
+  type DeliveryVerdictSummary
+} from '@/services/deliveryInspectionService';
+import { formatDiagnosticReportHtml } from '@/services/diagnosticReportFormatter';
+import type { FullScanReport } from '@/services/windowsAutoScanner';
+import {
+  buildTemplateDraftFromReceivedReport,
+  escapePrintHtml,
+  loadCustomPrintTemplate,
+  printHtmlViaHiddenIframe,
+  sanitizePrintFilenamePart,
+  type CustomPrintOverrides,
+  type CustomPrintTemplateConfig,
+  type PrintDocumentType
+} from '@/services/printTemplateService';
+import { CustomPrintTemplateModal } from '@/components/delivery/CustomPrintTemplateModal';
 
 interface ServerInboxTabProps {
   lang: 'KO' | 'EN';
   isLight: boolean;
+  isInstalledEdition: boolean;
 }
 
-const downloadBlob = (filename: string, content: string, mimeType: string) => {
-  try {
-    const blob = new Blob([content], { type: mimeType });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  } catch {
-    // ignore
-  }
+interface ReportServerStatusLite {
+  running: boolean;
+  port: number;
+  autoStart: boolean;
+  hasKey: boolean;
+  lastError: string | null;
+  lanIps: string[];
+}
+
+interface ReceivedReportEnvelope {
+  id: string;
+  kind: ServerReportKind;
+  title?: string;
+  certificateNo?: string;
+  customerName?: string;
+  technicianName?: string;
+  senderLabel?: string;
+  sourceIp?: string;
+  receivedAt?: string;
+  verdict?: string;
+  score?: number | null;
+  summaryLine?: string;
+  payload?: Record<string, unknown>;
+}
+
+const escapeHtml = escapePrintHtml;
+const sanitizeFilenamePart = sanitizePrintFilenamePart;
+
+const isDeliveryPayload = (
+  payload: unknown
+): payload is {
+  shop: DeliveryShopProfile;
+  order: DeliveryOrderMeta;
+  specs: DeliverySpecsSnapshot;
+  storageDevices?: DeliveryStorageDevice[];
+  checklist: DeliveryCheckItem[];
+  verdict: DeliveryVerdictSummary;
+  linkedScan?: DeliveryLinkedScanSummary | null;
+} => {
+  if (!payload || typeof payload !== 'object') return false;
+  const p = payload as Record<string, unknown>;
+  return Boolean(
+    p.shop &&
+      typeof p.shop === 'object' &&
+      p.order &&
+      typeof p.order === 'object' &&
+      p.specs &&
+      typeof p.specs === 'object' &&
+      Array.isArray(p.checklist) &&
+      p.verdict &&
+      typeof p.verdict === 'object'
+  );
 };
 
-const ServerInboxTab: React.FC<ServerInboxTabProps> = ({ lang, isLight }) => {
-  const isKo = lang === 'KO';
-  const [status, setStatus] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+const isDiagnosticPayload = (payload: unknown): payload is FullScanReport => {
+  if (!payload || typeof payload !== 'object') return false;
+  const p = payload as Record<string, unknown>;
+  return Array.isArray(p.issues) && typeof p.overallHealthScore === 'number';
+};
 
-  const [portInput, setPortInput] = useState<number>(SERVER_DEFAULT_PORT);
-  const [retentionInput, setRetentionInput] = useState<number>(365);
-  const [maxRecordsInput, setMaxRecordsInput] = useState<number>(5000);
-  const [newKeyInput, setNewKeyInput] = useState('');
+const formatFallbackPrintHtml = (record: ReceivedReportEnvelope, isKo: boolean): string => {
+  const verdictLabel =
+    record.verdict === 'pass'
+      ? isKo ? '합격' : 'PASS'
+      : record.verdict === 'fail'
+      ? isKo ? '불량/주의' : 'FAIL'
+      : isKo ? '대기' : 'PENDING';
+  const rows: Array<[string, string]> = [
+    [isKo ? '문서 제목' : 'Title', record.title || '-'],
+    [isKo ? '문서 번호' : 'Certificate No', record.certificateNo || '-'],
+    [isKo ? '고객명' : 'Customer', record.customerName || '-'],
+    [isKo ? '담당 기사' : 'Technician', record.technicianName || '-'],
+    [isKo ? '보낸 PC / IP' : 'Sender / IP', [record.senderLabel, record.sourceIp].filter(Boolean).join(' · ') || '-'],
+    [isKo ? '수신 시각' : 'Received At', record.receivedAt ? new Date(record.receivedAt).toLocaleString() : '-'],
+    [isKo ? '판정 / 점수' : 'Verdict / Score', `${verdictLabel}${typeof record.score === 'number' ? ` (${record.score})` : ''}`],
+    [isKo ? '요약' : 'Summary', record.summaryLine || '-']
+  ];
 
-  const [kindFilter, setKindFilter] = useState<string>('all');
-  const [query, setQuery] = useState('');
-  const [page, setPage] = useState(1);
-  const [items, setItems] = useState<ServerIndexEntry[]>([]);
-  const [total, setTotal] = useState(0);
-  const [totalPages, setTotalPages] = useState(1);
-  const [stats, setStats] = useState<ServerStatsSummary | null>(null);
-  const [selectedRecord, setSelectedRecord] = useState<any | null>(null);
-  const [sharedExceptions, setSharedExceptions] = useState<any | null>(null);
+  return `<!DOCTYPE html>
+<html lang="${isKo ? 'ko' : 'en'}">
+<head>
+<meta charset="utf-8" />
+<title>${escapeHtml(record.title || (isKo ? '수신 보고서' : 'Received Report'))}</title>
+<style>
+  @page { size: A4; margin: 16mm; }
+  body { font-family: "Malgun Gothic", "Noto Sans KR", sans-serif; color: #0f172a; margin: 0; padding: 0; }
+  h1 { font-size: 20px; margin: 0 0 12px; border-bottom: 2px solid #0f172a; padding-bottom: 8px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+  th, td { border: 1px solid #cbd5e1; padding: 10px 12px; font-size: 13px; text-align: left; }
+  th { width: 28%; background: #f8fafc; font-weight: 700; }
+</style>
+</head>
+<body>
+  <h1>${escapeHtml(record.title || (isKo ? '수신 보고서' : 'Received Report'))}</h1>
+  <table>
+    <tbody>
+      ${rows
+        .map(([k, v]) => `<tr><th>${escapeHtml(k)}</th><td>${escapeHtml(v)}</td></tr>`)
+        .join('')}
+    </tbody>
+  </table>
+</body>
+</html>`;
+};
 
-  const cardClass = isLight
-    ? 'bg-white border-slate-200 text-slate-900'
-    : 'bg-slate-900/75 border-white/10 text-slate-100';
-  const mutedText = isLight ? 'text-slate-600' : 'text-slate-400';
-  const inputClass = isLight
-    ? 'px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-900 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/40'
-    : 'px-3 py-1.5 rounded-lg border border-white/15 bg-slate-950/60 text-slate-100 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-400/40';
-  const secondaryBtn = isLight
-    ? 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold cursor-pointer transition-colors disabled:opacity-45'
-    : 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/15 bg-white/5 hover:bg-white/10 text-slate-200 text-xs font-semibold cursor-pointer transition-colors disabled:opacity-45';
-
-  const flash = (ok: boolean, text: string) => {
-    setNotice({ ok, text });
-    window.setTimeout(() => setNotice((p) => (p?.text === text ? null : p)), 3500);
+const buildPrintableDocument = (
+  record: ReceivedReportEnvelope,
+  isKo: boolean
+): { html: string; filename: string } => {
+  if (record.kind === 'delivery' && isDeliveryPayload(record.payload)) {
+    const customTpl = loadCustomPrintTemplate();
+    const localShop = loadShopProfile();
+    const mergedShop: DeliveryShopProfile = {
+      ...record.payload.shop,
+      shopName: record.payload.shop.shopName || customTpl.shopName,
+      contactPhone: record.payload.shop.contactPhone || customTpl.contactPhone,
+      address: record.payload.shop.address || customTpl.address,
+      technicianName: record.payload.shop.technicianName || customTpl.technicianName,
+      warrantyTermsKo: record.payload.shop.warrantyTermsKo || customTpl.warrantyNotice,
+      stampImageDataUrl: record.payload.shop.stampImageDataUrl || localShop.stampImageDataUrl,
+      signatureImageDataUrl: record.payload.shop.signatureImageDataUrl || localShop.signatureImageDataUrl
+    };
+    return {
+      html: formatDeliveryCertificateHtml(
+        {
+          ...record.payload,
+          shop: mergedShop,
+          storageDevices: Array.isArray(record.payload.storageDevices)
+            ? record.payload.storageDevices
+            : [],
+          linkedScan: record.payload.linkedScan ?? null
+        },
+        isKo
+      ),
+      filename: buildDeliveryPdfFilename(record.payload.order, isKo, {
+        shopName: mergedShop.shopName,
+        format: 'A4'
+      })
+    };
+  }
+  if (record.kind === 'diagnostic' && isDiagnosticPayload(record.payload)) {
+    const safeId = sanitizeFilenamePart(record.id, 32) || 'scan';
+    return {
+      html: formatDiagnosticReportHtml(record.payload, isKo),
+      filename: `${isKo ? '진단보고서' : 'Diagnostic_Report'}_${safeId}.pdf`
+    };
+  }
+  const safeName = sanitizeFilenamePart(record.certificateNo || record.id, 36) || 'report';
+  return {
+    html: formatFallbackPrintHtml(record, isKo),
+    filename: `${isKo ? '수신보고서' : 'Received_Report'}_${safeName}.pdf`
   };
+};
 
-  const refreshAll = useCallback(async (targetPage = page, targetKind = kindFilter, targetQ = query) => {
-    try {
-      const st = await systemApi.getReportServerStatus();
-      setStatus(st);
-      setPortInput(Number(st?.port) || SERVER_DEFAULT_PORT);
-      setRetentionInput(Number(st?.retentionDays) || 365);
-      setMaxRecordsInput(Number(st?.maxRecords) || 5000);
-      if (st?.edition?.isInstalledEdition) {
-        const list = await systemApi.listServerReports({
-          kind: targetKind,
-          q: targetQ,
-          page: targetPage,
-          pageSize: 25
-        });
-        if (list?.success) {
-          setItems(list.items || []);
-          setTotal(list.total || 0);
-          setTotalPages(list.totalPages || 1);
-          setPage(list.page || 1);
-          setStats(list.stats || st.stats || null);
-        }
-        const syncRes = await systemApi.getServerSharedExceptions();
-        if (syncRes?.success && syncRes.bundle) {
-          setSharedExceptions(syncRes.bundle);
-        }
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [page, kindFilter, query]);
+const formatReceivedTime = (iso: string): string => {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso || '-';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
 
-  useEffect(() => {
-    void refreshAll(1, 'all', '');
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+const ServerInboxTab: React.FC<ServerInboxTabProps> = ({ lang, isLight, isInstalledEdition }) => {
+  const isKo = lang === 'KO';
+  const [status, setStatus] = React.useState<ReportServerStatusLite>({
+    running: false,
+    port: SERVER_DEFAULT_PORT,
+    autoStart: false,
+    hasKey: false,
+    lastError: null,
+    lanIps: []
+  });
+  const [portInput, setPortInput] = React.useState(String(SERVER_DEFAULT_PORT));
+  const [items, setItems] = React.useState<ServerIndexEntry[]>([]);
+  const [total, setTotal] = React.useState(0);
+  const [page, setPage] = React.useState(1);
+  const [totalPages, setTotalPages] = React.useState(1);
+  const [kindFilter, setKindFilter] = React.useState<'all' | 'delivery' | 'diagnostic'>('all');
+  const [searchQuery, setSearchQuery] = React.useState('');
+  const [isLoading, setIsLoading] = React.useState(false);
+  const [isTogglingServer, setIsTogglingServer] = React.useState(false);
+  const [busyItemId, setBusyItemId] = React.useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = React.useState<string | null>(null);
+  const [notice, setNotice] = React.useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [previewDoc, setPreviewDoc] = React.useState<{
+    id: string;
+    title: string;
+    html: string;
+    filename: string;
+  } | null>(null);
+  const [isSavingPdf, setIsSavingPdf] = React.useState(false);
+  const [showTemplateModal, setShowTemplateModal] = React.useState(false);
+  const [editReportSession, setEditReportSession] = React.useState<{
+    title: string;
+    docType: PrintDocumentType;
+    draft: CustomPrintTemplateConfig;
+    overrides: CustomPrintOverrides;
+  } | null>(null);
+
+  const noticeTimerRef = React.useRef<number | null>(null);
+  const deleteConfirmTimerRef = React.useRef<number | null>(null);
+  const mountedRef = React.useRef(true);
+
+  const flashNotice = React.useCallback((type: 'ok' | 'err', text: string) => {
+    if (!mountedRef.current) return;
+    setNotice({ type, text });
+    if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = window.setTimeout(() => {
+      if (mountedRef.current) setNotice(null);
+    }, 4000);
   }, []);
 
-  useEffect(() => {
-    if (!selectedRecord) return;
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
+      if (deleteConfirmTimerRef.current) window.clearTimeout(deleteConfirmTimerRef.current);
+    };
+  }, []);
+
+  React.useEffect(() => {
+    if (!previewDoc) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSelectedRecord(null);
+      if (e.key === 'Escape') setPreviewDoc(null);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedRecord]);
+  }, [previewDoc]);
 
-  const handleToggleServer = async () => {
-    setBusy(true);
+  const loadStatus = React.useCallback(async () => {
     try {
-      if (status?.running) {
-        const res = await systemApi.stopReportServer();
-        flash(Boolean(res.success), res.success ? (isKo ? '수신 서버를 중지했습니다.' : 'Server stopped.') : res.error || 'Error');
-      } else {
-        const res = await systemApi.startReportServer(portInput);
-        flash(
-          Boolean(res.success),
-          res.success
-            ? isKo
-              ? `수신 서버가 시작되었습니다. (포트 ${res.port})`
-              : `Server started on port ${res.port}.`
-            : res.error || 'Error'
-        );
-      }
-      await refreshAll();
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleSaveServerConfig = async (extra?: { autoStart?: boolean; clearKey?: boolean; newKey?: string }) => {
-    setBusy(true);
-    try {
-      const res = await systemApi.updateReportServerConfig({
-        port: portInput,
-        retentionDays: retentionInput,
-        maxRecords: maxRecordsInput,
-        ...extra
+      const res = await systemApi.getReportServerStatus();
+      if (!mountedRef.current) return;
+      const nextPort = Number(res?.port) || SERVER_DEFAULT_PORT;
+      setStatus({
+        running: Boolean(res?.running),
+        port: nextPort,
+        autoStart: Boolean(res?.autoStart),
+        hasKey: Boolean(res?.hasKey),
+        lastError: typeof res?.lastError === 'string' && res.lastError ? res.lastError : null,
+        lanIps: Array.isArray(res?.lanIps) ? res.lanIps : []
       });
-      if (res.success) {
-        if (extra?.newKey) setNewKeyInput('');
-        flash(true, isKo ? '서버 정책 및 설정을 저장했습니다.' : 'Server configuration saved.');
-        await refreshAll();
+      setPortInput((prev) => (prev === '' || Number(prev) === SERVER_DEFAULT_PORT ? String(nextPort) : prev));
+    } catch {
+      // ignore transient IPC error
+    }
+  }, []);
+
+  const loadReports = React.useCallback(
+    async (opts?: { silent?: boolean; targetPage?: number }) => {
+      if (!isInstalledEdition) return;
+      if (!opts?.silent && mountedRef.current) setIsLoading(true);
+      try {
+        const res = await systemApi.listServerReports({
+          kind: kindFilter,
+          q: searchQuery.trim() || undefined,
+          page: opts?.targetPage ?? page,
+          pageSize: 20
+        });
+        if (!mountedRef.current) return;
+        if (res?.success) {
+          setItems(Array.isArray(res.items) ? res.items : []);
+          setTotal(typeof res.total === 'number' ? res.total : 0);
+          setPage(typeof res.page === 'number' ? res.page : 1);
+          setTotalPages(typeof res.totalPages === 'number' ? res.totalPages : 1);
+        }
+      } finally {
+        if (!opts?.silent && mountedRef.current) setIsLoading(false);
+      }
+    },
+    [isInstalledEdition, kindFilter, searchQuery, page]
+  );
+
+  React.useEffect(() => {
+    void loadStatus();
+  }, [loadStatus]);
+
+  React.useEffect(() => {
+    if (!isInstalledEdition) return;
+    void loadReports();
+  }, [isInstalledEdition, loadReports]);
+
+  // Auto-poll every 5 seconds while server is running so newly received reports appear immediately
+  React.useEffect(() => {
+    if (!isInstalledEdition || !status.running) return;
+    const timer = window.setInterval(() => {
+      void loadReports({ silent: true });
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [isInstalledEdition, status.running, loadReports]);
+
+  const handleStartServer = async () => {
+    if (isTogglingServer) return;
+    const parsedPort = Number(portInput.trim());
+    if (!Number.isInteger(parsedPort) || parsedPort < 1024 || parsedPort > 65535) {
+      flashNotice('err', isKo ? '포트는 1024~65535 사이의 숫자여야 합니다.' : 'Port must be between 1024 and 65535.');
+      return;
+    }
+    setIsTogglingServer(true);
+    try {
+      await systemApi.updateReportServerConfig({ port: parsedPort });
+      const res = await systemApi.startReportServer(parsedPort);
+      if (!mountedRef.current) return;
+      if (res?.success) {
+        await loadStatus();
+        await loadReports({ silent: true });
+        flashNotice('ok', isKo ? `수신 서버를 시작했습니다 (포트 ${parsedPort}).` : `Receiver started on port ${parsedPort}.`);
       } else {
-        flash(false, res.error || (isKo ? '설정 저장에 실패했습니다.' : 'Failed to save config.'));
+        flashNotice('err', res?.error || (isKo ? '수신 서버 시작에 실패했습니다.' : 'Failed to start receiver.'));
       }
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setIsTogglingServer(false);
     }
   };
 
-  const handleCopyIp = async (ip: string) => {
+  const handleStopServer = async () => {
+    if (isTogglingServer) return;
+    setIsTogglingServer(true);
     try {
-      await navigator.clipboard.writeText(ip);
-      flash(true, isKo ? `서버 IP(${ip})를 복사했습니다.` : `Copied IP ${ip}.`);
+      const res = await systemApi.stopReportServer();
+      if (!mountedRef.current) return;
+      if (res?.success) {
+        await loadStatus();
+        flashNotice('ok', isKo ? '수신 서버를 중지했습니다.' : 'Receiver stopped.');
+      } else {
+        flashNotice('err', res?.error || (isKo ? '수신 서버 중지에 실패했습니다.' : 'Failed to stop receiver.'));
+      }
+    } finally {
+      if (mountedRef.current) setIsTogglingServer(false);
+    }
+  };
+
+  const handleToggleAutoStart = async () => {
+    const next = !status.autoStart;
+    const res = await systemApi.updateReportServerConfig({ autoStart: next });
+    if (!mountedRef.current) return;
+    if (res?.success) {
+      setStatus((prev) => ({ ...prev, autoStart: next }));
+      flashNotice(
+        'ok',
+        next
+          ? isKo ? '앱 실행 시 수신 서버가 자동으로 시작됩니다.' : 'Auto-start enabled.'
+          : isKo ? '자동 시작을 해제했습니다.' : 'Auto-start disabled.'
+      );
+    } else {
+      flashNotice('err', res?.error || (isKo ? '설정 변경에 실패했습니다.' : 'Failed to update setting.'));
+    }
+  };
+
+  const handleClearExistingKey = async () => {
+    const res = await systemApi.updateReportServerConfig({ clearKey: true });
+    if (!mountedRef.current) return;
+    if (res?.success) {
+      setStatus((prev) => ({ ...prev, hasKey: false }));
+      flashNotice('ok', isKo ? '이전 연결 키를 해제했습니다. 이제 LAN에서 바로 전송할 수 있습니다.' : 'Pairing key cleared.');
+    } else {
+      flashNotice('err', res?.error || (isKo ? '연결 키 해제에 실패했습니다.' : 'Failed to clear pairing key.'));
+    }
+  };
+
+  const handleCopyAddress = async (addr: string) => {
+    try {
+      await navigator.clipboard.writeText(addr);
+      flashNotice('ok', isKo ? `주소를 복사했습니다: ${addr}` : `Copied: ${addr}`);
     } catch {
-      flash(false, isKo ? '복사에 실패했습니다.' : 'Copy failed.');
+      flashNotice('err', isKo ? '주소 복사에 실패했습니다.' : 'Failed to copy address.');
     }
   };
 
-  const handleOpenDetail = async (id: string) => {
-    const res = await systemApi.getServerReportDetail(id);
-    if (res.success && res.record) {
-      setSelectedRecord(res.record);
-    } else {
-      flash(false, res.error || (isKo ? '상세 데이터를 불러오지 못했습니다.' : 'Could not load detail.'));
+  const fetchPrintableDoc = async (entry: ServerIndexEntry) => {
+    const detail = await systemApi.getServerReportDetail(entry.id);
+    if (!detail?.success || !detail.record) {
+      throw new Error(detail?.error || (isKo ? '보고서 상세 데이터를 불러오지 못했습니다.' : 'Failed to load report detail.'));
+    }
+    const envelope = detail.record as ReceivedReportEnvelope;
+    return buildPrintableDocument(envelope, isKo);
+  };
+
+  const handlePrintEntry = async (entry: ServerIndexEntry) => {
+    if (busyItemId) return;
+    setBusyItemId(entry.id);
+    try {
+      const doc = await fetchPrintableDoc(entry);
+      if (!mountedRef.current) return;
+      const started = printHtmlViaHiddenIframe(doc.html);
+      if (started) {
+        flashNotice('ok', isKo ? `'${entry.title}' 인쇄 창을 열었습니다.` : `Opened print dialog for '${entry.title}'.`);
+      } else {
+        setPreviewDoc({ id: entry.id, title: entry.title, html: doc.html, filename: doc.filename });
+        flashNotice('err', isKo ? '바로 인쇄를 열 수 없어 미리보기로 전환했습니다.' : 'Opened preview instead.');
+      }
+    } catch (err) {
+      flashNotice('err', err instanceof Error ? err.message : String(err));
+    } finally {
+      if (mountedRef.current) setBusyItemId(null);
     }
   };
 
-  const handleDelete = async (id: string) => {
-    const res = await systemApi.deleteServerReport(id);
-    if (res.success) {
-      if (selectedRecord?.id === id) setSelectedRecord(null);
-      flash(true, isKo ? '보고서를 삭제했습니다.' : 'Deleted report.');
-      await refreshAll();
-    } else {
-      flash(false, res.error || (isKo ? '삭제에 실패했습니다.' : 'Delete failed.'));
+  const handlePreviewEntry = async (entry: ServerIndexEntry) => {
+    if (busyItemId) return;
+    setBusyItemId(entry.id);
+    try {
+      const doc = await fetchPrintableDoc(entry);
+      if (!mountedRef.current) return;
+      setPreviewDoc({ id: entry.id, title: entry.title, html: doc.html, filename: doc.filename });
+    } catch (err) {
+      flashNotice('err', err instanceof Error ? err.message : String(err));
+    } finally {
+      if (mountedRef.current) setBusyItemId(null);
     }
   };
 
-  const handleExportCsv = () => {
-    const csv = formatServerRecordsCsv(items, isKo);
-    downloadBlob(`AhBi_Server_Reports_${new Date().toISOString().slice(0, 10)}.csv`, csv, 'text/csv;charset=utf-8');
-    flash(true, isKo ? '수신 목록 CSV를 저장했습니다.' : 'Exported CSV.');
+  const handleEditAndPrintEntry = async (entry: ServerIndexEntry) => {
+    if (busyItemId) return;
+    setBusyItemId(entry.id);
+    try {
+      const detail = await systemApi.getServerReportDetail(entry.id);
+      if (!mountedRef.current) return;
+      if (!detail?.success || !detail.record) {
+        throw new Error(detail?.error || (isKo ? '보고서 상세 데이터를 불러오지 못했습니다.' : 'Failed to load report detail.'));
+      }
+      const envelope = detail.record as ReceivedReportEnvelope;
+      const mapped = buildTemplateDraftFromReceivedReport(envelope, loadCustomPrintTemplate(), isKo);
+      setEditReportSession({
+        title: entry.title,
+        docType: mapped.docType,
+        draft: mapped.draft,
+        overrides: mapped.overrides
+      });
+    } catch (err) {
+      flashNotice('err', err instanceof Error ? err.message : String(err));
+    } finally {
+      if (mountedRef.current) setBusyItemId(null);
+    }
   };
 
-  if (loading) {
-    return (
-      <div className={`p-6 rounded-2xl border flex items-center justify-center gap-2 text-xs ${cardClass}`}>
-        <Loader2 className="w-4 h-4 animate-spin" />
-        <span>{isKo ? '서버 상태를 확인하는 중...' : 'Loading server status...'}</span>
-      </div>
-    );
-  }
+  const handleExportPreviewPdf = async () => {
+    if (!previewDoc || isSavingPdf) return;
+    setIsSavingPdf(true);
+    try {
+      const res = await systemApi.exportHtmlToPdf(previewDoc.filename, previewDoc.html);
+      if (!mountedRef.current || res?.canceled) return;
+      if (res?.success) {
+        flashNotice('ok', isKo ? 'PDF 파일로 저장했습니다.' : 'Saved as PDF.');
+      } else {
+        flashNotice('err', res?.error || (isKo ? 'PDF 저장에 실패했습니다.' : 'Failed to save PDF.'));
+      }
+    } finally {
+      if (mountedRef.current) setIsSavingPdf(false);
+    }
+  };
 
-  if (!status?.edition?.isInstalledEdition) {
-    return (
-      <div
-        data-testid="server-install-only-guard"
-        className={`p-6 rounded-2xl border space-y-2 ${cardClass}`}
-      >
-        <div className="flex items-center gap-2 text-amber-500 font-bold text-sm">
-          <Shield className="w-5 h-5" />
-          <span>{isKo ? '설치형(Install) 버전 전용 기능' : 'Installed Edition Only'}</span>
-        </div>
-        <p className={`text-xs leading-relaxed ${mutedText}`}>
-          {isKo
-            ? '보고서 수신 서버 및 통합 보관함 기능은 PC에 설치된 AhBi_BaroFix (Install) 버전에서만 활성화됩니다. 포터블 버전에서는 출고 검수·자동 진단 탭의 [서버 전송] 버튼으로 서버 IP에 보고서를 보내실 수 있습니다.'
-            : 'The report receiver server runs only on the installed edition of AhBi_BaroFix.'}
-        </p>
-      </div>
-    );
-  }
+  const handleDeleteEntry = async (entry: ServerIndexEntry) => {
+    if (confirmDeleteId !== entry.id) {
+      setConfirmDeleteId(entry.id);
+      if (deleteConfirmTimerRef.current) window.clearTimeout(deleteConfirmTimerRef.current);
+      deleteConfirmTimerRef.current = window.setTimeout(() => {
+        if (mountedRef.current) setConfirmDeleteId(null);
+      }, 3500);
+      return;
+    }
+    setConfirmDeleteId(null);
+    setBusyItemId(entry.id);
+    try {
+      const res = await systemApi.deleteServerReport(entry.id);
+      if (!mountedRef.current) return;
+      if (res?.success) {
+        if (previewDoc?.id === entry.id) setPreviewDoc(null);
+        await loadReports({ silent: true });
+        flashNotice('ok', isKo ? '보고서를 삭제했습니다.' : 'Report deleted.');
+      } else {
+        flashNotice('err', res?.error || (isKo ? '보고서 삭제에 실패했습니다.' : 'Failed to delete report.'));
+      }
+    } finally {
+      if (mountedRef.current) setBusyItemId(null);
+    }
+  };
+
+  const panelClass = isLight
+    ? 'bg-white border-slate-200 text-slate-900'
+    : 'bg-slate-900/80 border-white/10 text-slate-100';
+  const subTextClass = isLight ? 'text-slate-600' : 'text-slate-400';
+
+  const primaryLanUrls = status.lanIps.map((ip) => `http://${ip}:${status.port}`);
 
   return (
-    <div data-testid="server-inbox-tab" className="space-y-4">
-      {/* Server Control & Storage Compression Stats */}
-      <div className={`p-4 sm:p-5 rounded-2xl border space-y-4 ${cardClass}`}>
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <Server className="w-5 h-5 text-indigo-500" />
-              <h2 className="text-base font-bold">
-                {isKo ? '보고서 수신 서버 · 통합 보관함' : 'Report Receiver Server & Inbox'}
+    <div className="space-y-4">
+      {/* Compact HTTP Receiver Control Header */}
+      <section className={`rounded-2xl border p-4 sm:p-5 space-y-4 ${panelClass}`}>
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1 min-w-0">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Server className={`w-5 h-5 shrink-0 ${status.running ? 'text-emerald-500' : subTextClass}`} />
+              <h2 className="text-base font-bold tracking-tight">
+                {isKo ? '출고 검수서 수신 · 바로 인쇄' : 'Report Receiver & Direct Print'}
               </h2>
               <span
-                className={`px-2 py-0.5 rounded-md border text-[11px] font-bold ${
+                className={`text-xs font-bold px-2 py-0.5 rounded-md ${
                   status.running
-                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-500'
-                    : 'bg-slate-500/15 border-slate-500/30 text-slate-400'
+                    ? 'bg-emerald-500/15 text-emerald-500'
+                    : isLight
+                    ? 'bg-slate-100 text-slate-600'
+                    : 'bg-white/10 text-slate-400'
                 }`}
               >
                 {status.running
-                  ? isKo
-                    ? `수신 중 · :${status.port}`
-                    : `Running · :${status.port}`
-                  : isKo
-                  ? '중지됨'
-                  : 'Stopped'}
+                  ? isKo ? '수신 대기 중' : 'Listening'
+                  : isKo ? '중지됨' : 'Stopped'}
               </span>
             </div>
-            <p className={`text-xs ${mutedText}`}>
+            <p className={`text-xs ${subTextClass}`}>
               {isKo
-                ? '월별 분할 gzip 압축 저장, 중복 해시 차단, 원자적 파일 기록, 보존 기한 자동 정리로 대량 기록도 안정적으로 처리합니다.'
-                : 'Uses monthly sharded gzip storage, content-hash deduplication, atomic writes, and retention pruning.'}
+                ? '작업장 PC에서 전송한 출고 검수서를 단일 HTTP 포트로 받아 사장님 자리에서 바로 확인·인쇄합니다.'
+                : 'Receives delivery inspection reports over a single HTTP port for immediate local printing.'}
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button type="button" onClick={() => void refreshAll()} className={secondaryBtn}>
-              <RefreshCw className="w-3.5 h-3.5" />
-              <span>{isKo ? '새로고침' : 'Refresh'}</span>
-            </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <label className={`inline-flex items-center gap-1.5 text-xs font-semibold ${subTextClass}`}>
+              <span>{isKo ? '포트' : 'Port'}</span>
+              <input
+                id="inbox-port-input"
+                type="number"
+                min={1024}
+                max={65535}
+                value={portInput}
+                disabled={status.running || !isInstalledEdition || isTogglingServer}
+                onChange={(e) => setPortInput(e.target.value)}
+                className={`w-24 px-2.5 py-2 rounded-lg border text-xs font-mono tabular-nums ${
+                  isLight
+                    ? 'bg-slate-50 border-slate-300 text-slate-900 disabled:bg-slate-100'
+                    : 'bg-slate-950/60 border-white/15 text-white disabled:opacity-60'
+                }`}
+              />
+            </label>
+
+            {status.running ? (
+              <button
+                id="inbox-stop-server-btn"
+                type="button"
+                disabled={isTogglingServer || !isInstalledEdition}
+                onClick={() => void handleStopServer()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white disabled:opacity-50 transition-colors cursor-pointer"
+              >
+                {isTogglingServer ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Square className="w-3.5 h-3.5" />}
+                {isKo ? '수신 중지' : 'Stop'}
+              </button>
+            ) : (
+              <button
+                id="inbox-start-server-btn"
+                type="button"
+                disabled={isTogglingServer || !isInstalledEdition}
+                onClick={() => void handleStartServer()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white disabled:opacity-50 transition-colors cursor-pointer"
+              >
+                {isTogglingServer ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
+                {isKo ? '수신 시작' : 'Start'}
+              </button>
+            )}
+
             <button
+              id="inbox-autostart-toggle-btn"
               type="button"
-              disabled={busy}
-              onClick={handleToggleServer}
-              data-testid="server-toggle-button"
-              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-white text-xs font-bold cursor-pointer transition-colors disabled:opacity-50 ${
-                status.running ? 'bg-rose-600 hover:bg-rose-500' : 'bg-emerald-600 hover:bg-emerald-500'
+              disabled={!isInstalledEdition}
+              onClick={() => void handleToggleAutoStart()}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-xl border text-xs font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                status.autoStart
+                  ? 'border-indigo-500/40 bg-indigo-500/15 text-indigo-400'
+                  : isLight
+                  ? 'border-slate-300 text-slate-700 hover:bg-slate-100'
+                  : 'border-white/15 text-slate-300 hover:bg-white/5'
               }`}
             >
-              {status.running ? <Square className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-              <span>{status.running ? (isKo ? '서버 중지' : 'Stop Server') : (isKo ? '서버 시작' : 'Start Server')}</span>
+              {isKo ? `자동 시작 ${status.autoStart ? 'ON' : 'OFF'}` : `Auto-Start ${status.autoStart ? 'ON' : 'OFF'}`}
             </button>
-          </div>
-        </div>
 
-        {/* LAN IP addresses */}
-        {Array.isArray(status.lanIps) && status.lanIps.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className={`font-semibold ${mutedText}`}>
-              {isKo ? '클라이언트에 입력할 서버 IP:' : 'Server LAN IP:'}
-            </span>
-            {status.lanIps.map((ip: string) => (
-              <button
-                key={ip}
-                type="button"
-                onClick={() => void handleCopyIp(ip)}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border font-mono text-[11px] font-bold cursor-pointer ${
-                  isLight
-                    ? 'bg-indigo-50 border-indigo-200 text-indigo-800 hover:bg-indigo-100'
-                    : 'bg-indigo-950/40 border-indigo-500/40 text-indigo-200 hover:bg-indigo-900/50'
-                }`}
-              >
-                <span>{ip}:{status.port}</span>
-                <Copy className="w-3 h-3" />
-              </button>
-            ))}
-          </div>
-        )}
-
-        {/* Stats strip */}
-        {stats && (
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-            <div className={`p-2.5 rounded-xl border ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/40 border-white/10'}`}>
-              <div className={`text-[10.5px] ${mutedText}`}>{isKo ? '누적 보관 (오늘)' : 'Stored (Today)'}</div>
-              <div className="text-base font-extrabold tabular-nums">
-                {stats.totalCount} <span className="text-xs font-semibold text-indigo-500">(+{stats.todayCount})</span>
-              </div>
-            </div>
-            <div className={`p-2.5 rounded-xl border ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/40 border-white/10'}`}>
-              <div className={`text-[10.5px] ${mutedText}`}>{isKo ? '출고 검수 / 자동 진단' : 'Delivery / Scan'}</div>
-              <div className="text-base font-extrabold tabular-nums">
-                {stats.deliveryCount} / {stats.diagnosticCount}
-              </div>
-            </div>
-            <div className={`p-2.5 rounded-xl border ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/40 border-white/10'}`}>
-              <div className={`text-[10.5px] ${mutedText}`}>{isKo ? '압축 저장 용량' : 'Compressed Size'}</div>
-              <div className="text-base font-extrabold tabular-nums">
-                {formatBytesCompact(stats.totalCompressedBytes)}{' '}
-                <span className="text-xs font-semibold text-emerald-500">(-{stats.savingsPercent}%)</span>
-              </div>
-            </div>
-            <div className={`p-2.5 rounded-xl border ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/40 border-white/10'}`}>
-              <div className={`text-[10.5px] ${mutedText}`}>{isKo ? '중복 차단 건수' : 'Duplicates Skipped'}</div>
-              <div className="text-base font-extrabold tabular-nums">{stats.duplicatesSkipped}</div>
-            </div>
-          </div>
-        )}
-
-        {/* Config row */}
-        <div
-          className={`pt-3 border-t flex flex-wrap items-end gap-2.5 ${
-            isLight ? 'border-slate-200' : 'border-white/10'
-          }`}
-        >
-          <label className="space-y-1">
-            <span className={`block text-[10.5px] font-semibold ${mutedText}`}>{isKo ? '포트' : 'Port'}</span>
-            <input
-              type="number"
-              className={`${inputClass} w-24`}
-              value={portInput}
-              onChange={(e) => setPortInput(Number(e.target.value) || SERVER_DEFAULT_PORT)}
-            />
-          </label>
-          <label className="space-y-1">
-            <span className={`block text-[10.5px] font-semibold ${mutedText}`}>{isKo ? '보존 일수' : 'Retention (days)'}</span>
-            <input
-              type="number"
-              className={`${inputClass} w-24`}
-              value={retentionInput}
-              onChange={(e) => setRetentionInput(Number(e.target.value) || 365)}
-            />
-          </label>
-          <label className="space-y-1">
-            <span className={`block text-[10.5px] font-semibold ${mutedText}`}>{isKo ? '최대 건수' : 'Max Records'}</span>
-            <input
-              type="number"
-              className={`${inputClass} w-24`}
-              value={maxRecordsInput}
-              onChange={(e) => setMaxRecordsInput(Number(e.target.value) || 5000)}
-            />
-          </label>
-          <label className="space-y-1">
-            <span className={`block text-[10.5px] font-semibold ${mutedText}`}>
-              {isKo ? (status.hasKey ? '공유 키 변경 (설정됨)' : '공유 키 설정 (선택)') : 'Pairing Key'}
-            </span>
-            <input
-              type="password"
-              placeholder={isKo ? '미입력 시 유지' : 'Optional'}
-              className={`${inputClass} w-40`}
-              value={newKeyInput}
-              onChange={(e) => setNewKeyInput(e.target.value)}
-            />
-          </label>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void handleSaveServerConfig(newKeyInput.trim() ? { newKey: newKeyInput.trim() } : undefined)}
-            className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
-          >
-            {isKo ? '설정 적용' : 'Apply'}
-          </button>
-          {status.hasKey && (
             <button
+              id="inbox-template-settings-btn"
               type="button"
-              disabled={busy}
-              onClick={() => void handleSaveServerConfig({ clearKey: true })}
-              className={secondaryBtn}
+              onClick={() => {
+                setEditReportSession(null);
+                setShowTemplateModal(true);
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
+                isLight
+                  ? 'border-indigo-300 bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
+                  : 'border-indigo-500/40 bg-indigo-500/15 text-indigo-300 hover:bg-indigo-500/25'
+              }`}
             >
-              {isKo ? '키 해제' : 'Clear Key'}
+              <Receipt className="w-3.5 h-3.5" />
+              {isKo ? '템플릿 · 영수증' : 'Templates & Receipt'}
             </button>
-          )}
-          <label className="inline-flex items-center gap-1.5 text-xs ml-auto cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={Boolean(status.autoStart)}
-              onChange={(e) => void handleSaveServerConfig({ autoStart: e.target.checked })}
-            />
-            <span className={mutedText}>{isKo ? '앱 실행 시 자동 시작' : 'Auto-start'}</span>
-          </label>
+
+            <button
+              id="inbox-refresh-btn"
+              type="button"
+              disabled={isLoading || !isInstalledEdition}
+              onClick={() => {
+                void loadStatus();
+                void loadReports();
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-xl border text-xs font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                isLight
+                  ? 'border-slate-300 text-slate-700 hover:bg-slate-100'
+                  : 'border-white/15 text-slate-200 hover:bg-white/5'
+              }`}
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+              {isKo ? '새로고침' : 'Refresh'}
+            </button>
+          </div>
         </div>
+
+        {/* LAN Endpoint Quick-Copy Bar */}
+        {isInstalledEdition && (
+          <div className={`flex flex-wrap items-center gap-2 pt-3 border-t text-xs ${isLight ? 'border-slate-200' : 'border-white/10'}`}>
+            <span className={`font-semibold ${subTextClass}`}>
+              {isKo ? '작업장 PC 입력 주소:' : 'LAN Receiver Address:'}
+            </span>
+            {primaryLanUrls.length > 0 ? (
+              primaryLanUrls.map((url) => (
+                <button
+                  key={url}
+                  type="button"
+                  onClick={() => void handleCopyAddress(url)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-mono text-xs transition-colors cursor-pointer ${
+                    isLight
+                      ? 'bg-slate-50 border-slate-300 text-slate-800 hover:bg-slate-100'
+                      : 'bg-slate-950/60 border-white/15 text-slate-200 hover:bg-white/10'
+                  }`}
+                >
+                  <span>{url}</span>
+                  <Copy className="w-3 h-3 opacity-70" />
+                </button>
+              ))
+            ) : (
+              <span className={`font-mono ${subTextClass}`}>http://127.0.0.1:{status.port}</span>
+            )}
+
+            {status.hasKey && (
+              <div className="inline-flex items-center gap-2 ml-auto">
+                <span className="text-amber-500 font-semibold">
+                  {isKo ? '기존 연결 키 적용됨' : 'Pairing key active'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleClearExistingKey()}
+                  className="px-2 py-1 rounded-md border border-amber-500/40 text-amber-500 hover:bg-amber-500/10 font-bold cursor-pointer"
+                >
+                  {isKo ? '키 해제' : 'Clear Key'}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {!isInstalledEdition && (
+          <div className={`flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
+            isLight
+              ? 'bg-amber-50 border-amber-200 text-amber-800'
+              : 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+          }`}>
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>
+              {isKo
+                ? 'HTTP 수신 서버는 설치형(Install) Windows 앱에서만 실행할 수 있습니다. 작업장 PC에서 보낼 때는 출고 검수서 탭의 ‘서버 전송’을 사용하세요.'
+                : 'The HTTP receiver runs only on the installed Windows edition.'}
+            </span>
+          </div>
+        )}
+
+        {status.lastError && (
+          <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-400">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{status.lastError}</span>
+          </div>
+        )}
 
         {notice && (
           <div
-            className={`px-3 py-2 rounded-lg border text-xs flex items-center gap-2 ${
-              notice.ok
-                ? isLight
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                  : 'bg-emerald-950/40 border-emerald-500/40 text-emerald-200'
-                : isLight
-                ? 'bg-rose-50 border-rose-200 text-rose-800'
-                : 'bg-rose-950/40 border-rose-500/40 text-rose-200'
+            role="status"
+            className={`flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
+              notice.type === 'ok'
+                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-500'
+                : 'border-rose-500/30 bg-rose-500/10 text-rose-400'
             }`}
           >
-            {notice.ok ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <XCircle className="w-4 h-4 shrink-0" />}
+            {notice.type === 'ok' ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
             <span>{notice.text}</span>
           </div>
         )}
-      </div>
+      </section>
 
-      {/* Data Protection Backup & Restore Card (Install-edition only) */}
-      <ServerBackupCard
-        isLight={isLight}
-        isKo={isKo}
-        backupStatus={status.backup}
-        onChanged={async () => {
-          await refreshAll();
-        }}
-        onNotice={flash}
-      />
-
-      {/* Shared Central False-Positive Exception Sync Status */}
-      <div
-        data-testid="server-shared-exceptions-card"
-        className={`p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-3 ${cardClass}`}
-      >
-        <div className="space-y-0.5 min-w-0">
-          <div className="text-xs font-bold">
-            {isKo
-              ? '중앙 동기화: 공유 오탐지 예외 · 누적 통계'
-              : 'Central Sync: Shared Exceptions & Stats'}
-          </div>
-          <p className={`text-[11px] font-mono tabular-nums ${mutedText}`}>
-            {sharedExceptions && sharedExceptions.revision > 0
-              ? isKo
-                ? `리비전 r${sharedExceptions.revision} · 사용자 예외 ${sharedExceptions.customEntries?.length || 0}종 · 자동 등록 ${sharedExceptions.autoRegisteredIds?.length || 0}종 · 통계 ${sharedExceptions.filterStatsHistory?.length || 0}회차${sharedExceptions.sourceLabel ? ` · 최근 동기화: ${sharedExceptions.sourceLabel}` : ''}`
-                : `r${sharedExceptions.revision} · ${sharedExceptions.customEntries?.length || 0} manual · ${sharedExceptions.autoRegisteredIds?.length || 0} auto · ${sharedExceptions.filterStatsHistory?.length || 0} scans`
-              : isKo
-              ? '아직 클라이언트 PC에서 서버로 동기화된 예외 규칙이 없습니다. 예외 관리 창에서 [서버로 올리기]를 실행하세요.'
-              : 'No shared exceptions pushed yet. Use Upload in the Exception Manager modal.'}
-          </p>
-        </div>
-        <span className={`text-[11px] font-mono ${mutedText}`}>
-          /api/exceptions
-        </span>
-      </div>
-
-      {/* Filter & Paginated Report Table */}
-      <div className={`p-4 rounded-2xl border space-y-3 ${cardClass}`}>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              className={inputClass}
-              value={kindFilter}
-              onChange={(e) => {
-                setKindFilter(e.target.value);
-                void refreshAll(1, e.target.value, query);
-              }}
-            >
-              <option value="all">{isKo ? '전체 유형' : 'All Types'}</option>
-              <option value="delivery">{isKo ? '출고 검수서' : 'Delivery'}</option>
-              <option value="diagnostic">{isKo ? '자동 진단' : 'Auto-Scan'}</option>
-              <option value="audit">{isKo ? '감사 기록' : 'Audit'}</option>
-            </select>
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+      {/* Search & Simple Kind Filter */}
+      {isInstalledEdition && (
+        <section className={`rounded-2xl border p-4 space-y-4 ${panelClass}`}>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="relative flex-1 max-w-md">
+              <Search className={`w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none ${subTextClass}`} />
               <input
+                id="inbox-search-input"
                 type="text"
-                placeholder={isKo ? '고객명·문서번호·PC명 검색' : 'Search customer, cert, host'}
-                className={`${inputClass} pl-8 w-56`}
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') void refreshAll(1, kindFilter, query);
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setPage(1);
                 }}
+                placeholder={isKo ? '고객명, 문서번호, 보낸 PC 검색...' : 'Search customer, cert no, sender...'}
+                className={`w-full pl-9 pr-3 py-2 rounded-xl border text-xs ${
+                  isLight
+                    ? 'bg-slate-50 border-slate-300 text-slate-900 placeholder:text-slate-400'
+                    : 'bg-slate-950/60 border-white/15 text-white placeholder:text-slate-500'
+                }`}
               />
             </div>
-            <button
-              type="button"
-              onClick={() => void refreshAll(1, kindFilter, query)}
-              className={secondaryBtn}
-            >
-              {isKo ? '검색' : 'Search'}
-            </button>
-          </div>
-          <button
-            type="button"
-            disabled={items.length === 0}
-            onClick={handleExportCsv}
-            className={secondaryBtn}
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>{isKo ? '목록 CSV' : 'Export CSV'}</span>
-          </button>
-        </div>
 
-        {items.length === 0 ? (
-          <p className={`py-8 text-center text-xs ${mutedText}`}>
-            {isKo ? '수신된 보고서가 아직 없습니다.' : 'No reports received yet.'}
-          </p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs border-collapse">
-              <thead>
-                <tr className={`border-b text-left ${isLight ? 'border-slate-200 text-slate-600' : 'border-white/10 text-slate-400'}`}>
-                  <th className="py-2 px-2 font-semibold">{isKo ? '유형' : 'Kind'}</th>
-                  <th className="py-2 px-2 font-semibold">{isKo ? '제목 / 요약' : 'Title'}</th>
-                  <th className="py-2 px-2 font-semibold">{isKo ? '고객/발신' : 'Customer / Source'}</th>
-                  <th className="py-2 px-2 font-semibold">{isKo ? '판정' : 'Verdict'}</th>
-                  <th className="py-2 px-2 font-semibold">{isKo ? '용량(개정)' : 'Size'}</th>
-                  <th className="py-2 px-2 font-semibold">{isKo ? '수신 시각' : 'Received'}</th>
-                  <th className="py-2 px-2 text-right font-semibold">{isKo ? '작업' : 'Actions'}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((item) => (
-                  <tr
-                    key={item.id}
-                    className={`border-b cursor-pointer ${
-                      isLight ? 'border-slate-100 hover:bg-slate-50' : 'border-white/5 hover:bg-white/5'
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {(
+                [
+                  ['all', isKo ? '전체' : 'All'],
+                  ['delivery', isKo ? '출고 검수서' : 'Delivery'],
+                  ['diagnostic', isKo ? '자동 진단' : 'Diagnostic']
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => {
+                    setKindFilter(value);
+                    setPage(1);
+                  }}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                    kindFilter === value
+                      ? 'bg-indigo-600 text-white'
+                      : isLight
+                      ? 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      : 'bg-white/5 text-slate-300 hover:bg-white/10'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+              <span className={`ml-2 text-xs font-mono tabular-nums ${subTextClass}`}>
+                {isKo ? `총 ${total}건` : `${total} total`}
+              </span>
+            </div>
+          </div>
+
+          {/* Received List */}
+          {items.length === 0 ? (
+            <div className={`py-12 text-center space-y-2 ${subTextClass}`}>
+              <Printer className="w-8 h-8 mx-auto opacity-40" />
+              <p className="text-sm font-semibold">
+                {isLoading
+                  ? isKo ? '수신 목록을 불러오는 중...' : 'Loading received reports...'
+                  : isKo ? '아직 수신된 보고서가 없습니다.' : 'No reports received yet.'}
+              </p>
+              <p className="text-xs opacity-80">
+                {status.running
+                  ? isKo
+                    ? '작업장 PC에서 검수서를 전송하면 5초 안에 자동으로 여기에 표시됩니다.'
+                    : 'Reports sent from workshop PCs appear here automatically within 5 seconds.'
+                  : isKo
+                  ? '상단의 ‘수신 시작’ 버튼을 눌러 대기를 시작하세요.'
+                  : 'Click Start above to begin listening.'}
+              </p>
+            </div>
+          ) : (
+            <div className={`divide-y rounded-xl border ${isLight ? 'divide-slate-200 border-slate-200' : 'divide-white/10 border-white/10'}`}>
+              {items.map((entry) => {
+                const isBusy = busyItemId === entry.id;
+                const isConfirmDelete = confirmDeleteId === entry.id;
+                const verdictText =
+                  entry.verdict === 'pass'
+                    ? isKo ? '합격' : 'PASS'
+                    : entry.verdict === 'fail'
+                    ? isKo ? '불량' : 'FAIL'
+                    : isKo ? '대기' : 'PENDING';
+                const verdictClass =
+                  entry.verdict === 'pass'
+                    ? 'bg-emerald-500/15 text-emerald-500'
+                    : entry.verdict === 'fail'
+                    ? 'bg-rose-500/15 text-rose-500'
+                    : 'bg-amber-500/15 text-amber-500';
+                return (
+                  <div
+                    key={entry.id}
+                    className={`p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3 ${
+                      isLight ? 'hover:bg-slate-50' : 'hover:bg-white/[0.03]'
                     }`}
-                    onClick={() => void handleOpenDetail(item.id)}
                   >
-                    <td className="py-2 px-2 whitespace-nowrap font-bold">
-                      {item.kind === 'delivery'
-                        ? isKo
-                          ? '출고'
-                          : 'Delivery'
-                        : item.kind === 'diagnostic'
-                        ? isKo
-                          ? '진단'
-                          : 'Scan'
-                        : isKo
-                        ? '감사'
-                        : 'Audit'}
-                    </td>
-                    <td className="py-2 px-2 min-w-[200px]">
-                      <div className="font-semibold truncate max-w-xs">{item.title}</div>
-                      <div className={`text-[10.5px] truncate max-w-xs ${mutedText}`}>{item.summaryLine}</div>
-                    </td>
-                    <td className="py-2 px-2 whitespace-nowrap">
-                      <div>{item.customerName || '-'}</div>
-                      <div className={`text-[10px] ${mutedText}`}>{item.senderLabel || item.hostname || item.sourceIp}</div>
-                    </td>
-                    <td className="py-2 px-2 whitespace-nowrap font-bold">
-                      {item.verdict}
-                      {item.score !== null ? ` (${item.score})` : ''}
-                    </td>
-                    <td className="py-2 px-2 whitespace-nowrap font-mono text-[10.5px]">
-                      {formatBytesCompact(item.compressedBytes)}
-                      {item.revision > 1 ? ` · r${item.revision}` : ''}
-                    </td>
-                    <td className={`py-2 px-2 whitespace-nowrap text-[10.5px] ${mutedText}`}>
-                      {String(item.receivedAt || '').replace('T', ' ').slice(0, 19)}
-                    </td>
-                    <td className="py-2 px-2 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold ${
+                            entry.kind === 'delivery'
+                              ? 'bg-indigo-500/15 text-indigo-400'
+                              : isLight
+                              ? 'bg-slate-200 text-slate-700'
+                              : 'bg-white/10 text-slate-300'
+                          }`}
+                        >
+                          {entry.kind === 'delivery' ? (
+                            <ClipboardCheck className="w-3 h-3" />
+                          ) : (
+                            <Stethoscope className="w-3 h-3" />
+                          )}
+                          {entry.kind === 'delivery'
+                            ? isKo ? '출고 검수서' : 'Delivery'
+                            : entry.kind === 'diagnostic'
+                            ? isKo ? '자동 진단' : 'Diagnostic'
+                            : isKo ? '감사' : 'Audit'}
+                        </span>
+                        <span className="text-sm font-bold truncate">{entry.title}</span>
+                        <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${verdictClass}`}>
+                          {verdictText}
+                        </span>
+                      </div>
+                      <div className={`flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs ${subTextClass}`}>
+                        <span className="font-mono tabular-nums">{formatReceivedTime(entry.receivedAt)}</span>
+                        <span>
+                          {[entry.senderLabel || entry.hostname, entry.sourceIp].filter(Boolean).join(' · ') || '-'}
+                        </span>
+                        {entry.summaryLine && <span className="truncate max-w-md">{entry.summaryLine}</span>}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
                       <button
                         type="button"
-                        onClick={() => void handleDelete(item.id)}
-                        className="p-1 rounded text-rose-500 hover:bg-rose-500/10 cursor-pointer"
-                        aria-label={isKo ? '삭제' : 'Delete'}
+                        disabled={isBusy}
+                        onClick={() => void handlePrintEntry(entry)}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[36px] rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white disabled:opacity-50 transition-colors cursor-pointer"
+                      >
+                        {isBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Printer className="w-3.5 h-3.5" />}
+                        {isKo ? '바로 인쇄' : 'Print'}
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="inbox-edit-print-btn"
+                        disabled={isBusy}
+                        onClick={() => void handleEditAndPrintEntry(entry)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[36px] rounded-lg border text-xs font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                          isLight
+                            ? 'border-indigo-300 bg-indigo-50/70 text-indigo-700 hover:bg-indigo-100'
+                            : 'border-indigo-500/40 bg-indigo-500/10 text-indigo-300 hover:bg-indigo-500/20'
+                        }`}
+                      >
+                        <FileEdit className="w-3.5 h-3.5" />
+                        {isKo ? '편집 후 인쇄' : 'Edit & Print'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handlePreviewEntry(entry)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[36px] rounded-lg border text-xs font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                          isLight
+                            ? 'border-slate-300 text-slate-700 hover:bg-slate-100'
+                            : 'border-white/15 text-slate-200 hover:bg-white/10'
+                        }`}
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        {isKo ? '미리보기' : 'Preview'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleDeleteEntry(entry)}
+                        className={`inline-flex items-center gap-1 px-2.5 py-2 min-h-[36px] rounded-lg border text-xs font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                          isConfirmDelete
+                            ? 'border-rose-500 bg-rose-600 text-white'
+                            : isLight
+                            ? 'border-slate-300 text-slate-600 hover:text-rose-600 hover:border-rose-300'
+                            : 'border-white/15 text-slate-400 hover:text-rose-400 hover:border-rose-500/40'
+                        }`}
+                        title={isKo ? '삭제' : 'Delete'}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
+                        {isConfirmDelete ? (isKo ? '삭제 확인' : 'Confirm') : null}
                       </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
-        <div className="flex items-center justify-between text-[11px] pt-1">
-          <span className={mutedText}>
-            {isKo ? `총 ${total}건 · ${page}/${totalPages} 페이지` : `${total} records · Page ${page}/${totalPages}`}
-          </span>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              disabled={page <= 1}
-              onClick={() => void refreshAll(page - 1)}
-              className={secondaryBtn}
-            >
-              {isKo ? '이전' : 'Prev'}
-            </button>
-            <button
-              type="button"
-              disabled={page >= totalPages}
-              onClick={() => void refreshAll(page + 1)}
-              className={secondaryBtn}
-            >
-              {isKo ? '다음' : 'Next'}
-            </button>
-          </div>
-        </div>
-      </div>
+          {totalPages > 1 && (
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={page <= 1 || isLoading}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className={`px-3 py-1.5 rounded-lg border text-xs font-bold disabled:opacity-40 cursor-pointer ${
+                  isLight ? 'border-slate-300 text-slate-700' : 'border-white/15 text-slate-200'
+                }`}
+              >
+                {isKo ? '이전' : 'Prev'}
+              </button>
+              <span className={`text-xs font-mono tabular-nums ${subTextClass}`}>
+                {page} / {totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={page >= totalPages || isLoading}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                className={`px-3 py-1.5 rounded-lg border text-xs font-bold disabled:opacity-40 cursor-pointer ${
+                  isLight ? 'border-slate-300 text-slate-700' : 'border-white/15 text-slate-200'
+                }`}
+              >
+                {isKo ? '다음' : 'Next'}
+              </button>
+            </div>
+          )}
+        </section>
+      )}
 
-      {/* Record Detail Modal */}
-      {selectedRecord && (
+      {/* A4 Sandboxed Preview Modal */}
+      {previewDoc && (
         <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/70"
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4"
-          onClick={() => setSelectedRecord(null)}
+          aria-label={previewDoc.title}
         >
-          <div
-            className={`w-full max-w-3xl max-h-[85vh] rounded-2xl border shadow-2xl flex flex-col overflow-hidden ${cardClass}`}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className={`px-4 py-3 border-b flex items-center justify-between gap-2 ${isLight ? 'border-slate-200 bg-slate-50' : 'border-white/10'}`}>
-              <div className="min-w-0">
-                <h3 className="text-sm font-bold truncate">{selectedRecord.title}</h3>
-                <p className={`text-[11px] ${mutedText}`}>
-                  {selectedRecord.id} · r{selectedRecord.revision} · {selectedRecord.sourceIp}
-                </p>
-              </div>
-              <div className="flex items-center gap-1.5">
+          <div className={`w-full max-w-4xl h-[90vh] rounded-2xl border flex flex-col overflow-hidden ${panelClass}`}>
+            <div className={`px-4 py-3 border-b flex items-center justify-between gap-3 ${isLight ? 'border-slate-200' : 'border-white/10'}`}>
+              <h3 className="text-sm font-bold truncate">{previewDoc.title}</h3>
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={() =>
-                    downloadBlob(
-                      `${selectedRecord.certificateNo || selectedRecord.id}.json`,
-                      JSON.stringify(selectedRecord, null, 2),
-                      'application/json;charset=utf-8'
-                    )
-                  }
-                  className={secondaryBtn}
+                  onClick={() => {
+                    printHtmlViaHiddenIframe(previewDoc.html);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer"
                 >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>JSON</span>
+                  <Printer className="w-3.5 h-3.5" />
+                  {isKo ? '인쇄' : 'Print'}
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSelectedRecord(null)}
-                  className={secondaryBtn}
-                  aria-label={isKo ? '닫기' : 'Close'}
+                  disabled={isSavingPdf}
+                  onClick={() => void handleExportPreviewPdf()}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold cursor-pointer disabled:opacity-50 ${
+                    isLight
+                      ? 'border-slate-300 text-slate-700 hover:bg-slate-100'
+                      : 'border-white/15 text-slate-200 hover:bg-white/10'
+                  }`}
                 >
-                  <X className="w-3.5 h-3.5" />
+                  {isSavingPdf ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />}
+                  {isKo ? 'PDF 저장' : 'Save PDF'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewDoc(null)}
+                  aria-label={isKo ? '닫기' : 'Close'}
+                  className={`p-1.5 rounded-lg cursor-pointer ${
+                    isLight ? 'hover:bg-slate-100 text-slate-600' : 'hover:bg-white/10 text-slate-300'
+                  }`}
+                >
+                  <X className="w-4 h-4" />
                 </button>
               </div>
             </div>
-            <pre className={`p-4 overflow-auto text-[11px] leading-relaxed ${isLight ? 'bg-slate-50 text-slate-800' : 'bg-slate-950 text-slate-200'}`}>
-              {JSON.stringify(selectedRecord.payload, null, 2)}
-            </pre>
+            <div className={`flex-1 overflow-auto p-3 flex justify-center ${isLight ? 'bg-slate-200/80' : 'bg-slate-950/85'}`}>
+              <div className="w-full max-w-[820px] min-h-[1080px] bg-white rounded-lg shadow-xl overflow-hidden border border-slate-300/80">
+                <iframe
+                  title={previewDoc.title}
+                  sandbox=""
+                  srcDoc={previewDoc.html}
+                  className="w-full h-full min-h-[1080px] border-0 bg-white"
+                />
+              </div>
+            </div>
           </div>
         </div>
       )}
+
+      <CustomPrintTemplateModal
+        isOpen={showTemplateModal || Boolean(editReportSession)}
+        onClose={() => {
+          setShowTemplateModal(false);
+          setEditReportSession(null);
+        }}
+        isLight={isLight}
+        isKo={isKo}
+        initialDocType={editReportSession ? editReportSession.docType : 'receipt'}
+        seedDraftOverride={editReportSession?.draft ?? null}
+        seedOverrides={editReportSession?.overrides}
+        editMode={editReportSession ? 'report_edit' : 'template'}
+        sessionTitle={editReportSession ? `${isKo ? '수신 보고서 편집' : 'Edit Report'} — ${editReportSession.title}` : undefined}
+      />
     </div>
   );
 };

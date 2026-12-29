@@ -195,14 +195,6 @@ export interface MockStartupApp {
 
 export const DEFAULT_STARTUP_APPS: MockStartupApp[] = [
   {
-    Name: "AhBiYout Helper Daemon",
-    RealName: "AhBiYoutHelper",
-    Command: "C:\\Program Files\\AhBiYout\\bin\\ahbiyout_core.exe --daemon",
-    Location: "HKLM Run",
-    Enabled: true,
-    Path: "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run"
-  },
-  {
     Name: "OneDrive",
     RealName: "OneDrive",
     Command: "C:\\Users\\User\\AppData\\Local\\Microsoft\\OneDrive\\OneDrive.exe /background",
@@ -250,7 +242,6 @@ export interface MockStartupItem {
 
 export const DEFAULT_STARTUP_ITEMS: MockStartupItem[] = [
   { Id: "REG_OneDrive", Name: "OneDrive", Command: "C:\\Users\\User\\AppData\\Local\\Microsoft\\OneDrive\\OneDrive.exe /background", Location: "HKCU Run", Type: "REGISTRY", IsEnabled: true, RawLocation: "HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", Publisher: "Microsoft Corporation" },
-  { Id: "REG_AhBiYoutHelper", Name: "AhBiYout Helper", Command: "C:\\Program Files\\AhBiYout\\bin\\ahbiyout_core.exe --daemon", Location: "HKLM Run", Type: "REGISTRY", IsEnabled: true, RawLocation: "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", Publisher: "CISNET" },
   { Id: "REG_SecurityHealth", Name: "Windows Security Tray", Command: "C:\\Windows\\system32\\SecurityHealthSystray.exe", Location: "HKLM Run", Type: "REGISTRY", IsEnabled: true, RawLocation: "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", Publisher: "Microsoft Windows" },
   { Id: "FILE_Discord", Name: "Discord", Command: "C:\\Users\\User\\AppData\\Local\\Discord\\Update.exe", Location: "User Startup Folder", Type: "FOLDER", IsEnabled: true, RawLocation: "C:\\Users\\User\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\Discord.lnk", Publisher: "Discord Inc." },
   { Id: "TASK_AdobeGCInvoker", Name: "AdobeGCInvoker-1.0", Command: "C:\\Program Files (x86)\\Common Files\\Adobe\\AdobeGCClient\\AGCInvokerUtility.exe", Location: "Scheduler: \\Adobe", Type: "TASK", IsEnabled: false, RawLocation: "AdobeGCInvoker-1.0", Publisher: "Adobe Systems" },

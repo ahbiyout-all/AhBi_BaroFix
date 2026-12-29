@@ -12,7 +12,6 @@ import { recordRawCommandFailure } from '@/services/fixFailureDiagnosisService';
 
 export const useSystem = (lang: 'KO' | 'EN') => {
   const [executionLogs, setExecutionLogs] = useState<LogEntry[]>([]);
-  const [lastCommands, setLastCommands] = useState<string[]>([]);
   const [editionId, setEditionId] = useState<string | null>(null);
   const [winVersion, setWinVersion] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState('');
@@ -299,8 +298,6 @@ export const useSystem = (lang: 'KO' | 'EN') => {
       }
 
       if (!silence || description) {
-        const stringCmds = cmds.map(c => typeof c === 'string' ? c : c.ps);
-        setLastCommands(stringCmds);
         const modeTag = psAvailable ? '[PS KERNEL]' : '[CMD SHELL]';
         const header = description 
           ? `${modeTag} START: ${description}` 
@@ -450,8 +447,6 @@ export const useSystem = (lang: 'KO' | 'EN') => {
       if (!silence || description) {
         const header = description ? `[ACTION] START: ${description}` : `[ACTION] TASK: Executing ${action}...`;
         addLog(header, 'info');
-        const cmd = getPowerShellCommandForAction(action, payload);
-        setLastCommands(cmd ? [cmd] : [`Action: ${action}`, `Payload: ${JSON.stringify(payload, null, 2)}`]);
       }
 
       const result = await systemApi.executeSystemAction(action, payload);
@@ -517,7 +512,6 @@ export const useSystem = (lang: 'KO' | 'EN') => {
   return {
     executionLogs,
     setExecutionLogs,
-    lastCommands,
     editionId,
     winVersion,
     currentUser,

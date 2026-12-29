@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { AlertCircle, AlertTriangle, CheckCircle2, Play, Shield } from 'lucide-react';
+import { AlertCircle, AlertTriangle, CheckCircle2, Clock, FileClock, Play, Shield } from 'lucide-react';
 import type { ScanDomainId } from '@/services/windowsAutoScanner';
+import type { VerificationAuditOutcome } from '@/services/remediationBaselineService';
 import {
   diagnoseFixFailure,
   getAlternativeFixPlan,
@@ -15,7 +16,7 @@ export interface VerificationFixAuditItem {
   titleKo: string;
   titleEn: string;
   domain: ScanDomainId;
-  outcome: 'resolved' | 'still_detected' | 'failed';
+  outcome: VerificationAuditOutcome;
   historicalExcludedCount: number;
   detailKo: string;
   detailEn: string;
@@ -30,6 +31,7 @@ export interface DiagnosticVerifySummaryData {
   failedCount: number;
   resolvedCount: number;
   historicalExcludedCount: number;
+  baselineReconciledCount?: number;
   baselineCutoffIso?: string;
   isPostReboot?: boolean;
   itemAudits: VerificationFixAuditItem[];
@@ -51,6 +53,11 @@ export const DiagnosticVerificationSummary: React.FC<DiagnosticVerificationSumma
   onRestartAsAdmin
 }) => {
   const [adminNotice, setAdminNotice] = useState<string | null>(null);
+  const resolvedAuditCount = verifySummary.itemAudits.filter((a) => a.outcome === 'resolved').length;
+  const rebootPendingCount = verifySummary.itemAudits.filter((a) => a.outcome === 'pending_reboot').length;
+  const historicalLogCount = verifySummary.itemAudits.filter((a) => a.outcome === 'historical_log_only').length;
+  const stillDetectedCount = verifySummary.itemAudits.filter((a) => a.outcome === 'still_detected').length;
+  const failedAuditCount = verifySummary.itemAudits.filter((a) => a.outcome === 'failed').length;
   const allClean =
     verifySummary.afterCount === 0 &&
     verifySummary.itemAudits.every((a) => a.outcome === 'resolved');
@@ -113,15 +120,27 @@ export const DiagnosticVerificationSummary: React.FC<DiagnosticVerificationSumma
                 ? `오류: ${verifySummary.beforeCount}건 → ${verifySummary.afterCount}건 (${verifySummary.resolvedCount}건 해소) · 건강도: ${verifySummary.beforeScore}/100 → ${verifySummary.afterScore}/100 (${scoreDelta >= 0 ? `+${scoreDelta}` : scoreDelta}점) · 성공 ${verifySummary.appliedCount}건${verifySummary.failedCount > 0 ? `, 실패 ${verifySummary.failedCount}건` : ''}`
                 : `Issues: ${verifySummary.beforeCount} → ${verifySummary.afterCount} (${verifySummary.resolvedCount} resolved) · Health: ${verifySummary.beforeScore} → ${verifySummary.afterScore} · Applied ${verifySummary.appliedCount}${verifySummary.failedCount > 0 ? `, Failed ${verifySummary.failedCount}` : ''}`}
             </p>
-            {(verifySummary.historicalExcludedCount > 0 || verifySummary.baselineCutoffIso) && (
-              <p className={`text-[11px] font-medium ${isLight ? 'text-sky-800' : 'text-sky-300'}`}>
+            {(verifySummary.historicalExcludedCount > 0 ||
+              (verifySummary.baselineReconciledCount || 0) > 0 ||
+              verifySummary.baselineCutoffIso) && (
+              <p
+                data-testid="verify-baseline-protection-note"
+                className={`text-[11px] font-medium ${isLight ? 'text-sky-800' : 'text-sky-300'}`}
+              >
                 {verifySummary.historicalExcludedCount > 0
                   ? isKo
-                    ? `과거 이벤트 오진 방지 적용: 수정 적용 시각 이전의 기존 오류 로그 ${verifySummary.historicalExcludedCount}건을 제외하고 재부팅 이후 상태만 판정했습니다.`
-                    : `False-positive protection: excluded ${verifySummary.historicalExcludedCount} pre-fix historical event(s); evaluated post-fix/post-reboot state only.`
-                  : isKo
-                  ? `과거 이벤트 오진 방지 기준선 적용됨 (${new Date(verifySummary.baselineCutoffIso!).toLocaleString()} 이후 발생분만 점검)`
-                  : `Baseline cutoff applied (evaluating events after ${new Date(verifySummary.baselineCutoffIso!).toLocaleString()})`}
+                    ? `과거 이벤트/로그 오진 방지 적용: 수정 적용 시각 이전 기록 ${verifySummary.historicalExcludedCount}건을 제외하고 최신 상태만 판정했습니다.`
+                    : `False-positive protection: excluded ${verifySummary.historicalExcludedCount} pre-fix historical record(s); evaluated post-fix state only.`
+                  : verifySummary.baselineCutoffIso
+                  ? isKo
+                    ? `과거 이벤트 오진 방지 기준선 적용됨 (${new Date(verifySummary.baselineCutoffIso).toLocaleString()} 이후 발생분만 점검)`
+                    : `Baseline cutoff applied (evaluating events after ${new Date(verifySummary.baselineCutoffIso).toLocaleString()})`
+                  : ''}
+                {(verifySummary.baselineReconciledCount || 0) > 0
+                  ? isKo
+                    ? `${verifySummary.historicalExcludedCount > 0 || verifySummary.baselineCutoffIso ? ' · ' : ''}레지스트리·파일 상태 캐시 대조로 중복 ${verifySummary.baselineReconciledCount}건 제외됨`
+                    : `${verifySummary.historicalExcludedCount > 0 || verifySummary.baselineCutoffIso ? ' · ' : ''}${verifySummary.baselineReconciledCount} duplicate(s) reconciled via registry/filesystem state cache`
+                  : ''}
               </p>
             )}
             {adminNotice && (
@@ -137,16 +156,44 @@ export const DiagnosticVerificationSummary: React.FC<DiagnosticVerificationSumma
             isLight ? 'border-black/10' : 'border-white/10'
           }`}
         >
-          <div className="text-[11px] font-bold opacity-80">
-            {isKo
-              ? `항목별 해결 검증 내역 (${verifySummary.itemAudits.filter((a) => a.outcome === 'resolved').length}/${verifySummary.itemAudits.length}건 해결 확인)`
-              : `Per-Item Resolution Audit (${verifySummary.itemAudits.filter((a) => a.outcome === 'resolved').length}/${verifySummary.itemAudits.length} Confirmed Resolved)`}
+          <div
+            data-testid="verify-audit-breakdown"
+            className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] font-bold opacity-85 font-mono tabular-nums"
+          >
+            <span>
+              {isKo
+                ? `항목별 검증 (${resolvedAuditCount}/${verifySummary.itemAudits.length}건 해결)`
+                : `Per-Item Audit (${resolvedAuditCount}/${verifySummary.itemAudits.length} Resolved)`}
+            </span>
+            {rebootPendingCount > 0 && (
+              <span className={isLight ? 'text-sky-700' : 'text-sky-300'}>
+                {isKo ? `재부팅 대기 ${rebootPendingCount}` : `Reboot Pending ${rebootPendingCount}`}
+              </span>
+            )}
+            {historicalLogCount > 0 && (
+              <span className={isLight ? 'text-cyan-700' : 'text-cyan-300'}>
+                {isKo ? `과거 로그 잔존 ${historicalLogCount}` : `Historical Log ${historicalLogCount}`}
+              </span>
+            )}
+            {stillDetectedCount > 0 && (
+              <span className={isLight ? 'text-amber-700' : 'text-amber-300'}>
+                {isKo ? `실제 미해결 ${stillDetectedCount}` : `Still Detected ${stillDetectedCount}`}
+              </span>
+            )}
+            {failedAuditCount > 0 && (
+              <span className={isLight ? 'text-rose-700' : 'text-rose-300'}>
+                {isKo ? `적용 실패 ${failedAuditCount}` : `Failed ${failedAuditCount}`}
+              </span>
+            )}
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
             {verifySummary.itemAudits.map((audit) => {
               const isResolved = audit.outcome === 'resolved';
+              const isRebootPending = audit.outcome === 'pending_reboot';
+              const isHistoricalLog = audit.outcome === 'historical_log_only';
               const isFailed = audit.outcome === 'failed';
-              const diagnosis = !isResolved
+              const needsDiagnosis = isFailed || audit.outcome === 'still_detected';
+              const diagnosis = needsDiagnosis
                 ? (() => {
                     const lastRec = getFixExecutionFailure(audit.fixKey);
                     return diagnoseFixFailure({
@@ -174,11 +221,20 @@ export const DiagnosticVerificationSummary: React.FC<DiagnosticVerificationSumma
               return (
                 <div
                   key={`${audit.id}-${audit.fixKey}`}
+                  data-testid={`verify-item-outcome-${audit.outcome}`}
                   className={`p-2.5 rounded-lg border text-xs flex items-start justify-between gap-2 ${
                     isResolved
                       ? isLight
                         ? 'bg-white/85 border-emerald-200 text-slate-900'
                         : 'bg-slate-950/60 border-emerald-500/30 text-slate-100'
+                      : isRebootPending
+                      ? isLight
+                        ? 'bg-sky-50/80 border-sky-200 text-sky-950'
+                        : 'bg-sky-950/35 border-sky-500/35 text-sky-100'
+                      : isHistoricalLog
+                      ? isLight
+                        ? 'bg-cyan-50/70 border-cyan-200 text-cyan-950'
+                        : 'bg-cyan-950/30 border-cyan-500/30 text-cyan-100'
                       : isFailed
                       ? isLight
                         ? 'bg-rose-50 border-rose-200 text-rose-950'
@@ -191,6 +247,10 @@ export const DiagnosticVerificationSummary: React.FC<DiagnosticVerificationSumma
                   <div className="flex items-start gap-2 min-w-0">
                     {isResolved ? (
                       <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                    ) : isRebootPending ? (
+                      <Clock className="w-4 h-4 text-sky-500 shrink-0 mt-0.5" />
+                    ) : isHistoricalLog ? (
+                      <FileClock className="w-4 h-4 text-cyan-500 shrink-0 mt-0.5" />
                     ) : isFailed ? (
                       <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
                     ) : (
@@ -269,6 +329,14 @@ export const DiagnosticVerificationSummary: React.FC<DiagnosticVerificationSumma
                         ? isLight
                           ? 'bg-emerald-100 text-emerald-800'
                           : 'bg-emerald-500/20 text-emerald-300'
+                        : isRebootPending
+                        ? isLight
+                          ? 'bg-sky-100 text-sky-800'
+                          : 'bg-sky-500/20 text-sky-300'
+                        : isHistoricalLog
+                        ? isLight
+                          ? 'bg-cyan-100 text-cyan-800'
+                          : 'bg-cyan-500/20 text-cyan-300'
                         : isFailed
                         ? isLight
                           ? 'bg-rose-100 text-rose-800'
@@ -282,12 +350,20 @@ export const DiagnosticVerificationSummary: React.FC<DiagnosticVerificationSumma
                       ? isKo
                         ? '해결 확인'
                         : 'Resolved'
+                      : isRebootPending
+                      ? isKo
+                        ? '재부팅 대기'
+                        : 'Reboot Pending'
+                      : isHistoricalLog
+                      ? isKo
+                        ? '과거 로그 잔존'
+                        : 'Historical Log'
                       : isFailed
                       ? isKo
                         ? '적용 실패'
                         : 'Failed'
                       : isKo
-                      ? '추가 점검 필요'
+                      ? '실제 미해결'
                       : 'Still Detected'}
                   </span>
                 </div>

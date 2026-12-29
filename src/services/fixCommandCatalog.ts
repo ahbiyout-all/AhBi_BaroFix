@@ -10,21 +10,32 @@ export const FIX_COMMAND_CATALOG: Record<string, FixCommandSpec> = {
     actionId: 'fix-print-spooler',
     cmd: `Stop-Service -Name Spooler -Force -ErrorAction SilentlyContinue
 Remove-Item -Path "$env:windir\\System32\\spool\\PRINTERS\\*.*" -Force -Recurse -ErrorAction SilentlyContinue
-Start-Service -Name Spooler -ErrorAction SilentlyContinue`,
+$spSvc = Get-Service -Name Spooler -ErrorAction SilentlyContinue
+if (-not $spSvc) { throw "Spooler service not found." }
+if ($spSvc.StartType -eq 'Disabled') { Set-Service -Name Spooler -StartupType Automatic -ErrorAction Stop }
+Start-Service -Name Spooler -ErrorAction Stop`,
     loadingKo: '프린터 스풀러 초기화 중...',
     loadingEn: 'Resetting Print Spooler...'
   },
   fixWindowsUpdate: {
     actionId: 'fix-windows-update',
-    cmd: `Stop-Service -Name wuauserv -Force -ErrorAction SilentlyContinue
-Stop-Service -Name cryptSvc -Force -ErrorAction SilentlyContinue
-Stop-Service -Name bits -Force -ErrorAction SilentlyContinue
-Stop-Service -Name msiserver -Force -ErrorAction SilentlyContinue
-Rename-Item -Path "$env:windir\\SoftwareDistribution" -NewName "SoftwareDistribution.old" -ErrorAction SilentlyContinue
-Rename-Item -Path "$env:windir\\System32\\catroot2" -NewName "catroot2.old" -ErrorAction SilentlyContinue
-Start-Service -Name wuauserv -ErrorAction SilentlyContinue
+    cmd: `$ts = Get-Date -Format 'yyyyMMdd_HHmmss'
+foreach ($svc in @('wuauserv','cryptSvc','bits','msiserver')) { Stop-Service -Name $svc -Force -ErrorAction SilentlyContinue }
+if (Test-Path "$env:windir\\SoftwareDistribution") {
+  try { Rename-Item -Path "$env:windir\\SoftwareDistribution" -NewName "SoftwareDistribution.old_$ts" -Force -ErrorAction Stop }
+  catch { Remove-Item -Path "$env:windir\\SoftwareDistribution\\Download\\*" -Recurse -Force -ErrorAction SilentlyContinue }
+}
+if (Test-Path "$env:windir\\System32\\catroot2") {
+  try { Rename-Item -Path "$env:windir\\System32\\catroot2" -NewName "catroot2.old_$ts" -Force -ErrorAction Stop }
+  catch { Remove-Item -Path "$env:windir\\System32\\catroot2\\*" -Recurse -Force -ErrorAction SilentlyContinue }
+}
+foreach ($svc in @('cryptSvc','bits','wuauserv','msiserver')) {
+  $sObj = Get-Service -Name $svc -ErrorAction SilentlyContinue
+  if ($sObj -and $sObj.StartType -eq 'Disabled') { Set-Service -Name $svc -StartupType Manual -ErrorAction SilentlyContinue }
+}
 Start-Service -Name cryptSvc -ErrorAction SilentlyContinue
 Start-Service -Name bits -ErrorAction SilentlyContinue
+Start-Service -Name wuauserv -ErrorAction Stop
 Start-Service -Name msiserver -ErrorAction SilentlyContinue`,
     loadingKo: '업데이트 폴더 초기화 중...',
     loadingEn: 'Resetting Windows Update...'
@@ -94,6 +105,7 @@ Remove-Item -Path "$env:WINDIR\\Prefetch\\*" -Recurse -Force -ErrorAction Silent
   resetNetwork: {
     actionId: 'reset-network',
     cmd: `netsh winsock reset
+if ($LASTEXITCODE -ne 0) { throw "netsh winsock reset failed (exit $LASTEXITCODE)" }
 netsh int ip reset`,
     loadingKo: 'TCP/IP 및 Winsock 초기화 중...',
     loadingEn: 'Resetting TCP/IP & Winsock...'
@@ -262,7 +274,8 @@ Start-Service -Name sppsvc -ErrorAction SilentlyContinue`,
   },
   fixFirewall: {
     actionId: 'fix-firewall',
-    cmd: `netsh advfirewall reset`,
+    cmd: `netsh advfirewall reset
+if ($LASTEXITCODE -ne 0) { throw "netsh advfirewall reset failed (exit $LASTEXITCODE)" }`,
     loadingKo: '방화벽 설정 초기화 중...',
     loadingEn: 'Resetting Windows Firewall...'
   },
@@ -274,7 +287,8 @@ Start-Service -Name sppsvc -ErrorAction SilentlyContinue`,
   },
   resetPowerPlans: {
     actionId: 'reset-power-plans',
-    cmd: `powercfg -restoredefaultschemes`,
+    cmd: `powercfg -restoredefaultschemes
+if ($LASTEXITCODE -ne 0) { throw "powercfg -restoredefaultschemes failed (exit $LASTEXITCODE)" }`,
     loadingKo: '전원 관리 옵션 초기화 중...',
     loadingEn: 'Resetting Power Plans...'
   },
@@ -290,8 +304,11 @@ if (Test-Path $cdmManifest) { Add-AppxPackage -Register $cdmManifest -DisableDev
   resetWMI: {
     actionId: 'reset-wmi',
     cmd: `Stop-Service -Name winmgmt -Force -ErrorAction SilentlyContinue
+$wmiSvc = Get-Service -Name winmgmt -ErrorAction SilentlyContinue
+if ($wmiSvc -and $wmiSvc.StartType -eq 'Disabled') { Set-Service -Name winmgmt -StartupType Automatic -ErrorAction Stop }
 winmgmt /resetrepository
-Start-Service -Name winmgmt -ErrorAction SilentlyContinue`,
+if ($LASTEXITCODE -ne 0) { throw "winmgmt /resetrepository failed (exit $LASTEXITCODE)" }
+Start-Service -Name winmgmt -ErrorAction Stop`,
     loadingKo: 'WMI 저장소 초기화 중...',
     loadingEn: 'Resetting WMI Repository...'
   },
@@ -368,13 +385,15 @@ Start-Process explorer.exe`,
   },
   fixAutoTuning: {
     actionId: 'fix-auto-tuning',
-    cmd: `netsh int tcp set global autotuninglevel=normal`,
+    cmd: `netsh int tcp set global autotuninglevel=normal
+if ($LASTEXITCODE -ne 0) { throw "netsh autotuninglevel failed (exit $LASTEXITCODE)" }`,
     loadingKo: 'TCP 자동 튜닝 복구 중...',
     loadingEn: 'Fixing TCP Auto-Tuning...'
   },
   clearBitsQueue: {
     actionId: 'clear-bits-queue',
-    cmd: `bitsadmin /reset /allusers`,
+    cmd: `bitsadmin /reset /allusers
+if ($LASTEXITCODE -ne 0) { throw "bitsadmin /reset failed (exit $LASTEXITCODE)" }`,
     loadingKo: 'BITS 대기열 초기화 중...',
     loadingEn: 'Clearing BITS Queue...'
   },
@@ -466,13 +485,15 @@ Start-Process explorer.exe`,
   },
   resetPerfCounters: {
     actionId: 'reset-perf-counters',
-    cmd: `lodctr /r`,
+    cmd: `lodctr /r
+if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 2) { throw "lodctr /r failed (exit $LASTEXITCODE)" }`,
     loadingKo: '성능 카운터 초기화 중...',
     loadingEn: 'Resetting Performance Counters...'
   },
   resetWinHTTPProxy: {
     actionId: 'reset-winhttp-proxy',
-    cmd: `netsh winhttp reset proxy`,
+    cmd: `netsh winhttp reset proxy
+if ($LASTEXITCODE -ne 0) { throw "netsh winhttp reset proxy failed (exit $LASTEXITCODE)" }`,
     loadingKo: 'WinHTTP 프록시 초기화 중...',
     loadingEn: 'Resetting WinHTTP Proxy...'
   },
@@ -501,8 +522,13 @@ Restart-Service -Name nlasvc -Force -ErrorAction SilentlyContinue`,
   },
   resetDefenderSigs: {
     actionId: 'reset-defender-sigs',
-    cmd: `& "$env:ProgramFiles\\Windows Defender\\MpCmdRun.exe" -RemoveDefinitions -All
-& "$env:ProgramFiles\\Windows Defender\\MpCmdRun.exe" -SignatureUpdate`,
+    cmd: `$mpCmd = Get-ChildItem "$env:ProgramData\\Microsoft\\Windows Defender\\Platform\\*\\MpCmdRun.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+if (-not $mpCmd -and (Test-Path "$env:ProgramFiles\\Windows Defender\\MpCmdRun.exe")) { $mpCmd = "$env:ProgramFiles\\Windows Defender\\MpCmdRun.exe" }
+if (-not $mpCmd) { throw "MpCmdRun.exe not found on this system." }
+& $mpCmd -RemoveDefinitions -All
+if ($LASTEXITCODE -ne 0) { throw "MpCmdRun -RemoveDefinitions failed (exit $LASTEXITCODE)" }
+& $mpCmd -SignatureUpdate
+if ($LASTEXITCODE -ne 0) { throw "MpCmdRun -SignatureUpdate failed (exit $LASTEXITCODE)" }`,
     loadingKo: '디펜더 엔진/시그니처 초기화 중...',
     loadingEn: 'Resetting Defender Signatures...'
   },
@@ -545,7 +571,10 @@ if (Test-Path $pendingXmlPath) {
     actionId: 'rebuild-search-index',
     cmd: `Stop-Service -Name WSearch -Force -ErrorAction SilentlyContinue
 Remove-Item -Path "$env:ProgramData\\Microsoft\\Search\\Data\\Applications\\Windows\\*" -Recurse -Force -ErrorAction SilentlyContinue
-Start-Service -Name WSearch -ErrorAction SilentlyContinue`,
+$ws = Get-Service -Name WSearch -ErrorAction SilentlyContinue
+if (-not $ws) { throw "WSearch service not found." }
+if ($ws.StartType -eq 'Disabled') { Set-Service -Name WSearch -StartupType Automatic -ErrorAction Stop }
+Start-Service -Name WSearch -ErrorAction Stop`,
     loadingKo: '검색 인덱스 재구축 중...',
     loadingEn: 'Rebuilding Search Index...'
   },
@@ -627,13 +656,17 @@ Restart-Service -Name XboxNetApiSvc -Force -ErrorAction SilentlyContinue`,
     actionId: 'fix-print-queue',
     cmd: `Stop-Service -Name Spooler -Force -ErrorAction SilentlyContinue
 Remove-Item -Path "$env:windir\\System32\\spool\\PRINTERS\\*" -Force -Recurse -ErrorAction SilentlyContinue
-Start-Service -Name Spooler -ErrorAction SilentlyContinue`,
+$spSvc = Get-Service -Name Spooler -ErrorAction SilentlyContinue
+if (-not $spSvc) { throw "Spooler service not found." }
+if ($spSvc.StartType -eq 'Disabled') { Set-Service -Name Spooler -StartupType Automatic -ErrorAction Stop }
+Start-Service -Name Spooler -ErrorAction Stop`,
     loadingKo: '인쇄 대기열 삭제 중...',
     loadingEn: 'Clearing Print Queue...'
   },
   resetTCPGlobal: {
     actionId: 'reset-tcp-global',
-    cmd: `netsh int tcp reset`,
+    cmd: `netsh int tcp reset
+if ($LASTEXITCODE -ne 0) { throw "netsh int tcp reset failed (exit $LASTEXITCODE)" }`,
     loadingKo: 'TCP 글로벌 파라미터 초기화 중...',
     loadingEn: 'Resetting TCP Global Parameters...'
   },
@@ -965,6 +998,7 @@ Checkpoint-Computer -Description "AhBiYoutHelper_Manual_$(Get-Date -Format 'yyyy
   netReset: {
     actionId: 'net-reset',
     cmd: `netsh winsock reset
+if ($LASTEXITCODE -ne 0) { throw "netsh winsock reset failed (exit $LASTEXITCODE)" }
 netsh int ip reset
 ipconfig /release
 ipconfig /renew
@@ -974,8 +1008,12 @@ ipconfig /flushdns`,
   },
   masterRepair: {
     actionId: 'master-repair',
-    cmd: `dism /online /cleanup-image /restorehealth
-sfc /scannow`,
+    cmd: `dism.exe /online /cleanup-image /restorehealth
+$dismCode = $LASTEXITCODE
+if ($dismCode -ne 0 -and $dismCode -ne 3010) { throw "DISM RestoreHealth failed with exit code $dismCode" }
+sfc /scannow
+$sfcCode = $LASTEXITCODE
+if ($sfcCode -ne 0 -and $sfcCode -ne 3010) { throw "SFC failed with exit code $sfcCode" }`,
     loadingKo: '마스터 시스템 복구 중...',
     loadingEn: 'Running Master System Repair...'
   },
@@ -1075,13 +1113,17 @@ Start-Process explorer.exe`,
   },
   sfc: {
     actionId: 'sfc',
-    cmd: `sfc /scannow`,
+    cmd: `sfc /scannow
+$sfcCode = $LASTEXITCODE
+if ($sfcCode -ne 0 -and $sfcCode -ne 3010) { throw "SFC system file scan failed with exit code $sfcCode" }`,
     loadingKo: 'SFC 시스템 파일 무결성 검사 중...',
     loadingEn: 'Running SFC System File Scan...'
   },
   dism: {
     actionId: 'dism',
-    cmd: `dism /online /cleanup-image /restorehealth`,
+    cmd: `dism.exe /online /cleanup-image /restorehealth
+$dismCode = $LASTEXITCODE
+if ($dismCode -ne 0 -and $dismCode -ne 3010) { throw "DISM RestoreHealth failed with exit code $dismCode" }`,
     loadingKo: 'DISM 이미지 복구 중...',
     loadingEn: 'Running DISM Component Restore...'
   },
@@ -1117,9 +1159,20 @@ Write-Host "Password protected sharing configured."`,
   },
   repairServices: {
     actionId: 'repair-services',
-    cmd: `net start wuauserv
-net start LanmanServer
-net start LanmanWorkstation`,
+    cmd: `$repaired = @()
+foreach ($svcName in @('wuauserv','LanmanServer','LanmanWorkstation')) {
+  $svc = Get-Service -Name $svcName -ErrorAction SilentlyContinue
+  if (-not $svc) { continue }
+  if ($svc.StartType -eq 'Disabled') {
+    $targetStartup = if ($svcName -eq 'wuauserv') { 'Manual' } else { 'Automatic' }
+    Set-Service -Name $svcName -StartupType $targetStartup -ErrorAction Stop
+  }
+  if ($svc.Status -ne 'Running') {
+    Start-Service -Name $svcName -ErrorAction Stop
+    $repaired += $svcName
+  }
+}
+Write-Output ("Core services verified/started: " + $(if ($repaired.Count -gt 0) { $repaired -join ', ' } else { 'all already running' }))`,
     loadingKo: '필수 서비스 재정비 중...',
     loadingEn: 'Repairing Core System Services...'
   },
@@ -1283,26 +1336,30 @@ Write-Host "Ready for storage imaging apply in Disk Tab."`,
   },
   defenderScan: {
     actionId: 'defender-scan',
-    cmd: `Start-MpScan -ScanType QuickScan`,
+    cmd: `Start-MpScan -ScanType QuickScan -ErrorAction Stop`,
     loadingKo: '디펜더 빠른 검사 트리거 중...',
     loadingEn: 'Triggering Defender Quick Scan...'
   },
   fastStartup: {
     actionId: 'fast-startup',
     cmd: `powercfg /h on
+if ($LASTEXITCODE -ne 0) { throw "powercfg /h on failed (exit $LASTEXITCODE)" }
 reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power" /v "HiberbootEnabled" /t REG_DWORD /d 1 /f`,
     loadingKo: '빠른 시작 켜기 설정 중...',
     loadingEn: 'Enabling Fast Startup...'
   },
   disableFastStartup: {
     actionId: 'disable-fast-startup',
-    cmd: `reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power" /v "HiberbootEnabled" /t REG_DWORD /d 0 /f`,
+    cmd: `reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power" /v "HiberbootEnabled" /t REG_DWORD /d 0 /f
+if ($LASTEXITCODE -ne 0) { throw "reg add HiberbootEnabled=0 failed (exit $LASTEXITCODE)" }`,
     loadingKo: '빠른 시작(Hiberboot) 비활성화 중...',
     loadingEn: 'Disabling Fast Startup (Hiberboot)...'
   },
   fixWinRE: {
     actionId: 'fix-winre',
     cmd: `reagentc /enable
+$reCode = $LASTEXITCODE
+if ($reCode -ne 0) { throw "reagentc /enable failed (exit $reCode)" }
 reagentc /info`,
     loadingKo: 'Windows 복구 환경(WinRE) 활성화 중...',
     loadingEn: 'Enabling Windows Recovery Environment (WinRE)...'
@@ -1321,7 +1378,7 @@ reagentc /info`,
   },
   disableSmb1: {
     actionId: 'disable-smb1',
-    cmd: `Disable-WindowsOptionalFeature -Online -FeatureName "SMB1Protocol" -NoRestart`,
+    cmd: `Disable-WindowsOptionalFeature -Online -FeatureName "SMB1Protocol" -NoRestart -ErrorAction Stop`,
     loadingKo: 'SMBv1 구버전 프로토콜 비활성화 중...',
     loadingEn: 'Disabling SMBv1 Protocol...'
   },
@@ -1450,7 +1507,7 @@ export const getContextualFixCommandSpec = (
       offlineCmd = `if (-not (Test-Path "${drv}\\Windows")) { throw "Offline Windows folder not found on ${drv}." }\n$scratch = "${drv}\\Windows\\Temp"\nif (-not (Test-Path $scratch)) { New-Item -ItemType Directory -Path $scratch -Force | Out-Null }\ndism.exe /Image:${drv}\\ /ScratchDir:"$scratch" /Cleanup-Image /RestoreHealth\n$dismCode = $LASTEXITCODE\nif ($dismCode -ne 0 -and $dismCode -ne 3010) { throw "Offline DISM failed with exit code $dismCode" }`;
       break;
     case 'sfc':
-      offlineCmd = `if (-not (Test-Path "${drv}\\Windows")) { throw "Offline Windows folder not found on ${drv}." }\nsfc /SCANNOW /OFFBOOTDIR=${drv}\\ /OFFWINDIR=${drv}\\Windows\n$sfcCode = $LASTEXITCODE\nif ($sfcCode -eq 1) { throw "Offline SFC execution failed with exit code $sfcCode" }`;
+      offlineCmd = `if (-not (Test-Path "${drv}\\Windows")) { throw "Offline Windows folder not found on ${drv}." }\nsfc /SCANNOW /OFFBOOTDIR=${drv}\\ /OFFWINDIR=${drv}\\Windows\n$sfcCode = $LASTEXITCODE\nif ($sfcCode -ne 0 -and $sfcCode -ne 3010) { throw "Offline SFC execution failed with exit code $sfcCode" }`;
       break;
     case 'clearWUCache':
       offlineCmd = `Remove-Item -Path "${drv}\\Windows\\SoftwareDistribution\\Download\\*" -Recurse -Force -ErrorAction SilentlyContinue`;

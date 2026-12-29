@@ -1496,3 +1496,65 @@ export const buildOneClickRecoveryGuide = (
   };
 };
 
+export interface FixExecutionRawOutcome {
+  succeeded: boolean;
+  errorMessage?: string;
+  exitCode?: number | null;
+}
+
+/**
+ * Normalizes execution results across Electron / Tauri / Web runners so that
+ * masked PowerShell ::ERROR:: markers, non-zero exit codes (other than 3010 reboot-pending),
+ * or fatal native tool errors never falsely register as success.
+ */
+export const resolveFixExecutionResult = (
+  res: unknown,
+  options?: { allowVoidSuccess?: boolean }
+): FixExecutionRawOutcome => {
+  if (typeof res === 'boolean') {
+    return { succeeded: res };
+  }
+  if (!res || typeof res !== 'object' || !('success' in res)) {
+    return { succeeded: Boolean(options?.allowVoidSuccess) };
+  }
+
+  const obj = res as {
+    success?: unknown;
+    error?: unknown;
+    output?: unknown;
+    exitCode?: unknown;
+  };
+  const output = typeof obj.output === 'string' ? obj.output : '';
+  const errorStr = typeof obj.error === 'string' ? obj.error.trim() : '';
+  const exitCode = typeof obj.exitCode === 'number' && Number.isFinite(obj.exitCode) ? obj.exitCode : null;
+
+  const hasErrorMarker = /::ERROR::/i.test(output);
+  const errorMarkerText = hasErrorMarker
+    ? (output.split(/\r?\n/).find((l) => /::ERROR::/i.test(l)) || '')
+        .replace(/^.*::ERROR::\s*/i, '')
+        .trim()
+    : '';
+  const hasFatalOutput =
+    /(?:Windows Resource Protection could not perform|DISM failed|Error:\s*(?:87|740|5|0x800[0-9a-f]{5})|Access is denied|액세스가 거부되었습니다|관리자 권한이 필요)/i.test(
+      output
+    );
+  const hasBadExitCode = exitCode !== null && exitCode !== 0 && exitCode !== 3010;
+
+  if (!obj.success || hasErrorMarker || hasBadExitCode || hasFatalOutput) {
+    const resolvedErr =
+      errorStr ||
+      errorMarkerText ||
+      (hasFatalOutput ? output.trim().split(/\r?\n/).slice(0, 3).join(' · ') : '') ||
+      (hasBadExitCode ? `Process exited with code ${exitCode}` : undefined);
+    return {
+      succeeded: false,
+      errorMessage: resolvedErr,
+      exitCode
+    };
+  }
+
+  return {
+    succeeded: true,
+    exitCode
+  };
+};

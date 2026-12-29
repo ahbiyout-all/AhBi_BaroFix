@@ -12,8 +12,13 @@ import {
 } from '@/services/scanIntelligence';
 import { doesFixRequireReboot } from '@/services/rebootResumeService';
 import {
+  BaselineReconciledIssueRecord,
+  STATE_CACHE_TARGETS,
+  buildStateCacheKey,
+  collectLiveArtifactsForIssues,
   getEffectiveDomainEventCutoff,
-  readRemediationBaseline
+  readRemediationBaseline,
+  reconcileDomainResultWithBaselineCache
 } from '@/services/remediationBaselineService';
 import {
   DomainPolicyFlags,
@@ -84,6 +89,7 @@ export interface ScanCheckDetail {
   status: CheckStatus;
   deepOnly?: boolean;
   historicalExcludedCount?: number;
+  baselineReconciled?: boolean;
 }
 
 export interface ScanIssue {
@@ -168,6 +174,8 @@ export interface DomainScanResult {
   envTransientPnpCount?: number;
   envDisabledPnpCount?: number;
   historicalExcludedCount?: number;
+  baselineReconciledCount?: number;
+  baselineReconciledIssues?: BaselineReconciledIssueRecord[];
   durationMs: number;
 }
 
@@ -191,6 +199,8 @@ export interface FullScanReport {
   rootCauseClusters: RootCauseCluster[];
   domainSummaries: DomainScanResult[];
   historicalExcludedCount?: number;
+  baselineReconciledCount?: number;
+  baselineReconciledIssues?: BaselineReconciledIssueRecord[];
   baselineCutoffIso?: string;
   durationMs: number;
 }
@@ -925,21 +935,31 @@ const scanUpdateAndStoreLive = async (depth: ScanDepth): Promise<DomainScanResul
       }
       $cbsLogPath = "$env:WINDIR\\Logs\\CBS\\CBS.log"
       if (Test-Path $cbsLogPath) {
-        $cbsLines = @(Get-Content $cbsLogPath -Tail 250 -ErrorAction SilentlyContinue | Where-Object { $_ -match "Failed|HRESULT\\s*=\\s*0x800|ERROR_" -and $_ -notmatch "0x00000000" })
-        $cbsLogErrCount = $cbsLines.Count
-        if ($cbsLogErrCount -gt 0) {
-          $lastCbs = [string]$cbsLines[-1]
-          $cbsLogSample = if ($lastCbs.Length -gt 95) { $lastCbs.Substring(0, 95) + '...' } else { $lastCbs }
+        $cbsFile = Get-Item $cbsLogPath -ErrorAction SilentlyContinue
+        if ($wuCutoff -ne $null -and $cbsFile -and $cbsFile.LastWriteTime -le $wuCutoff) {
+          $wuExcludedCount += 1
+        } else {
+          $cbsLines = @(Get-Content $cbsLogPath -Tail 250 -ErrorAction SilentlyContinue | Where-Object { $_ -match "Failed|HRESULT\\s*=\\s*0x800|ERROR_" -and $_ -notmatch "0x00000000" })
+          $cbsLogErrCount = $cbsLines.Count
+          if ($cbsLogErrCount -gt 0) {
+            $lastCbs = [string]$cbsLines[-1]
+            $cbsLogSample = if ($lastCbs.Length -gt 95) { $lastCbs.Substring(0, 95) + '...' } else { $lastCbs }
+          }
         }
       }
       foreach ($pPath in @("$env:SystemDrive\\\`$WINDOWS.~BT\\Sources\\Panther\\setuperr.log", "$env:WINDIR\\Panther\\setuperr.log")) {
         if (Test-Path $pPath) {
-          $pLines = @(Get-Content $pPath -Tail 80 -ErrorAction SilentlyContinue | Where-Object { $_.Trim().Length -gt 0 })
-          if ($pLines.Count -gt 0) {
-            $pantherErrCount += $pLines.Count
-            if (-not $pantherSample) {
-              $psL = [string]$pLines[-1]
-              $pantherSample = if ($psL.Length -gt 95) { $psL.Substring(0, 95) + '...' } else { $psL }
+          $pFile = Get-Item $pPath -ErrorAction SilentlyContinue
+          if ($wuCutoff -ne $null -and $pFile -and $pFile.LastWriteTime -le $wuCutoff) {
+            $wuExcludedCount += 1
+          } else {
+            $pLines = @(Get-Content $pPath -Tail 80 -ErrorAction SilentlyContinue | Where-Object { $_.Trim().Length -gt 0 })
+            if ($pLines.Count -gt 0) {
+              $pantherErrCount += $pLines.Count
+              if (-not $pantherSample) {
+                $psL = [string]$pLines[-1]
+                $pantherSample = if ($psL.Length -gt 95) { $psL.Substring(0, 95) + '...' } else { $psL }
+              }
             }
           }
         }
@@ -2932,7 +2952,13 @@ const scanAppsAndRuntimeLive = async (depth: ScanDepth): Promise<DomainScanResul
         $profileBakCount = @(Get-ChildItem "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList" -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -like "*.bak" }).Count
       } catch {}
       try {
-        $profileEvtCount = @(Get-WinEvent -FilterHashtable @{ LogName='Application'; Id=1511,1515; StartTime=$sinceApp } -MaxEvents 15 -ErrorAction SilentlyContinue).Count
+        $profEvtsAll = @(Get-WinEvent -FilterHashtable @{ LogName='Application'; Id=1511,1515; StartTime=$sinceApp } -MaxEvents 15 -ErrorAction SilentlyContinue)
+        if ($appCutoff -ne $null) {
+          $appExcludedCount += @($profEvtsAll | Where-Object { $_.TimeCreated -le $appCutoff }).Count
+          $profileEvtCount = @($profEvtsAll | Where-Object { $_.TimeCreated -gt $appCutoff }).Count
+        } else {
+          $profileEvtCount = $profEvtsAll.Count
+        }
       } catch {}
     }
 
@@ -3230,8 +3256,11 @@ const scanIntegrityAndDiskLive = async (
 ): Promise<DomainScanResult> => {
   const startedAt = Date.now();
   const skipHeavyFlag = skipHeavyChecks ? '1' : '0';
+  const diskCutoff = getEffectiveDomainEventCutoff('integrity_disk');
   const script = `
     $ErrorActionPreference = "SilentlyContinue"
+    ${psDateFilterPrelude('$diskCutoff', diskCutoff.runtimeEventCutoffIso)}
+    $diskExcludedCount = 0
     $pendingXml = Test-Path "$env:windir\\WinSxS\\pending.xml"
     $smartBad = @(Get-PhysicalDisk | Where-Object { $_.HealthStatus -ne "Healthy" }).Count
     $smartTotal = @(Get-PhysicalDisk).Count
@@ -3295,11 +3324,17 @@ const scanIntegrityAndDiskLive = async (
       } catch {}
       try {
         $sinceDisk = (Get-Date).AddDays(-14)
-        $dEvts = @(Get-WinEvent -FilterHashtable @{ LogName='System'; StartTime=$sinceDisk } -MaxEvents 80 | Where-Object {
+        $dEvtsAll = @(Get-WinEvent -FilterHashtable @{ LogName='System'; StartTime=$sinceDisk } -MaxEvents 80 | Where-Object {
           ($_.ProviderName -match "Ntfs" -and $_.Id -in 55,98) -or
           ($_.ProviderName -match "^disk$" -and $_.Id -in 7,11,15) -or
           ($_.ProviderName -match "stornvme|storahci" -and $_.Id -in 129,153)
         })
+        if ($diskCutoff -ne $null) {
+          $diskExcludedCount += @($dEvtsAll | Where-Object { $_.TimeCreated -le $diskCutoff }).Count
+          $dEvts = @($dEvtsAll | Where-Object { $_.TimeCreated -gt $diskCutoff })
+        } else {
+          $dEvts = $dEvtsAll
+        }
         $ntfsCtrlEvtCount = $dEvts.Count
         if ($ntfsCtrlEvtCount -gt 0) {
           $ntfsCtrlSample = "$($dEvts[0].ProviderName) ID $($dEvts[0].Id)"
@@ -3335,6 +3370,7 @@ const scanIntegrityAndDiskLive = async (
       ntfsDirty = $ntfsDirty
       ntfsCtrlEvtCount = $ntfsCtrlEvtCount
       ntfsCtrlSample = $ntfsCtrlSample
+      diskExcludedCount = $diskExcludedCount
       bcdTestSigning = $bcdTestSigning
       bcdNoIntegrity = $bcdNoIntegrity
       bcdRecoveryOff = $bcdRecoveryOff
@@ -3707,14 +3743,16 @@ const scanIntegrityAndDiskLive = async (
 
       // 13. NTFS / Disk / Storage Controller Error Events
       const ctrlEvts = Number(data.ntfsCtrlEvtCount || 0);
+      const diskExcludedCount = Number(data.diskExcludedCount || 0);
       checks.push({
         id: 'chk_ntfs_controller_evts',
         labelKo: 'NTFS 파일시스템 · 스토리지 컨트롤러 오류 이벤트 (심층)',
         labelEn: 'NTFS & Storage Controller Fault Events (Deep)',
-        measuredKo: ctrlEvts > 0 ? `${ctrlEvts}건 (${data.ntfsCtrlSample || 'NTFS/Disk'})` : '0건 (안정)',
-        measuredEn: ctrlEvts > 0 ? `${ctrlEvts} event(s) (${data.ntfsCtrlSample || 'Disk'})` : '0 errors',
+        measuredKo: ctrlEvts > 0 ? `${ctrlEvts}건 (${data.ntfsCtrlSample || 'NTFS/Disk'})` : diskExcludedCount > 0 ? `신규 0건 (이전 이력 ${diskExcludedCount}건 제외)` : '0건 (안정)',
+        measuredEn: ctrlEvts > 0 ? `${ctrlEvts} event(s) (${data.ntfsCtrlSample || 'Disk'})` : diskExcludedCount > 0 ? `0 new (${diskExcludedCount} pre-fix excluded)` : '0 errors',
         status: ctrlEvts > 0 ? 'warning' : 'passed',
-        deepOnly: true
+        deepOnly: true,
+        historicalExcludedCount: diskExcludedCount > 0 ? diskExcludedCount : undefined
       });
       if (ctrlEvts > 0) {
         issues.push({
@@ -4486,8 +4524,11 @@ const scanPerfAndPowerLive = async (depth: ScanDepth): Promise<DomainScanResult>
 // 7. Audio, Bluetooth, Printer & Time
 const scanPeripheralsAndAudioLive = async (depth: ScanDepth): Promise<DomainScanResult> => {
   const startedAt = Date.now();
+  const periphCutoff = getEffectiveDomainEventCutoff('peripherals_audio');
   const script = `
     $ErrorActionPreference = "SilentlyContinue"
+    ${psDateFilterPrelude('$periphCutoff', periphCutoff.runtimeEventCutoffIso)}
+    $printExcludedCount = 0
     $svcNames = @("Audiosrv", "bthserv", "Spooler", "w32time", "TabletInputService")
     $svcReport = @{}
     foreach ($n in $svcNames) {
@@ -4508,7 +4549,13 @@ const scanPeripheralsAndAudioLive = async (depth: ScanDepth): Promise<DomainScan
     if ("${depth}" -eq "deep") {
       try {
         $sincePrint = (Get-Date).AddDays(-7)
-        $printAdminErrors = @(Get-WinEvent -FilterHashtable @{ LogName='Microsoft-Windows-PrintService/Admin'; Level=1,2; StartTime=$sincePrint } -MaxEvents 20 -ErrorAction SilentlyContinue).Count
+        $pEvtsAll = @(Get-WinEvent -FilterHashtable @{ LogName='Microsoft-Windows-PrintService/Admin'; Level=1,2; StartTime=$sincePrint } -MaxEvents 20 -ErrorAction SilentlyContinue)
+        if ($periphCutoff -ne $null) {
+          $printExcludedCount += @($pEvtsAll | Where-Object { $_.TimeCreated -le $periphCutoff }).Count
+          $printAdminErrors = @($pEvtsAll | Where-Object { $_.TimeCreated -gt $periphCutoff }).Count
+        } else {
+          $printAdminErrors = $pEvtsAll.Count
+        }
       } catch {}
     }
     @{
@@ -4516,6 +4563,7 @@ const scanPeripheralsAndAudioLive = async (depth: ScanDepth): Promise<DomainScan
       btAdapters = $btAdapters
       spoolJobs = $spoolJobs
       printAdminErrors = $printAdminErrors
+      printExcludedCount = $printExcludedCount
     } | ConvertTo-Json -Depth 4 -Compress
   `.trim();
 
@@ -4676,14 +4724,16 @@ const scanPeripheralsAndAudioLive = async (depth: ScanDepth): Promise<DomainScan
 
     if (depth === 'deep') {
       const printErrCnt = Number(data.printAdminErrors || 0);
+      const printExcludedCount = Number(data.printExcludedCount || 0);
       checks.push({
         id: 'chk_printservice_errors',
         labelKo: 'PrintService/Admin 인쇄 오류 이벤트 로그 (심층)',
         labelEn: 'PrintService/Admin Error Event Log (Deep)',
-        measuredKo: printErrCnt > 0 ? `최근 7일 오류 ${printErrCnt}건` : '0건 (정상)',
-        measuredEn: printErrCnt > 0 ? `${printErrCnt} error(s) in 7d` : '0 errors',
+        measuredKo: printErrCnt > 0 ? `최근 7일 오류 ${printErrCnt}건` : printExcludedCount > 0 ? `신규 0건 (이전 이력 ${printExcludedCount}건 제외)` : '0건 (정상)',
+        measuredEn: printErrCnt > 0 ? `${printErrCnt} error(s) in 7d` : printExcludedCount > 0 ? `0 new (${printExcludedCount} pre-fix excluded)` : '0 errors',
         status: printErrCnt >= 3 ? 'warning' : 'passed',
-        deepOnly: true
+        deepOnly: true,
+        historicalExcludedCount: printExcludedCount > 0 ? printExcludedCount : undefined
       });
       if (printErrCnt >= 3) {
         issues.push({
@@ -8355,6 +8405,7 @@ export const scanWindowsDomain = async (
       c.id === 'chk_winpe_target_missing' ||
       /\(CMD\)/.test(c.labelKo)
   );
+  let mergedResult: DomainScanResult = baseResult;
   if (depth === 'deep' && !usedCmdFallback) {
     const extStart = Date.now();
     const cutoff = getEffectiveDomainEventCutoff(domain);
@@ -8383,7 +8434,11 @@ export const scanWindowsDomain = async (
         ...(baseResult.diagnosticEvents || []),
         ...ext.diagnosticEvents
       ];
-      return {
+      const baseExcluded =
+        baseResult.historicalExcludedCount ??
+        baseResult.checks.reduce((acc, c) => acc + (c.historicalExcludedCount || 0), 0);
+      const mergedExcluded = baseExcluded + (ext.historicalExcludedCount || 0);
+      mergedResult = {
         ...baseResult,
         totalChecks: mergedChecks.length,
         healthyCount: mergedChecks.filter((c) => c.status === 'passed').length,
@@ -8391,12 +8446,41 @@ export const scanWindowsDomain = async (
         checks: mergedChecks,
         issues: mergedIssues,
         diagnosticEvents: mergedEvents.length > 0 ? mergedEvents : undefined,
+        historicalExcludedCount: mergedExcluded > 0 ? mergedExcluded : undefined,
         durationMs: baseResult.durationMs + (Date.now() - extStart)
       };
     }
   }
 
-  return baseResult;
+  // Reconcile registry & filesystem detections against Remediation Baseline state cache
+  // (single batched read-only probe ONLY when this domain has cached candidate issues).
+  const baseline = readRemediationBaseline();
+  const stateCache = baseline.issueStateCache;
+  if (stateCache && mergedResult.issues.length > 0) {
+    const candidateIds = mergedResult.issues
+      .filter(
+        (iss) =>
+          !iss.policyLocked &&
+          Boolean(STATE_CACHE_TARGETS[iss.id]) &&
+          Boolean(stateCache[buildStateCacheKey(iss.id, ctx.targetDrive)])
+      )
+      .map((iss) => iss.id);
+    if (candidateIds.length > 0) {
+      const liveArtifactsByIssue = await collectLiveArtifactsForIssues(
+        candidateIds,
+        ctx.targetDrive,
+        ctx.isOfflineTarget
+      );
+      mergedResult = reconcileDomainResultWithBaselineCache(mergedResult, {
+        baselineState: baseline,
+        targetDrive: ctx.targetDrive,
+        liveArtifactsByIssue,
+        computeHealthPercent: computeDomainHealthPercent
+      });
+    }
+  }
+
+  return mergedResult;
 };
 
 export const buildFullScanReport = (
@@ -8447,6 +8531,13 @@ export const buildFullScanReport = (
       acc +
       (d.historicalExcludedCount ??
         d.checks.reduce((cAcc, chk) => cAcc + (chk.historicalExcludedCount || 0), 0)),
+    0
+  );
+  const baselineReconciledIssues = domainSummaries.flatMap(
+    (d) => d.baselineReconciledIssues || []
+  );
+  const baselineReconciledCount = domainSummaries.reduce(
+    (acc, d) => acc + (d.baselineReconciledCount || 0),
     0
   );
   const baselineState = readRemediationBaseline();
@@ -8568,6 +8659,9 @@ export const buildFullScanReport = (
     rootCauseClusters,
     domainSummaries,
     historicalExcludedCount: historicalExcludedCount > 0 ? historicalExcludedCount : undefined,
+    baselineReconciledCount: baselineReconciledCount > 0 ? baselineReconciledCount : undefined,
+    baselineReconciledIssues:
+      baselineReconciledIssues.length > 0 ? baselineReconciledIssues : undefined,
     baselineCutoffIso: baselineState.lastRemediationAt,
     durationMs
   };

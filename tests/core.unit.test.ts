@@ -8,6 +8,17 @@ import path from 'node:path';
 
 import { escapePsString, getPowerShellCommandForAction } from '@/services/powerShellCommands';
 import {
+  buildCustomPrintPdfFilename,
+  buildTemplateDraftFromReceivedReport,
+  calculateRepairTotal,
+  createDefaultCustomPrintTemplate,
+  formatCustomDeliveryCertificateHtml,
+  formatCustomRepairReceiptHtml,
+  loadCustomPrintTemplate,
+  saveCustomPrintTemplate,
+  syncShopFieldsToCustomTemplateStorage
+} from '@/services/printTemplateService';
+import {
   ALTERNATIVE_FIX_MAP,
   buildOneClickRecoveryGuide,
   clearFixExecutionFailure,
@@ -19,14 +30,30 @@ import {
   getLatestFixExecutionFailure,
   recordFixExecutionFailure,
   recordRawCommandFailure,
-  resetFixExecutionFailures
+  resetFixExecutionFailures,
+  resolveFixExecutionResult
 } from '@/services/fixFailureDiagnosisService';
 import {
+  HISTORICAL_FILE_LOG_ISSUE_IDS,
+  REMEDIATION_BASELINE_RESET_EVENT,
+  STATE_CACHE_TARGETS,
+  buildIssueEvidenceFingerprint,
+  buildStateCacheKey,
+  buildVerificationAudit,
+  clearRemediationBaseline,
+  computeStableStateHash,
+  emitRemediationBaselineReset,
   getEffectiveDomainEventCutoff,
+  getRemediationBaselineSummary,
   hydrateRemediationBaselineFromDisk,
+  isHistoricalFileLogIssueId,
   readRemediationBaseline,
+  reconcileDomainResultWithBaselineCache,
   recordFixAppliedBaseline,
-  recordPostRebootBaselineCutoff
+  recordFixAppliedBaselineAndPersist,
+  recordIssueStateAfterFixAndPersist,
+  recordPostRebootBaselineCutoff,
+  recordPostRebootBaselineCutoffAndPersist
 } from '@/services/remediationBaselineService';
 import {
   ALL_SCAN_DOMAIN_IDS,
@@ -221,8 +248,16 @@ import {
   applyChecklistPreset,
   applyExcludedIdsToChecklist,
   applyScanReportToDeliveryDraft,
+  buildPartSerialRowsFromDeliveryData,
+  buildPreviewHardwarePartSerials,
   buildPreviewStorageDevices,
+  buildDeliveryExportFilename,
   buildDeliveryPdfFilename,
+  createDefaultFilenameRule,
+  formatDeliveryFilenameByRule,
+  loadDeliveryFilenameRule,
+  parseHardwarePartSerialsPayload,
+  previewDeliveryFilename,
   clearDeliveryHistory,
   computeDeliveryVerdict,
   createDefaultDeliveryChecklist,
@@ -253,6 +288,7 @@ import {
   previewNextNumber,
   resetDeliveryNumberingRules,
   restoreAllExcludedChecklistItems,
+  sanitizeHardwareSerial,
   sanitizeShopImageDataUrl,
   saveCustomChecklistPreset,
   saveDefaultRemarks,
@@ -267,19 +303,13 @@ import {
   buildDeliveryServerPayload,
   buildDiagnosticServerPayload,
   buildServerBaseUrl,
-  clearExceptionSyncStatus,
   clearPendingServerQueue,
   enqueuePendingServerReport,
-  EXCEPTION_SYNC_STATUS_KEY,
   formatServerRecordsCsv,
   getSessionPairingKey,
-  loadExceptionSyncStatus,
   loadPendingServerQueue,
   loadServerEndpoint,
-  pullHomeOfficeExceptionsFromServer,
-  pushHomeOfficeExceptionsToServer,
   removePendingServerQueueItem,
-  saveExceptionSyncStatus,
   saveServerEndpoint,
   setSessionPairingKey,
   testReportServerEndpoint,
@@ -3349,8 +3379,7 @@ describe('TS-31: Simple Mode default & Expert Mode toggle', () => {
     assert.ok(headerCode.includes('전문가'));
 
     const appCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'App.tsx'), 'utf8');
-    assert.ok(appCode.includes("uiMode === 'expert'"));
-    assert.ok(appCode.includes('<CommandTerminal'));
+    assert.equal(appCode.includes('CommandTerminal'), false);
 
     const panelCode = fs.readFileSync(
       path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'),
@@ -4389,8 +4418,9 @@ describe('TS-41: Report server IP settings, client sender queue & install-only s
     assert.ok(nshCode.includes('$INSTDIR\\install.mode'));
 
     const extraCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'tabs', 'ExtraTab.tsx'), 'utf8');
-    assert.ok(extraCode.includes('isInstalledEdition'));
     assert.ok(extraCode.includes('server_inbox'));
+    assert.ok(extraCode.includes('ServerInboxTab'));
+    assert.ok(fs.existsSync(path.join(ROOT_DIR, 'src', 'tabs', 'ServerInboxTab.tsx')));
 
     const deliveryCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'tabs', 'DeliveryReportTab.tsx'), 'utf8');
     assert.ok(deliveryCode.includes('delivery-send-server-button'));
@@ -4556,14 +4586,14 @@ describe('TS-43: Deep audit hardening (VBS WMI guard, atomic/live port server fi
     assert.ok(mainCode.includes('await startReportServerInstance(cfg.port)'));
   });
 
-  it('TS-43-3: syncs ServerSyncModal on open, protects ServerInboxTab refresh with finally, handles Escape, and pauses briefly before closing reboot UI', () => {
+  it('TS-43-3: syncs ServerSyncModal on open, handles Escape, and pauses briefly before closing reboot UI', () => {
     const syncModalCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'ServerSyncModal.tsx'), 'utf8');
     assert.ok(syncModalCode.includes('setQueue(loadPendingServerQueue())'));
     assert.ok(syncModalCode.includes("if (e.key === 'Escape') onClose()"));
 
     const inboxCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'tabs', 'ServerInboxTab.tsx'), 'utf8');
-    assert.ok(inboxCode.includes('} finally {\n      setLoading(false);'));
-    assert.ok(inboxCode.includes("if (e.key === 'Escape') setSelectedRecord(null)"));
+    assert.ok(inboxCode.includes("if (e.key === 'Escape') setPreviewDoc(null)"));
+    assert.ok(inboxCode.includes('sandbox=""'));
 
     const deliveryCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'tabs', 'DeliveryReportTab.tsx'), 'utf8');
     assert.ok(deliveryCode.includes('if (!showPreviewModal) return;'));
@@ -5212,40 +5242,30 @@ describe('TS-45: Delivery Shop Stamp/Signature Images & Custom Document/Order Nu
   });
 });
 
-describe('TS-46. Install-Only Report Server Backup & Restore Engine', () => {
-  it('TS-46-1: main.js enforces format, SHA-256 timingSafeEqual, gzip limits, pre-restore snapshot, key exclusion, and install-only IPC gates', () => {
+describe('TS-46. Single-Port Report Server Receiver Integrity & Retired Backup Cleanup', () => {
+  it('TS-46-1: main.js retains single-port HTTP receiver routes/IPCs while removing unused backup engine', () => {
     const mainCode = fs.readFileSync(path.join(ROOT_DIR, 'main.js'), 'utf8');
 
-    // Bundle format, strict filename regex, decompression caps
-    assert.ok(mainCode.includes("const REPORT_BACKUP_FORMAT = 'ahbi_report_server_backup_v1'"));
-    assert.ok(mainCode.includes('REPORT_BACKUP_FILE_REGEX'));
-    assert.ok(mainCode.includes('REPORT_BACKUP_MAX_UNCOMPRESSED_BYTES'));
-    assert.ok(mainCode.includes('REPORT_BACKUP_MAX_RECORD_BYTES'));
-    assert.ok(mainCode.includes('maxOutputLength: REPORT_BACKUP_MAX_UNCOMPRESSED_BYTES'));
-    assert.ok(mainCode.includes('maxOutputLength: REPORT_BACKUP_MAX_RECORD_BYTES'));
+    // Core HTTP receiver routes and install-only IPCs remain intact
+    assert.ok(mainCode.includes("reqUrl.pathname === '/api/health'"));
+    assert.ok(mainCode.includes("reqUrl.pathname === '/api/reports'"));
+    const receiverChannels = [
+      'get-report-server-status',
+      'start-report-server',
+      'stop-report-server',
+      'update-report-server-config',
+      'list-server-reports',
+      'get-server-report-detail',
+      'delete-server-report'
+    ];
+    for (const ch of receiverChannels) {
+      assert.ok(mainCode.includes(`ipcMain.handle('${ch}'`), `Missing receiver IPC handler: ${ch}`);
+    }
 
-    // Integrity check via constant-time comparison before mutating live data
-    assert.ok(mainCode.includes('crypto.timingSafeEqual'));
-    assert.ok(mainCode.includes("createReportServerBackup('pre_restore')"));
-
-    // Pairing key hash/salt excluded from backup bundle payload
-    const buildIdx = mainCode.indexOf('function buildReportServerBackupPayload');
-    const buildEnd = mainCode.indexOf('function createReportServerBackup');
-    assert.ok(buildIdx > 0 && buildEnd > buildIdx);
-    const buildSnippet = mainCode.slice(buildIdx, buildEnd);
-    assert.equal(buildSnippet.includes('keySalt'), false);
-    assert.equal(buildSnippet.includes('keyHash'), false);
-
-    // Safe backup dir sanitization & path resolution
-    assert.ok(mainCode.includes('function sanitizeBackupDir'));
-    assert.ok(mainCode.includes('function resolveSafeBackupPath'));
-
-    // Scheduler lifecycle wired cleanly
-    assert.ok(mainCode.includes('startReportServerBackupScheduler()'));
-    assert.ok(mainCode.includes('stopReportServerBackupScheduler()'));
-
-    // All 7 backup IPC handlers registered and gated by isInstalledEdition
-    const backupChannels = [
+    // Unused .ahbibak.gz backup engine and 7 backup IPCs are cleanly removed
+    assert.equal(mainCode.includes('ahbi_report_server_backup_v1'), false);
+    assert.equal(mainCode.includes('startReportServerBackupScheduler'), false);
+    const removedBackupChannels = [
       'create-server-backup',
       'list-server-backups',
       'restore-server-backup',
@@ -5254,30 +5274,17 @@ describe('TS-46. Install-Only Report Server Backup & Restore Engine', () => {
       'import-server-backup-file',
       'choose-server-backup-dir'
     ];
-    for (const ch of backupChannels) {
-      const handlerIdx = mainCode.indexOf(`ipcMain.handle('${ch}'`);
-      assert.ok(handlerIdx > 0, `Missing IPC handler: ${ch}`);
-      const slice = mainCode.slice(handlerIdx, handlerIdx + 500);
-      const isGatedDirectly = slice.includes('isInstalledEdition');
-      const delegatesToGated = ch === 'create-server-backup' && slice.includes('createReportServerBackup(');
-      assert.ok(isGatedDirectly || delegatesToGated, `IPC handler ${ch} must enforce isInstalledEdition`);
+    for (const ch of removedBackupChannels) {
+      assert.equal(mainCode.includes(`'${ch}'`), false, `Retired backup IPC should be removed: ${ch}`);
     }
   });
 
-  it('TS-46-2: preload, systemApi, types, ServerBackupCard, and ServerInboxTab wiring stay safe with zero native alert/confirm/open', () => {
+  it('TS-46-2: preload, systemApi, and types stay synced with retired backup methods removed and ServerInboxTab active', () => {
     const preloadCode = fs.readFileSync(path.join(ROOT_DIR, 'preload.js'), 'utf8');
     const apiCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'systemApi.ts'), 'utf8');
     const typesCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'types.ts'), 'utf8');
-    const cardCode = fs.readFileSync(
-      path.join(ROOT_DIR, 'src', 'components', 'server', 'ServerBackupCard.tsx'),
-      'utf8'
-    );
-    const inboxCode = fs.readFileSync(
-      path.join(ROOT_DIR, 'src', 'tabs', 'ServerInboxTab.tsx'),
-      'utf8'
-    );
 
-    const methods = [
+    const retiredMethods = [
       'createServerBackup',
       'listServerBackups',
       'restoreServerBackup',
@@ -5286,25 +5293,17 @@ describe('TS-46. Install-Only Report Server Backup & Restore Engine', () => {
       'importServerBackupFile',
       'chooseServerBackupDir'
     ];
-    for (const m of methods) {
-      assert.ok(preloadCode.includes(`${m}:`), `preload missing ${m}`);
-      assert.ok(apiCode.includes(`${m}:`), `systemApi missing ${m}`);
-      assert.ok(typesCode.includes(`${m}?:`), `types missing ${m}`);
+    for (const m of retiredMethods) {
+      assert.equal(preloadCode.includes(`${m}:`), false, `preload should not expose ${m}`);
+      assert.equal(apiCode.includes(`${m}:`), false, `systemApi should not expose ${m}`);
+      assert.equal(typesCode.includes(`${m}?:`), false, `types should not declare ${m}`);
     }
 
-    assert.ok(cardCode.includes('server-backup-card'));
-    assert.ok(cardCode.includes('server-backup-now-btn'));
-    assert.ok(cardCode.includes('server-backup-confirm-bar'));
-    assert.ok(cardCode.includes("'merge'") && cardCode.includes("'replace'"));
-    assert.equal(cardCode.includes('window.confirm'), false);
-    assert.equal(cardCode.includes('window.alert'), false);
-    assert.equal(cardCode.includes('window.open'), false);
-
-    assert.ok(inboxCode.includes('<ServerBackupCard'));
-    assert.ok(inboxCode.includes('backupStatus={status.backup}'));
-    assert.equal(inboxCode.includes('window.confirm'), false);
-    assert.equal(inboxCode.includes('window.alert'), false);
-    assert.equal(inboxCode.includes('window.open'), false);
+    assert.equal(
+      fs.existsSync(path.join(ROOT_DIR, 'src', 'components', 'server', 'ServerBackupCard.tsx')),
+      false
+    );
+    assert.equal(fs.existsSync(path.join(ROOT_DIR, 'src', 'tabs', 'ServerInboxTab.tsx')), true);
 
     // Ensure AutoDiagnosticsPanel stays below its line limit
     const diagLines = fs
@@ -5765,17 +5764,16 @@ describe('TS-50: v0.39.1 deep audit fixes (failure diagnosis isolation, backup s
     resetFixExecutionFailures();
   });
 
-  it('TS-50-2: computes padded base64 sizes accurately and hardens main.js backup restore deduplication/shard cleanup', async () => {
+  it('TS-50-2: computes padded base64 sizes accurately and retains safe main.js sharded report ingestion', async () => {
     const uploader = await import('../src/components/delivery/ShopStampSignatureUploader');
     assert.equal(uploader.estimateDataUrlBytes('data:image/png;base64,AAAA'), 3);
     assert.equal(uploader.estimateDataUrlBytes('data:image/png;base64,AAA='), 2);
     assert.equal(uploader.estimateDataUrlBytes('data:image/png;base64,AA=='), 1);
 
     const mainCode = fs.readFileSync(path.join(ROOT_DIR, 'main.js'), 'utf8');
-    assert.ok(mainCode.includes('dedupIncomingMap'));
-    assert.ok(mainCode.includes('incomingShardById'));
-    assert.ok(mainCode.includes('incomingRev > existingRev'));
-    assert.ok(mainCode.includes('existing.shard !== meta.shard'));
+    assert.ok(mainCode.includes('ingestServerReport'));
+    assert.ok(mainCode.includes('resolveSafeRecordPath'));
+    assert.ok(mainCode.includes("ipcMain.handle('delete-server-report'"));
   });
 
   it('TS-50-3: verifies SettingsModal and ServerBackupCard audit hardening and AutoDiagnosticsPanel line guard', () => {
@@ -5792,20 +5790,10 @@ describe('TS-50: v0.39.1 deep audit fixes (failure diagnosis isolation, backup s
     assert.equal(settingsCode.includes('window.alert('), false);
     assert.equal(settingsCode.includes('window.confirm('), false);
 
-    const backupCardCode = fs.readFileSync(
-      path.join(ROOT_DIR, 'src', 'components', 'server', 'ServerBackupCard.tsx'),
-      'utf8'
+    assert.equal(
+      fs.existsSync(path.join(ROOT_DIR, 'src', 'components', 'server', 'ServerBackupCard.tsx')),
+      false
     );
-    assert.ok(backupCardCode.includes('onNoticeRef'));
-    assert.ok(backupCardCode.includes('mountedRef'));
-    assert.ok(backupCardCode.includes('clampedBadgeInterval'));
-    assert.ok(backupCardCode.includes("e.key === 'Escape'"));
-    assert.ok(backupCardCode.includes('setIntervalHours(nextInterval)'));
-    assert.ok(backupCardCode.includes('setKeepCount(nextKeep)'));
-    assert.ok(backupCardCode.includes('res && res.success === false'));
-    assert.equal(backupCardCode.includes('window.open('), false);
-    assert.equal(backupCardCode.includes('window.alert('), false);
-    assert.equal(backupCardCode.includes('window.confirm('), false);
 
     const diagLines = fs
       .readFileSync(path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'), 'utf8')
@@ -6377,10 +6365,12 @@ describe('TS-53: Cumulative false-positive category statistics & Recharts visual
     assert.equal(trend[1].totalCumulative, 4);
   });
 
-  it('TS-53-3: wires Recharts cumulative category chart safely without double counting or unsafe browser APIs', () => {
-    const chartCode = fs.readFileSync(
-      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'ExceptionCategoryStatsChart.tsx'),
-      'utf8'
+  it('TS-53-3: preserves summary stats recording and streamlined exception manager without heavy Recharts UI', () => {
+    assert.equal(
+      fs.existsSync(
+        path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'ExceptionCategoryStatsChart.tsx')
+      ),
+      false
     );
     const modalCode = fs.readFileSync(
       path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'FalsePositiveExceptionManagerModal.tsx'),
@@ -6395,27 +6385,13 @@ describe('TS-53: Cumulative false-positive category statistics & Recharts visual
       'utf8'
     );
 
-    // Recharts imports & visualizations
-    assert.ok(chartCode.includes("from 'recharts'"));
-    assert.ok(chartCode.includes('ResponsiveContainer'));
-    assert.ok(chartCode.includes('BarChart'));
-    assert.ok(chartCode.includes('AreaChart'));
-    assert.ok(chartCode.includes('priorFiltered'));
-    assert.ok(!/\bwindow\.(open|alert|confirm)\s*\(/.test(chartCode));
-    assert.ok(!chartCode.includes('dangerouslySetInnerHTML'));
-
-    // Modal tab & stats wiring
-    assert.ok(modalCode.includes('fp-manager-tab-stats'));
-    assert.ok(modalCode.includes('ExceptionCategoryStatsChart'));
+    assert.equal(modalCode.includes('fp-manager-tab-stats'), false);
+    assert.equal(modalCode.includes('ExceptionCategoryStatsChart'), false);
     assert.ok(modalCode.includes("activeTab === 'add' && ("));
-    assert.ok(modalCode.includes("activeTab === 'stats' && ("));
-
-    // Summary & drawer scanId recording/forwarding
     assert.ok(summaryCode.includes('recordFilteredExclusionStats'));
     assert.ok(summaryCode.includes('reportScanId={report.id}'));
     assert.ok(drawerCode.includes('reportScanId'));
 
-    // AutoDiagnosticsPanel strictly remains under 3250 lines
     const diagLines = fs
       .readFileSync(path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'), 'utf8')
       .split(/\r?\n/).length;
@@ -6554,23 +6530,22 @@ describe('TS-54: Auto-fix elevation/alternatives, upgraded exception charts & re
     assert.ok(csv.includes('TOP10 오탐지'));
     assert.ok(csv.includes('자동 보호(Auto-Guard)'));
 
-    // Static checks for upgraded Recharts stats UI
-    const chartCode = fs.readFileSync(
-      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'ExceptionCategoryStatsChart.tsx'),
-      'utf8'
+    // Verify retired Recharts stats UI file stays removed
+    assert.equal(
+      fs.existsSync(
+        path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'ExceptionCategoryStatsChart.tsx')
+      ),
+      false
     );
-    assert.ok(chartCode.includes('fp-stats-range-'));
-    assert.ok(chartCode.includes('fp-stats-export-csv-btn'));
-    assert.ok(chartCode.includes('fp-stats-export-png-btn'));
-    assert.ok(chartCode.includes('fp-stats-top-chart'));
-    assert.ok(chartCode.includes('onSelectCategory'));
-    assert.ok(chartCode.includes('cumulativeGuarded'));
-    assert.ok(!/\bwindow\.(open|alert|confirm)\s*\(/.test(chartCode));
   });
 
-  it('TS-54-3: exports/merges exception sync bundles cleanly and wires central report server sync across main/preload/UI', () => {
-    assert.equal(typeof pullHomeOfficeExceptionsFromServer, 'function');
-    assert.equal(typeof pushHomeOfficeExceptionsToServer, 'function');
+  it('TS-54-3: exports/merges exception sync bundles cleanly while dead server exception sync stays removed', () => {
+    const reportSrvCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'services', 'reportServerService.ts'),
+      'utf8'
+    );
+    assert.equal(reportSrvCode.includes('pullHomeOfficeExceptionsFromServer'), false);
+    assert.equal(reportSrvCode.includes('pushHomeOfficeExceptionsToServer'), false);
 
     let local = setHomeOfficeProfile('home_office');
     local = addCustomExclusionEntry(
@@ -6638,32 +6613,32 @@ describe('TS-54: Auto-fix elevation/alternatives, upgraded exception charts & re
     assert.equal(replaced.prefs.profile, 'home');
     assert.equal(replaced.prefs.customEntries?.length, 2);
 
-    // Static wiring across main.js, preload.js, FalsePositiveExceptionManagerModal, ServerInboxTab
+    // Static wiring: local JSON sync helper stays active while dead server /api/exceptions backend stays removed
     const mainCode = fs.readFileSync(path.join(ROOT_DIR, 'main.js'), 'utf8');
-    assert.ok(mainCode.includes("'/api/exceptions'"));
-    assert.ok(mainCode.includes('exception_sync.json'));
-    assert.ok(mainCode.includes("ipcMain.handle('pull-exceptions-from-server'"));
-    assert.ok(mainCode.includes("ipcMain.handle('push-exceptions-to-server'"));
-    assert.ok(mainCode.includes("ipcMain.handle('get-server-shared-exceptions'"));
+    assert.equal(mainCode.includes("'/api/exceptions'"), false);
+    assert.equal(mainCode.includes('exception_sync.json'), false);
+    assert.equal(mainCode.includes("ipcMain.handle('pull-exceptions-from-server'"), false);
+    assert.equal(mainCode.includes("ipcMain.handle('push-exceptions-to-server'"), false);
+    assert.equal(mainCode.includes("ipcMain.handle('get-server-shared-exceptions'"), false);
 
     const preloadCode = fs.readFileSync(path.join(ROOT_DIR, 'preload.js'), 'utf8');
-    assert.ok(preloadCode.includes('pullExceptionsFromServer'));
-    assert.ok(preloadCode.includes('pushExceptionsToServer'));
-    assert.ok(preloadCode.includes('getServerSharedExceptions'));
+    assert.equal(preloadCode.includes('pullExceptionsFromServer'), false);
+    assert.equal(preloadCode.includes('pushExceptionsToServer'), false);
+    assert.equal(preloadCode.includes('getServerSharedExceptions'), false);
 
     const modalCode = fs.readFileSync(
       path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'FalsePositiveExceptionManagerModal.tsx'),
       'utf8'
     );
     assert.ok(modalCode.includes('fp-manager-category-filter'));
-    assert.ok(modalCode.includes('fp-manager-sync-pull-btn'));
-    assert.ok(modalCode.includes('fp-manager-sync-push-btn'));
+    assert.equal(modalCode.includes('fp-manager-sync-pull-btn'), false);
+    assert.equal(modalCode.includes('fp-manager-sync-push-btn'), false);
     assert.ok(!/\bwindow\.(open|alert|confirm)\s*\(/.test(modalCode));
     assert.ok(!modalCode.includes('dangerouslySetInnerHTML'));
 
     const inboxCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'tabs', 'ServerInboxTab.tsx'), 'utf8');
-    assert.ok(inboxCode.includes('server-shared-exceptions-card'));
-    assert.ok(!/\bwindow\.(open|alert|confirm)\s*\(/.test(inboxCode));
+    assert.equal(inboxCode.includes('pullExceptionsFromServer'), false);
+    assert.equal(inboxCode.includes('pushExceptionsToServer'), false);
 
     // AutoDiagnosticsPanel strictly remains under 3250 lines
     const diagLines = fs
@@ -6674,7 +6649,7 @@ describe('TS-54: Auto-fix elevation/alternatives, upgraded exception charts & re
 });
 
 describe('TS-55: Exception manager live Auto-Guard summary card & always-visible TOP 10 chart', () => {
-  it('TS-55-1: renders live Auto-Guard blocked summary card across tabs with expandable guard reasons and TOP 10 jump button', () => {
+  it('TS-55-1: renders live Auto-Guard blocked summary card with expandable guard reasons and no retired TOP 10 chart jump', () => {
     const modalCode = fs.readFileSync(
       path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'FalsePositiveExceptionManagerModal.tsx'),
       'utf8'
@@ -6684,25 +6659,19 @@ describe('TS-55: Exception manager live Auto-Guard summary card & always-visible
     assert.ok(modalCode.includes('fp-manager-auto-guard-total-count'));
     assert.ok(modalCode.includes('fp-manager-auto-guard-toggle-btn'));
     assert.ok(modalCode.includes('fp-manager-auto-guard-details'));
-    assert.ok(modalCode.includes('fp-manager-open-top10-btn'));
+    assert.equal(modalCode.includes('fp-manager-open-top10-btn'), false);
     assert.ok(modalCode.includes('evaluateHomeOfficeIssueExclusion'));
-    assert.ok(modalCode.includes('scrollToTop10Token'));
     assert.ok(!/\bwindow\.(open|alert|confirm)\s*\(/.test(modalCode));
     assert.ok(!modalCode.includes('dangerouslySetInnerHTML'));
   });
 
-  it('TS-55-2: renders TOP 10 most frequent false-positive horizontal bar chart and ranked list directly inside the stats panel', () => {
-    const chartCode = fs.readFileSync(
-      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'ExceptionCategoryStatsChart.tsx'),
-      'utf8'
+  it('TS-55-2: confirms retired ExceptionCategoryStatsChart file is removed and AutoDiagnosticsPanel stays within line limit', () => {
+    assert.equal(
+      fs.existsSync(
+        path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'ExceptionCategoryStatsChart.tsx')
+      ),
+      false
     );
-    assert.ok(chartCode.includes('fp-stats-top10-section'));
-    assert.ok(chartCode.includes('fp-stats-top10-inline-chart'));
-    assert.ok(chartCode.includes("chartMode !== 'top_items'"));
-    assert.ok(chartCode.includes('scrollIntoView'));
-    assert.ok(chartCode.includes('buildTopFilteredItemsChartData'));
-    assert.ok(!/\bwindow\.(open|alert|confirm)\s*\(/.test(chartCode));
-    assert.ok(!chartCode.includes('dangerouslySetInnerHTML'));
 
     const diagLines = fs
       .readFileSync(path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'), 'utf8')
@@ -6759,86 +6728,51 @@ describe('TS-56: DISM/WMI fast-skip live progress & estimated duration reporting
   });
 });
 
-describe('TS-57: Exception Central Server Sync Settings & Status UI', () => {
-  it('TS-57-1: persists non-secret sync status metadata without leaking pairing keys', () => {
-    clearExceptionSyncStatus();
-    assert.equal(loadExceptionSyncStatus(), null);
-
+describe('TS-57: Exception Sync Cleanup & Pairing Key Security', () => {
+  it('TS-57-1: keeps pairing keys non-persistent while ensuring dead server exception-sync storage/APIs are removed', () => {
     setSessionPairingKey('top-secret-bench-key-123');
     assert.equal(getSessionPairingKey(), 'top-secret-bench-key-123');
 
-    const saved = saveExceptionSyncStatus({
-      lastAction: 'push',
-      lastStatus: 'ok',
-      lastEndpoint: 'http://192.168.0.10:47820',
-      lastRevision: 4,
-      lastMode: 'merge',
-      addedManualCount: 2,
-      addedStatsCount: 5,
-      serverManualCount: 7,
-      serverStatsCount: 12
+    saveServerEndpoint({
+      host: '192.168.0.10',
+      port: 47820,
+      useHttps: false,
+      senderLabel: 'Bench-1'
     });
-    assert.equal(saved.lastAction, 'push');
-    assert.equal(saved.lastStatus, 'ok');
-    assert.equal(saved.lastRevision, 4);
-    assert.equal(saved.lastMode, 'merge');
-    assert.equal(saved.serverManualCount, 7);
+    const loadedEndpoint = loadServerEndpoint();
+    assert.equal(loadedEndpoint.host, '192.168.0.10');
 
-    const loaded = loadExceptionSyncStatus();
-    assert.ok(loaded);
-    assert.equal(loaded?.lastRevision, 4);
-    assert.equal(loaded?.serverStatsCount, 12);
-
-    const rawStored = localStorage.getItem(EXCEPTION_SYNC_STATUS_KEY) || '';
+    const rawStored = localStorage.getItem('ahbi_report_server_endpoint_v1') || '';
     assert.ok(!rawStored.includes('top-secret-bench-key-123'));
 
-    clearExceptionSyncStatus();
-    assert.equal(loadExceptionSyncStatus(), null);
+    const reportSrvCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'services', 'reportServerService.ts'),
+      'utf8'
+    );
+    assert.equal(reportSrvCode.includes('EXCEPTION_SYNC_STATUS_KEY'), false);
+    assert.equal(reportSrvCode.includes('pullHomeOfficeExceptionsFromServer'), false);
+    assert.equal(reportSrvCode.includes('pushHomeOfficeExceptionsToServer'), false);
+
     setSessionPairingKey('');
     assert.equal(typeof testReportServerEndpoint, 'function');
   });
 
-  it('TS-57-2: verifies ExceptionServerSyncPanel & FalsePositiveExceptionManagerModal sync tab safety wiring', () => {
-    const panelCode = fs.readFileSync(
-      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'ExceptionServerSyncPanel.tsx'),
-      'utf8'
+  it('TS-57-2: confirms ExceptionServerSyncPanel is removed and FalsePositiveExceptionManagerModal has no sync tab bloat', () => {
+    assert.equal(
+      fs.existsSync(
+        path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'ExceptionServerSyncPanel.tsx')
+      ),
+      false
     );
-    const requiredPanelTokens = [
-      'fp-sync-status-card',
-      'fp-sync-config-form',
-      'fp-sync-input-host',
-      'fp-sync-input-port',
-      'fp-sync-input-label',
-      'fp-sync-input-key',
-      'fp-sync-input-https',
-      'fp-sync-save-btn',
-      'fp-sync-ping-btn',
-      'fp-sync-mode-merge',
-      'fp-sync-mode-replace',
-      'fp-sync-confirm-replace-btn',
-      'fp-sync-pull-btn',
-      'fp-sync-push-btn',
-      'setSessionPairingKey',
-      'testReportServerEndpoint'
-    ];
-    for (const token of requiredPanelTokens) {
-      assert.ok(panelCode.includes(token), `ExceptionServerSyncPanel missing ${token}`);
-    }
-    assert.ok(!panelCode.includes('dangerouslySetInnerHTML'));
-    assert.ok(!panelCode.includes('window.open('));
-    assert.ok(!panelCode.includes('window.alert('));
-    assert.ok(!panelCode.includes('window.confirm('));
-    assert.ok(!panelCode.includes('localStorage.setItem'));
 
     const modalCode = fs.readFileSync(
       path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'FalsePositiveExceptionManagerModal.tsx'),
       'utf8'
     );
-    assert.ok(modalCode.includes('fp-manager-tab-sync'));
-    assert.ok(modalCode.includes('fp-manager-footer-sync-status'));
-    assert.ok(modalCode.includes('ExceptionServerSyncPanel'));
-    assert.ok(modalCode.includes('saveExceptionSyncStatus'));
-    assert.ok(modalCode.includes('confirmReplaceAction'));
+    assert.equal(modalCode.includes('fp-manager-tab-sync'), false);
+    assert.equal(modalCode.includes('fp-manager-footer-sync-status'), false);
+    assert.equal(modalCode.includes('ExceptionServerSyncPanel'), false);
+    assert.equal(modalCode.includes('saveExceptionSyncStatus'), false);
     assert.ok(!modalCode.includes('dangerouslySetInnerHTML'));
     assert.ok(!modalCode.includes('window.open('));
     assert.ok(!modalCode.includes('window.alert('));
@@ -7056,10 +6990,7 @@ describe('TS-59: v0.47.1 Self-Reflection Audit, URL/Host/Prototype Hardening & R
     assert.ok(openUrlBlock.includes('window.open(safeUrl'));
 
     const mainCode = fs.readFileSync(path.join(ROOT_DIR, 'main.js'), 'utf8');
-    assert.ok(mainCode.includes('function sanitizeServerAutoRegisteredMeta(raw)'));
-    assert.ok(mainCode.includes("new Set(['__proto__', 'constructor', 'prototype'])"));
-    assert.ok(mainCode.includes('sanitizeServerAutoRegisteredMeta(parsed?.autoRegisteredMeta)'));
-    assert.ok(mainCode.includes('sanitizeServerAutoRegisteredMeta(incoming?.autoRegisteredMeta)'));
+    assert.equal(mainCode.includes('sanitizeServerAutoRegisteredMeta'), false);
     assert.ok(mainCode.includes("bare.startsWith('169.254.')"));
     assert.ok(mainCode.includes("bare.startsWith('::ffff:169.254.')"));
     assert.ok(mainCode.includes("bare.startsWith('fe80:')"));
@@ -7086,8 +7017,8 @@ describe('TS-59: v0.47.1 Self-Reflection Audit, URL/Host/Prototype Hardening & R
       path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'FalsePositiveExceptionManagerModal.tsx'),
       'utf8'
     );
-    assert.ok(modalCode.includes('syncBusyRef.current'));
-    assert.ok(modalCode.includes('mountedRef.current'));
+    assert.equal(modalCode.includes('syncBusyRef.current'), false);
+    assert.equal(modalCode.includes('handleServerPull'), false);
 
     const progressPanelCode = fs.readFileSync(
       path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticScanProgressPanel.tsx'),
@@ -7297,7 +7228,8 @@ describe('TS-61: v0.49.0 Top-Bar Windows System Restore Point Button & CI Lockfi
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
     const lock = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package-lock.json'), 'utf8'));
     assert.equal(lock.version, pkg.version);
-    assert.ok(lock.packages?.['node_modules/recharts'], 'recharts must be present in package-lock.json');
+    assert.equal(Boolean(pkg.dependencies?.recharts), false, 'recharts should remain removed after v0.56.0 cleanup');
+    assert.equal(Boolean(lock.packages?.['node_modules/recharts']), false, 'recharts must not linger in package-lock.json');
   });
 });
 
@@ -7552,6 +7484,1259 @@ describe('TS-62: v0.50.0 Preview Host Fix, Fault-Isolated Auto-Scan, Real-Time P
     assert.ok(diagLines < 3250, `AutoDiagnosticsPanel exceeded limit: ${diagLines}`);
   });
 });
+
+describe('TS-63: v0.51.0 post-fix verification hardening (cutoff logs, awaited persistence, 4-state audit)', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+  });
+
+  it('TS-63-1: classifies exact-match 4-state verification outcomes and awaits disk baseline persistence', async () => {
+    assert.ok(HISTORICAL_FILE_LOG_ISSUE_IDS.has('int_dism_log_errors'));
+    assert.ok(HISTORICAL_FILE_LOG_ISSUE_IDS.has('wu_cbs_panther_errors'));
+    assert.equal(isHistoricalFileLogIssueId('int_dism_log_errors'), true);
+    assert.equal(isHistoricalFileLogIssueId('int_sfc_corrupt'), false);
+
+    const targets = [
+      {
+        id: 'int_sfc_corrupt',
+        domain: 'integrity_disk' as const,
+        titleKo: '시스템 파일 손상',
+        titleEn: 'System file corruption',
+        recommendedFixKey: 'dism'
+      },
+      {
+        id: 'int_dism_log_errors',
+        domain: 'integrity_disk' as const,
+        titleKo: 'DISM 로그 오류',
+        titleEn: 'DISM log errors',
+        recommendedFixKey: 'sfc'
+      },
+      {
+        id: 'net_dns_stale',
+        domain: 'network_dns' as const,
+        titleKo: 'DNS 지연',
+        titleEn: 'DNS stale',
+        recommendedFixKey: 'flushDNS'
+      },
+      {
+        id: 'wu_service_stopped',
+        domain: 'update_store' as const,
+        titleKo: '업데이트 서비스 중지',
+        titleEn: 'Update service stopped',
+        recommendedFixKey: 'fixUpdate'
+      },
+      {
+        id: 'drv_unsigned',
+        domain: 'bsod_driver' as const,
+        titleKo: '드라이버 오류',
+        titleEn: 'Driver error',
+        recommendedFixKey: 'fixDriver'
+      }
+    ];
+
+    const completedFixes = [
+      { fixKey: 'dism', succeeded: true, needsReboot: true },
+      { fixKey: 'sfc', succeeded: true, needsReboot: false },
+      { fixKey: 'flushDNS', succeeded: true, needsReboot: false },
+      { fixKey: 'fixUpdate', succeeded: true, needsReboot: false },
+      { fixKey: 'fixDriver', succeeded: false, needsReboot: false }
+    ];
+
+    const verifiedReport = {
+      issues: [
+        // Exact match for reboot-requiring fix -> pending_reboot (before reboot) / still_detected (after reboot)
+        {
+          id: 'int_sfc_corrupt',
+          domain: 'integrity_disk' as const,
+          titleKo: '시스템 파일 손상',
+          titleEn: 'System file corruption',
+          recommendedFixKey: 'dism'
+        },
+        // Unrelated historical file log sharing same recommendedFixKey MUST NOT mark net_dns_stale as still_detected
+        {
+          id: 'wu_cbs_panther_errors',
+          domain: 'update_store' as const,
+          titleKo: 'CBS 과거 로그',
+          titleEn: 'CBS historical log',
+          recommendedFixKey: 'flushDNS'
+        },
+        // Leftover historical file log exact match -> historical_log_only
+        {
+          id: 'int_dism_log_errors',
+          domain: 'integrity_disk' as const,
+          titleKo: 'DISM 로그 오류',
+          titleEn: 'DISM log errors',
+          recommendedFixKey: 'sfc'
+        },
+        // Live fault remaining -> still_detected
+        {
+          id: 'wu_service_stopped',
+          domain: 'update_store' as const,
+          titleKo: '업데이트 서비스 중지',
+          titleEn: 'Update service stopped',
+          recommendedFixKey: 'fixUpdate'
+        }
+      ],
+      domainSummaries: [
+        { domain: 'integrity_disk' as const, historicalExcludedCount: 3, checks: [] },
+        { domain: 'network_dns' as const, historicalExcludedCount: 1, checks: [] },
+        { domain: 'update_store' as const, historicalExcludedCount: 2, checks: [] },
+        { domain: 'bsod_driver' as const, historicalExcludedCount: 0, checks: [] }
+      ]
+    };
+
+    const preRebootAudits = buildVerificationAudit(targets, completedFixes, verifiedReport, {
+      isPostReboot: false,
+      isRebootFix: (fk) => fk === 'dism'
+    });
+    const byIdPre = new Map(preRebootAudits.map((a) => [a.id, a]));
+    assert.equal(byIdPre.get('int_sfc_corrupt')?.outcome, 'pending_reboot');
+    assert.equal(byIdPre.get('int_dism_log_errors')?.outcome, 'historical_log_only');
+    assert.equal(byIdPre.get('net_dns_stale')?.outcome, 'resolved');
+    assert.equal(byIdPre.get('wu_service_stopped')?.outcome, 'still_detected');
+    assert.equal(byIdPre.get('drv_unsigned')?.outcome, 'failed');
+
+    const postRebootAudits = buildVerificationAudit(targets, completedFixes, verifiedReport, {
+      isPostReboot: true,
+      isRebootFix: (fk) => fk === 'dism'
+    });
+    const byIdPost = new Map(postRebootAudits.map((a) => [a.id, a]));
+    assert.equal(byIdPost.get('int_sfc_corrupt')?.outcome, 'still_detected');
+    assert.equal(byIdPost.get('int_dism_log_errors')?.outcome, 'historical_log_only');
+
+    let diskWrites = 0;
+    (globalThis as any).window.electron = {
+      runPowerShell: async (script: string) => {
+        if (script.includes('remediation_baseline.json')) {
+          diskWrites += 1;
+        }
+        return { success: true, output: '' };
+      }
+    };
+    const t1 = '2026-12-29T00:00:00.000Z';
+    const t2 = '2026-12-29T00:05:00.000Z';
+    const appliedState = await recordFixAppliedBaselineAndPersist('dism', ['integrity_disk'], t1);
+    assert.equal(appliedState.fixCutoffs.dism, t1);
+    assert.equal(diskWrites, 1);
+
+    const postState = await recordPostRebootBaselineCutoffAndPersist(['dism'], ['integrity_disk'], t2);
+    assert.equal(postState.domainCutoffs.integrity_disk, t2);
+    assert.equal(diskWrites, 2);
+  });
+
+  it('TS-63-2: applies baseline cutoff filtering to uncovered event/file logs across live and offline scanners', () => {
+    const scannerCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'services', 'windowsAutoScanner.ts'),
+      'utf8'
+    );
+    assert.ok(scannerCode.includes('$cbsFile.LastWriteTime -le $wuCutoff'));
+    assert.ok(scannerCode.includes('$pFile.LastWriteTime -le $wuCutoff'));
+    assert.ok(scannerCode.includes('$profEvtsAll'));
+    assert.ok(scannerCode.includes('$diskCutoff'));
+    assert.ok(scannerCode.includes('diskExcludedCount = $diskExcludedCount'));
+    assert.ok(scannerCode.includes('$periphCutoff'));
+    assert.ok(scannerCode.includes('printExcludedCount = $printExcludedCount'));
+    assert.ok(scannerCode.includes('ext.historicalExcludedCount'));
+
+    const extCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'services', 'windowsLogDiagnosticsService.ts'),
+      'utf8'
+    );
+    assert.ok(extCode.includes('$extExcluded'));
+    assert.ok(extCode.includes('LastWriteTime -le $cutoff'));
+    assert.ok(extCode.includes('opts.baselineCutoffIso'));
+    assert.ok(extCode.includes("historicalExcludedCount: historicalExcludedCount > 0 ? historicalExcludedCount : undefined"));
+  });
+
+  it('TS-63-3: enforces explicit auto_scan fix success, renders 4-state verification breakdown, and keeps AutoDiagnosticsPanel within line limit', () => {
+    const extraCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'tabs', 'ExtraTab.tsx'),
+      'utf8'
+    );
+    assert.ok(extraCode.includes('await recordFixAppliedBaselineAndPersist('));
+    assert.ok(extraCode.includes('resolveFixExecutionResult(res, {'));
+    assert.ok(extraCode.includes("allowVoidSuccess: options?.sourceOverride !== 'auto_scan'"));
+
+    const verifyCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticVerificationSummary.tsx'),
+      'utf8'
+    );
+    assert.ok(verifyCode.includes('verify-audit-breakdown'));
+    assert.ok(verifyCode.includes('verify-item-outcome-'));
+    assert.ok(verifyCode.includes('pending_reboot'));
+    assert.ok(verifyCode.includes('historical_log_only'));
+    assert.equal(verifyCode.includes('window.alert'), false);
+    assert.equal(verifyCode.includes('window.confirm'), false);
+    assert.equal(verifyCode.includes('window.open'), false);
+    assert.equal(verifyCode.includes('dangerouslySetInnerHTML'), false);
+    assert.equal(verifyCode.includes('border-l-4'), false);
+
+    const resumeCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'services', 'rebootResumeService.ts'),
+      'utf8'
+    );
+    assert.ok(resumeCode.includes('await recordPostRebootBaselineCutoffAndPersist('));
+
+    const diagCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'),
+      'utf8'
+    );
+    assert.ok(diagCode.includes('await recordFixAppliedBaselineAndPersist('));
+    assert.ok(diagCode.includes('await recordPostRebootBaselineCutoffAndPersist('));
+    assert.ok(diagCode.includes('isRebootFix: doesFixRequireReboot'));
+    assert.ok(diagCode.split(/\r?\n/).length < 3250);
+  });
+});
+
+describe('TS-64: v0.52.0 Remediation Baseline state cache reconciliation for registry & filesystem checks', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+  });
+
+  it('TS-64-1: computes stable fingerprints, persists issueStateCache, and merges newest entries on disk hydration', async () => {
+    assert.equal(computeStableStateHash('HKLM\\Test|1'), computeStableStateHash('HKLM\\Test|1'));
+    assert.notEqual(computeStableStateHash('HKLM\\Test|1'), computeStableStateHash('HKLM\\Test|0'));
+    assert.equal(buildStateCacheKey('int_dism_log_errors', 'D:\\'), 'D:int_dism_log_errors');
+    assert.ok(STATE_CACHE_TARGETS.int_dism_log_errors.checkIds?.includes('chk_dism_log_file'));
+    assert.ok(STATE_CACHE_TARGETS.sec_smb1_enabled.checkIds?.includes('chk_smb1_proto'));
+
+    const fp1 = buildIssueEvidenceFingerprint(
+      { id: 'int_dism_log_errors', evidenceKo: 'DISM  오류 2건', evidenceEn: 'DISM 2 errors' },
+      'C:'
+    );
+    const fp2 = buildIssueEvidenceFingerprint(
+      { id: 'int_dism_log_errors', evidenceKo: 'dism 오류 2건', evidenceEn: 'dism 2 errors' },
+      'C:'
+    );
+    assert.equal(fp1, fp2);
+
+    const tOld = '2026-12-29T00:00:00.000Z';
+    const tNew = '2026-12-29T01:00:00.000Z';
+
+    let savedJson = '';
+    (globalThis as any).window.electron = {
+      runPowerShell: async (script: string) => {
+        if (script.includes('Baseline:SaveDisk') || script.includes('WriteAllBytes')) {
+          const m = script.match(/FromBase64String\('([^']+)'\)/);
+          if (m) {
+            savedJson = Buffer.from(m[1], 'base64').toString('utf8');
+          }
+          return { success: true, output: '' };
+        }
+        if (script.includes('ReadAllText')) {
+          return {
+            success: true,
+            output: JSON.stringify({
+              version: 1,
+              domainCutoffs: {},
+              fixCutoffs: {},
+              recentFixes: [],
+              issueStateCache: {
+                'C:int_dism_log_errors': {
+                  issueId: 'int_dism_log_errors',
+                  fixKey: 'dism',
+                  domain: 'integrity_disk',
+                  targetKind: 'filesystem',
+                  evidenceFingerprint: 'disk-newer',
+                  capturedAt: tNew,
+                  targetDrive: 'C'
+                },
+                'C:net_hosts_bloat': {
+                  issueId: 'net_hosts_bloat',
+                  fixKey: 'resetHosts',
+                  domain: 'network_dns',
+                  targetKind: 'filesystem',
+                  evidenceFingerprint: 'disk-only',
+                  capturedAt: tOld,
+                  targetDrive: 'C'
+                }
+              }
+            })
+          };
+        }
+        return { success: true, output: '' };
+      }
+    };
+
+    await recordIssueStateAfterFixAndPersist(
+      {
+        id: 'int_dism_log_errors',
+        domain: 'integrity_disk',
+        recommendedFixKey: 'dism',
+        evidenceKo: 'DISM 오류 2건',
+        evidenceEn: 'DISM 2 errors'
+      },
+      {
+        targetDrive: 'C:',
+        capturedAtIso: tOld,
+        liveArtifacts: [
+          {
+            kind: 'filesystem',
+            target: 'Windows\\Logs\\DISM\\dism.log',
+            exists: true,
+            sizeBytes: 1024,
+            lastWriteTimeIso: tOld,
+            valueHash: 'aaaa1111'
+          }
+        ]
+      }
+    );
+    assert.ok(savedJson.includes('int_dism_log_errors'));
+
+    const hydrated = await hydrateRemediationBaselineFromDisk();
+    assert.equal(hydrated.issueStateCache?.['C:int_dism_log_errors']?.evidenceFingerprint, 'disk-newer');
+    assert.equal(hydrated.issueStateCache?.['C:net_hosts_bloat']?.evidenceFingerprint, 'disk-only');
+  });
+
+  it('TS-64-2: reconciles unchanged duplicates while blocking suppression on drift, new writes, TTL expiry, policyLocked, wrong drive, or non-reboot registry failure', () => {
+    const tFix = '2026-12-29T00:00:00.000Z';
+    const tWithin = Date.parse('2026-12-29T02:00:00.000Z');
+    const tExpired = Date.parse('2027-01-20T00:00:00.000Z');
+
+    const baseIssue = {
+      id: 'int_dism_log_errors',
+      domain: 'integrity_disk' as const,
+      severity: 'warning' as const,
+      titleKo: 'DISM 로그 오류',
+      titleEn: 'DISM log errors',
+      evidenceKo: 'DISM 오류 2건',
+      evidenceEn: 'DISM 2 errors',
+      recommendedFixKey: 'dism',
+      needsReboot: false
+    };
+
+    const regIssue = {
+      id: 'sec_smb1_enabled',
+      domain: 'security_shell' as const,
+      severity: 'warning' as const,
+      titleKo: 'SMBv1 활성',
+      titleEn: 'SMBv1 enabled',
+      evidenceKo: 'SMB1=1',
+      evidenceEn: 'SMB1=1',
+      recommendedFixKey: 'disableSmb1',
+      needsReboot: false
+    };
+
+    const rebootRegIssue = {
+      id: 'perf_fast_startup_conflict',
+      domain: 'perf_power' as const,
+      severity: 'warning' as const,
+      titleKo: '빠른 시작 충돌',
+      titleEn: 'Fast startup conflict',
+      evidenceKo: 'HiberbootEnabled=1',
+      evidenceEn: 'HiberbootEnabled=1',
+      recommendedFixKey: 'disableFastStartup',
+      needsReboot: true
+    };
+
+    const baselineState = {
+      version: 1 as const,
+      domainCutoffs: {},
+      fixCutoffs: {},
+      recentFixes: [],
+      issueStateCache: {
+        'C:int_dism_log_errors': {
+          issueId: 'int_dism_log_errors',
+          fixKey: 'dism',
+          domain: 'integrity_disk' as const,
+          targetKind: 'filesystem' as const,
+          evidenceFingerprint: buildIssueEvidenceFingerprint(baseIssue, 'C'),
+          capturedAt: tFix,
+          targetDrive: 'C',
+          ttlHours: 168,
+          artifacts: [
+            {
+              kind: 'filesystem' as const,
+              target: 'Windows\\Logs\\DISM\\dism.log',
+              exists: true,
+              sizeBytes: 512,
+              lastWriteTimeIso: tFix,
+              valueHash: '1111aaaa'
+            }
+          ]
+        },
+        'C:sec_smb1_enabled': {
+          issueId: 'sec_smb1_enabled',
+          fixKey: 'disableSmb1',
+          domain: 'security_shell' as const,
+          targetKind: 'registry' as const,
+          evidenceFingerprint: buildIssueEvidenceFingerprint(regIssue, 'C'),
+          capturedAt: tFix,
+          targetDrive: 'C',
+          ttlHours: 24,
+          needsReboot: false,
+          artifacts: [
+            {
+              kind: 'registry' as const,
+              target: 'HKLM\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Parameters|SMB1',
+              exists: true,
+              valueHash: 'bad10001'
+            }
+          ]
+        },
+        'C:perf_fast_startup_conflict': {
+          issueId: 'perf_fast_startup_conflict',
+          fixKey: 'disableFastStartup',
+          domain: 'perf_power' as const,
+          targetKind: 'registry' as const,
+          evidenceFingerprint: buildIssueEvidenceFingerprint(rebootRegIssue, 'C'),
+          capturedAt: tFix,
+          targetDrive: 'C',
+          ttlHours: 24,
+          needsReboot: true,
+          artifacts: [
+            {
+              kind: 'registry' as const,
+              target: 'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power|HiberbootEnabled',
+              exists: true,
+              valueHash: 'hiber001'
+            }
+          ]
+        }
+      }
+    };
+
+    const domainResult = {
+      domain: 'integrity_disk' as const,
+      totalChecks: 2,
+      healthyCount: 0,
+      healthPercent: 40,
+      checks: [
+        {
+          id: 'chk_dism_log_file',
+          labelKo: 'DISM 로그',
+          labelEn: 'DISM log',
+          measuredKo: '오류 2건',
+          measuredEn: '2 errors',
+          status: 'warning' as const
+        },
+        {
+          id: 'chk_smart',
+          labelKo: 'SMART',
+          labelEn: 'SMART',
+          measuredKo: '경고',
+          measuredEn: 'Warning',
+          status: 'failed' as const
+        }
+      ],
+      issues: [
+        baseIssue,
+        {
+          id: 'int_smart_warning',
+          domain: 'integrity_disk' as const,
+          severity: 'critical' as const,
+          titleKo: 'SMART 경고',
+          titleEn: 'SMART warning',
+          evidenceKo: 'SMART bad',
+          evidenceEn: 'SMART bad',
+          recommendedFixKey: 'dism',
+          needsReboot: false
+        }
+      ]
+    };
+
+    // 1. Unchanged file artifact reconciles duplicate while keeping critical SMART warning
+    const reconciled = reconcileDomainResultWithBaselineCache(domainResult, {
+      baselineState,
+      targetDrive: 'C',
+      nowMs: tWithin,
+      liveArtifactsByIssue: {
+        int_dism_log_errors: [
+          {
+            kind: 'filesystem',
+            target: 'Windows\\Logs\\DISM\\dism.log',
+            exists: true,
+            sizeBytes: 512,
+            lastWriteTimeIso: tFix,
+            valueHash: '1111aaaa'
+          }
+        ]
+      }
+    });
+    assert.equal(reconciled.baselineReconciledCount, 1);
+    assert.equal(reconciled.issues.length, 1);
+    assert.equal(reconciled.issues[0].id, 'int_smart_warning');
+    assert.equal(reconciled.checks.find((c) => c.id === 'chk_dism_log_file')?.baselineReconciled, true);
+    assert.equal(reconciled.checks.find((c) => c.id === 'chk_dism_log_file')?.status, 'passed');
+
+    // 2. Modified file (newer mtime) MUST NOT be suppressed
+    const regressed = reconcileDomainResultWithBaselineCache(domainResult, {
+      baselineState,
+      targetDrive: 'C',
+      nowMs: tWithin,
+      liveArtifactsByIssue: {
+        int_dism_log_errors: [
+          {
+            kind: 'filesystem',
+            target: 'Windows\\Logs\\DISM\\dism.log',
+            exists: true,
+            sizeBytes: 900,
+            lastWriteTimeIso: '2026-12-29T01:30:00.000Z',
+            valueHash: '9999bbbb'
+          }
+        ]
+      }
+    });
+    assert.equal(regressed.issues.length, 2);
+    assert.equal(regressed.baselineReconciledCount, undefined);
+
+    // 3. TTL expiry, wrong drive, and policyLocked MUST NOT be suppressed
+    assert.equal(
+      reconcileDomainResultWithBaselineCache(domainResult, {
+        baselineState,
+        targetDrive: 'C',
+        nowMs: tExpired
+      }).issues.length,
+      2
+    );
+    assert.equal(
+      reconcileDomainResultWithBaselineCache(domainResult, {
+        baselineState,
+        targetDrive: 'D',
+        nowMs: tWithin
+      }).issues.length,
+      2
+    );
+    assert.equal(
+      reconcileDomainResultWithBaselineCache(
+        {
+          ...domainResult,
+          issues: [{ ...baseIssue, policyLocked: true }]
+        },
+        { baselineState, targetDrive: 'C', nowMs: tWithin }
+      ).issues.length,
+      1
+    );
+
+    // 4. Non-reboot live registry still detected as bad MUST NOT be masked
+    const nonRebootReg = reconcileDomainResultWithBaselineCache(
+      {
+        domain: 'security_shell' as const,
+        totalChecks: 1,
+        healthyCount: 0,
+        healthPercent: 50,
+        checks: [
+          {
+            id: 'chk_smb1_proto',
+            labelKo: 'SMBv1',
+            labelEn: 'SMBv1',
+            measuredKo: '활성',
+            measuredEn: 'Enabled',
+            status: 'warning' as const
+          }
+        ],
+        issues: [regIssue]
+      },
+      {
+        baselineState,
+        targetDrive: 'C',
+        nowMs: tWithin,
+        liveArtifactsByIssue: {
+          sec_smb1_enabled: [
+            {
+              kind: 'registry',
+              target: 'HKLM\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Parameters|SMB1',
+              exists: true,
+              valueHash: 'bad10001'
+            }
+          ]
+        }
+      }
+    );
+    assert.equal(nonRebootReg.issues.length, 1);
+
+    // 5. Pending-reboot registry state with unchanged valueHash reconciles cleanly within TTL
+    const rebootReg = reconcileDomainResultWithBaselineCache(
+      {
+        domain: 'perf_power' as const,
+        totalChecks: 1,
+        healthyCount: 0,
+        healthPercent: 50,
+        checks: [
+          {
+            id: 'chk_fast_startup',
+            labelKo: '빠른 시작',
+            labelEn: 'Fast startup',
+            measuredKo: '활성',
+            measuredEn: 'Enabled',
+            status: 'warning' as const
+          }
+        ],
+        issues: [rebootRegIssue]
+      },
+      {
+        baselineState,
+        targetDrive: 'C',
+        nowMs: tWithin,
+        liveArtifactsByIssue: {
+          perf_fast_startup_conflict: [
+            {
+              kind: 'registry',
+              target: 'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power|HiberbootEnabled',
+              exists: true,
+              valueHash: 'hiber001'
+            }
+          ]
+        }
+      }
+    );
+    assert.equal(rebootReg.baselineReconciledCount, 1);
+    assert.equal(rebootReg.issues.length, 0);
+    assert.equal(rebootReg.baselineReconciledIssues?.[0].reason, 'reboot_pending_cached');
+  });
+
+  it('TS-64-3: wires state cache reconciliation into scanner, post-fix capture, and verification summary without violating safety limits', () => {
+    const scannerCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'services', 'windowsAutoScanner.ts'),
+      'utf8'
+    );
+    assert.ok(scannerCode.includes('collectLiveArtifactsForIssues'));
+    assert.ok(scannerCode.includes('reconcileDomainResultWithBaselineCache'));
+    assert.ok(scannerCode.includes('baselineReconciledCount'));
+    assert.ok(scannerCode.includes('baselineReconciledIssues'));
+
+    const verifyCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticVerificationSummary.tsx'),
+      'utf8'
+    );
+    assert.ok(verifyCode.includes('verify-baseline-protection-note'));
+    assert.ok(verifyCode.includes('baselineReconciledCount'));
+    assert.equal(verifyCode.includes('window.alert'), false);
+    assert.equal(verifyCode.includes('dangerouslySetInnerHTML'), false);
+    assert.equal(verifyCode.includes('border-l-4'), false);
+
+    const diagCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'),
+      'utf8'
+    );
+    assert.ok(diagCode.includes('await recordIssueStateAfterFixAndPersist('));
+    assert.ok(diagCode.includes('baselineReconciledCount'));
+    assert.ok(diagCode.includes('issueStateCache'));
+    assert.ok(diagCode.split(/\r?\n/).length < 3250);
+  });
+});
+
+describe('TS-65: Manual Remediation Baseline cache reset & full rescan sync (v0.53.0)', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+  });
+
+  it('TS-65-1: computes empty/populated baseline summaries and dispatches reset events safely', async () => {
+    const empty = getRemediationBaselineSummary();
+    assert.equal(empty.hasAnyData, false);
+    assert.equal(empty.domainCutoffCount, 0);
+    assert.equal(empty.fixCutoffCount, 0);
+    assert.equal(empty.stateCacheCount, 0);
+
+    recordFixAppliedBaseline('resetDns', ['network_dns'], '2026-12-29T00:00:00.000Z');
+    await recordIssueStateAfterFixAndPersist(
+      {
+        id: 'int_cbs_panther_errors',
+        domain: 'integrity_disk',
+        recommendedFixKey: 'sfc',
+        evidenceKo: 'C:\\Windows\\Logs\\CBS\\CBS.log 오류 감지',
+        evidenceEn: 'CBS.log errors'
+      },
+      { targetDrive: 'C', capturedAtIso: '2026-12-29T00:01:00.000Z' }
+    );
+
+    const populated = getRemediationBaselineSummary();
+    assert.equal(populated.hasAnyData, true);
+    assert.equal(populated.domainCutoffCount, 1);
+    assert.equal(populated.fixCutoffCount, 1);
+    assert.equal(populated.stateCacheCount, 1);
+    assert.ok(Boolean(populated.lastRemediationAt));
+
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    const dispatched: Array<{ type: string; detail?: { rescanFull?: boolean } }> = [];
+    (globalThis as { window?: unknown }).window = {
+      dispatchEvent(ev: { type: string; detail?: { rescanFull?: boolean } }) {
+        dispatched.push({ type: ev.type, detail: ev.detail });
+        return true;
+      }
+    };
+    try {
+      emitRemediationBaselineReset({ rescanFull: false });
+      emitRemediationBaselineReset({ rescanFull: true });
+    } finally {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    }
+
+    assert.equal(dispatched.length, 2);
+    assert.equal(dispatched[0].type, REMEDIATION_BASELINE_RESET_EVENT);
+    assert.equal(dispatched[0].detail?.rescanFull, false);
+    assert.equal(dispatched[1].type, REMEDIATION_BASELINE_RESET_EVENT);
+    assert.equal(dispatched[1].detail?.rescanFull, true);
+
+    await clearRemediationBaseline();
+    const afterClear = getRemediationBaselineSummary();
+    assert.equal(afterClear.hasAnyData, false);
+    assert.equal(afterClear.stateCacheCount, 0);
+  });
+
+  it('TS-65-2: exposes safe 2-step reset UI in SettingsModal and syncs ExtraTab/AutoDiagnosticsPanel', () => {
+    const settingsCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'modals', 'shell', 'SettingsModal.tsx'),
+      'utf8'
+    );
+    assert.ok(settingsCode.includes('settings-baseline-reset-section'));
+    assert.ok(settingsCode.includes('settings-baseline-summary'));
+    assert.ok(settingsCode.includes('settings-reset-baseline-btn'));
+    assert.ok(settingsCode.includes('settings-confirm-reset-and-rescan-btn'));
+    assert.ok(settingsCode.includes('settings-confirm-reset-baseline-btn'));
+    assert.ok(settingsCode.includes('settings-cancel-reset-baseline-btn'));
+    assert.ok(settingsCode.includes('activeTaskLock'));
+    assert.ok(settingsCode.includes('mountedRef'));
+    assert.ok(settingsCode.includes('clearRemediationBaseline'));
+    assert.ok(settingsCode.includes('emitRemediationBaselineReset'));
+    assert.equal(settingsCode.includes('window.alert'), false);
+    assert.equal(settingsCode.includes('window.confirm'), false);
+    assert.equal(settingsCode.includes('window.open'), false);
+    assert.equal(settingsCode.includes('dangerouslySetInnerHTML'), false);
+    assert.equal(settingsCode.includes('border-l-4'), false);
+
+    const extraCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'tabs', 'ExtraTab.tsx'), 'utf8');
+    assert.ok(extraCode.includes('REMEDIATION_BASELINE_RESET_EVENT'));
+    assert.ok(extraCode.includes("handleSelectFeatureTab('auto_scan')"));
+
+    const diagCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'),
+      'utf8'
+    );
+    assert.ok(diagCode.includes('REMEDIATION_BASELINE_RESET_EVENT'));
+    assert.ok(diagCode.includes('baseline-reset-btn'));
+    assert.ok(diagCode.includes('baseline-reset-and-rescan-btn'));
+    assert.ok(diagCode.includes('emitRemediationBaselineReset'));
+    assert.ok(diagCode.split(/\r?\n/).length < 3250);
+  });
+});
+
+describe('TS-66: Low-value fake terminal & daemon mock cleanup (v0.54.0)', () => {
+  it('TS-66-1: completely removes CommandTerminal viewer and lastCommands plumbing from app shell and hooks', () => {
+    assert.equal(
+      fs.existsSync(path.join(ROOT_DIR, 'src', 'components', 'CommandTerminal.tsx')),
+      false
+    );
+    const appCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'App.tsx'), 'utf8');
+    const hookCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'hooks', 'useSystem.ts'), 'utf8');
+    assert.equal(appCode.includes('CommandTerminal'), false);
+    assert.equal(appCode.includes('lastCommands'), false);
+    assert.equal(hookCode.includes('lastCommands'), false);
+    assert.equal(hookCode.includes('setLastCommands'), false);
+  });
+
+  it('TS-66-2: removes misleading fake AhBiYout Helper Daemon startup entries from mock stores', () => {
+    const mockCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'services', 'mockDataStore.ts'),
+      'utf8'
+    );
+    const apiCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'services', 'systemApi.ts'),
+      'utf8'
+    );
+    assert.equal(mockCode.includes('ahbiyout_core.exe --daemon'), false);
+    assert.equal(mockCode.includes('AhBiYout Helper Daemon'), false);
+    assert.equal(apiCode.includes('HKLM_Run_AhBiYout'), false);
+    assert.equal(apiCode.includes('ahbiyout_core.exe --daemon'), false);
+  });
+});
+
+describe('TS-67: Exception stats chart, central sync UI, and recharts removal (v0.56.0)', () => {
+  it('TS-67-1: removes ExceptionCategoryStatsChart, ExceptionServerSyncPanel, and recharts while keeping exception CRUD intact', () => {
+    assert.equal(
+      fs.existsSync(
+        path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'ExceptionCategoryStatsChart.tsx')
+      ),
+      false
+    );
+    assert.equal(
+      fs.existsSync(
+        path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'ExceptionServerSyncPanel.tsx')
+      ),
+      false
+    );
+    const modalCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'FalsePositiveExceptionManagerModal.tsx'),
+      'utf8'
+    );
+    assert.ok(modalCode.includes('fp-manager-tab-list'));
+    assert.ok(modalCode.includes('fp-manager-tab-add'));
+    assert.equal(modalCode.includes('fp-manager-tab-stats'), false);
+    assert.equal(modalCode.includes('fp-manager-tab-sync'), false);
+    assert.equal(modalCode.includes('recharts'), false);
+  });
+});
+
+describe('TS-68: Streamlined HTTP receive-and-print ServerInboxTab without backup/sync bloat (v0.58.0)', () => {
+  it('TS-68-1: restores minimal ServerInboxTab for receive-and-print while keeping ServerBackupCard and sync bloat removed', () => {
+    const inboxPath = path.join(ROOT_DIR, 'src', 'tabs', 'ServerInboxTab.tsx');
+    assert.equal(fs.existsSync(inboxPath), true);
+    assert.equal(
+      fs.existsSync(path.join(ROOT_DIR, 'src', 'components', 'server', 'ServerBackupCard.tsx')),
+      false
+    );
+    const inboxCode = fs.readFileSync(inboxPath, 'utf8');
+    assert.ok(inboxCode.includes('startReportServer'));
+    assert.ok(inboxCode.includes('formatDeliveryCertificateHtml'));
+    assert.ok(inboxCode.includes('printHtmlViaHiddenIframe'));
+    assert.ok(inboxCode.includes('sandbox=""'));
+    assert.equal(inboxCode.includes('ServerBackupCard'), false);
+    assert.equal(inboxCode.includes('createServerBackup'), false);
+    assert.equal(inboxCode.includes('pullExceptionsFromServer'), false);
+    assert.equal(inboxCode.includes('dangerouslySetInnerHTML'), false);
+    assert.equal(/\bwindow\.(open|alert|confirm)\s*\(/.test(inboxCode), false);
+    assert.equal(inboxCode.includes('border-l-4'), false);
+
+    const extraCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'tabs', 'ExtraTab.tsx'), 'utf8');
+    assert.ok(extraCode.includes('ServerInboxTab'));
+    assert.ok(extraCode.includes('server_inbox'));
+    assert.ok(extraCode.includes('isInstalledEdition'));
+  });
+});
+
+describe('TS-69: Custom shop delivery report & repair receipt template modal (v0.59.0)', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+  });
+
+  it('TS-69-1: persists custom shop/checklist/serial/repair templates, computes totals, escapes HTML, and renders A4/80mm outputs', () => {
+    const base = createDefaultCustomPrintTemplate();
+    const saved = saveCustomPrintTemplate({
+      ...base,
+      shopName: '청운PC <script>alert(1)</script>',
+      contactPhone: '02-1234-5678',
+      paperFormat: 'receipt_80mm',
+      customerName: '김철수',
+      pcTag: 'PC-12',
+      partSerials: [
+        { id: 'p1', partName: 'SSD', model: 'Samsung 990 Pro', serialNo: 'SN-ABC-999' }
+      ],
+      repairItems: [
+        { id: 'r1', name: 'SSD 교체 공임', qty: 1, unitPrice: 30000, note: '초기세팅' },
+        { id: 'r2', name: '서멀 구리스 도포', qty: 2, unitPrice: 15000, note: '' }
+      ]
+    });
+
+    const reloaded = loadCustomPrintTemplate();
+    assert.equal(reloaded.shopName, saved.shopName);
+    assert.equal(reloaded.paperFormat, 'receipt_80mm');
+    assert.equal(reloaded.partSerials[0].serialNo, 'SN-ABC-999');
+    assert.equal(calculateRepairTotal(reloaded.repairItems), 60000);
+
+    const receiptHtml = formatCustomRepairReceiptHtml(reloaded, true);
+    assert.ok(receiptHtml.includes('80mm auto'));
+    assert.ok(receiptHtml.includes('60,000원'));
+    assert.ok(receiptHtml.includes('SN-ABC-999'));
+    assert.equal(receiptHtml.includes('<script>alert(1)</script>'), false);
+    assert.ok(receiptHtml.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+
+    const deliveryA4Html = formatCustomDeliveryCertificateHtml({ ...reloaded, paperFormat: 'a4' }, true);
+    assert.ok(deliveryA4Html.includes('size: A4;'));
+    assert.ok(deliveryA4Html.includes('Samsung 990 Pro'));
+    assert.ok(deliveryA4Html.includes('PC-12'));
+
+    const pdfName = buildCustomPrintPdfFilename('receipt', reloaded, true);
+    assert.ok(pdfName.endsWith('_80mm.pdf'));
+    assert.ok(pdfName.includes('수리영수증'));
+    assert.equal(/[<>:"/\\|?*]/.test(pdfName), false);
+  });
+
+  it('TS-69-2: wires CustomPrintTemplateModal securely into ServerInboxTab and DeliveryReportTab', () => {
+    const modalPath = path.join(ROOT_DIR, 'src', 'components', 'delivery', 'CustomPrintTemplateModal.tsx');
+    assert.equal(fs.existsSync(modalPath), true);
+    const modalCode = fs.readFileSync(modalPath, 'utf8');
+    assert.ok(modalCode.includes('sandbox=""'));
+    assert.ok(modalCode.includes("if (e.key === 'Escape') onClose()"));
+    assert.ok(modalCode.includes('printHtmlViaHiddenIframe'));
+    assert.equal(modalCode.includes('dangerouslySetInnerHTML'), false);
+    assert.equal(/\bwindow\.(open|alert|confirm)\s*\(/.test(modalCode), false);
+    assert.equal(modalCode.includes('border-l-4'), false);
+
+    const inboxCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'tabs', 'ServerInboxTab.tsx'), 'utf8');
+    assert.ok(inboxCode.includes('CustomPrintTemplateModal'));
+    assert.ok(inboxCode.includes('inbox-template-settings-btn'));
+
+    const deliveryCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'tabs', 'DeliveryReportTab.tsx'), 'utf8');
+    assert.ok(deliveryCode.includes('CustomPrintTemplateModal'));
+    assert.ok(deliveryCode.includes('delivery-custom-template-button'));
+  });
+});
+
+describe('TS-70: Preset delivery report generated filename rules (v0.60.0)', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+  });
+
+  it('TS-70-1: formats preset patterns, collapses empty tokens, switches separators, and guards Windows reserved names/traversal', () => {
+    const base = createDefaultNumberingRules();
+    const saved = saveDeliveryNumberingRules({
+      ...base,
+      filenameRule: {
+        prefix: '청운출고',
+        pattern: '{PREFIX}-{SHOP}-{TAG}-{DATE}-{CUSTOMER}-{CERT}',
+        separator: '-'
+      }
+    });
+    assert.equal(saved.filenameRule?.prefix, '청운출고');
+    assert.equal(loadDeliveryFilenameRule(true).separator, '-');
+
+    const withAll = formatDeliveryFilenameByRule(
+      saved.filenameRule,
+      {
+        shopName: '청운PC',
+        tag: 'PC-12',
+        inspectionDate: '2026-12-29',
+        customerName: '홍길동',
+        certificateNo: 'BF-20261229-007'
+      },
+      'pdf',
+      true
+    );
+    assert.ok(withAll.startsWith('청운출고-청운PC-PC-12-20261229-홍길동-BF-20261229-007'));
+    assert.ok(withAll.endsWith('.pdf'));
+
+    // Empty customer and tag should collapse cleanly without double separators
+    const collapsed = formatDeliveryFilenameByRule(
+      { prefix: '출고', pattern: '{PREFIX}_{DATE}_{CUSTOMER}_{TAG}_{CERT}', separator: '_' },
+      { inspectionDate: '2026-12-29', customerName: '', tag: '', certificateNo: 'BF-01' },
+      'html',
+      true
+    );
+    assert.equal(collapsed, '출고_20261229_BF-01.html');
+
+    // Reserved Windows device name and path traversal should be neutralized
+    const safeReserved = formatDeliveryFilenameByRule(
+      { prefix: 'CON', pattern: '{PREFIX}', separator: '_' },
+      {},
+      'pdf',
+      true
+    );
+    assert.equal(safeReserved, '_CON.pdf');
+
+    const safeTraversal = formatDeliveryFilenameByRule(
+      { prefix: '../bad', pattern: '{PREFIX}_{CUSTOMER}', separator: '_' },
+      { customerName: '..\\evil:name*' },
+      'pdf',
+      true
+    );
+    assert.equal(safeTraversal.includes('..'), false);
+    assert.equal(/[\\/:*?"<>|]/.test(safeTraversal), false);
+
+    // Default helper honors saved rule across PDF/HTML/custom receipt
+    const htmlExport = buildDeliveryExportFilename(
+      { inspectionDate: '2026-12-29', customerName: '이영희', certificateNo: 'BF-09', serialOrTag: 'PC-03' },
+      'html',
+      true,
+      { shopName: '청운PC' }
+    );
+    assert.ok(htmlExport.startsWith('청운출고-청운PC-PC-03-20261229-이영희-BF-09'));
+    assert.ok(htmlExport.endsWith('.html'));
+
+    const preview = previewDeliveryFilename(createDefaultFilenameRule(true), { customerName: '박민수' }, 'pdf', true);
+    assert.ok(preview.includes('박민수'));
+    assert.ok(preview.endsWith('.pdf'));
+  });
+
+  it('TS-70-2: wires filename rule editor into DeliveryNumberingRulesModal and export paths cleanly', () => {
+    const modalCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'delivery', 'DeliveryNumberingRulesModal.tsx'),
+      'utf8'
+    );
+    assert.ok(modalCode.includes('filename-rule-editor'));
+    assert.ok(modalCode.includes('filename-rule-preview'));
+    assert.ok(modalCode.includes('filename-rule-prefix-input'));
+    assert.ok(modalCode.includes('filename-rule-pattern-input'));
+    assert.ok(modalCode.includes('DELIVERY_FILENAME_PRESETS'));
+
+    const tabCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'tabs', 'DeliveryReportTab.tsx'), 'utf8');
+    assert.ok(tabCode.includes('buildDeliveryExportFilename'));
+    assert.ok(tabCode.includes('numberingRules.filenameRule'));
+    assert.ok(tabCode.includes('번호 · 파일명 규칙'));
+
+    const tplCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'printTemplateService.ts'), 'utf8');
+    assert.ok(tplCode.includes('formatDeliveryFilenameByRule'));
+    assert.ok(tplCode.includes('loadDeliveryFilenameRule'));
+  });
+});
+
+describe('TS-71: Repair accuracy, hardware S/N extraction, inbox edit-and-print, and template/backend cleanup (v0.61.0)', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+  });
+
+  it('TS-71-1: prevents false-success reporting via resolveFixExecutionResult, ::ERROR:: propagation, and hardened fix catalog commands', () => {
+    // 1. ::ERROR:: marker hidden inside success:true output must fail cleanly
+    const maskedErr = resolveFixExecutionResult({
+      success: true,
+      output: 'Stopping wuauserv...\n::ERROR:: Access denied while renaming SoftwareDistribution'
+    });
+    assert.equal(maskedErr.succeeded, false);
+    assert.ok(maskedErr.errorMessage?.includes('Access denied'));
+
+    // 2. Non-zero exit code (other than 3010 reboot-pending) must fail
+    const sfcFail = resolveFixExecutionResult({
+      success: true,
+      exitCode: 1,
+      output: 'Windows Resource Protection could not perform the requested operation.'
+    });
+    assert.equal(sfcFail.succeeded, false);
+    assert.equal(sfcFail.exitCode, 1);
+
+    // 3. Exit code 3010 (reboot required) succeeds cleanly
+    const rebootPendingOk = resolveFixExecutionResult({
+      success: true,
+      exitCode: 3010,
+      output: 'The operation completed successfully.'
+    });
+    assert.equal(rebootPendingOk.succeeded, true);
+
+    // 4. Hardened catalog scripts & ExtraTab wiring
+    assert.ok(FIX_COMMAND_CATALOG.sfc.cmd.includes('$sfcCode -ne 0 -and $sfcCode -ne 3010'));
+    assert.ok(FIX_COMMAND_CATALOG.dism.cmd.includes('$dismCode -ne 0 -and $dismCode -ne 3010'));
+    assert.ok(FIX_COMMAND_CATALOG.fixWindowsUpdate.cmd.includes('SoftwareDistribution.old_$ts'));
+    assert.ok(FIX_COMMAND_CATALOG.fixWindowsUpdate.cmd.includes('-StartupType Manual'));
+    assert.ok(FIX_COMMAND_CATALOG.fixPrintSpooler.cmd.includes('Start-Service -Name Spooler -ErrorAction Stop'));
+
+    const mainCode = fs.readFileSync(path.join(ROOT_DIR, 'main.js'), 'utf8');
+    assert.ok(mainCode.includes('::ERROR::'));
+
+    const extraCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'tabs', 'ExtraTab.tsx'), 'utf8');
+    assert.ok(extraCode.includes('resolveFixExecutionResult'));
+    assert.ok(extraCode.includes('contextualSpec && (contextualSpec.offlineSupported || !runtimeCtx.isOfflineTarget)'));
+  });
+
+  it('TS-71-2: sanitizes OEM placeholder serials and extracts CPU/Board/RAM/Storage/GPU specs while excluding USB drives', () => {
+    assert.equal(sanitizeHardwareSerial('To be filled by O.E.M.'), '');
+    assert.equal(sanitizeHardwareSerial('Default string'), '');
+    assert.equal(sanitizeHardwareSerial('None'), '');
+    assert.equal(sanitizeHardwareSerial('00000000'), '');
+    assert.equal(sanitizeHardwareSerial('  S69ENX0T801234  '), 'S69ENX0T801234');
+
+    const payload = JSON.stringify({
+      cpu: { Name: 'Intel Core i5-14400F', NumberOfCores: 10, NumberOfLogicalProcessors: 16, ProcessorId: 'Default string' },
+      board: { Manufacturer: 'ASUS', Product: 'PRIME B760M-A', SerialNumber: 'To be filled by O.E.M.' },
+      bios: { SMBIOSBIOSVersion: '1602', ReleaseDate: '2025-05', SerialNumber: 'BIOS-SN-9988' },
+      rams: [
+        { Manufacturer: 'SK Hynix', PartNumber: 'HMCG78AEBUA', SerialNumber: 'HYN-DIMM-01', Capacity: 17179869184, Speed: 5600 },
+        { Manufacturer: 'SK Hynix', PartNumber: 'HMCG78AEBUA', SerialNumber: 'HYN-DIMM-02', Capacity: 17179869184, Speed: 5600 }
+      ],
+      gpus: ['NVIDIA GeForce RTX 4060'],
+      disks: [
+        { Number: 0, FriendlyName: 'Samsung SSD 990 PRO 1TB', BusType: 'NVMe', MediaType: 'SSD', Size: 1000204886016, IsBoot: true, IsSystem: true, HealthStatus: 'Healthy', SerialNumber: 'S7HDNJ0X123456' },
+        { Number: 1, FriendlyName: 'SanDisk Extreme USB', BusType: 'USB', MediaType: 'Unspecified', Size: 64000000000, IsBoot: false, IsSystem: false, HealthStatus: 'Healthy', SerialNumber: 'USB-999' }
+      ],
+      partitions: [{ DiskNumber: 0, DriveLetter: 'C', Type: 'Basic', IsBoot: true, IsSystem: true }],
+      volumes: [{ DriveLetter: 'C', Size: 999000000000, SizeRemaining: 700000000000, HealthStatus: 'Healthy' }]
+    });
+
+    const parsed = parseHardwarePartSerialsPayload(payload, 'C:', true);
+    assert.equal(parsed.excludedUsbCount, 1);
+    assert.equal(parsed.storageDevices.length, 1);
+    assert.equal(parsed.specsPatch.cpuModel, 'Intel Core i5-14400F (10C/16T)');
+    assert.equal(parsed.specsPatch.boardModel, 'ASUS PRIME B760M-A');
+    assert.equal(parsed.specsPatch.ramSummary, '32GB · 2 DIMM · 5600MT/s');
+    assert.equal(parsed.biosSerial, 'BIOS-SN-9988');
+
+    const boardRow = parsed.parts.find((p) => p.partName === '메인보드');
+    assert.equal(boardRow?.serialNo, 'BIOS-SN-9988');
+    const ramRows = parsed.parts.filter((p) => p.partName.startsWith('메모리'));
+    assert.equal(ramRows.length, 2);
+    assert.equal(ramRows[0].serialNo, 'HYN-DIMM-01');
+    const ssdRow = parsed.parts.find((p) => p.partName.includes('(OS)'));
+    assert.equal(ssdRow?.serialNo, 'S7HDNJ0X123456');
+    assert.equal(parsed.parts.some((p) => p.serialNo === 'USB-999'), false);
+
+    const preview = buildPreviewHardwarePartSerials(true);
+    assert.ok(preview.parts.length >= 4);
+    const derived = buildPartSerialRowsFromDeliveryData(parsed.specsPatch, parsed.storageDevices, {
+      isKo: true,
+      boardSerial: 'MB-CUSTOM-77'
+    });
+    assert.equal(derived.find((d) => d.partName === '메인보드')?.serialNo, 'MB-CUSTOM-77');
+  });
+
+  it('TS-71-3: syncs shop profile & custom print template bidirectionally and opens received inbox reports in edit-and-print mode', () => {
+    // 1. Custom template save syncs back to shop profile
+    const tpl = createDefaultCustomPrintTemplate();
+    saveCustomPrintTemplate({
+      ...tpl,
+      shopName: '청운 통합매장',
+      contactPhone: '02-777-8888',
+      address: '서울 마포구 100',
+      technicianName: '김기사',
+      warrantyNotice: '무상 A/S 90일'
+    });
+    const syncedShop = loadShopProfile();
+    assert.equal(syncedShop.shopName, '청운 통합매장');
+    assert.equal(syncedShop.contactPhone, '02-777-8888');
+    assert.equal(syncedShop.warrantyTermsKo, '무상 A/S 90일');
+
+    // 2. Shop profile save updates stored custom template without overwriting template's receipt/checklist items
+    const updatedShop = saveShopProfile({
+      ...syncedShop,
+      shopName: '청운 리뉴얼 <PC>',
+      contactPhone: '02-999-0000'
+    });
+    const syncedTpl = syncShopFieldsToCustomTemplateStorage(updatedShop);
+    assert.equal(syncedTpl?.shopName, '청운 리뉴얼 <PC>');
+    assert.equal(syncedTpl?.contactPhone, '02-999-0000');
+
+    // 3. Build editable template draft from received delivery report (with XSS payload & serials)
+    const builtDelivery = buildTemplateDraftFromReceivedReport(
+      {
+        id: 'rep_del_01',
+        kind: 'delivery',
+        certificateNo: 'BF-20261229-001',
+        receivedAt: '2026-12-29T10:15:00Z',
+        payload: {
+          shop: { shopName: '작업실 1호 <img onerror=alert(1)>', contactPhone: '010-1111-2222' },
+          order: {
+            certificateNo: 'BF-20261229-001',
+            customerName: '이영희',
+            customerPhone: '010-3333-4444',
+            serialOrTag: 'PC-21',
+            remarks: '신규 조립 출고'
+          },
+          specs: { cpuModel: 'Ryzen 7 7800X3D', boardModel: 'MSI B650', boardSerial: 'MB-SN-001' },
+          storageDevices: [
+            {
+              index: 0,
+              model: 'WD Black SN850X',
+              busType: 'NVMe',
+              mediaType: 'SSD',
+              totalGb: 1000,
+              driveLetters: ['C:'],
+              isOsDisk: true,
+              serialNumber: 'WDS100T-9911'
+            }
+          ],
+          checklist: [
+            { id: 'c1', labelKo: '부팅 속도 점검', labelEn: 'Boot Check', status: 'pass', note: '', excluded: false },
+            { id: 'c2', labelKo: '제외 항목', labelEn: 'Excluded', status: 'fail', note: '', excluded: true }
+          ]
+        }
+      },
+      undefined,
+      true
+    );
+    assert.equal(builtDelivery.docType, 'delivery');
+    assert.equal(builtDelivery.draft.customerName, '이영희');
+    assert.equal(builtDelivery.draft.pcTag, 'PC-21');
+    assert.equal(builtDelivery.draft.checklistItems.length, 1);
+    assert.equal(builtDelivery.draft.partSerials.find((p) => p.partName === '메인보드')?.serialNo, 'MB-SN-001');
+    assert.equal(builtDelivery.draft.partSerials.find((p) => p.partName.includes('(OS)'))?.serialNo, 'WDS100T-9911');
+
+    // 4. Static UI wiring checks across ServerInboxTab, CustomPrintTemplateModal, DeliveryReportTab, SettingsModal
+    const inboxCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'tabs', 'ServerInboxTab.tsx'), 'utf8');
+    assert.ok(inboxCode.includes('inbox-edit-print-btn'));
+    assert.ok(inboxCode.includes('handleEditAndPrintEntry'));
+    assert.ok(inboxCode.includes("editMode={editReportSession ? 'report_edit' : 'template'}"));
+
+    const modalCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'delivery', 'CustomPrintTemplateModal.tsx'),
+      'utf8'
+    );
+    assert.ok(modalCode.includes('tpl-extract-serials-btn'));
+    assert.ok(modalCode.includes("if (editMode !== 'report_edit')"));
+    assert.ok(modalCode.includes('CUSTOM_PRINT_TEMPLATE_CHANGE_EVENT'));
+
+    const deliveryCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'tabs', 'DeliveryReportTab.tsx'), 'utf8');
+    assert.ok(deliveryCode.includes('delivery-extract-serials-btn'));
+    assert.ok(deliveryCode.includes('syncShopFieldsToCustomTemplateStorage'));
+
+    const settingsCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'modals', 'shell', 'SettingsModal.tsx'),
+      'utf8'
+    );
+    assert.ok(settingsCode.includes('syncShopFieldsToCustomTemplateStorage'));
+  });
+
+  it('TS-71-4: verifies complete removal of backup/exception-sync backend while AutoDiagnosticsPanel stays within line limit', () => {
+    const mainCode = fs.readFileSync(path.join(ROOT_DIR, 'main.js'), 'utf8');
+    const reportSrvCode = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'reportServerService.ts'), 'utf8');
+    assert.equal(mainCode.includes('/api/exceptions'), false);
+    assert.equal(mainCode.includes('ahbibak'), false);
+    assert.equal(reportSrvCode.includes('pullHomeOfficeExceptionsFromServer'), false);
+    assert.ok(mainCode.includes("reqUrl.pathname === '/api/reports'"));
+
+    const diagLines = fs
+      .readFileSync(path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'), 'utf8')
+      .split(/\r?\n/).length;
+    assert.ok(diagLines < 3250, `AutoDiagnosticsPanel exceeded limit: ${diagLines}`);
+  });
+});
+
+describe('TS-72: v0.61.1 deep self-reflection audit regressions', () => {
+  it('TS-72-1: verifies buildCustomPrintPdfFilename uses seedOverrides tokens and renders escaped stamp/signature URLs', () => {
+    const baseTpl = createDefaultCustomPrintTemplate();
+    baseTpl.customerName = '기존고객';
+    baseTpl.pcTag = 'OLD-TAG';
+    const filename = buildCustomPrintPdfFilename('delivery', baseTpl, true, {
+      certificateNo: 'DEL-2026-099',
+      inspectionDate: '2026-12-29',
+      customerName: '홍길동',
+      pcTag: 'PC-99'
+    });
+    assert.ok(filename.includes('홍길동'), `expected overridden customerName in ${filename}`);
+    assert.ok(filename.includes('DEL-2026-099'), `expected overridden certificateNo in ${filename}`);
+    assert.equal(filename.includes('기존고객'), false);
+
+    const tplSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'printTemplateService.ts'), 'utf8');
+    assert.ok(tplSrc.includes('escapePrintHtml(safeStamp)'));
+    assert.ok(tplSrc.includes('escapePrintHtml(safeSig)'));
+  });
+
+  it('TS-72-2: verifies CustomPrintTemplateModal and ServerInboxTab isolate report_edit state and clean up timers', () => {
+    const modalSrc = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'delivery', 'CustomPrintTemplateModal.tsx'),
+      'utf8'
+    );
+    assert.ok(modalSrc.includes("if (editMode === 'report_edit' && seedDraftOverride)"));
+    assert.ok(modalSrc.includes("setEditorTab('shop')"));
+    assert.ok(modalSrc.includes("editMode !== 'report_edit'"));
+    assert.ok(modalSrc.includes('buildCustomPrintPdfFilename(previewDocType, draft, isKo, seedOverrides)'));
+
+    const inboxSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'tabs', 'ServerInboxTab.tsx'), 'utf8');
+    assert.ok(inboxSrc.includes('setEditReportSession(null);'));
+    assert.ok(inboxSrc.includes('mountedRef.current'));
+    assert.ok(inboxSrc.includes('localShop.stampImageDataUrl'));
+    assert.ok(inboxSrc.includes('localShop.signatureImageDataUrl'));
+  });
+
+  it('TS-72-3: verifies boardSerial persistence in specsPatch and DeliveryReportTab draft reset/history/timer cleanup', () => {
+    const parsed = parseHardwarePartSerialsPayload(
+      JSON.stringify({
+        board: { Manufacturer: 'ASUS', Product: 'PRIME B650M', SerialNumber: 'SN-BOARD-777' },
+        bios: { SMBIOSBIOSVersion: '3024', SerialNumber: '' }
+      }),
+      'C:',
+      true
+    );
+    assert.equal(parsed.specsPatch.boardSerial, 'SN-BOARD-777');
+
+    const preview = buildPreviewHardwarePartSerials(true);
+    assert.equal(preview.specsPatch.boardSerial, '2409MB884120K');
+
+    const deliverySrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'tabs', 'DeliveryReportTab.tsx'), 'utf8');
+    assert.ok(deliverySrc.includes('noticeTimerRef'));
+    assert.ok(deliverySrc.includes("setBoardSerial(rec.specs?.boardSerial || '')"));
+    assert.ok(deliverySrc.includes('setExtractedPartSerials([])'));
+    assert.ok(deliverySrc.includes('setExcludedUsbCount(0)'));
+  });
+
+  it('TS-72-4: verifies fixCommandCatalog hardens resetDefenderSigs and repairServices exit checks', () => {
+    const catalogSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'fixCommandCatalog.ts'), 'utf8');
+    assert.ok(catalogSrc.includes('MpCmdRun.exe not found on this system.'));
+    assert.ok(catalogSrc.includes('Platform\\\\*\\\\MpCmdRun.exe'));
+    assert.ok(catalogSrc.includes('$LASTEXITCODE -ne 0'));
+    assert.ok(catalogSrc.includes("Get-Service -Name $svcName -ErrorAction SilentlyContinue"));
+    assert.equal(catalogSrc.includes('net start wuauserv; net start LanmanServer'), false);
+  });
+});
+
+
+
+
 
 
 
