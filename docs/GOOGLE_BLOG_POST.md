@@ -1,4 +1,4 @@
-# 📝 AhBi_BaroFix - 구글 블로거(Blogger) 공식 배포 문서 (`v0.65.0`)
+# 📝 AhBi_BaroFix - 구글 블로거(Blogger) 공식 배포 문서 (`v0.66.0`)
 
 > 이 문서는 구글 블로그([https://ahbiyoutvibe.blogspot.com/](https://ahbiyoutvibe.blogspot.com/)) 게시 시 그대로 복사하여 사용할 수 있도록 **[작성 모드 (서식 있는 텍스트)]**와 **[HTML 편집 모드]** 두 가지 형식으로 구성되어 있습니다.  
 > 구성 순서: **제목 → 본문 → 업데이트 → 앱 그림 → 다운로드 → 버전정보 → 시스템 요구 사항 → 제작자 및 공식 채널 안내 → 전체 업데이트 → 추천 태그**
@@ -8,7 +8,7 @@
 ## 1️⃣ [작성 모드 (서식 있는 텍스트)]
 
 ### 1. 제목
-`[공식 배포] AhBi_BaroFix v0.65.0 - Windows 자동 오류 진단 및 182개 원클릭 시스템 복구 스위트 (WinPE · 멀티부팅 지원)`
+`[공식 배포] AhBi_BaroFix v0.66.0 - Windows 자동 오류 진단 및 182개 원클릭 시스템 복구 스위트 (WinPE · 멀티부팅 지원)`
 
 ---
 
@@ -21,7 +21,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 
 ---
 
-### 3. 업데이트 (`v0.65.0` 최신 주요 변경 사항)
+### 3. 업데이트 (`v0.66.0` 최신 주요 변경 사항)
 - **Windows Home 누락 도구 자동 감지 및 대체 레지스트리 우회 (`v0.64.0`)**: `gpedit.msc`·`gpupdate.exe`·`secedit.exe`·`Clear-BCCache`·`winrm` 누락·실패 시 `HOME_TOOL_FALLBACK_CATALOG` 기반으로 직접 레지스트리 우회 스크립트(`[HOME_REG_FALLBACK]`)를 적용하고, 실패 진단 오분류 방지 및 UI 우회 안내 배너를 추가했습니다. (`TS-77`, 총 202종)
 - **SFC · DISM · 마스터 복구 단계별 장기 타임아웃 확대 (`v0.63.2`)**: DISM이 기본 30분 이상 소요되는 현장 환경을 반영해 `sfc`/`chkdsk`/`wim` **30분**, `dism`/`scrub_cache` **60분**, `master-repair`(DISM+SFC 연속) **90분** 단계별 타임아웃과 분/초 병기 오류 메시지를 적용했습니다. (`TS-76`, 총 199종)
 - **SFC · DISM 실행 안정화 및 타임아웃·인코딩 오류 전면 수정 (`v0.63.1`)**: `sfc` 조기 타임아웃 및 `dism` 대소문자 감지 누락, 32비트 WOW64 환경 `Sysnative` 64비트 우선 탐색, Electron/Tauri `stdin` 대기 방지 및 UTF-16LE 자동 디코딩, `CBS.log` 안내·오프라인 DISM 인자 정합성·한국어/영문 실패 판별을 일괄 보강했습니다. (`TS-76`, 총 199종)
@@ -113,18 +113,18 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 - **공식 GitHub Releases 최신 설치 · 포터블 파일 다운로드**:  
   [https://github.com/AhBiYout-all/AhBi_BaroFix/releases/latest](https://github.com/AhBiYout-all/AhBi_BaroFix/releases/latest)
 - **배포 파일명 (설치판 & 포터블)**:
-  - Electron 설치판: `AhBi_BaroFix-Setup-v0.65.0.exe` *(Windows NSIS Unpacked Multi-File 인스톨러)*
-  - Electron 포터블: `AhBi_BaroFix-Portable-v0.65.0.exe` *(무설치 단일 실행 파일)*
-  - Tauri v2 설치판: `AhBi_BaroFix-Tauri-Setup-v0.65.0.exe` *(WebView2 기반 초경량 NSIS 인스톨러)*
-  - Tauri v2 포터블: `AhBi_BaroFix-Tauri-Portable-v0.65.0.exe` *(WebView2 기반 초경량 단일 실행 파일)*
+  - Electron 설치판: `AhBi_BaroFix-Setup-v0.66.0.exe` *(Windows NSIS Unpacked Multi-File 인스톨러)*
+  - Electron 포터블: `AhBi_BaroFix-Portable-v0.66.0.exe` *(무설치 단일 실행 파일)*
+  - Tauri v2 설치판: `AhBi_BaroFix-Tauri-Setup-v0.66.0.exe` *(WebView2 기반 초경량 NSIS 인스톨러)*
+  - Tauri v2 포터블: `AhBi_BaroFix-Tauri-Portable-v0.66.0.exe` *(WebView2 기반 초경량 단일 실행 파일)*
 - **무인(자동) 설치 명령 옵션**:  
-  `AhBi_BaroFix-Setup-v0.65.0.exe /S` 또는 `AhBi_BaroFix-Tauri-Setup-v0.65.0.exe /S`
+  `AhBi_BaroFix-Setup-v0.66.0.exe /S` 또는 `AhBi_BaroFix-Tauri-Setup-v0.66.0.exe /S`
 
 ---
 
 ### 6. 버전정보
 - **앱 이름**: AhBi_BaroFix
-- **최신 버전**: `v0.65.0` (Semantic Versioning 2.0.0)
+- **최신 버전**: `v0.66.0` (Semantic Versioning 2.0.0)
 - **배포 형태**: Windows NSIS Setup 2종 + Single-File Portable 2종 (Electron / Tauri v2)
 - **자동 업데이트**: GitHub Releases API 실시간 SemVer 비교, 환경별(Setup/Portable) 자동 추천 및 데스크톱 인앱 PE 검증 자동 다운로드·설치 지원
 
@@ -237,7 +237,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 ## 2️⃣ [HTML 편집 모드]
 
 > 구글 블로거 글쓰기 화면 상단 좌측의 **연필 아이콘 ➔ HTML 보기**로 전환한 뒤 아래 코드를 전체 복사하여 붙여넣기 하세요.  
-> **제목 입력란**에는 `[공식 배포] AhBi_BaroFix v0.65.0 - Windows 자동 오류 진단 및 182개 원클릭 복구 스위트` 를 입력하세요.
+> **제목 입력란**에는 `[공식 배포] AhBi_BaroFix v0.66.0 - Windows 자동 오류 진단 및 182개 원클릭 복구 스위트` 를 입력하세요.
 
 ```html
 <div style="font-family:'Pretendard','Malgun Gothic',-apple-system,BlinkMacSystemFont,sans-serif;max-width:860px;margin:0 auto;color:#1e293b;line-height:1.75;font-size:15px;">
@@ -245,10 +245,10 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   <!-- 1. 제목 배너 -->
   <div style="background:linear-gradient(135deg,#0f172a 0%,#1e1b4b 55%,#312e81 100%);color:#f8fafc;padding:28px 26px;border-radius:16px;margin-bottom:24px;box-shadow:0 12px 30px rgba(15,23,42,0.18);">
     <div style="display:inline-block;background:rgba(99,102,241,0.28);border:1px solid rgba(129,140,248,0.45);color:#c7d2fe;font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;letter-spacing:0.6px;margin-bottom:10px;">
-      OFFICIAL RELEASE · v0.65.0
+      OFFICIAL RELEASE · v0.66.0
     </div>
     <h1 style="margin:0 0 8px 0;font-size:24px;line-height:1.35;color:#ffffff;font-weight:800;">
-      AhBi_BaroFix v0.65.0 — Windows 자동 오류 진단 &amp; 182개 원클릭 복구 스위트
+      AhBi_BaroFix v0.66.0 — Windows 자동 오류 진단 &amp; 182개 원클릭 복구 스위트
     </h1>
     <p style="margin:0;color:#cbd5e1;font-size:14px;">
       Windows 10/11 실시간 환경과 WinPE · 멀티부팅 오프라인 환경까지 완벽 지원하는 통합 진단 및 자동 복구 도구
@@ -268,7 +268,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 
   <!-- 3. 업데이트 (최신 하이라이트) -->
   <h2 style="font-size:19px;color:#0f172a;border-left:4px solid #4f46e5;padding-left:12px;margin:26px 0 12px 0;">
-    2. 최신 업데이트 핵심 요약 (v0.65.0)
+    2. 최신 업데이트 핵심 요약 (v0.66.0)
   </h2>
   <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:18px 20px;margin-bottom:20px;">
     <ul style="margin:0;padding-left:20px;">
@@ -352,7 +352,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   </h2>
   <div style="background:#0f172a;border:1px solid #334155;border-radius:14px;padding:18px;color:#e2e8f0;margin-bottom:20px;">
     <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1e293b;padding-bottom:10px;margin-bottom:14px;font-size:12px;">
-      <span style="font-weight:800;color:#ffffff;">AhBi_BaroFix v0.65.0 — Auto-Diagnostics &amp; One-Click Fix Suite</span>
+      <span style="font-weight:800;color:#ffffff;">AhBi_BaroFix v0.66.0 — Auto-Diagnostics &amp; One-Click Fix Suite</span>
       <span style="background:#10b981;color:#022c22;font-weight:700;padding:2px 8px;border-radius:6px;font-size:11px;">ADMIN READY · WinPE/Live</span>
     </div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;font-size:12px;">
@@ -387,8 +387,8 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
       AhBi_BaroFix Setup &amp; Portable 다운로드 (GitHub Releases)
     </a>
     <p style="margin:12px 0 0 0;font-size:12px;color:#475569;">
-      설치판: <code>AhBi_BaroFix-Setup-v0.65.0.exe</code> · <code>AhBi_BaroFix-Tauri-Setup-v0.65.0.exe</code> (무인 설치 <code>/S</code>)<br/>
-      포터블: <code>AhBi_BaroFix-Portable-v0.65.0.exe</code> · <code>AhBi_BaroFix-Tauri-Portable-v0.65.0.exe</code>
+      설치판: <code>AhBi_BaroFix-Setup-v0.66.0.exe</code> · <code>AhBi_BaroFix-Tauri-Setup-v0.66.0.exe</code> (무인 설치 <code>/S</code>)<br/>
+      포터블: <code>AhBi_BaroFix-Portable-v0.66.0.exe</code> · <code>AhBi_BaroFix-Tauri-Portable-v0.66.0.exe</code>
     </p>
   </div>
 
@@ -404,7 +404,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
       </tr>
       <tr>
         <th style="text-align:left;padding:10px 12px;border:1px solid #e2e8f0;">현재 버전</th>
-        <td style="padding:10px 12px;border:1px solid #e2e8f0;"><strong>v0.65.0</strong> (SemVer 2.0.0)</td>
+        <td style="padding:10px 12px;border:1px solid #e2e8f0;"><strong>v0.66.0</strong> (SemVer 2.0.0)</td>
       </tr>
       <tr style="background:#f8fafc;">
         <th style="text-align:left;padding:10px 12px;border:1px solid #e2e8f0;">패키징 방식</th>

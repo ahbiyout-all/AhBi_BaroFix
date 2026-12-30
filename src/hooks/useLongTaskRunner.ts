@@ -1,5 +1,6 @@
 import React from 'react';
 import { systemApi, getPowerShellTimeoutMs } from '@/services/systemApi';
+import { useAppStore } from '@/store/useAppStore';
 import {
   appendLiveLogLines,
   detectStepMarker,
@@ -18,7 +19,25 @@ export interface LongTaskRunResult {
 export function useLongTaskRunner(lang: 'KO' | 'EN') {
   const [longTaskState, setLongTaskState] = React.useState<LongTaskProgressState | null>(null);
   const activeLongCancelRef = React.useRef<(() => Promise<void>) | null>(null);
+  const cancelRequestedRef = React.useRef(false);
+  const jobDoneRef = React.useRef(true);
+  const ownsLockRef = React.useRef(false);
   const longTaskStepRef = React.useRef<1 | 2>(1);
+
+  const releaseGlobalLock = React.useCallback(() => {
+    if (!ownsLockRef.current) return;
+    ownsLockRef.current = false;
+    const store = useAppStore.getState();
+    if (store.activeTaskLock?.source === 'system') {
+      store.setActiveTaskLock(null);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    return () => {
+      releaseGlobalLock();
+    };
+  }, [releaseGlobalLock]);
 
   React.useEffect(() => {
     if (!longTaskState || longTaskState.phase !== 'running') return;
@@ -33,6 +52,7 @@ export function useLongTaskRunner(lang: 'KO' | 'EN') {
   }, [longTaskState?.phase, longTaskState?.jobId]);
 
   const cancelLongTask = React.useCallback(() => {
+    cancelRequestedRef.current = true;
     if (activeLongCancelRef.current) {
       void activeLongCancelRef.current();
     }
@@ -55,6 +75,23 @@ export function useLongTaskRunner(lang: 'KO' | 'EN') {
       const timeoutMs = getPowerShellTimeoutMs(script, actionId);
       const isMaster = fixKey === 'masterRepair';
       longTaskStepRef.current = 1;
+      cancelRequestedRef.current = false;
+      jobDoneRef.current = false;
+      activeLongCancelRef.current = null;
+
+      const store = useAppStore.getState();
+      if (store.activeTaskLock?.source !== 'diagnostics') {
+        ownsLockRef.current = true;
+        store.setActiveTaskLock({
+          source: 'system',
+          labelKo: title,
+          labelEn: title,
+          detailKo: '장기 복구 진행 중 · 다른 작업이 제한됩니다',
+          detailEn: 'Long repair running · Other actions blocked',
+          progress: 0,
+          cancellable: false
+        });
+      }
 
       setLongTaskState({
         jobId,
@@ -88,7 +125,9 @@ export function useLongTaskRunner(lang: 'KO' | 'EN') {
             timeoutMs,
             onEvent: (ev) => {
               if (ev.type === 'done') {
+                jobDoneRef.current = true;
                 activeLongCancelRef.current = null;
+                releaseGlobalLock();
                 setLongTaskState((prev) =>
                   prev && prev.jobId === jobId
                     ? {
@@ -128,7 +167,16 @@ export function useLongTaskRunner(lang: 'KO' | 'EN') {
                     currentStep: longTaskStepRef.current
                   });
                   if (pct !== null) {
-                    nextPercent = prev.percent !== null ? Math.max(prev.percent, pct) : pct;
+                    nextPercent = nextPercent !== null ? Math.max(nextPercent, pct) : pct;
+                  }
+                }
+                if (ownsLockRef.current && nextPercent !== prev.percent) {
+                  const cur = useAppStore.getState();
+                  if (cur.activeTaskLock?.source === 'system') {
+                    cur.setActiveTaskLock({
+                      ...cur.activeTaskLock,
+                      progress: nextPercent
+                    });
                   }
                 }
                 return {
@@ -142,19 +190,40 @@ export function useLongTaskRunner(lang: 'KO' | 'EN') {
             }
           })
           .then((handle) => {
+            if (jobDoneRef.current) {
+              activeLongCancelRef.current = null;
+              return;
+            }
             activeLongCancelRef.current = handle.cancel;
+            if (cancelRequestedRef.current) {
+              void handle.cancel();
+            }
           })
           .catch((streamErr) => {
+            jobDoneRef.current = true;
             activeLongCancelRef.current = null;
+            releaseGlobalLock();
+            const errMsg = streamErr instanceof Error ? streamErr.message : String(streamErr);
+            setLongTaskState((prev) =>
+              prev && prev.jobId === jobId
+                ? {
+                    ...prev,
+                    phase: 'error',
+                    elapsedMs: Date.now() - startedAt,
+                    exitCode: -1,
+                    errorMessage: errMsg
+                  }
+                : prev
+            );
             resolveDone({
               success: false,
-              error: streamErr instanceof Error ? streamErr.message : String(streamErr),
+              error: errMsg,
               exitCode: -1
             });
           });
       });
     },
-    [lang]
+    [lang, releaseGlobalLock]
   );
 
   return {

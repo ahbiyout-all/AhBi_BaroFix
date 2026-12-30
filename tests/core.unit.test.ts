@@ -348,6 +348,10 @@ import {
   testReportServerEndpoint,
   validateServerHost
 } from '@/services/reportServerService';
+import {
+  buildExternalToolLaunchSpec,
+  normalizeOfflineDrive
+} from '@/services/externalRunnerService';
 
 const ROOT_DIR = process.cwd();
 
@@ -9442,11 +9446,140 @@ describe('TS-78: v0.65.0 Long-running streaming progress/cancel, history search 
   });
 });
 
+describe('TS-79: v0.65.1 audit bug fixes (inbox phone search, streaming encoding, global lock, cancel race)', () => {
+  it('TS-79-1: includes customerPhone in delivery server payload, main.js index/query, and filterInboxReports', () => {
+    const payload = buildDeliveryServerPayload(
+      {
+        shop: { shopName: '한빛컴퓨터', contactPhone: '02-111-2222', technicianName: '김기사' } as any,
+        order: {
+          certificateNo: 'DEL-2026-790',
+          orderNo: 'ORD-790',
+          customerName: '홍길동',
+          customerPhone: '010-2222-3333',
+          inspectionDate: '2026-12-30'
+        } as any,
+        specs: { cpuModel: 'i5-13400', storageSummary: 'NVMe 1TB' } as any,
+        checklist: [],
+        verdict: { verdict: 'pass', passCount: 1, failCount: 0, pendingCount: 0 } as any
+      },
+      true
+    );
+    assert.equal(payload.customerPhone, '010-2222-3333');
 
+    const matches = filterInboxReports(
+      [
+        {
+          id: 'p1',
+          shard: '2026-12',
+          kind: 'delivery',
+          recordKey: 'delivery:DEL-2026-790',
+          revision: 1,
+          receivedAt: '2026-12-30T00:00:00Z',
+          sourceIp: '127.0.0.1',
+          title: '출고 검수서 DEL-2026-790',
+          customerName: '홍길동',
+          customerPhone: '010-2222-3333',
+          verdict: 'pass',
+          score: 95,
+          summaryLine: 'i5-13400 · 정상',
+          rawBytes: 100,
+          compressedBytes: 50
+        }
+      ],
+      '01022223333'
+    );
+    assert.equal(matches.length, 1);
 
+    const mainSrc = fs.readFileSync(path.join(ROOT_DIR, 'main.js'), 'utf8');
+    assert.ok(mainSrc.includes('customerPhone: sanitizeText('));
+    assert.ok(mainSrc.includes('const qDigits = q.replace(/\\D+/g, \'\');'));
+    assert.ok(mainSrc.includes('digitHay.includes(qDigits)'));
 
+    const inboxSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'tabs', 'ServerInboxTab.tsx'), 'utf8');
+    assert.ok(inboxSrc.includes('debouncedSearchQuery'));
+    assert.ok(inboxSrc.includes('loadSeqRef'));
+    assert.ok(inboxSrc.includes('displayTotal'));
+  });
 
+  it('TS-79-2: hardens Tauri/Electron/PowerShell streaming decoding and IPC failure cleanup', () => {
+    const rustSrc = fs.readFileSync(path.join(ROOT_DIR, 'src-tauri', 'src', 'lib.rs'), 'utf8');
+    assert.ok(!rustSrc.includes('reader.lines().map_while(Result::ok)'));
+    assert.ok(rustSrc.includes('fn stream_child_pipe'));
+    assert.ok(rustSrc.includes('decode_windows_output(raw)'));
 
+    const mainSrc = fs.readFileSync(path.join(ROOT_DIR, 'main.js'), 'utf8');
+    assert.ok(mainSrc.includes("require('string_decoder')"));
+    assert.ok(mainSrc.includes('createStreamDecoder'));
+    assert.ok(mainSrc.includes('combined.length & ~1'));
 
+    const psSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'longTaskProgressService.ts'), 'utf8');
+    assert.ok(psSrc.includes('$read -band (-bnot 1)'));
+    assert.ok(psSrc.includes('System.Text.UTF8Encoding($false, $true)'));
+    assert.ok(psSrc.includes('[System.Text.Encoding]::Default.GetString'));
 
+    const sysApiSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'systemApi.ts'), 'utf8');
+    const startIdx = sysApiSrc.indexOf('window.electron.startLongPowerShell(');
+    assert.ok(startIdx > 0);
+    const aroundStart = sysApiSrc.slice(Math.max(0, startIdx - 80), startIdx + 360);
+    assert.ok(aroundStart.includes('try {'));
+    assert.ok(aroundStart.includes('} catch (err) {'));
+    assert.ok(aroundStart.includes('finishOnce('));
+  });
+
+  it('TS-79-3: manages global activeTaskLock, monotonic percent, and cancel races in useLongTaskRunner', () => {
+    const hookSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'hooks', 'useLongTaskRunner.ts'), 'utf8');
+    assert.ok(hookSrc.includes('setActiveTaskLock('));
+    assert.ok(hookSrc.includes('releaseGlobalLock'));
+    assert.ok(hookSrc.includes('cancelRequestedRef'));
+    assert.ok(hookSrc.includes('jobDoneRef'));
+    assert.ok(hookSrc.includes('nextPercent = nextPercent !== null ? Math.max(nextPercent, pct) : pct;'));
+    assert.ok(!hookSrc.includes('nextPercent = prev.percent !== null ? Math.max(prev.percent, pct) : pct;'));
+  });
+});
+
+describe('TS-80: Header external SFC & DISM CMD runner quick-launch buttons', () => {
+  it('TS-80-1: builds online/offline Sysnative CMD launcher scripts with drive sanitization', () => {
+    assert.equal(normalizeOfflineDrive('d'), 'D:');
+    assert.equal(normalizeOfflineDrive('D:\\'), 'D:');
+    assert.equal(normalizeOfflineDrive('D:; calc.exe'), undefined);
+
+    const onlineSfc = buildExternalToolLaunchSpec('sfc');
+    assert.equal(onlineSfc.mode, 'online');
+    assert.equal(onlineSfc.displayCommand, 'sfc /scannow');
+    assert.ok(onlineSfc.cmdArgumentString.startsWith('/k title '));
+    assert.ok(onlineSfc.powershellScript.includes('Sysnative\\cmd.exe'));
+    assert.ok(onlineSfc.powershellScript.includes('Start-Process -FilePath $cmdExe'));
+
+    const offlineSfc = buildExternalToolLaunchSpec('sfc', { offlineDrive: 'e:\\' });
+    assert.equal(offlineSfc.mode, 'offline');
+    assert.equal(offlineSfc.targetDrive, 'E:');
+    assert.equal(offlineSfc.displayCommand, 'sfc /SCANNOW /OFFBOOTDIR=E:\\ /OFFWINDIR=E:\\Windows');
+    assert.ok(offlineSfc.powershellScript.includes("Test-Path 'E:\\Windows'"));
+
+    const onlineDism = buildExternalToolLaunchSpec('dism');
+    assert.equal(onlineDism.displayCommand, 'dism /Online /Cleanup-Image /RestoreHealth');
+
+    const offlineDism = buildExternalToolLaunchSpec('dism', { offlineDrive: 'F:' });
+    assert.equal(
+      offlineDism.displayCommand,
+      'dism /Image:F:\\ /ScratchDir:F:\\Windows\\Temp /Cleanup-Image /RestoreHealth'
+    );
+    assert.ok(offlineDism.powershellScript.includes("New-Item -ItemType Directory -Path $scratchDir -Force"));
+  });
+
+  it('TS-80-2: wires launchExternalCommand into systemApi and EngineerMenuBar header buttons cleanly', async () => {
+    const sysApiSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'systemApi.ts'), 'utf8');
+    assert.ok(sysApiSrc.includes('launchExternalCommand:'));
+    assert.ok(sysApiSrc.includes('buildExternalToolLaunchSpec(tool, options)'));
+
+    const menuSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'EngineerMenuBar.tsx'), 'utf8');
+    assert.ok(menuSrc.includes('header-external-sfc-btn'));
+    assert.ok(menuSrc.includes('header-external-dism-btn'));
+    assert.ok(menuSrc.includes('handleLaunchExternalTool'));
+    assert.ok(menuSrc.includes('externalResetTimerRef'));
+    assert.ok(!menuSrc.includes('window.open'));
+    assert.ok(!menuSrc.includes('window.alert'));
+    assert.ok(!menuSrc.includes('window.confirm'));
+  });
+});
 

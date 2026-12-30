@@ -22,6 +22,7 @@ import { getPowerShellCommandForAction } from './powerShellCommands';
 import { WinpeDialog } from '@/lib/winpeDialog';
 import { logService } from './logService';
 import { useAppStore } from '@/store/useAppStore';
+import { buildExternalToolLaunchSpec, type ExternalRunnerTool } from './externalRunnerService';
 
 // Simple queue to prevent overlapping heavy executions
 let commandQueue: Promise<any> = Promise.resolve();
@@ -1191,12 +1192,21 @@ export const systemApi = {
         });
       }, effectiveTimeoutMs);
 
-      const started = await window.electron.startLongPowerShell({ jobId, command: script });
-      if (!started?.success) {
+      try {
+        const started = await window.electron.startLongPowerShell({ jobId, command: script });
+        if (!started?.success) {
+          finishOnce({
+            type: 'done',
+            success: false,
+            error: started?.error || 'Failed to start streaming PowerShell',
+            exitCode: -1
+          });
+        }
+      } catch (err) {
         finishOnce({
           type: 'done',
           success: false,
-          error: started?.error || 'Failed to start streaming PowerShell',
+          error: err instanceof Error ? err.message : String(err),
           exitCode: -1
         });
       }
@@ -3127,6 +3137,43 @@ export const systemApi = {
         window.open(safeUrl, '_blank', 'noopener,noreferrer');
       } catch (err) {}
     }
+  },
+
+  launchExternalCommand: async (
+    tool: ExternalRunnerTool,
+    options?: { offlineDrive?: string | null }
+  ): Promise<{
+    success: boolean;
+    previewOnly?: boolean;
+    displayCommand: string;
+    mode: 'online' | 'offline';
+    targetDrive?: string;
+    output?: string;
+    error?: string;
+  }> => {
+    const spec = buildExternalToolLaunchSpec(tool, options);
+    const hasNative = isTauri() || (typeof window !== 'undefined' && Boolean((window as any).electron));
+    if (!hasNative) {
+      logService.info(`[External Runner Preview] ${spec.displayCommand}`, spec.powershellScript);
+      return {
+        success: true,
+        previewOnly: true,
+        displayCommand: spec.displayCommand,
+        mode: spec.mode,
+        targetDrive: spec.targetDrive
+      };
+    }
+
+    const res = await systemApi._executePowerShell(spec.powershellScript, `external-cmd-${tool}`);
+    return {
+      success: Boolean(res?.success),
+      previewOnly: false,
+      displayCommand: spec.displayCommand,
+      mode: spec.mode,
+      targetDrive: spec.targetDrive,
+      output: res?.output,
+      error: res?.error
+    };
   },
 
   detectUpdateRuntime: async (): Promise<{

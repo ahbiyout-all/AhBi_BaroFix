@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::io::{BufRead, BufReader};
+use std::io::Read;
 use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
@@ -772,14 +772,82 @@ async fn run_long_ps_start(
             map.insert(safe_job_id.clone(), pid);
         }
 
+        fn stream_child_pipe<R: std::io::Read>(
+            mut reader: R,
+            skip_clixml: bool,
+            mut on_line: impl FnMut(String),
+        ) -> String {
+            let mut acc = Vec::<String>::new();
+            let mut buf = [0u8; 4096];
+            let mut pending = Vec::<u8>::new();
+            let mut utf16_mode: Option<bool> = None;
+
+            let flush_line = |raw: &[u8], acc: &mut Vec<String>, on_line: &mut dyn FnMut(String)| {
+                if raw.is_empty() {
+                    return;
+                }
+                let line = decode_windows_output(raw)
+                    .trim_end_matches(&['\r', '\n'][..])
+                    .to_string();
+                if line.is_empty() || (skip_clixml && line.contains("#< CLIXML")) {
+                    return;
+                }
+                acc.push(line.clone());
+                on_line(line);
+            };
+
+            loop {
+                match reader.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        let chunk = &buf[..n];
+                        if utf16_mode.is_none() {
+                            utf16_mode = Some(chunk.contains(&0));
+                        }
+                        pending.extend_from_slice(chunk);
+                        if utf16_mode == Some(true) {
+                            while pending.len() >= 2 {
+                                let mut newline_pos = None;
+                                let mut i = 0;
+                                while i + 1 < pending.len() {
+                                    if pending[i + 1] == 0 && (pending[i] == b'\n' || pending[i] == b'\r') {
+                                        newline_pos = Some(i);
+                                        break;
+                                    }
+                                    i += 2;
+                                }
+                                if let Some(pos) = newline_pos {
+                                    let line_bytes: Vec<u8> = pending.drain(..pos).collect();
+                                    let drain_n = if pending.len() >= 2 { 2 } else { pending.len() };
+                                    pending.drain(..drain_n);
+                                    flush_line(&line_bytes, &mut acc, &mut on_line);
+                                } else {
+                                    break;
+                                }
+                            }
+                        } else {
+                            while let Some(pos) = pending.iter().position(|&b| b == b'\n' || b == b'\r') {
+                                let line_bytes: Vec<u8> = pending.drain(..pos).collect();
+                                pending.drain(..1);
+                                flush_line(&line_bytes, &mut acc, &mut on_line);
+                            }
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(_) => break,
+                }
+            }
+            if !pending.is_empty() {
+                flush_line(&pending, &mut acc, &mut on_line);
+            }
+            acc.join("\n")
+        }
+
         let app_out = app.clone();
         let job_out = safe_job_id.clone();
         let stdout_handle = child.stdout.take().map(|out| {
             std::thread::spawn(move || {
-                let mut acc = Vec::<String>::new();
-                let reader = BufReader::new(out);
-                for line in reader.lines().map_while(Result::ok) {
-                    acc.push(line.clone());
+                stream_child_pipe(out, false, |line| {
                     let _ = app_out.emit("long-ps-event", LongPsEventPayload {
                         job_id: job_out.clone(),
                         event_type: "stdout".into(),
@@ -790,8 +858,7 @@ async fn run_long_ps_start(
                         exit_code: None,
                         cancelled: None,
                     });
-                }
-                acc.join("\n")
+                })
             })
         });
 
@@ -799,24 +866,18 @@ async fn run_long_ps_start(
         let job_err = safe_job_id.clone();
         let stderr_handle = child.stderr.take().map(|err| {
             std::thread::spawn(move || {
-                let mut acc = Vec::<String>::new();
-                let reader = BufReader::new(err);
-                for line in reader.lines().map_while(Result::ok) {
-                    if !line.contains("#< CLIXML") {
-                        acc.push(line.clone());
-                        let _ = app_err.emit("long-ps-event", LongPsEventPayload {
-                            job_id: job_err.clone(),
-                            event_type: "stderr".into(),
-                            chunk: Some(format!("{}\n", line)),
-                            success: None,
-                            output: None,
-                            error: None,
-                            exit_code: None,
-                            cancelled: None,
-                        });
-                    }
-                }
-                acc.join("\n")
+                stream_child_pipe(err, true, |line| {
+                    let _ = app_err.emit("long-ps-event", LongPsEventPayload {
+                        job_id: job_err.clone(),
+                        event_type: "stderr".into(),
+                        chunk: Some(format!("{}\n", line)),
+                        success: None,
+                        output: None,
+                        error: None,
+                        exit_code: None,
+                        cancelled: None,
+                    });
+                })
             })
         });
 

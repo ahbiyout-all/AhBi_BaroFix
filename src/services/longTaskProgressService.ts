@@ -185,9 +185,19 @@ try {
         $len = [int]$fs.Length
         if ($len -le 0) { return "" }
         $buf = New-Object byte[] $len
-        $null = $fs.Read($buf, 0, $len)
-        if ($buf -contains 0) { return [System.Text.Encoding]::Unicode.GetString($buf) }
-        return [System.Text.Encoding]::UTF8.GetString($buf)
+        $read = $fs.Read($buf, 0, $len)
+        if ($read -le 0) { return "" }
+        if ($buf -contains 0) {
+          $evenLen = $read -band (-bnot 1)
+          if ($evenLen -le 0) { return "" }
+          return [System.Text.Encoding]::Unicode.GetString($buf, 0, $evenLen)
+        }
+        try {
+          $strictUtf8 = New-Object System.Text.UTF8Encoding($false, $true)
+          return $strictUtf8.GetString($buf, 0, $read)
+        } catch {
+          return [System.Text.Encoding]::Default.GetString($buf, 0, $read)
+        }
       } finally { $fs.Dispose() }
     } catch { return "" }
   }

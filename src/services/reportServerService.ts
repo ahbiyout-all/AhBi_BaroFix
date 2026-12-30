@@ -31,6 +31,7 @@ export interface ServerReportSubmissionPayload {
   title: string;
   certificateNo?: string;
   customerName?: string;
+  customerPhone?: string;
   technicianName?: string;
   senderLabel?: string;
   verdict: string;
@@ -61,6 +62,7 @@ export interface ServerIndexEntry {
   title: string;
   certificateNo?: string;
   customerName?: string;
+  customerPhone?: string;
   technicianName?: string;
   hostname?: string;
   verdict: string;
@@ -287,6 +289,7 @@ export const buildDeliveryServerPayload = (
       : `Delivery Report ${certNo}${customer ? ` (${customer})` : ''}`,
     certificateNo: certNo,
     customerName: customer,
+    customerPhone: record.order.customerPhone || '',
     technicianName: record.shop.technicianName || '',
     senderLabel: senderLabel || record.shop.shopName || '',
     verdict: record.verdict.verdict,

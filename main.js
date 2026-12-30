@@ -8,6 +8,7 @@ const https = require('https');
 const os = require('os');
 const crypto = require('crypto');
 const zlib = require('zlib');
+const { StringDecoder } = require('string_decoder');
 
 // WinPE 호환성을 위한 필수 플래그 설정 (Sandbox 비활성화, GPU 가속 및 오디오, WebGL 끄기)
 app.commandLine.appendSwitch('no-sandbox');
@@ -905,20 +906,52 @@ ${command}
     } catch {}
   };
 
-  const decodeChunk = (buf) => {
+  const createStreamDecoder = () => {
+    let utf16Mode = null;
+    let oddByte = null;
+    const utf8Decoder = new StringDecoder('utf8');
+    return {
+      write(buf) {
+        if (!buf || !buf.length) return '';
+        if (utf16Mode === null) {
+          utf16Mode = buf.includes(0x00);
+        }
+        if (utf16Mode) {
+          const combined = oddByte ? Buffer.concat([oddByte, buf]) : buf;
+          const evenLen = combined.length & ~1;
+          oddByte = combined.length > evenLen ? combined.subarray(evenLen) : null;
+          return evenLen > 0 ? combined.subarray(0, evenLen).toString('utf16le') : '';
+        }
+        return utf8Decoder.write(buf);
+      },
+      end() {
+        if (utf16Mode) {
+          const tail = oddByte ? oddByte.toString('utf16le') : '';
+          oddByte = null;
+          return tail;
+        }
+        return utf8Decoder.end();
+      }
+    };
+  };
+
+  const stdoutDecoder = createStreamDecoder();
+  const stderrDecoder = createStreamDecoder();
+
+  const decodeFullBuffer = (buf) => {
     if (!buf || !buf.length) return '';
     return buf.includes(0x00) ? buf.toString('utf16le') : buf.toString('utf8');
   };
 
   ps.stdout.on('data', (data) => {
     jobState.stdoutChunks.push(data);
-    const chunk = decodeChunk(data);
+    const chunk = stdoutDecoder.write(data);
     if (chunk) sendEvent({ type: 'stdout', chunk });
   });
 
   ps.stderr.on('data', (data) => {
     jobState.stderrChunks.push(data);
-    const chunk = decodeChunk(data);
+    const chunk = stderrDecoder.write(data);
     if (chunk && !chunk.includes('#< CLIXML')) sendEvent({ type: 'stderr', chunk });
   });
 
@@ -928,10 +961,14 @@ ${command}
   };
 
   ps.on('close', (code) => {
+    const stdoutTail = stdoutDecoder.end();
+    if (stdoutTail) sendEvent({ type: 'stdout', chunk: stdoutTail });
+    const stderrTail = stderrDecoder.end();
+    if (stderrTail && !stderrTail.includes('#< CLIXML')) sendEvent({ type: 'stderr', chunk: stderrTail });
     const stdoutBuf = Buffer.concat(jobState.stdoutChunks);
     const stderrBuf = Buffer.concat(jobState.stderrChunks);
-    const stdout = decodeChunk(stdoutBuf);
-    const stderr = decodeChunk(stderrBuf);
+    const stdout = decodeFullBuffer(stdoutBuf);
+    const stderr = decodeFullBuffer(stderrBuf);
     const cleanStderr = stderr.replace(/#< CLIXML[\s\S]*$/, '').trim();
     const hasErrorMarker = stdout.includes('::ERROR::');
     const markerLine = hasErrorMarker
@@ -2634,6 +2671,11 @@ function ingestServerReport(body, sourceIp) {
     return { ok: false, status: 500, error: 'Failed to resolve storage path.' };
   }
 
+  const payloadObj = body.payload;
+  const orderObj = payloadObj && typeof payloadObj === 'object' && !Array.isArray(payloadObj) ? payloadObj.order : null;
+  const rawCustomerPhone =
+    body.customerPhone || (orderObj && typeof orderObj === 'object' ? orderObj.customerPhone : '') || '';
+
   const envelope = {
     schemaVersion: 2,
     id,
@@ -2647,6 +2689,7 @@ function ingestServerReport(body, sourceIp) {
     title: sanitizeText(body.title, 160),
     certificateNo: sanitizeText(body.certificateNo, 80),
     customerName: sanitizeText(body.customerName, 80),
+    customerPhone: sanitizeText(rawCustomerPhone, 40),
     technicianName: sanitizeText(body.technicianName, 80),
     hostname: sanitizeText(body.hostname, 80),
     verdict: sanitizeText(body.verdict, 24),
@@ -2672,6 +2715,7 @@ function ingestServerReport(body, sourceIp) {
     title: envelope.title,
     certificateNo: envelope.certificateNo,
     customerName: envelope.customerName,
+    customerPhone: envelope.customerPhone,
     technicianName: envelope.technicianName,
     hostname: envelope.hostname,
     verdict: envelope.verdict,
@@ -2744,6 +2788,7 @@ function queryReportIndex(entries, filter = {}) {
   const kind = String(filter.kind || 'all').toLowerCase();
   const verdict = String(filter.verdict || 'all').toLowerCase();
   const q = String(filter.q || '').trim().toLowerCase();
+  const qDigits = q.replace(/\D+/g, '');
   const page = Math.max(1, Number(filter.page) || 1);
   const pageSize = Math.min(200, Math.max(1, Number(filter.pageSize) || 25));
 
@@ -2755,6 +2800,7 @@ function queryReportIndex(entries, filter = {}) {
         item.title,
         item.certificateNo,
         item.customerName,
+        item.customerPhone,
         item.technicianName,
         item.hostname,
         item.senderLabel,
@@ -2763,7 +2809,18 @@ function queryReportIndex(entries, filter = {}) {
       ]
         .join(' ')
         .toLowerCase();
-      if (!hay.includes(q)) return false;
+      if (!hay.includes(q)) {
+        if (qDigits.length < 3) return false;
+        const digitHay = [
+          item.customerPhone,
+          item.certificateNo,
+          item.summaryLine,
+          item.title
+        ]
+          .map((v) => String(v || '').replace(/\D+/g, ''))
+          .join(' ');
+        if (!digitHay.includes(qDigits)) return false;
+      }
     }
     return true;
   });

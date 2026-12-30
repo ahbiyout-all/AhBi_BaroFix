@@ -447,4 +447,12 @@
 - **TS-78-3 (고객명/정규화 전화번호/문서번호 검색 및 원클릭 재인쇄)**: `normalizeSearchDigits`, `filterDeliveryHistory`, `filterInboxReports` 매칭 정확도와 `DeliveryReportTab`(`delivery-history-search-input`, `delivery-history-reprint-btn`, `printHtmlViaHiddenIframe`) 및 `ServerInboxTab`(`inbox-search-clear-btn`) 연동을 검증한다.
 - **TS-78-4 (핵심 모듈 분할 및 재내보내기 호환성)**: `scanDurationEstimator.ts` 재내보내기 동일성, `DiagnosticStatusStrips.tsx` 분리 존재 및 `AutoDiagnosticsPanel.tsx < 3150`줄 유지를 검증한다.
 
+### TS-79. `v0.65.1` 점검 결함 수정 (수신함 전화번호 검색, 스트리밍 인코딩, 전역 잠금·취소 레이스)
+- **TS-79-1 (수신함 `customerPhone` 서버 검색 · 디바운스 · 건수 정합성)**: `buildDeliveryServerPayload` 및 `main.js`(`ingestServerReport`, `queryReportIndex`)의 `customerPhone` 저장·숫자 정규화 검색, `filterInboxReports`, `ServerInboxTab`의 `debouncedSearchQuery`/`loadSeqRef`/`displayTotal`을 검증한다.
+- **TS-79-2 (Tauri/Electron/PowerShell 스트리밍 인코딩 및 IPC 누수 방지)**: `src-tauri/src/lib.rs` `stream_child_pipe`, `main.js` `StringDecoder`/짝수 바이트 정렬, `longTaskProgressService.ts` 엄격 UTF-8→ANSI(CP949) 폴백, `systemApi.ts` `startLongPowerShell` `try/catch` 정리 경로를 검증한다.
+- **TS-79-3 (장기 복구 전역 잠금 · 진행률 단조 증가 · 취소 레이스 방지)**: `useLongTaskRunner.ts`의 `activeTaskLock` 획득/해제, `nextPercent` 기반 단조 증가 및 `cancelRequestedRef`/`jobDoneRef` 보호를 검증한다.
+
+### TS-80. `v0.66.0` 상단 헤더 외부 SFC · DISM CMD 실행기 버튼
+- **TS-80-1 (온라인/오프라인 `Sysnative\cmd.exe` 실행 스펙 및 드라이브 검증)**: `normalizeOfflineDrive` 검증과 `buildExternalToolLaunchSpec`이 온라인(`sfc /scannow`, `dism /Online /Cleanup-Image /RestoreHealth`) 및 오프라인 드라이브(`/OFFBOOTDIR`·`/Image:`·`ScratchDir`) 스크립트를 정확히 생성하는지 검증한다.
+- **TS-80-2 (`systemApi.launchExternalCommand` 및 `EngineerMenuBar` 버튼 연동)**: `header-external-sfc-btn`·`header-external-dism-btn`, 타이머 정리(`externalResetTimerRef`), 그리고 `window.(open|alert|confirm)` 미사용을 검증한다.
 

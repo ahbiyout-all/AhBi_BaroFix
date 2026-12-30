@@ -241,6 +241,7 @@ const ServerInboxTab: React.FC<ServerInboxTabProps> = ({ lang, isLight, isInstal
   const [totalPages, setTotalPages] = React.useState(1);
   const [kindFilter, setKindFilter] = React.useState<'all' | 'delivery' | 'diagnostic'>('all');
   const [searchQuery, setSearchQuery] = React.useState('');
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = React.useState('');
   const [isLoading, setIsLoading] = React.useState(false);
   const [isTogglingServer, setIsTogglingServer] = React.useState(false);
   const [busyItemId, setBusyItemId] = React.useState<string | null>(null);
@@ -263,6 +264,7 @@ const ServerInboxTab: React.FC<ServerInboxTabProps> = ({ lang, isLight, isInstal
 
   const noticeTimerRef = React.useRef<number | null>(null);
   const deleteConfirmTimerRef = React.useRef<number | null>(null);
+  const loadSeqRef = React.useRef(0);
   const mountedRef = React.useRef(true);
 
   const flashNotice = React.useCallback((type: 'ok' | 'err', text: string) => {
@@ -311,18 +313,31 @@ const ServerInboxTab: React.FC<ServerInboxTabProps> = ({ lang, isLight, isInstal
     }
   }, []);
 
+  React.useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setDebouncedSearchQuery('');
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedSearchQuery(trimmed);
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
+
   const loadReports = React.useCallback(
     async (opts?: { silent?: boolean; targetPage?: number }) => {
       if (!isInstalledEdition) return;
+      const seq = ++loadSeqRef.current;
       if (!opts?.silent && mountedRef.current) setIsLoading(true);
       try {
         const res = await systemApi.listServerReports({
           kind: kindFilter,
-          q: searchQuery.trim() || undefined,
+          q: debouncedSearchQuery || undefined,
           page: opts?.targetPage ?? page,
           pageSize: 20
         });
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || seq !== loadSeqRef.current) return;
         if (res?.success) {
           setItems(Array.isArray(res.items) ? res.items : []);
           setTotal(typeof res.total === 'number' ? res.total : 0);
@@ -330,16 +345,18 @@ const ServerInboxTab: React.FC<ServerInboxTabProps> = ({ lang, isLight, isInstal
           setTotalPages(typeof res.totalPages === 'number' ? res.totalPages : 1);
         }
       } finally {
-        if (!opts?.silent && mountedRef.current) setIsLoading(false);
+        if (!opts?.silent && mountedRef.current && seq === loadSeqRef.current) setIsLoading(false);
       }
     },
-    [isInstalledEdition, kindFilter, searchQuery, page]
+    [isInstalledEdition, kindFilter, debouncedSearchQuery, page]
   );
 
   const visibleItems = React.useMemo(
     () => filterInboxReports(items, searchQuery),
     [items, searchQuery]
   );
+  const displayTotal =
+    searchQuery.trim() && visibleItems.length !== items.length ? visibleItems.length : total;
 
   React.useEffect(() => {
     void loadStatus();
@@ -829,7 +846,7 @@ const ServerInboxTab: React.FC<ServerInboxTabProps> = ({ lang, isLight, isInstal
                 </button>
               ))}
               <span className={`ml-2 text-xs font-mono tabular-nums ${subTextClass}`}>
-                {isKo ? `총 ${total}건` : `${total} total`}
+                {isKo ? `총 ${displayTotal}건` : `${displayTotal} total`}
               </span>
             </div>
           </div>

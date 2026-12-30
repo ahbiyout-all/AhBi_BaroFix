@@ -81,15 +81,21 @@ export const filterInboxReports = (
   const queryDigits = normalizeSearchDigits(queryLower);
 
   return entries.filter((entry) =>
-    matchesNormalizedField(queryLower, queryDigits, [
-      entry.title,
-      entry.certificateNo,
-      entry.customerName,
-      entry.summaryLine,
-      entry.senderLabel,
-      entry.hostname,
-      entry.sourceIp,
-      entry.receivedAt
-    ])
+    matchesNormalizedField(
+      queryLower,
+      queryDigits,
+      [
+        entry.title,
+        entry.certificateNo,
+        entry.customerName,
+        entry.customerPhone,
+        entry.summaryLine,
+        entry.senderLabel,
+        entry.hostname,
+        entry.sourceIp,
+        entry.receivedAt
+      ],
+      [entry.customerPhone]
+    )
   );
 };

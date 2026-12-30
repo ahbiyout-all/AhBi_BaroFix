@@ -21,8 +21,10 @@ import {
   ShieldCheck,
   Loader2,
   CheckCircle2,
-  AlertTriangle
+  AlertTriangle,
+  Terminal
 } from 'lucide-react';
+import type { ExternalRunnerTool } from '@/services/externalRunnerService';
 
 interface EngineerMenuBarProps {
   lang: 'KO' | 'EN';
@@ -59,12 +61,19 @@ export const EngineerMenuBar: React.FC<EngineerMenuBarProps> = ({
     gitHubUpdaterService.getUpdateSnapshot()
   );
   const [restoreState, setRestoreState] = useState<'idle' | 'creating' | 'success' | 'error'>('idle');
+  const [externalRunnerState, setExternalRunnerState] = useState<{
+    sfc: 'idle' | 'launching' | 'launched' | 'error';
+    dism: 'idle' | 'launching' | 'launched' | 'error';
+  }>({ sfc: 'idle', dism: 'idle' });
   const restoreBusyRef = useRef(false);
+  const externalBusyRef = useRef<Record<ExternalRunnerTool, boolean>>({ sfc: false, dism: false });
   const mountedRef = useRef(true);
   const restoreResetTimerRef = useRef<number | null>(null);
+  const externalResetTimerRef = useRef<Record<ExternalRunnerTool, number | null>>({ sfc: null, dism: null });
 
   const runtimeCtx = getRuntimeScanContext(targetDrive);
   const isRestoreUnavailable = runtimeCtx.isWinPE || runtimeCtx.isOfflineTarget;
+  const isExternalToolUnavailable = runtimeCtx.isWinPE && !runtimeCtx.isOfflineTarget;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -74,6 +83,13 @@ export const EngineerMenuBar: React.FC<EngineerMenuBarProps> = ({
         window.clearTimeout(restoreResetTimerRef.current);
         restoreResetTimerRef.current = null;
       }
+      (['sfc', 'dism'] as const).forEach((tool) => {
+        const timerId = externalResetTimerRef.current[tool];
+        if (timerId !== null) {
+          window.clearTimeout(timerId);
+          externalResetTimerRef.current[tool] = null;
+        }
+      });
     };
   }, []);
 
@@ -90,6 +106,108 @@ export const EngineerMenuBar: React.FC<EngineerMenuBarProps> = ({
       if (mountedRef.current) setRestoreState('idle');
       restoreResetTimerRef.current = null;
     }, 4500);
+  };
+
+  const scheduleExternalReset = (tool: ExternalRunnerTool) => {
+    const prevTimer = externalResetTimerRef.current[tool];
+    if (prevTimer !== null) {
+      window.clearTimeout(prevTimer);
+    }
+    externalResetTimerRef.current[tool] = window.setTimeout(() => {
+      if (mountedRef.current) {
+        setExternalRunnerState((prev) => ({ ...prev, [tool]: 'idle' }));
+      }
+      externalResetTimerRef.current[tool] = null;
+    }, 4000);
+  };
+
+  const handleLaunchExternalTool = async (tool: ExternalRunnerTool) => {
+    if (externalBusyRef.current[tool] || isActionLocked || isExternalToolUnavailable) {
+      return;
+    }
+    externalBusyRef.current[tool] = true;
+    if (mountedRef.current) {
+      setExternalRunnerState((prev) => ({ ...prev, [tool]: 'launching' }));
+    }
+    const isKoMode = lang === 'KO';
+    const toolLabel = tool === 'sfc' ? 'SFC' : 'DISM';
+    const offlineDrive = runtimeCtx.isOfflineTarget ? runtimeCtx.targetDrive : undefined;
+
+    try {
+      const res = await systemApi.launchExternalCommand(tool, { offlineDrive });
+      if (res.success) {
+        if (mountedRef.current) {
+          setExternalRunnerState((prev) => ({ ...prev, [tool]: 'launched' }));
+        }
+        if (res.previewOnly) {
+          addLog?.(
+            isKoMode
+              ? `[외부 실행기 미리보기] ${toolLabel}: ${res.displayCommand}`
+              : `[External Runner Preview] ${toolLabel}: ${res.displayCommand}`,
+            'info'
+          );
+          setStatusBanner({
+            id: `ext-${tool}-${Date.now()}`,
+            fixKey: tool,
+            title: isKoMode ? `외부 ${toolLabel} 명령어 미리보기` : `External ${toolLabel} Preview`,
+            message: isKoMode
+              ? `웹 프리뷰에서는 외부 CMD 창을 띄울 수 없습니다. 실행 명령: ${res.displayCommand}`
+              : `External CMD window is available in Windows app mode. Command: ${res.displayCommand}`,
+            type: 'warning',
+            timestamp: new Date().toLocaleTimeString()
+          });
+        } else {
+          addLog?.(
+            isKoMode
+              ? `[외부 실행기] CMD 창에서 ${toolLabel} 시작됨: ${res.displayCommand}`
+              : `[External Runner] Launched ${toolLabel} in CMD: ${res.displayCommand}`,
+            'command'
+          );
+          setStatusBanner({
+            id: `ext-${tool}-${Date.now()}`,
+            fixKey: tool,
+            title: isKoMode ? `외부 ${toolLabel} 실행기 시작됨` : `External ${toolLabel} Launched`,
+            message: isKoMode
+              ? `별도 CMD 창에서 '${res.displayCommand}' 실행을 시작했습니다. 콘솔 창에서 진행률을 확인하세요.`
+              : `Started '${res.displayCommand}' in an external Command Prompt window.`,
+            type: 'success',
+            timestamp: new Date().toLocaleTimeString()
+          });
+        }
+      } else {
+        if (mountedRef.current) {
+          setExternalRunnerState((prev) => ({ ...prev, [tool]: 'error' }));
+        }
+        const errMsg = res.error || (isKoMode ? `외부 ${toolLabel} 실행에 실패했습니다.` : `Failed to launch external ${toolLabel}.`);
+        addLog?.(errMsg, 'error');
+        setStatusBanner({
+          id: `ext-${tool}-err-${Date.now()}`,
+          fixKey: tool,
+          title: isKoMode ? `외부 ${toolLabel} 실행 실패` : `External ${toolLabel} Failed`,
+          message: errMsg,
+          type: 'error',
+          timestamp: new Date().toLocaleTimeString()
+        });
+      }
+      scheduleExternalReset(tool);
+    } catch (err) {
+      if (mountedRef.current) {
+        setExternalRunnerState((prev) => ({ ...prev, [tool]: 'error' }));
+      }
+      const errText = err instanceof Error ? err.message : String(err || '');
+      addLog?.(errText, 'error');
+      setStatusBanner({
+        id: `ext-${tool}-err-${Date.now()}`,
+        fixKey: tool,
+        title: isKoMode ? `외부 ${toolLabel} 실행 오류` : `External ${toolLabel} Error`,
+        message: errText || (isKoMode ? '외부 명령 창을 열지 못했습니다.' : 'Could not open external CMD window.'),
+        type: 'error',
+        timestamp: new Date().toLocaleTimeString()
+      });
+      scheduleExternalReset(tool);
+    } finally {
+      externalBusyRef.current[tool] = false;
+    }
   };
 
   const handleCreateRestorePoint = async () => {
@@ -319,6 +437,86 @@ export const EngineerMenuBar: React.FC<EngineerMenuBarProps> = ({
           >
             <ZoomIn className="w-3.5 h-3.5" />
           </button>
+        </div>
+
+        {/* External SFC & DISM Command Runner Quick Buttons */}
+        <div
+          className={`flex items-center p-0.5 border rounded-lg ${
+            isLight ? 'border-slate-300 bg-white' : 'border-slate-700/80 bg-slate-900/70'
+          }`}
+          role="group"
+          aria-label={isKo ? '외부 SFC·DISM 명령어 실행기' : 'External SFC & DISM Runners'}
+        >
+          {(['sfc', 'dism'] as const).map((tool) => {
+            const toolState = externalRunnerState[tool];
+            const isSfc = tool === 'sfc';
+            const labelText = isSfc
+              ? isKo
+                ? '외부 SFC'
+                : 'Ext SFC'
+              : isKo
+              ? '외부 DISM'
+              : 'Ext DISM';
+            const targetHint = runtimeCtx.isOfflineTarget
+              ? `${runtimeCtx.targetDrive} 오프라인`
+              : isSfc
+              ? 'sfc /scannow'
+              : 'dism /RestoreHealth';
+            return (
+              <button
+                key={tool}
+                type="button"
+                onClick={() => void handleLaunchExternalTool(tool)}
+                disabled={isActionLocked || toolState === 'launching' || isExternalToolUnavailable}
+                data-testid={isSfc ? 'header-external-sfc-btn' : 'header-external-dism-btn'}
+                aria-busy={toolState === 'launching'}
+                aria-label={
+                  isKo
+                    ? `외부 CMD 창에서 ${isSfc ? 'SFC' : 'DISM'} 실행`
+                    : `Run ${isSfc ? 'SFC' : 'DISM'} in external CMD`
+                }
+                title={
+                  isExternalToolUnavailable
+                    ? isKo
+                      ? 'WinPE 환경에서는 복구 대상 드라이브를 먼저 선택한 뒤 실행하세요'
+                      : 'Select an offline Windows target drive in WinPE first'
+                    : isActionLocked
+                    ? isKo
+                      ? '다른 시스템 작업이 진행 중입니다'
+                      : 'Wait for active task to finish'
+                    : isKo
+                    ? `외부 명령 프롬프트(CMD) 창을 열어 ${targetHint} 즉시 실행`
+                    : `Open an external CMD window running ${targetHint}`
+                }
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${
+                  toolState === 'launched'
+                    ? isLight
+                      ? 'bg-emerald-50 text-emerald-700'
+                      : 'bg-emerald-500/20 text-emerald-300'
+                    : toolState === 'error'
+                    ? isLight
+                      ? 'bg-rose-50 text-rose-700'
+                      : 'bg-rose-500/20 text-rose-300'
+                    : isLight
+                    ? 'text-slate-700 hover:bg-slate-100'
+                    : 'text-slate-200 hover:bg-slate-800'
+                }`}
+              >
+                {toolState === 'launching' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-400 shrink-0" />
+                ) : toolState === 'launched' ? (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                ) : toolState === 'error' ? (
+                  <AlertTriangle className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+                ) : (
+                  <Terminal
+                    className={`w-3.5 h-3.5 shrink-0 ${isSfc ? 'text-cyan-500' : 'text-violet-400'}`}
+                  />
+                )}
+                <span>{labelText}</span>
+              </button>
+            );
+          })}
         </div>
 
         {/* Windows System Restore Point Quick Create Button */}

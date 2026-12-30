@@ -1,3 +1,47 @@
+# 🛠 AhBi_BaroFix v0.66.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.66.0 (Header Quick-Launch External SFC & DISM Command Runners)
+- **배포일**: 2026년 12월 30일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 상단 헤더 바로가기 `외부 SFC` · `외부 DISM` 명령어 실행기 버튼 신설 (`EngineerMenuBar.tsx`, `externalRunnerService.ts`, `systemApi.ts`)
+- 상단 헤더(`EngineerMenuBar`)에 원클릭 **`외부 SFC`**, **`외부 DISM`** 버튼을 추가해 별도 64비트 Windows 명령 프롬프트(`Sysnative\cmd.exe /k`) 창에서 즉시 실행할 수 있습니다.
+- 온라인 환경에서는 `sfc /scannow` · `dism /Online /Cleanup-Image /RestoreHealth`를 실행하고, WinPE·오프라인 대상 드라이브 선택 시에는 `/OFFBOOTDIR`·`/OFFWINDIR` · `/Image:`·`/ScratchDir:` 인자를 자동 적용합니다.
+- 비관리자 제한 모드에서도 `RunAs` 권한 상승으로 연결하고, 웹 프리뷰에서는 실행 예정 명령 안내 배너를 표시합니다.
+
+### 2. 회귀 단위 테스트 및 버전 동기화 (`tests/core.unit.test.ts`, `docs/*`)
+- `TS-80` 스위트(총 80개 스위트 · 211종 테스트)를 추가하고 전 프로젝트 버전을 `v0.66.0`으로 동기화했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.65.1 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.65.1 (Audit Hardening: Inbox Phone Search, CP949/UTF-8 Streaming, Global Task Lock & Cancel Races)
+- **배포일**: 2026년 12월 30일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 수신함 전화번호(하이픈 제외) 서버 검색 및 디바운스·경쟁 상태 보호 (`reportServerService.ts`, `deliveryHistorySearch.ts`, `main.js`, `ServerInboxTab.tsx`)
+- `buildDeliveryServerPayload`와 `main.js`(`ingestServerReport`)에 `customerPhone` 메타데이터를 저장하고, `queryReportIndex`에서 숫자 정규화 검색(`01012345678` ↔ `010-1234-5678`)을 지원합니다.
+- `ServerInboxTab`에 220ms 검색 디바운스, 요청 순서 보호(`loadSeqRef`), 로컬 필터 반영 총 건수(`displayTotal`)를 적용했습니다.
+
+### 2. Tauri·Electron·PowerShell 실시간 스트리밍 인코딩 하드닝 및 누수 방지 (`src-tauri/src/lib.rs`, `main.js`, `longTaskProgressService.ts`, `systemApi.ts`)
+- Tauri `run_long_ps_start`를 바이트 기반 스트리밍(`stream_child_pipe` + `decode_windows_output`)으로 교체해 한국어 Windows CP949/UTF-16LE 출력에서도 루프가 중단되지 않도록 수정했습니다.
+- Electron `main.js`에 `StringDecoder('utf8')`와 UTF-16LE 짝수 바이트 정렬 버퍼를 적용하고, PowerShell `Read-SharedChunk`에 UTF-16LE 짝수 정렬 및 엄격한 UTF-8 실패 시 시스템 ANSI(CP949) 폴백을 추가했습니다.
+- `systemApi.ts`의 Electron `startLongPowerShell` 호출을 `try/catch`로 감싸 IPC 실패 시 리스너·타임아웃 타이머가 누수되지 않도록 보완했습니다.
+
+### 3. 장기 복구 전역 실행 잠금·진행률 역행 방지·빠른 취소 레이스 해소 (`useLongTaskRunner.ts`)
+- SFC·DISM·마스터 복구 실행 중 `activeTaskLock`을 획득해 상단 진행 바 표시 및 중복 작업 차단을 보장하고, 종료/오류/언마운트 시 안전하게 해제합니다.
+- 다중 줄 청크 처리 시 `prev.percent` 대신 `nextPercent`와 비교해 진행률 역행을 막고, `cancelRequestedRef`/`jobDoneRef`로 시작 직후 취소와 완료 후 오래된 핸들 잔류를 방지합니다.
+
+### 4. 회귀 단위 테스트 및 버전 동기화 (`tests/core.unit.test.ts`, `docs/*`)
+- 위 7건 결함을 검증하는 `TS-79`(총 79개 스위트 · 209종 테스트)를 추가하고 전 프로젝트 버전을 `v0.65.1`로 동기화했습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.65.0 (MINOR) 노트 (Patch Notes)
 
 ## 📅 패치 개요
