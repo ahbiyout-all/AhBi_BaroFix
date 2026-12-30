@@ -82,17 +82,23 @@ export const CustomPrintTemplateModal: React.FC<CustomPrintTemplateModalProps> =
   const [isExtractingSerials, setIsExtractingSerials] = React.useState(false);
   const [notice, setNotice] = React.useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
+  const mountedRef = React.useRef(true);
   const noticeTimerRef = React.useRef<number | null>(null);
   const resetTimerRef = React.useRef<number | null>(null);
 
   const flashNotice = React.useCallback((type: 'ok' | 'err', text: string) => {
+    if (!mountedRef.current) return;
     setNotice({ type, text });
     if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
-    noticeTimerRef.current = window.setTimeout(() => setNotice(null), 3500);
+    noticeTimerRef.current = window.setTimeout(() => {
+      if (mountedRef.current) setNotice(null);
+    }, 3500);
   }, []);
 
   React.useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
       if (resetTimerRef.current) window.clearTimeout(resetTimerRef.current);
     };
@@ -226,6 +232,7 @@ export const CustomPrintTemplateModal: React.FC<CustomPrintTemplateModalProps> =
     setIsExtractingSerials(true);
     try {
       const res = await extractHardwarePartSerials(targetDrive, isKo);
+      if (!mountedRef.current) return;
       if (res.parts.length === 0) {
         flashNotice('err', isKo ? '부품 시리얼을 추출하지 못했습니다. 수동으로 입력해 주세요.' : 'Could not extract part serials.');
         return;
@@ -247,9 +254,10 @@ export const CustomPrintTemplateModal: React.FC<CustomPrintTemplateModalProps> =
           : `Extracted ${res.parts.length} hardware part(s) (${foundSerialCount} with S/N).`
       );
     } catch {
+      if (!mountedRef.current) return;
       flashNotice('err', isKo ? '하드웨어 시리얼 추출 중 오류가 발생했습니다.' : 'Hardware serial extraction failed.');
     } finally {
-      setIsExtractingSerials(false);
+      if (mountedRef.current) setIsExtractingSerials(false);
     }
   };
 
@@ -275,16 +283,21 @@ export const CustomPrintTemplateModal: React.FC<CustomPrintTemplateModalProps> =
     if (isExportingPdf) return;
     setIsExportingPdf(true);
     try {
-      const filename = buildCustomPrintPdfFilename(previewDocType, draft, isKo, seedOverrides);
+      const filename = buildCustomPrintPdfFilename(previewDocType, draft, isKo, {
+        ...seedOverrides,
+        customerName: draft.customerName,
+        customerPhone: draft.customerPhone,
+        pcTag: draft.pcTag
+      });
       const res = await systemApi.exportHtmlToPdf(filename, previewHtml);
-      if (res?.canceled) return;
+      if (!mountedRef.current || res?.canceled) return;
       if (res?.success) {
         flashNotice('ok', isKo ? 'PDF 파일로 저장했습니다.' : 'Saved as PDF.');
       } else {
         flashNotice('err', res?.error || (isKo ? 'PDF 저장에 실패했습니다.' : 'Failed to save PDF.'));
       }
     } finally {
-      setIsExportingPdf(false);
+      if (mountedRef.current) setIsExportingPdf(false);
     }
   };
 

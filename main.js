@@ -2428,6 +2428,9 @@ function ingestServerReport(body, sourceIp) {
   if (!REPORT_ALLOWED_KINDS.has(kind)) {
     return { ok: false, status: 400, error: 'Unsupported report kind.' };
   }
+  if (!body.payload || typeof body.payload !== 'object' || Array.isArray(body.payload)) {
+    return { ok: false, status: 400, error: 'Report payload must be a JSON object.' };
+  }
   const rawJson = JSON.stringify(body);
   const rawByteSize = Buffer.byteLength(rawJson, 'utf8');
   if (rawByteSize > REPORT_SERVER_MAX_BODY_BYTES) {

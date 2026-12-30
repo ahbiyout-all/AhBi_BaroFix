@@ -1,3 +1,28 @@
+# 🛠 AhBi_BaroFix v0.61.2 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.61.2 (Deep Audit Fixes, Delivery Header Cleanup, Inbox Boundary Validation & Regression Sync)
+- **배포일**: 2026년 12월 29일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 출고 검수서 상단 워크플로우 정리 및 진단 반영 시 시리얼 보존 (`DeliveryReportTab.tsx`)
+- 출고 검수서 상단 헤더를 **제목·이력 제어 영역**과 **문서 작성/출력/양식·규칙/서버 전송 3영역 그룹 툴바**의 2단 구조로 정돈해 작은 창에서도 버튼 겹침 없이 직관적으로 작업할 수 있도록 개선했습니다.
+- **최근 진단 불러오기(`applyReport`)** 실행 시 기존에 자동 추출하거나 입력해 둔 메인보드 시리얼(`boardSerial`)이 초기화되지 않고 함께 유지되도록 보완했습니다.
+
+### 2. 수신 서버 입력 경계 · 수신함 이미지 폴백 · 모달 PDF 파일명·언마운트 가드 보강 (`main.js`, `ServerInboxTab.tsx`, `CustomPrintTemplateModal.tsx`)
+- `main.js`의 `ingestServerReport`에서 누락·null·배열·비객체 `body.payload`를 크기 계산 및 압축 저장 전에 HTTP `400`으로 사전 거부하도록 입력 경계를 강화했습니다.
+- `ServerInboxTab`의 `buildPrintableDocument`에서 수신 보고서 내 `stampImageDataUrl`/`signatureImageDataUrl`을 `sanitizeShopImageDataUrl`로 먼저 검증해, 비정상 URL이 로컬 매장 직인·서명 폴백을 가리지 않도록 수정했습니다.
+- `CustomPrintTemplateModal`에서 PDF 저장 시 모달 내에서 방금 수정한 `customerName`·`customerPhone`·`pcTag`가 생성 파일 이름에 즉시 반영되도록 병합하고, 하드웨어 S/N 추출 및 PDF 내보내기 비동기 흐름에 `mountedRef` 언마운트 가드를 추가했습니다.
+
+### 3. 부가 도구 서비스 복구 명령 카탈로그 통합 (`ExtraTab.tsx`)
+- `handleRepairServices`가 raw `net start` 인라인 명령 대신 `FIX_COMMAND_CATALOG.repairServices.cmd`를 실행하도록 통합해 이미 실행 중인 서비스 오류 및 `Disabled` 상태 서비스 미기동 문제를 일관되게 해결하도록 정비했습니다.
+
+### 4. 회귀 테스트 확장 및 공식 문서 동기화 (`tests/core.unit.test.ts`, `docs/*`)
+- 위 5건의 개선 사항을 검증하는 `TS-73` 회귀 테스트(`TS-73-1`~`TS-73-4`, 총 73개 스위트 · 190종 테스트)를 추가하고, `PATCH_NOTES.md`, `TEST_SCENARIOS.md`, `INDEX.md`, `README.md`, `GOOGLE_BLOG_POST.md` 및 SemVer `v0.61.2` 버전을 동기화했습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.61.1 (PATCH) 노트 (Patch Notes)
 
 ## 📅 패치 개요

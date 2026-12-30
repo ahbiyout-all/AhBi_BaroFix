@@ -482,11 +482,16 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
 
   const applyReport = (report: FullScanReport) => {
     const applied = applyScanReportToDeliveryDraft(checklist, report);
-    setSpecs(
-      storageDevices.length > 0
-        ? { ...applied.specs, storageSummary: formatStorageSummaryLine(storageDevices, isKo) }
-        : applied.specs
-    );
+    setSpecs((prev) => {
+      const nextSpecs =
+        storageDevices.length > 0
+          ? { ...applied.specs, storageSummary: formatStorageSummaryLine(storageDevices, isKo) }
+          : applied.specs;
+      const effectiveBoardSerial = boardSerial || prev.boardSerial;
+      return effectiveBoardSerial
+        ? { ...nextSpecs, boardSerial: effectiveBoardSerial }
+        : nextSpecs;
+    });
     setChecklist(applied.checklist);
     setLinkedScan(applied.linkedScan);
     flashNotice(

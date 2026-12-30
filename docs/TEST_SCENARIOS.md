@@ -414,3 +414,9 @@
 - **TS-72-2 (`CustomPrintTemplateModal` · `ServerInboxTab` 세션 격리 및 언마운트 가드)**: `report_edit` 모드 초기화 시 원본 시드 복원·`#tpl-save-btn` 비노출·`template` 복귀 시 `'shop'` 탭 재설정·`seedOverrides` PDF 파일명 전달과 `ServerInboxTab`의 `editReportSession` 초기화·`localShop` 직인/서명 폴백·`mountedRef` 가드를 검증한다.
 - **TS-72-3 (`boardSerial` 영속화 및 `DeliveryReportTab` 상태·타이머 정리)**: `parseHardwarePartSerialsPayload`/`buildPreviewHardwarePartSerials`의 `specsPatch.boardSerial` 반환 및 `DeliveryReportTab.tsx`의 `noticeTimerRef` 정리·초안 초기화/이력 불러오기 시 `extractedPartSerials`/`boardSerial`/`excludedUsbCount` 동기화를 검증한다.
 - **TS-72-4 (`fixCommandCatalog` Defender/서비스 복구 명령 하드닝)**: `resetDefenderSigs`의 `Platform\*\MpCmdRun.exe` 우선 탐색·미존재 예외·`$LASTEXITCODE` 검사와 `repairServices`의 `Get-Service` 상태 점검·기존 `net start` 실패 차단 제거를 검증한다.
+
+### TS-73. `v0.61.2` 심층 감사 회귀 검증 (서비스 복구 통합 · 모달 파일명/언마운트 가드 · `boardSerial` 보존 · 수신 경계 검증)
+- **TS-73-1 (`ExtraTab` 서비스 복구 카탈로그 통합)**: `handleRepairServices`가 raw `net start` 인라인 명령을 제거하고 `FIX_COMMAND_CATALOG.repairServices.cmd`를 실행하도록 연결되었는지 검증한다.
+- **TS-73-2 (`CustomPrintTemplateModal` 실시간 고객/태그 파일명 반영 및 언마운트 가드)**: `mountedRef` 마운트·해제 생명주기 가드와 함께 PDF 저장 시 모달에서 편집 중인 `customerName`/`customerPhone`/`pcTag`가 `buildCustomPrintPdfFilename`에 즉시 반영되는지 검증한다.
+- **TS-73-3 (`DeliveryReportTab` 진단 불러오기 시 `boardSerial` 보존)**: `applyReport`가 최근 진단 사양을 적용할 때 추출 또는 입력된 `boardSerial || prev.boardSerial`을 유실 없이 유지하는지 검증한다.
+- **TS-73-4 (`ServerInboxTab` 이미지 폴백 정제 및 `main.js` 보고서 페이로드 객체 검증)**: `ServerInboxTab`이 원격 직인·서명 URL을 `sanitizeShopImageDataUrl`로 정제한 뒤 로컬 매장 이미지를 폴백으로 사용하는지와 `main.js` `ingestServerReport`가 비객체·배열·누락 `body.payload`를 HTTP `400`으로 거부하는지 검증한다.

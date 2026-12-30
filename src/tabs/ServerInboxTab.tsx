@@ -29,6 +29,7 @@ import {
   buildDeliveryPdfFilename,
   formatDeliveryCertificateHtml,
   loadShopProfile,
+  sanitizeShopImageDataUrl,
   type DeliveryCheckItem,
   type DeliveryLinkedScanSummary,
   type DeliveryOrderMeta,
@@ -176,8 +177,12 @@ const buildPrintableDocument = (
       address: record.payload.shop.address || customTpl.address,
       technicianName: record.payload.shop.technicianName || customTpl.technicianName,
       warrantyTermsKo: record.payload.shop.warrantyTermsKo || customTpl.warrantyNotice,
-      stampImageDataUrl: record.payload.shop.stampImageDataUrl || localShop.stampImageDataUrl,
-      signatureImageDataUrl: record.payload.shop.signatureImageDataUrl || localShop.signatureImageDataUrl
+      stampImageDataUrl:
+        sanitizeShopImageDataUrl(record.payload.shop.stampImageDataUrl) ||
+        sanitizeShopImageDataUrl(localShop.stampImageDataUrl),
+      signatureImageDataUrl:
+        sanitizeShopImageDataUrl(record.payload.shop.signatureImageDataUrl) ||
+        sanitizeShopImageDataUrl(localShop.signatureImageDataUrl)
     };
     return {
       html: formatDeliveryCertificateHtml(

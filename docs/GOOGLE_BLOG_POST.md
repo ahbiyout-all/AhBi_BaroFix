@@ -1,4 +1,4 @@
-# 📝 AhBi_BaroFix - 구글 블로거(Blogger) 공식 배포 문서 (`v0.61.1`)
+# 📝 AhBi_BaroFix - 구글 블로거(Blogger) 공식 배포 문서 (`v0.61.2`)
 
 > 이 문서는 구글 블로그([https://ahbiyoutvibe.blogspot.com/](https://ahbiyoutvibe.blogspot.com/)) 게시 시 그대로 복사하여 사용할 수 있도록 **[작성 모드 (서식 있는 텍스트)]**와 **[HTML 편집 모드]** 두 가지 형식으로 구성되어 있습니다.  
 > 구성 순서: **제목 → 본문 → 업데이트 → 앱 그림 → 다운로드 → 버전정보 → 시스템 요구 사항 → 제작자 및 공식 채널 안내 → 전체 업데이트 → 추천 태그**
@@ -8,7 +8,7 @@
 ## 1️⃣ [작성 모드 (서식 있는 텍스트)]
 
 ### 1. 제목
-`[공식 배포] AhBi_BaroFix v0.61.1 - Windows 자동 오류 진단 및 182개 원클릭 시스템 복구 스위트 (WinPE · 멀티부팅 지원)`
+`[공식 배포] AhBi_BaroFix v0.61.2 - Windows 자동 오류 진단 및 182개 원클릭 시스템 복구 스위트 (WinPE · 멀티부팅 지원)`
 
 ---
 
@@ -21,7 +21,8 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 
 ---
 
-### 3. 업데이트 (`v0.61.1` 최신 주요 변경 사항)
+### 3. 업데이트 (`v0.61.2` 최신 주요 변경 사항)
+- **출고 검수서 2단 툴바 정리 · 심층 감사 안정성·경계 검증 패치 (`v0.61.2`)**: 출고 검수서 상단 바를 이력 영역과 3영역 워크플로우 툴바로 정돈하고, 최근 진단 반영 시 `boardSerial` 보존, `ExtraTab` 서비스 복구 카탈로그(`repairServices`) 통합, 커스텀 인쇄 모달 PDF 파일명 실시간 반영·언마운트 가드, 수신함 원격 직인/서명 이미지 정제 폴백 및 `ingestServerReport` 비객체 페이로드 차단을 완료했습니다. (`TS-73`, 총 190종)
 - **심층 자가 점검 감사 · 인쇄 보안·모달 격리·시리얼 영속화·복구 안정성 패치 (`v0.61.1`)**: 인쇄 직인/서명 HTML 속성 이스케이프, 수신함 `편집 후 인쇄`(`report_edit`) 세션 시드 복원·템플릿 덮어쓰기 방지·`seedOverrides` PDF 파일명 적용·언마운트 가드, `boardSerial` 스냅샷 영속화·초안/이력 상태 정렬, `MpCmdRun.exe` 플랫폼 경로 탐색·`repairServices` 상태 검증 하드닝 및 공식 문서 전면 현행화를 완료했습니다. (`TS-72`, 총 186종)
 - **복구 판정 정확도 강화 · 부품 시리얼(S/N) 자동 추출 · 수신함 바로 편집 후 인쇄 · 템플릿/백엔드 통합 정리 (`v0.61.0`)**: `::ERROR::`/종료코드(`0`/`3010`) 기반 허위 성공 차단(`resolveFixExecutionResult`) 및 복구 명령 하드닝, Windows CIM/WMI 기반 CPU·메인보드·RAM·비USB SSD·GPU 부품 S/N 자동 추출(OEM 더미 필터링), 매장 정보 ↔ 커스텀 인쇄 템플릿 양방향 동기화, 수신함 `편집 후 인쇄` 모달 연동 및 미사용 백업/예외동기화 백엔드 정리를 완료했습니다. (`TS-71`, 총 182종)
 - **커스텀 출고 검수서/수리 영수증 모달(A4/80mm), 파일 이름 규칙 & 경량 HTTP `수신함 · 인쇄` (`v0.58.0`~`v0.60.0`)**: 과설계된 예외 차트·중앙 동기화·`recharts`·허위 터미널·서버 백업 UI를 정리(`v0.54.0`~`v0.57.0`)한 뒤, 단일 포트 HTTP `수신 → 바로 인쇄` 전용 `수신함 · 인쇄`를 복구하고, 상호명·연락처·점검·부품 S/N·수리 금액·A4/80mm 감열지 실시간 미리보기를 지원하는 커스텀 출력 템플릿 모달 및 `{PREFIX}`/`{DATE}`/`{CUSTOMER}`/`{CERT}`/`{TAG}` 생성 파일 이름 규칙 편집기를 추가했습니다. (`TS-66`~`TS-70`)
@@ -107,18 +108,18 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 - **공식 GitHub Releases 최신 설치 · 포터블 파일 다운로드**:  
   [https://github.com/AhBiYout-all/AhBi_BaroFix/releases/latest](https://github.com/AhBiYout-all/AhBi_BaroFix/releases/latest)
 - **배포 파일명 (설치판 & 포터블)**:
-  - Electron 설치판: `AhBi_BaroFix-Setup-v0.61.1.exe` *(Windows NSIS Unpacked Multi-File 인스톨러)*
-  - Electron 포터블: `AhBi_BaroFix-Portable-v0.61.1.exe` *(무설치 단일 실행 파일)*
-  - Tauri v2 설치판: `AhBi_BaroFix-Tauri-Setup-v0.61.1.exe` *(WebView2 기반 초경량 NSIS 인스톨러)*
-  - Tauri v2 포터블: `AhBi_BaroFix-Tauri-Portable-v0.61.1.exe` *(WebView2 기반 초경량 단일 실행 파일)*
+  - Electron 설치판: `AhBi_BaroFix-Setup-v0.61.2.exe` *(Windows NSIS Unpacked Multi-File 인스톨러)*
+  - Electron 포터블: `AhBi_BaroFix-Portable-v0.61.2.exe` *(무설치 단일 실행 파일)*
+  - Tauri v2 설치판: `AhBi_BaroFix-Tauri-Setup-v0.61.2.exe` *(WebView2 기반 초경량 NSIS 인스톨러)*
+  - Tauri v2 포터블: `AhBi_BaroFix-Tauri-Portable-v0.61.2.exe` *(WebView2 기반 초경량 단일 실행 파일)*
 - **무인(자동) 설치 명령 옵션**:  
-  `AhBi_BaroFix-Setup-v0.61.1.exe /S` 또는 `AhBi_BaroFix-Tauri-Setup-v0.61.1.exe /S`
+  `AhBi_BaroFix-Setup-v0.61.2.exe /S` 또는 `AhBi_BaroFix-Tauri-Setup-v0.61.2.exe /S`
 
 ---
 
 ### 6. 버전정보
 - **앱 이름**: AhBi_BaroFix
-- **최신 버전**: `v0.61.1` (Semantic Versioning 2.0.0)
+- **최신 버전**: `v0.61.2` (Semantic Versioning 2.0.0)
 - **배포 형태**: Windows NSIS Setup 2종 + Single-File Portable 2종 (Electron / Tauri v2)
 - **자동 업데이트**: GitHub Releases API 실시간 SemVer 비교, 환경별(Setup/Portable) 자동 추천 및 데스크톱 인앱 PE 검증 자동 다운로드·설치 지원
 
@@ -231,7 +232,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 ## 2️⃣ [HTML 편집 모드]
 
 > 구글 블로거 글쓰기 화면 상단 좌측의 **연필 아이콘 ➔ HTML 보기**로 전환한 뒤 아래 코드를 전체 복사하여 붙여넣기 하세요.  
-> **제목 입력란**에는 `[공식 배포] AhBi_BaroFix v0.61.1 - Windows 자동 오류 진단 및 182개 원클릭 복구 스위트` 를 입력하세요.
+> **제목 입력란**에는 `[공식 배포] AhBi_BaroFix v0.61.2 - Windows 자동 오류 진단 및 182개 원클릭 복구 스위트` 를 입력하세요.
 
 ```html
 <div style="font-family:'Pretendard','Malgun Gothic',-apple-system,BlinkMacSystemFont,sans-serif;max-width:860px;margin:0 auto;color:#1e293b;line-height:1.75;font-size:15px;">
@@ -239,10 +240,10 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   <!-- 1. 제목 배너 -->
   <div style="background:linear-gradient(135deg,#0f172a 0%,#1e1b4b 55%,#312e81 100%);color:#f8fafc;padding:28px 26px;border-radius:16px;margin-bottom:24px;box-shadow:0 12px 30px rgba(15,23,42,0.18);">
     <div style="display:inline-block;background:rgba(99,102,241,0.28);border:1px solid rgba(129,140,248,0.45);color:#c7d2fe;font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;letter-spacing:0.6px;margin-bottom:10px;">
-      OFFICIAL RELEASE · v0.61.1
+      OFFICIAL RELEASE · v0.61.2
     </div>
     <h1 style="margin:0 0 8px 0;font-size:24px;line-height:1.35;color:#ffffff;font-weight:800;">
-      AhBi_BaroFix v0.61.1 — Windows 자동 오류 진단 &amp; 182개 원클릭 복구 스위트
+      AhBi_BaroFix v0.61.2 — Windows 자동 오류 진단 &amp; 182개 원클릭 복구 스위트
     </h1>
     <p style="margin:0;color:#cbd5e1;font-size:14px;">
       Windows 10/11 실시간 환경과 WinPE · 멀티부팅 오프라인 환경까지 완벽 지원하는 통합 진단 및 자동 복구 도구
@@ -262,10 +263,11 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
 
   <!-- 3. 업데이트 (최신 하이라이트) -->
   <h2 style="font-size:19px;color:#0f172a;border-left:4px solid #4f46e5;padding-left:12px;margin:26px 0 12px 0;">
-    2. 최신 업데이트 핵심 요약 (v0.61.1)
+    2. 최신 업데이트 핵심 요약 (v0.61.2)
   </h2>
   <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:18px 20px;margin-bottom:20px;">
     <ul style="margin:0;padding-left:20px;">
+      <li style="margin-bottom:8px;"><strong>출고 검수서 2단 툴바 정리 &amp; 심층 감사 안정성 패치 (v0.61.2)</strong>: 출고 검수서 상단 툴바를 이력·출력·양식/전송 영역으로 깔끔히 정리하고, 진단 반영 시 <code>boardSerial</code> 보존, <code>ExtraTab</code> 서비스 복구 카탈로그 통합, 커스텀 인쇄 모달 PDF 파일명 실시간 반영·언마운트 가드, 수신함 원격 직인·서명 이미지 정제 및 수신 페이로드 객체 검증을 완료했습니다(<code>TS-73</code>, 총 190종).</li>
       <li style="margin-bottom:8px;"><strong>심층 자가 점검 감사 &amp; 인쇄/모달/시리얼/복구 안정성 패치 (v0.61.1)</strong>: 인쇄 직인·서명 속성 이스케이프, 수신함 <code>편집 후 인쇄</code>(<code>report_edit</code>) 원본 시드 복원·기본 템플릿 보호·<code>seedOverrides</code> 파일명 적용, <code>boardSerial</code> 영속화 및 <code>MpCmdRun.exe</code>/<code>repairServices</code> 복구 명령 하드닝을 완료했습니다(<code>TS-72</code>, 총 186종).</li>
       <li style="margin-bottom:8px;"><strong>복구 정확도 개선 · 부품 S/N 자동 추출 · 수신함 편집 후 인쇄 &amp; 백엔드 경량화 (v0.61.0)</strong>: <code>::ERROR::</code>/종료코드 기반 허위 성공 차단, Windows CIM/WMI CPU·메인보드·RAM·SSD·GPU S/N 자동 추출(USB 제외), 매장 ↔ 템플릿 양방향 동기화, 수신함 <code>편집 후 인쇄</code> 및 미사용 서버 백업/예외동기화 제거를 반영했습니다(<code>TS-71</code>, 총 182종).</li>
       <li style="margin-bottom:8px;"><strong>커스텀 A4/80mm 출력 템플릿 · 파일 이름 규칙 &amp; 경량 HTTP 수신함 복구 (v0.58.0~v0.60.0)</strong>: 과설계 UI·차트·백업 카드를 정리(<code>v0.54.0</code>~<code>v0.57.0</code>)하고, 단일 포트 수신 → 바로 인쇄 전용 <code>수신함 · 인쇄</code>, A4/80mm 출고 검수서·수리 영수증 커스텀 모달 및 생성 파일 이름 패턴 규칙 편집기를 도입했습니다(<code>TS-66</code>~<code>TS-70</code>).</li>
@@ -340,7 +342,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   </h2>
   <div style="background:#0f172a;border:1px solid #334155;border-radius:14px;padding:18px;color:#e2e8f0;margin-bottom:20px;">
     <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1e293b;padding-bottom:10px;margin-bottom:14px;font-size:12px;">
-      <span style="font-weight:800;color:#ffffff;">AhBi_BaroFix v0.61.1 — Auto-Diagnostics &amp; One-Click Fix Suite</span>
+      <span style="font-weight:800;color:#ffffff;">AhBi_BaroFix v0.61.2 — Auto-Diagnostics &amp; One-Click Fix Suite</span>
       <span style="background:#10b981;color:#022c22;font-weight:700;padding:2px 8px;border-radius:6px;font-size:11px;">ADMIN READY · WinPE/Live</span>
     </div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;font-size:12px;">
@@ -375,8 +377,8 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
       AhBi_BaroFix Setup &amp; Portable 다운로드 (GitHub Releases)
     </a>
     <p style="margin:12px 0 0 0;font-size:12px;color:#475569;">
-      설치판: <code>AhBi_BaroFix-Setup-v0.61.1.exe</code> · <code>AhBi_BaroFix-Tauri-Setup-v0.61.1.exe</code> (무인 설치 <code>/S</code>)<br/>
-      포터블: <code>AhBi_BaroFix-Portable-v0.61.1.exe</code> · <code>AhBi_BaroFix-Tauri-Portable-v0.61.1.exe</code>
+      설치판: <code>AhBi_BaroFix-Setup-v0.61.2.exe</code> · <code>AhBi_BaroFix-Tauri-Setup-v0.61.2.exe</code> (무인 설치 <code>/S</code>)<br/>
+      포터블: <code>AhBi_BaroFix-Portable-v0.61.2.exe</code> · <code>AhBi_BaroFix-Tauri-Portable-v0.61.2.exe</code>
     </p>
   </div>
 
@@ -392,7 +394,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
       </tr>
       <tr>
         <th style="text-align:left;padding:10px 12px;border:1px solid #e2e8f0;">현재 버전</th>
-        <td style="padding:10px 12px;border:1px solid #e2e8f0;"><strong>v0.61.1</strong> (SemVer 2.0.0)</td>
+        <td style="padding:10px 12px;border:1px solid #e2e8f0;"><strong>v0.61.2</strong> (SemVer 2.0.0)</td>
       </tr>
       <tr style="background:#f8fafc;">
         <th style="text-align:left;padding:10px 12px;border:1px solid #e2e8f0;">패키징 방식</th>
@@ -437,6 +439,7 @@ Windows 10 및 Windows 11을 사용하다 보면 갑작스러운 **블루스크�
   </h2>
   <div style="border:1px solid #e2e8f0;border-radius:12px;padding:16px 20px;margin-bottom:22px;font-size:14px;">
     <ul style="margin:0;padding-left:20px;">
+      <li style="margin-bottom:8px;"><strong>v0.61.2</strong> — 출고 검수서 상단 워크플로우 2단 툴바 정리, 진단 반영 시 <code>boardSerial</code> 보존, <code>ExtraTab</code> 서비스 복구 카탈로그 통합, 커스텀 인쇄 모달 PDF 파일명 실시간 반영·언마운트 가드, 수신함 원격 이미지 URL 정제·수신 페이로드 객체 검증, 문서 현행화 및 <code>TS-73</code>(총 190종) 단위 테스트 확장</li>
       <li style="margin-bottom:8px;"><strong>v0.61.1</strong> — 심층 자가 점검 감사 패치: 인쇄 직인·서명 URL 속성 이스케이프, 수신함 <code>편집 후 인쇄</code>(<code>report_edit</code>) 원본 시드 복원·기본 템플릿 보호·<code>seedOverrides</code> PDF 파일명 적용·언마운트 가드, <code>boardSerial</code> 영속화 및 초안/이력 상태 정렬, <code>MpCmdRun.exe</code>/<code>repairServices</code> 복구 명령 하드닝, 문서 현행화 및 <code>TS-72</code>(총 186종) 단위 테스트 확장</li>
       <li style="margin-bottom:8px;"><strong>v0.61.0</strong> — <code>::ERROR::</code>·종료코드 기반 복구 성공 판별 정확도 개선 및 카탈로그 하드닝, Windows CIM/WMI 부품 S/N(CPU·메인보드·RAM·비USB SSD·GPU) 자동 추출, 매장 프로파일 ↔ 커스텀 인쇄 템플릿 양방향 동기화, 수신함 <code>편집 후 인쇄</code>, 미사용 서버 백업(<code>.ahbibak.gz</code>)·예외동기화 백엔드 완전 제거 및 <code>TS-71</code>(총 182종) 확장</li>
       <li style="margin-bottom:8px;"><strong>v0.60.0</strong> — 출고 검수서 생성 파일 이름 규칙(<code>{PREFIX}</code>·<code>{DATE}</code>·<code>{CUSTOMER}</code>·<code>{CERT}</code>·<code>{TAG}</code>·5종 프리셋·예약어/경로 탈출 정제) 미리 설정 모달 연동 및 <code>TS-70</code> 확장</li>

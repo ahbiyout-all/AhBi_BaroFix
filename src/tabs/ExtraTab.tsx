@@ -1548,12 +1548,11 @@ const ExtraTab: React.FC<MiscTabProps> = ({
   };
 
   const handleRepairServices = () => {
-    const cmd = `
-      net start wuauserv
-      net start LanmanServer
-      net start LanmanWorkstation
-    `.trim();
-    return runSystemAction('repair-services', { cmd }, lang === 'KO' ? '필수 서비스 재정비 중...' : 'Repairing Core System Services...');
+    return runSystemAction(
+      'repair-services',
+      { cmd: FIX_COMMAND_CATALOG.repairServices.cmd },
+      lang === 'KO' ? '필수 서비스 재정비 중...' : 'Repairing Core System Services...'
+    );
   };
 
   const handleAccountPreset = () => {

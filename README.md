@@ -1,4 +1,4 @@
-# 🛠️ AhBi_BaroFix (v0.61.1)
+# 🛠️ AhBi_BaroFix (v0.61.2)
 
 **AhBi_BaroFix**는 Windows 10/11 및 WinPE 오프라인 환경에서 발생하는 시스템 오류, 블루스크린(BSOD) 코드, 업데이트 실패, 네트워크 장애를 자동 진단하고 **182개 검증된 원클릭 복구 도구**로 즉시 해결하는 경량 통합 복구 스위트입니다.
 
@@ -26,7 +26,7 @@
 
 - [문서 인덱스](docs/INDEX.md)
 - [사용자 가이드](docs/USER_GUIDE.md)
-- [단위 테스트 시나리오](docs/TEST_SCENARIOS.md) (`TS-01`~`TS-72`, 186종)
+- [단위 테스트 시나리오](docs/TEST_SCENARIOS.md) (`TS-01`~`TS-73`, 190종)
 - [패치 노트](docs/PATCH_NOTES.md)
 - [깃허브 운영·릴리즈 가이드](docs/GITHUB_GUIDE.md)
 

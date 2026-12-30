@@ -8694,7 +8694,8 @@ describe('TS-72: v0.61.1 deep self-reflection audit regressions', () => {
     assert.ok(modalSrc.includes("if (editMode === 'report_edit' && seedDraftOverride)"));
     assert.ok(modalSrc.includes("setEditorTab('shop')"));
     assert.ok(modalSrc.includes("editMode !== 'report_edit'"));
-    assert.ok(modalSrc.includes('buildCustomPrintPdfFilename(previewDocType, draft, isKo, seedOverrides)'));
+    assert.ok(modalSrc.includes('buildCustomPrintPdfFilename(previewDocType, draft, isKo, {'));
+    assert.ok(modalSrc.includes('customerName: draft.customerName'));
 
     const inboxSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'tabs', 'ServerInboxTab.tsx'), 'utf8');
     assert.ok(inboxSrc.includes('setEditReportSession(null);'));
@@ -8733,6 +8734,69 @@ describe('TS-72: v0.61.1 deep self-reflection audit regressions', () => {
     assert.equal(catalogSrc.includes('net start wuauserv; net start LanmanServer'), false);
   });
 });
+
+describe('TS-73: v0.61.2 deep self-reflection audit regressions', () => {
+  it('TS-73-1: ExtraTab handleRepairServices routes through hardened FIX_COMMAND_CATALOG.repairServices.cmd', () => {
+    const extraSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'tabs', 'ExtraTab.tsx'), 'utf8');
+    const fnStart = extraSrc.indexOf('const handleRepairServices =');
+    const fnEnd = extraSrc.indexOf('const handleAccountPreset =', fnStart);
+    assert.ok(fnStart > 0 && fnEnd > fnStart);
+    const body = extraSrc.slice(fnStart, fnEnd);
+    assert.ok(body.includes('FIX_COMMAND_CATALOG.repairServices.cmd'));
+    assert.equal(body.includes('net start wuauserv'), false);
+  });
+
+  it('TS-73-2: CustomPrintTemplateModal merges live customer/tag edits into PDF filename and guards async unmount', () => {
+    const modalSrc = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'delivery', 'CustomPrintTemplateModal.tsx'),
+      'utf8'
+    );
+    assert.ok(modalSrc.includes('const mountedRef = React.useRef(true);'));
+    assert.ok(modalSrc.includes('mountedRef.current = false;'));
+    assert.ok(modalSrc.includes('if (!mountedRef.current) return;'));
+    assert.ok(modalSrc.includes('if (!mountedRef.current || res?.canceled) return;'));
+    assert.ok(modalSrc.includes('customerName: draft.customerName'));
+    assert.ok(modalSrc.includes('customerPhone: draft.customerPhone'));
+    assert.ok(modalSrc.includes('pcTag: draft.pcTag'));
+
+    const draft = createDefaultCustomPrintTemplate();
+    draft.customerName = '사장님수정고객';
+    draft.pcTag = 'SEAT-42';
+    const pdfName = buildCustomPrintPdfFilename('delivery', draft, true, {
+      certificateNo: 'DEL-2026-777',
+      customerName: draft.customerName,
+      customerPhone: draft.customerPhone,
+      pcTag: draft.pcTag
+    });
+    assert.ok(pdfName.includes('사장님수정고객'), `expected live draft customerName in ${pdfName}`);
+    assert.ok(pdfName.includes('DEL-2026-777'));
+  });
+
+  it('TS-73-3: DeliveryReportTab applyReport preserves boardSerial across diagnostic scan imports', () => {
+    const deliverySrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'tabs', 'DeliveryReportTab.tsx'), 'utf8');
+    const fnStart = deliverySrc.indexOf('const applyReport =');
+    const fnEnd = deliverySrc.indexOf('const handleExtractHardwareSerials =', fnStart);
+    assert.ok(fnStart > 0 && fnEnd > fnStart);
+    const body = deliverySrc.slice(fnStart, fnEnd);
+    assert.ok(body.includes('const effectiveBoardSerial = boardSerial || prev.boardSerial;'));
+    assert.ok(body.includes('boardSerial: effectiveBoardSerial'));
+  });
+
+  it('TS-73-4: ServerInboxTab sanitizes remote shop image URLs before fallback and main.js enforces JSON object payload', () => {
+    const inboxSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'tabs', 'ServerInboxTab.tsx'), 'utf8');
+    assert.ok(inboxSrc.includes('sanitizeShopImageDataUrl(record.payload.shop.stampImageDataUrl)'));
+    assert.ok(inboxSrc.includes('sanitizeShopImageDataUrl(record.payload.shop.signatureImageDataUrl)'));
+
+    const mainSrc = fs.readFileSync(path.join(ROOT_DIR, 'main.js'), 'utf8');
+    const fnStart = mainSrc.indexOf('function ingestServerReport(');
+    const fnEnd = mainSrc.indexOf('const rawJson = JSON.stringify(body);', fnStart);
+    assert.ok(fnStart > 0 && fnEnd > fnStart);
+    const headerGuard = mainSrc.slice(fnStart, fnEnd);
+    assert.ok(headerGuard.includes('!body.payload || typeof body.payload !== \'object\' || Array.isArray(body.payload)'));
+    assert.ok(headerGuard.includes('Report payload must be a JSON object.'));
+  });
+});
+
 
 
 
