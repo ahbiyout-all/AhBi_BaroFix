@@ -312,11 +312,12 @@ export const HELP_DATA: Record<string, HelpItem> = {
     category: 'DISK'
   },
   defenderScan: {
-    title: '윈도우 디펜더 오프라인 검사',
-    description: '시스템 부팅 전 악성코드를 정밀 검사합니다.',
-    technicalDetail: 'Start-MpWDOScan 명령을 사용하여 재부팅 후 오프라인 환경에서 루트킷 등 지워지지 않는 악성코드를 제거합니다.',
-    riskLevel: 'MEDIUM',
-    category: 'REPAIR'
+    title: '윈도우 디펜더 빠른 검사 (QuickScan)',
+    description: 'Windows Defender 실시간 엔진을 가동해 주요 시스템·메모리 영역을 즉시 검사합니다.',
+    technicalDetail: 'WinDefend 서비스를 확인/시작한 뒤 Start-MpScan -ScanType QuickScan 명령을 실행하여 활성 위협을 신속히 스캔합니다.',
+    riskLevel: 'LOW',
+    category: 'REPAIR',
+    winpeReady: true
   },
   fastStartup: {
     title: '빠른 시작 켜기 비활성화',
@@ -345,7 +346,6 @@ export const HELP_DATA: Record<string, HelpItem> = {
     technicalDetail: 'wevtutil 명령을 사용하여 모든 이벤트 로그를 초기화합니다. 디스크 공간 확보 및 로그 분석 초기화에 유용합니다.',
     riskLevel: 'LOW',
     category: 'CLEAN',
-    winpeReady: true,
     safeModeReady: true
   },
   disableSmb1: {
@@ -456,7 +456,6 @@ export const HELP_DATA: Record<string, HelpItem> = {
     technicalDetail: 'explorer.exe를 종료한 후 %localappdata%\\Microsoft\\Windows\\Explorer 경로의 thumbcache_*.db 파일들을 삭제하고 탐색기를 재시작합니다.',
     riskLevel: 'LOW',
     category: 'CLEAN',
-    winpeReady: true,
     safeModeReady: true
   },
   fixTimeSync: {
@@ -490,7 +489,7 @@ export const HELP_DATA: Record<string, HelpItem> = {
   fixDefender: {
     title: '윈도우 보안(Defender) 앱 초기화',
     description: '윈도우 디펜더 창이 백지로 뜨거나 열리지 않을 때 보안 앱 패키지를 초기화합니다.',
-    technicalDetail: 'Reset-AppxPackage 명령을 사용하여 Microsoft.SecHealthUI 패키지의 데이터를 초기화하고 앱을 기본 상태로 복원합니다.',
+    technicalDetail: 'Microsoft.SecHealthUI 패키지의 LocalCache/TempState를 정리하고 Add-AppxPackage -Register 및 WinDefend 서비스를 재검증해 보안 앱을 복원합니다.',
     riskLevel: 'LOW',
     category: 'REPAIR'
   },
@@ -581,7 +580,7 @@ export const HELP_DATA: Record<string, HelpItem> = {
   fixGameBar: {
     title: 'Xbox Game Bar 먹통 초기화',
     description: '게임 중 Win+G 키를 눌러도 게임바가 열리지 않거나 오류가 날 때 앱을 초기화합니다.',
-    technicalDetail: 'Reset-AppxPackage를 사용하여 Microsoft.XboxGamingOverlay 패키지를 초기 상태로 복원합니다.',
+    technicalDetail: 'GameBar 프로세스를 종료한 뒤 Microsoft.XboxGamingOverlay 패키지의 캐시 초기화 및 Add-AppxPackage 매니페스트 재등록으로 복원합니다.',
     riskLevel: 'LOW',
     category: 'REPAIR'
   },
@@ -1076,7 +1075,6 @@ export const HELP_DATA: Record<string, HelpItem> = {
     technicalDetail: 'ProgramData\\Microsoft\\Windows Defender\\Quarantine 폴더 내의 모든 파일을 강제로 삭제하여 격리된 위협 요소를 영구 제거합니다.',
     riskLevel: 'MEDIUM',
     category: 'CLEAN',
-    winpeReady: true,
     safeModeReady: true
   },
   clearTelemetryLogs: {
@@ -1085,7 +1083,6 @@ export const HELP_DATA: Record<string, HelpItem> = {
     technicalDetail: 'DiagTrack(Connected User Experiences and Telemetry) 서비스를 중지하고 ProgramData\\Microsoft\\Diagnosis\\ETLLogs 폴더의 로그를 삭제합니다.',
     riskLevel: 'LOW',
     category: 'CLEAN',
-    winpeReady: true,
     safeModeReady: true
   },
   restartTaskScheduler: {
@@ -1119,7 +1116,6 @@ export const HELP_DATA: Record<string, HelpItem> = {
     technicalDetail: 'LocalAppData\\Microsoft\\Windows\\DWrite 폴더 내의 폰트 캐시 파일들을 삭제하여 하드웨어 가속 폰트 렌더링을 초기화합니다.',
     riskLevel: 'LOW',
     category: 'CLEAN',
-    winpeReady: true,
     safeModeReady: true
   },
   restartWscsvc: {
@@ -1135,7 +1131,6 @@ export const HELP_DATA: Record<string, HelpItem> = {
     technicalDetail: 'LocalAppData\\Diagnostics 폴더 내의 문제 해결사 실행 기록 및 임시 캐시 파일들을 삭제합니다.',
     riskLevel: 'LOW',
     category: 'CLEAN',
-    winpeReady: true,
     safeModeReady: true
   },
   resetTaskbarToolbars: {
@@ -1151,13 +1146,12 @@ export const HELP_DATA: Record<string, HelpItem> = {
     technicalDetail: 'LocalAppData\\Microsoft\\Media Player 폴더 내의 모든 데이터베이스 및 캐시 파일을 삭제하여 라이브러리를 재구축하도록 유도합니다.',
     riskLevel: 'LOW',
     category: 'CLEAN',
-    winpeReady: true,
     safeModeReady: true
   },
   resetSearchApp: {
     title: 'Windows Search 앱(UWP) 강제 초기화',
     description: '검색창(Win+S)을 켰을 때 화면이 까맣게 나오거나 바로 꺼질 때 검색 앱 자체를 초기화합니다.',
-    technicalDetail: 'Reset-AppxPackage 명령을 사용하여 Microsoft.Windows.Search UWP 패키지의 앱 데이터를 초기화합니다.',
+    technicalDetail: 'SearchHost/SearchUI 프로세스를 종료한 뒤 Windows Search UWP 패키지 캐시를 비우고 Add-AppxPackage 재등록 및 WSearch 서비스를 재시작합니다.',
     riskLevel: 'LOW',
     category: 'REPAIR'
   },
@@ -1180,28 +1174,28 @@ export const HELP_DATA: Record<string, HelpItem> = {
   resetPhotosApp: {
     title: 'Windows 사진(Photos) 앱 초기화',
     description: '기본 사진 앱으로 이미지를 열 때 너무 오래 걸리거나 앱이 튕길 때 초기화합니다.',
-    technicalDetail: 'Reset-AppxPackage 명령을 사용하여 Microsoft.Windows.Photos UWP 패키지의 앱 데이터를 초기화합니다.',
+    technicalDetail: '사진 앱 프로세스를 종료한 뒤 Microsoft.Windows.Photos 패키지의 캐시 초기화 및 Add-AppxPackage -Register 매니페스트 재등록을 수행합니다.',
     riskLevel: 'LOW',
     category: 'REPAIR'
   },
   resetSnippingTool: {
     title: '캡처 도구(Snipping Tool) 초기화',
     description: 'Win+Shift+S 단축키가 먹히지 않거나 캡처 후 알림이 뜨지 않을 때 캡처 도구를 초기화합니다.',
-    technicalDetail: 'Reset-AppxPackage 명령을 사용하여 Microsoft.ScreenSketch UWP 패키지의 앱 데이터를 초기화합니다.',
+    technicalDetail: '캡처 도구 프로세스를 종료한 뒤 Microsoft.ScreenSketch 패키지의 캐시 초기화 및 Add-AppxPackage -Register 재등록을 수행합니다.',
     riskLevel: 'LOW',
     category: 'REPAIR'
   },
   resetCalculator: {
     title: 'Windows 계산기(Calculator) 앱 초기화',
     description: '계산기 앱이 켜지지 않거나 버튼을 눌러도 반응이 없을 때 초기화합니다.',
-    technicalDetail: 'Reset-AppxPackage 명령을 사용하여 Microsoft.WindowsCalculator UWP 패키지의 앱 데이터를 초기화합니다.',
+    technicalDetail: '계산기 프로세스를 종료한 뒤 Microsoft.WindowsCalculator 패키지의 캐시 초기화 및 Add-AppxPackage -Register 재등록을 수행합니다.',
     riskLevel: 'LOW',
     category: 'REPAIR'
   },
   resetStickyNotes: {
     title: '스티커 메모(Sticky Notes) 앱 초기화',
     description: '스티커 메모 앱이 동기화 중 멈추거나 실행되지 않을 때 앱을 초기화합니다. (주의: 동기화 안 된 메모 삭제됨)',
-    technicalDetail: 'Reset-AppxPackage 명령을 사용하여 Microsoft.MicrosoftStickyNotes UWP 패키지의 앱 데이터를 초기화합니다.',
+    technicalDetail: '스티커 메모 프로세스를 종료한 뒤 Microsoft.MicrosoftStickyNotes 패키지의 캐시 초기화 및 Add-AppxPackage -Register 재등록을 수행합니다.',
     riskLevel: 'MEDIUM',
     category: 'REPAIR'
   },
@@ -1638,11 +1632,12 @@ export const HELP_DATA_EN: Record<string, HelpItem> = {
     category: 'DISK'
   },
   defenderScan: {
-    title: 'Windows Defender Offline Scan',
-    description: 'Performs a deep malware scan before system boot.',
-    technicalDetail: 'Uses Start-MpWDOScan to reboot into an offline environment to remove stubborn malware like rootkits.',
-    riskLevel: 'MEDIUM',
-    category: 'REPAIR'
+    title: 'Windows Defender Quick Scan',
+    description: 'Runs an immediate malware quick scan using the active Windows Defender engine.',
+    technicalDetail: 'Verifies and starts WinDefend if needed, then runs Start-MpScan -ScanType QuickScan to check critical memory and system paths.',
+    riskLevel: 'LOW',
+    category: 'REPAIR',
+    winpeReady: true
   },
   fastStartup: {
     title: 'Disable Fast Startup',
@@ -1778,7 +1773,6 @@ export const HELP_DATA_EN: Record<string, HelpItem> = {
     technicalDetail: 'Kills explorer.exe, deletes thumbcache_*.db files in %localappdata%\\Microsoft\\Windows\\Explorer, and restarts explorer.exe.',
     riskLevel: 'LOW',
     category: 'CLEAN',
-    winpeReady: true,
     safeModeReady: true
   },
   fixTimeSync: {
@@ -1812,7 +1806,7 @@ export const HELP_DATA_EN: Record<string, HelpItem> = {
   fixDefender: {
     title: 'Reset Windows Security App',
     description: 'Fixes blank or crashing Windows Security app by resetting its Appx package.',
-    technicalDetail: 'Uses the Reset-AppxPackage command to clear the data of the Microsoft.SecHealthUI package and restore the app to its default state.',
+    technicalDetail: 'Clears LocalCache/TempState for Microsoft.SecHealthUI, re-registers its AppxManifest.xml via Add-AppxPackage, and verifies WinDefend service.',
     riskLevel: 'LOW',
     category: 'REPAIR'
   },
@@ -1903,7 +1897,7 @@ export const HELP_DATA_EN: Record<string, HelpItem> = {
   fixGameBar: {
     title: 'Reset Xbox Game Bar',
     description: 'Resets the Xbox Game Bar app when Win+G fails to open it or it crashes during games.',
-    technicalDetail: 'Uses Reset-AppxPackage to restore the Microsoft.XboxGamingOverlay package to its default state.',
+    technicalDetail: 'Stops GameBar processes, clears package caches, and re-registers the Microsoft.XboxGamingOverlay manifest via Add-AppxPackage.',
     riskLevel: 'LOW',
     category: 'REPAIR'
   },
@@ -2396,7 +2390,6 @@ export const HELP_DATA_EN: Record<string, HelpItem> = {
     technicalDetail: 'Forcefully deletes all files in the ProgramData\\Microsoft\\Windows Defender\\Quarantine folder to permanently remove quarantined threats.',
     riskLevel: 'MEDIUM',
     category: 'CLEAN',
-    winpeReady: true,
     safeModeReady: true
   },
   clearTelemetryLogs: {
@@ -2405,7 +2398,6 @@ export const HELP_DATA_EN: Record<string, HelpItem> = {
     technicalDetail: 'Stops the DiagTrack service and deletes logs in the ProgramData\\Microsoft\\Diagnosis\\ETLLogs folder.',
     riskLevel: 'LOW',
     category: 'CLEAN',
-    winpeReady: true,
     safeModeReady: true
   },
   restartTaskScheduler: {
@@ -2453,7 +2445,6 @@ export const HELP_DATA_EN: Record<string, HelpItem> = {
     technicalDetail: 'Deletes troubleshooter execution history and temporary cache files in the LocalAppData\\Diagnostics folder.',
     riskLevel: 'LOW',
     category: 'CLEAN',
-    winpeReady: true,
     safeModeReady: true
   },
   resetTaskbarToolbars: {
@@ -2469,13 +2460,12 @@ export const HELP_DATA_EN: Record<string, HelpItem> = {
     technicalDetail: 'Deletes all database and cache files in the LocalAppData\\Microsoft\\Media Player folder to force a library rebuild.',
     riskLevel: 'LOW',
     category: 'CLEAN',
-    winpeReady: true,
     safeModeReady: true
   },
   resetSearchApp: {
     title: 'Reset Windows Search App',
     description: 'Resets the Windows Search UWP app when the search UI opens black or crashes immediately.',
-    technicalDetail: 'Uses Reset-AppxPackage to reset the app data for the Microsoft.Windows.Search UWP package.',
+    technicalDetail: 'Stops SearchHost/SearchUI, clears search Appx caches, re-registers AppxManifest.xml via Add-AppxPackage, and restarts WSearch.',
     riskLevel: 'LOW',
     category: 'REPAIR'
   },
@@ -2498,28 +2488,28 @@ export const HELP_DATA_EN: Record<string, HelpItem> = {
   resetPhotosApp: {
     title: 'Reset Photos App',
     description: 'Resets the Windows Photos app when opening images takes too long or the app crashes.',
-    technicalDetail: 'Uses Reset-AppxPackage to reset the app data for the Microsoft.Windows.Photos UWP package.',
+    technicalDetail: 'Stops Photos processes, clears package caches, and re-registers the Microsoft.Windows.Photos manifest via Add-AppxPackage.',
     riskLevel: 'LOW',
     category: 'REPAIR'
   },
   resetSnippingTool: {
     title: 'Reset Snipping Tool',
     description: 'Resets the Snipping Tool when Win+Shift+S fails to work or notifications do not appear.',
-    technicalDetail: 'Uses Reset-AppxPackage to reset the app data for the Microsoft.ScreenSketch UWP package.',
+    technicalDetail: 'Stops ScreenSketch processes, clears package caches, and re-registers the Microsoft.ScreenSketch manifest via Add-AppxPackage.',
     riskLevel: 'LOW',
     category: 'REPAIR'
   },
   resetCalculator: {
     title: 'Reset Calculator App',
     description: 'Resets the Windows Calculator app when it fails to launch or becomes unresponsive.',
-    technicalDetail: 'Uses Reset-AppxPackage to reset the app data for the Microsoft.WindowsCalculator UWP package.',
+    technicalDetail: 'Stops Calculator processes, clears package caches, and re-registers the Microsoft.WindowsCalculator manifest via Add-AppxPackage.',
     riskLevel: 'LOW',
     category: 'REPAIR'
   },
   resetStickyNotes: {
     title: 'Reset Sticky Notes',
     description: 'Resets Sticky Notes when it hangs on sync or fails to launch. (Warning: Unsynced notes may be lost)',
-    technicalDetail: 'Uses Reset-AppxPackage to reset the app data for the Microsoft.MicrosoftStickyNotes UWP package.',
+    technicalDetail: 'Stops Sticky Notes processes, clears package caches, and re-registers the Microsoft.MicrosoftStickyNotes manifest via Add-AppxPackage.',
     riskLevel: 'MEDIUM',
     category: 'REPAIR'
   },

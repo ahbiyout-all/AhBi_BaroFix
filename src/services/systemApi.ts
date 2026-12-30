@@ -940,12 +940,14 @@ const getWebMockResponse = (action: string, script?: string): string => {
   return `[Mock Action Run] Action '${action}' completed successfully.\n(Mock response)`;
 };
 
-const LONG_RUNNING_PS_PATTERN = /\b(?:sfc(?:\.exe)?|dism(?:\.exe)?|chkdsk(?:\.exe)?|wim|imaging-op|master-repair|masterrepair|scrub_cache)\b/i;
+const LONG_RUNNING_PS_PATTERN = /\b(?:sfc(?:\.exe)?|dism(?:\.exe)?|chkdsk(?:\.exe)?|wim|imaging-op|master-repair|masterrepair|scrub_cache|re-register-apps|app-repair)\b/i;
 const DISM_PS_PATTERN = /\b(?:dism(?:\.exe)?|scrub_cache)\b/i;
 const SFC_PS_PATTERN = /\bsfc(?:\.exe)?\b/i;
 const MASTER_REPAIR_PS_PATTERN = /\b(?:master-repair|masterrepair)\b/i;
+const APPX_REPAIR_PS_PATTERN = /\b(?:re-register-apps|app-repair)\b/i;
 
 export const DEFAULT_PS_TIMEOUT_MS = 25_000;
+export const APPX_REPAIR_PS_TIMEOUT_MS = 600_000; // 10m: re-register-apps, app-repair
 export const LONG_RUNNING_PS_TIMEOUT_MS = 1_800_000; // 30m: sfc, chkdsk, wim, imaging-op
 export const DISM_PS_TIMEOUT_MS = 3_600_000; // 60m: dism, scrub_cache
 export const MASTER_REPAIR_PS_TIMEOUT_MS = 5_400_000; // 90m: master-repair (dism + sfc)
@@ -968,6 +970,9 @@ export const getPowerShellTimeoutMs = (script: string, actionName?: string): num
   }
   if (DISM_PS_PATTERN.test(combined)) {
     return DISM_PS_TIMEOUT_MS;
+  }
+  if (APPX_REPAIR_PS_PATTERN.test(combined)) {
+    return APPX_REPAIR_PS_TIMEOUT_MS;
   }
   if (isLongRunningPowerShell(script, actionName)) {
     return LONG_RUNNING_PS_TIMEOUT_MS;

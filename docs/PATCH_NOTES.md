@@ -1,3 +1,22 @@
+# 🛠 AhBi_BaroFix v0.66.1 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.66.1 (Full One-Click Fix Catalog Reliability & Windows 10/11 Compatibility Patch)
+- **배포일**: 2026년 12월 30일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 원클릭 오류 해결 카탈로그(182종) 반전·스텁·타임아웃·무응답 명령 전면 수정 (`fixCommandCatalog.ts`, `systemApi.ts`)
+- **역전·스텁 14종 정상화**: `fastStartup`(`HiberbootEnabled=0`), `pathProtection`(`NoPathDisclosure=1`), `advancedSharing`(`SharingWizardOn=0` + 로케일 무관 방화벽 그룹 `@FirewallAPI.dll,-28502`), `driverUpdate`(`ExcludeWUDriversInQualityUpdate=1`), `tcpPing`(`TcpAckFrequency`/`TCPNoDelay=1`), `accountPreset`(`Guest_Share` 계정 생성), `logonFix`, `energyRec`(`ms-settings:energyrecommendations`), `smartAppControl`, `pingIpScan`(ICMP+TCP 445 스캔), `winPurify`(실제 다중 경로 정리+해제 용량 집계), `uwpPurge`(UWP 캐시 정리), `appRepair`(기본 앱 매니페스트 재등록)을 실제 의도대로 수정하고, 디스크 파괴 명령(`captureWim`/`applyWim`/`formatPartition`)은 디스크 점검 및 안전 가이드 출력으로 정비했습니다.
+- **무한 대기·타임아웃·잘못된 플래그 해결**: `fixMsiExecReg`/`fixInstaller`의 잘못된 `msiexec /unreg`를 `/unregister` + `Start-Process -Wait`로 교체하고, `resetStore` 행 현상을 완화했으며, `reRegisterApps`/`appRepair`에 10분 타임아웃(`APPX_REPAIR_PS_TIMEOUT_MS`)을 배정했습니다.
+
+### 2. PowerShell 5.1 / Windows 11 호환성 · `Sysnative` · 서비스 실패 전파 · WinPE 배지 일관성 (`fixCommandCatalog.ts`, `helpData.ts`, `rebootResumeService.ts`)
+- 존재하지 않는 `Reset-AppxPackage` 호출 7종(`fixDefender`, `fixGameBar`, `resetSearchApp`, `resetPhotosApp`, `resetSnippingTool`, `resetCalculator`, `resetStickyNotes`)을 PS 5.1 호환 캐시 정리 + `Add-AppxPackage -Register` 방식으로 교체하고, `fixTouchpad`에 Windows 11 `TextInputManagementService`를 추가했습니다.
+- 서비스 재시작·레지스트리 키 자동 생성(`New-Item`)·CLI `$LASTEXITCODE`·`Sysnative\` 경로 탐색(`vssadmin`, `lodctr`, `reagentc`, `winmgmt`) 및 다국어 SID(`-500`/`-501`) 계정 감지를 전수 적용하고, `HELP_DATA.winpeReady` 배지를 `OFFLINE_SUPPORTED_FIX_KEYS`와 100% 일치시켰습니다.
+- 회귀 테스트 `TS-81`을 추가하고 전 프로젝트 버전을 `v0.66.1`로 동기화했습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.66.0 (MINOR) 노트 (Patch Notes)
 
 ## 📅 패치 개요

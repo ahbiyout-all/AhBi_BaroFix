@@ -456,3 +456,8 @@
 - **TS-80-1 (온라인/오프라인 `Sysnative\cmd.exe` 실행 스펙 및 드라이브 검증)**: `normalizeOfflineDrive` 검증과 `buildExternalToolLaunchSpec`이 온라인(`sfc /scannow`, `dism /Online /Cleanup-Image /RestoreHealth`) 및 오프라인 드라이브(`/OFFBOOTDIR`·`/Image:`·`ScratchDir`) 스크립트를 정확히 생성하는지 검증한다.
 - **TS-80-2 (`systemApi.launchExternalCommand` 및 `EngineerMenuBar` 버튼 연동)**: `header-external-sfc-btn`·`header-external-dism-btn`, 타이머 정리(`externalResetTimerRef`), 그리고 `window.(open|alert|confirm)` 미사용을 검증한다.
 
+### TS-81. `v0.66.1` 전체 원클릭 오류 해결 목록(182종) 정밀 점검 및 결함 패치
+- **TS-81-1 (PS 5.1 비호환 `Reset-AppxPackage`·잘못된 `msiexec /unreg` 전수 제거 및 Windows 11 서비스 호환)**: 카탈로그 182종 전체에서 `Reset-AppxPackage`와 `msiexec /unreg`가 완전히 제거되었는지, 7종 UWP 복구(`MicrosoftWindows.Client.CBS*` 포함)·`fixTouchpad`(`TextInputManagementService`)·`fixMsiExecReg`/`fixInstaller`(`/unregister`)가 정상 구성되었는지 검증한다.
+- **TS-81-2 (역전·스텁 13종 기능 복원)**: `fastStartup`, `pathProtection`, `advancedSharing`, `driverUpdate`, `tcpPing`, `accountPreset`, `logonFix`, `energyRec`, `smartAppControl`, `pingIpScan`, `winPurify`, `uwpPurge`, `appRepair`의 실제 동작 명령 일치 여부를 검증한다.
+- **TS-81-3 (`Sysnative`·서비스/레지스트리 실패 전파·타임아웃·WinPE 배지 정합성)**: `lodctr`/`vssadmin`/`reagentc`/`winmgmt`/`msiexec`의 `Sysnative\` 탐색, 서비스/레지스트리 키 보장·오류 전파, `reRegisterApps`/`appRepair` 10분 타임아웃 및 `HELP_DATA.winpeReady`와 `OFFLINE_SUPPORTED_FIX_KEYS` 일치를 검증한다.
+

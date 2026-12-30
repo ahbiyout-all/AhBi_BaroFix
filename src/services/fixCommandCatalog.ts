@@ -10,6 +10,77 @@ const buildResolveSysExePs = (exeName: string, varName: string): string =>
 if (-not $${varName}) { $${varName} = (Get-Command "${exeName}" -ErrorAction SilentlyContinue).Source }
 if (-not $${varName}) { throw "${exeName} was not found in Sysnative, System32, or PATH." }`;
 
+const buildEnsureRegKeySetDwordPs = (
+  items: Array<{ path: string; name: string; value: number; optional?: boolean }>
+): string =>
+  items
+    .map(({ path, name, value, optional }) => {
+      const errAction = optional ? 'SilentlyContinue' : 'Stop';
+      return `if (-not (Test-Path "${path}")) { New-Item -Path "${path}" -Force -ErrorAction ${errAction} | Out-Null }
+Set-ItemProperty -Path "${path}" -Name "${name}" -Value ${value} -Type DWord -Force -ErrorAction ${errAction}`;
+    })
+    .join('\n');
+
+const buildSafeRestartServicesPs = (
+  services: Array<{ name: string; optional?: boolean; startup?: 'Automatic' | 'Manual' }>
+): string =>
+  services
+    .map(({ name, optional, startup = 'Automatic' }) => {
+      const isWildcard = name.includes('*');
+      const errAction = optional ? 'SilentlyContinue' : 'Stop';
+      const missingGuard = optional
+        ? ''
+        : `\nif (-not $_svcs -or $_svcs.Count -eq 0) { throw "Required Windows service '${name}' was not found on this system." }`;
+      return `$_svcs = @(Get-Service -Name "${name}" -ErrorAction SilentlyContinue)${missingGuard}
+foreach ($_s in $_svcs) {
+  if ($_s.StartType -eq 'Disabled') {
+    ${isWildcard ? 'try { ' : ''}Set-Service -Name $_s.Name -StartupType ${startup} -ErrorAction ${errAction}${isWildcard ? ' } catch {}' : ''}
+  }
+  Restart-Service -Name $_s.Name -Force -ErrorAction ${errAction}
+}`;
+    })
+    .join('\n');
+
+const buildSafeResetAppxPs = (spec: {
+  patterns: string[];
+  killProcesses?: string[];
+  postService?: { name: string; optional?: boolean; startup?: 'Automatic' | 'Manual' };
+  label: string;
+}): string => {
+  const kills =
+    spec.killProcesses && spec.killProcesses.length > 0
+      ? `foreach ($_pn in @(${spec.killProcesses.map((p) => `'${p}'`).join(',')})) { Stop-Process -Name $_pn -Force -ErrorAction SilentlyContinue }\n`
+      : '';
+  const patList = spec.patterns.map((p) => `'${p}'`).join(',');
+  const postSvc = spec.postService ? `\n${buildSafeRestartServicesPs([spec.postService])}` : '';
+  return `${kills}$_pkgs = @()
+foreach ($_pat in @(${patList})) {
+  $_found = @(Get-AppxPackage -Name $_pat -ErrorAction SilentlyContinue)
+  if (-not $_found -or $_found.Count -eq 0) { $_found = @(Get-AppxPackage -Name $_pat -AllUsers -ErrorAction SilentlyContinue) }
+  if ($_found) { $_pkgs += $_found }
+}
+$_pkgs = @($_pkgs | Sort-Object PackageFullName -Unique)
+if ($_pkgs.Count -eq 0) { throw "${spec.label} Appx package was not found on this Windows installation." }
+$_regCount = 0
+foreach ($_pkg in $_pkgs) {
+  if ($env:LOCALAPPDATA -and $_pkg.PackageFamilyName) {
+    $_pkgRoot = Join-Path $env:LOCALAPPDATA ("Packages\\" + $_pkg.PackageFamilyName)
+    foreach ($_sub in @('LocalCache', 'TempState', 'AC\\Temp')) {
+      $_tp = Join-Path $_pkgRoot $_sub
+      if (Test-Path $_tp) { Remove-Item -Path "$_tp\\*" -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+  }
+  if ($_pkg.InstallLocation) {
+    $_manifest = Join-Path $_pkg.InstallLocation "AppxManifest.xml"
+    if (Test-Path $_manifest) {
+      Add-AppxPackage -DisableDevelopmentMode -Register $_manifest -ErrorAction SilentlyContinue
+      $_regCount++
+    }
+  }
+}${postSvc}
+Write-Output "${spec.label} state reset and manifest re-registered ($_regCount/$($_pkgs.Count) package(s))."`;
+};
+
 export const buildHardenedSfcScript = (options?: { offlineDrive?: string }): string => {
   const drv = (options?.offlineDrive || '').trim().toUpperCase();
   const isOffline = Boolean(drv);
@@ -137,30 +208,52 @@ Start-Process explorer.exe`,
   },
   fixNetworkIcon: {
     actionId: 'fix-network-icon',
-    cmd: `Restart-Service -Name NlaSvc -Force -ErrorAction SilentlyContinue
-Restart-Service -Name netprofm -Force -ErrorAction SilentlyContinue`,
+    cmd: buildSafeRestartServicesPs([
+      { name: 'NlaSvc', startup: 'Automatic' },
+      { name: 'netprofm', startup: 'Manual', optional: true }
+    ]),
     loadingKo: '네트워크 아이콘 복구 중...',
     loadingEn: 'Fixing Network Icon...'
   },
   resetStore: {
     actionId: 'reset-store',
-    cmd: `wsreset.exe`,
+    cmd: `$storePkg = @(Get-AppxPackage -Name "Microsoft.WindowsStore" -ErrorAction SilentlyContinue)
+if (-not $storePkg -or $storePkg.Count -eq 0) { $storePkg = @(Get-AppxPackage -Name "Microsoft.WindowsStore" -AllUsers -ErrorAction SilentlyContinue) }
+if (-not $storePkg -or $storePkg.Count -eq 0) { throw "Microsoft Store package is not installed on this system (e.g., LTSC/stripped edition)." }
+if ($env:LOCALAPPDATA) {
+  Remove-Item -Path "$env:LOCALAPPDATA\\Packages\\Microsoft.WindowsStore_8wekyb3d8bbwe\\LocalCache\\*" -Recurse -Force -ErrorAction SilentlyContinue
+}
+foreach ($sp in $storePkg) {
+  if ($sp.InstallLocation -and (Test-Path (Join-Path $sp.InstallLocation "AppxManifest.xml"))) {
+    Add-AppxPackage -DisableDevelopmentMode -Register (Join-Path $sp.InstallLocation "AppxManifest.xml") -ErrorAction SilentlyContinue
+  }
+}
+$wsExe = @((Join-Path $env:SystemRoot "Sysnative\\wsreset.exe"), (Join-Path $env:SystemRoot "System32\\wsreset.exe")) | Where-Object { Test-Path $_ } | Select-Object -First 1
+if ($wsExe) {
+  $wsProc = Start-Process -FilePath $wsExe -ArgumentList "-i" -WindowStyle Hidden -PassThru -ErrorAction SilentlyContinue
+  if ($wsProc) { $null = $wsProc.WaitForExit(4000) }
+}
+Write-Output "Microsoft Store cache cleared and package re-registered."`,
     loadingKo: '스토어 초기화 중...',
     loadingEn: 'Resetting Windows Store...'
   },
   flushDNS: {
     actionId: 'flush-dns',
     cmd: `ipconfig /flushdns
-ipconfig /registerdns
-ipconfig /release
-ipconfig /renew`,
+if ($LASTEXITCODE -ne 0) { throw "ipconfig /flushdns failed (exit $LASTEXITCODE)" }
+ipconfig /registerdns 2>&1 | Out-Null
+ipconfig /release 2>&1 | Out-Null
+ipconfig /renew 2>&1 | Out-Null
+Write-Output "DNS resolver cache flushed and DHCP lease refresh requested."`,
     loadingKo: 'DNS 캐시 초기화 중...',
     loadingEn: 'Flushing DNS Cache...'
   },
   restartAudio: {
     actionId: 'restart-audio',
-    cmd: `Restart-Service -Name Audiosrv -Force -ErrorAction SilentlyContinue
-Restart-Service -Name AudioEndpointBuilder -Force -ErrorAction SilentlyContinue`,
+    cmd: buildSafeRestartServicesPs([
+      { name: 'AudioEndpointBuilder', startup: 'Automatic' },
+      { name: 'Audiosrv', startup: 'Automatic' }
+    ]),
     loadingKo: '오디오 서비스 재시작 중...',
     loadingEn: 'Restarting Audio Services...'
   },
@@ -183,7 +276,7 @@ Remove-Item -Path "$env:WINDIR\\Prefetch\\*" -Recurse -Force -ErrorAction Silent
   },
   restartBluetooth: {
     actionId: 'restart-bluetooth',
-    cmd: `Restart-Service -Name bthserv -Force -ErrorAction SilentlyContinue`,
+    cmd: buildSafeRestartServicesPs([{ name: 'bthserv', startup: 'Manual' }]),
     loadingKo: '블루투스 서비스 재시작 중...',
     loadingEn: 'Restarting Bluetooth Service...'
   },
@@ -191,7 +284,11 @@ Remove-Item -Path "$env:WINDIR\\Prefetch\\*" -Recurse -Force -ErrorAction Silent
     actionId: 'reset-network',
     cmd: `netsh winsock reset
 if ($LASTEXITCODE -ne 0) { throw "netsh winsock reset failed (exit $LASTEXITCODE)" }
-netsh int ip reset`,
+$ipResetOut = (netsh int ip reset 2>&1 | Out-String)
+if ($LASTEXITCODE -ne 0 -and -not ($ipResetOut -match "Resetting")) {
+  throw "netsh int ip reset failed (exit $LASTEXITCODE): $ipResetOut"
+}
+Write-Output "TCP/IP and Winsock catalog reset completed (reboot recommended)."`,
     loadingKo: 'TCP/IP 및 Winsock 초기화 중...',
     loadingEn: 'Resetting TCP/IP & Winsock...'
   },
@@ -205,25 +302,34 @@ Start-Process explorer.exe`,
   },
   fixTimeSync: {
     actionId: 'fix-time-sync',
-    cmd: `Stop-Service w32time -ErrorAction SilentlyContinue
-w32tm /unregister
-w32tm /register
-Start-Service w32time -ErrorAction SilentlyContinue
-w32tm /resync`,
+    cmd: `${buildResolveSysExePs('w32tm.exe', 'w32tmExe')}
+$w32Svc = Get-Service -Name w32time -ErrorAction SilentlyContinue
+if (-not $w32Svc) { throw "Windows Time service (w32time) not found." }
+Stop-Service -Name w32time -Force -ErrorAction SilentlyContinue
+& $w32tmExe /unregister 2>&1 | Out-Null
+& $w32tmExe /register
+if ($LASTEXITCODE -ne 0) { throw "w32tm /register failed (exit $LASTEXITCODE)" }
+if ((Get-Service -Name w32time).StartType -eq 'Disabled') { Set-Service -Name w32time -StartupType Manual -ErrorAction Stop }
+Start-Service -Name w32time -ErrorAction Stop
+$syncOut = (& $w32tmExe /resync /force 2>&1 | Out-String).Trim()
+if ($LASTEXITCODE -ne 0) { Write-Output "w32time restarted; resync warning (network/NTP reachability): $syncOut" } else { Write-Output "Windows Time resynced: $syncOut" }`,
     loadingKo: '시간 동기화 복구 중...',
     loadingEn: 'Fixing Time Sync...'
   },
   resetClipboard: {
     actionId: 'reset-clipboard',
-    cmd: `Restart-Service -Name cbdhsvc* -Force -ErrorAction SilentlyContinue
-echo off | clip`,
+    cmd: `${buildSafeRestartServicesPs([{ name: 'cbdhsvc*', optional: true, startup: 'Manual' }])}
+cmd.exe /c "echo off | clip"
+if ($LASTEXITCODE -ne 0) { throw "clip reset failed (exit $LASTEXITCODE)" }
+Write-Output "Clipboard service refreshed and buffer cleared."`,
     loadingKo: '클립보드 초기화 중...',
     loadingEn: 'Resetting Clipboard...'
   },
   fixIME: {
     actionId: 'fix-ime',
     cmd: `Stop-Process -Name ctfmon -Force -ErrorAction SilentlyContinue
-Start-Process "$env:windir\\System32\\ctfmon.exe"`,
+${buildResolveSysExePs('ctfmon.exe', 'ctfmonExe')}
+Start-Process -FilePath $ctfmonExe -ErrorAction Stop`,
     loadingKo: '한영 전환 복구 중...',
     loadingEn: 'Fixing IME...'
   },
@@ -231,13 +337,18 @@ Start-Process "$env:windir\\System32\\ctfmon.exe"`,
     actionId: 'fix-search',
     cmd: `Stop-Process -Name SearchHost -Force -ErrorAction SilentlyContinue
 Stop-Process -Name SearchUI -Force -ErrorAction SilentlyContinue
-Restart-Service -Name WSearch -Force -ErrorAction SilentlyContinue`,
+${buildSafeRestartServicesPs([{ name: 'WSearch', startup: 'Automatic' }])}`,
     loadingKo: '윈도우 검색 복구 중...',
     loadingEn: 'Fixing Windows Search...'
   },
   fixDefender: {
     actionId: 'fix-defender',
-    cmd: `Get-AppxPackage Microsoft.SecHealthUI -AllUsers | Reset-AppxPackage -ErrorAction SilentlyContinue`,
+    cmd: `${buildSafeResetAppxPs({
+      patterns: ['Microsoft.SecHealthUI*'],
+      killProcesses: ['SecHealthUI'],
+      postService: { name: 'WinDefend', optional: true, startup: 'Automatic' },
+      label: 'Windows Security (SecHealthUI)'
+    })}`,
     loadingKo: '윈도우 보안 앱 초기화 중...',
     loadingEn: 'Resetting Windows Security...'
   },
@@ -252,9 +363,13 @@ Remove-Item -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers\\S
   fixInstaller: {
     actionId: 'fix-installer',
     cmd: `Stop-Service -Name msiserver -Force -ErrorAction SilentlyContinue
-msiexec /unregister
-msiexec /regserver
-Start-Service -Name msiserver -ErrorAction SilentlyContinue`,
+${buildResolveSysExePs('msiexec.exe', 'msiExe')}
+$unregProc = Start-Process -FilePath $msiExe -ArgumentList "/unregister" -Wait -NoNewWindow -PassThru -ErrorAction Stop
+if ($unregProc.ExitCode -ne 0) { throw "msiexec /unregister failed (exit $($unregProc.ExitCode))" }
+$regProc = Start-Process -FilePath $msiExe -ArgumentList "/regserver" -Wait -NoNewWindow -PassThru -ErrorAction Stop
+if ($regProc.ExitCode -ne 0) { throw "msiexec /regserver failed (exit $($regProc.ExitCode))" }
+${buildSafeRestartServicesPs([{ name: 'msiserver', startup: 'Manual' }])}
+Write-Output "Windows Installer service re-registered successfully."`,
     loadingKo: 'Windows Installer 복구 중...',
     loadingEn: 'Fixing Windows Installer...'
   },
@@ -275,13 +390,16 @@ Start-Process explorer.exe`,
   },
   fixCamera: {
     actionId: 'fix-camera',
-    cmd: `Restart-Service -Name FrameServer -Force -ErrorAction SilentlyContinue`,
+    cmd: buildSafeRestartServicesPs([
+      { name: 'FrameServer', startup: 'Manual' },
+      { name: 'FrameServerMonitor', startup: 'Manual', optional: true }
+    ]),
     loadingKo: '카메라 서비스 재시작 중...',
     loadingEn: 'Restarting Camera Service...'
   },
   fixSysMain: {
     actionId: 'fix-sysmain',
-    cmd: `Restart-Service -Name SysMain -Force -ErrorAction SilentlyContinue`,
+    cmd: buildSafeRestartServicesPs([{ name: 'SysMain', startup: 'Automatic' }]),
     loadingKo: 'SysMain 서비스 재시작 중...',
     loadingEn: 'Restarting SysMain...'
   },
@@ -290,14 +408,13 @@ Start-Process explorer.exe`,
     cmd: `Stop-Service -Name FontCache -Force -ErrorAction SilentlyContinue
 Stop-Service -Name FontCache3.0.0.0 -Force -ErrorAction SilentlyContinue
 Remove-Item -Path "$env:windir\\ServiceProfiles\\LocalService\\AppData\\Local\\FontCache\\*.*" -Force -Recurse -ErrorAction SilentlyContinue
-Start-Service -Name FontCache -ErrorAction SilentlyContinue`,
+${buildSafeRestartServicesPs([{ name: 'FontCache', startup: 'Automatic' }])}`,
     loadingKo: '폰트 캐시 초기화 중...',
     loadingEn: 'Clearing Font Cache...'
   },
   fixBiometrics: {
     actionId: 'fix-biometrics',
-    cmd: `Stop-Service -Name WbioSrvc -Force -ErrorAction SilentlyContinue
-Start-Service -Name WbioSrvc -ErrorAction SilentlyContinue`,
+    cmd: buildSafeRestartServicesPs([{ name: 'WbioSrvc', startup: 'Manual' }]),
     loadingKo: '생체 인식 서비스 재시작 중...',
     loadingEn: 'Restarting Biometric Service...'
   },
@@ -310,9 +427,12 @@ Remove-ItemProperty -Path "HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\
   },
   fixDeliveryOpt: {
     actionId: 'fix-delivery-opt',
-    cmd: `Stop-Service -Name DoSvc -Force -ErrorAction SilentlyContinue
+    cmd: `$doSvc = Get-Service -Name DoSvc -ErrorAction SilentlyContinue
+Stop-Service -Name DoSvc -Force -ErrorAction SilentlyContinue
 Remove-Item -Path "$env:windir\\SoftwareDistribution\\DeliveryOptimization\\*" -Recurse -Force -ErrorAction SilentlyContinue
-Start-Service -Name DoSvc -ErrorAction SilentlyContinue`,
+Remove-Item -Path "$env:ProgramData\\Microsoft\\Windows\\DeliveryOptimization\\Cache\\*" -Recurse -Force -ErrorAction SilentlyContinue
+if (-not $doSvc) { throw "Delivery Optimization service (DoSvc) not found." }
+Start-Service -Name DoSvc -ErrorAction Stop`,
     loadingKo: '전송 최적화 캐시 초기화 중...',
     loadingEn: 'Clearing Delivery Optimization Cache...'
   },
@@ -328,14 +448,17 @@ Start-Process explorer.exe`,
   },
   fixActivation: {
     actionId: 'fix-activation',
-    cmd: `Stop-Service -Name sppsvc -Force -ErrorAction SilentlyContinue
-Start-Service -Name sppsvc -ErrorAction SilentlyContinue`,
+    cmd: buildSafeRestartServicesPs([{ name: 'sppsvc', startup: 'Automatic' }]),
     loadingKo: '정품 인증 서비스 재시작 중...',
     loadingEn: 'Restarting Software Protection Service...'
   },
   fixGameBar: {
     actionId: 'fix-game-bar',
-    cmd: `Get-AppxPackage Microsoft.XboxGamingOverlay -AllUsers | Reset-AppxPackage -ErrorAction SilentlyContinue`,
+    cmd: buildSafeResetAppxPs({
+      patterns: ['Microsoft.XboxGamingOverlay*'],
+      killProcesses: ['GameBar', 'GameBarFTServer'],
+      label: 'Xbox Game Bar'
+    }),
     loadingKo: 'Xbox Game Bar 초기화 중...',
     loadingEn: 'Resetting Xbox Game Bar...'
   },
@@ -356,13 +479,26 @@ Write-Output "Hyper-V Host Compute Service (vmcompute) restarted."`,
   },
   fixLocation: {
     actionId: 'fix-location',
-    cmd: `Restart-Service -Name lfsvc -Force -ErrorAction SilentlyContinue`,
+    cmd: buildSafeRestartServicesPs([{ name: 'lfsvc', startup: 'Manual' }]),
     loadingKo: '위치 서비스 재시작 중...',
     loadingEn: 'Restarting Location Service...'
   },
   fixTouchpad: {
     actionId: 'fix-touchpad',
-    cmd: `Restart-Service -Name TabletInputService -Force -ErrorAction SilentlyContinue`,
+    cmd: `$touchCandidates = @('TextInputManagementService', 'TabletInputService', 'hidserv')
+$restarted = @()
+foreach ($tn in $touchCandidates) {
+  $ts = Get-Service -Name $tn -ErrorAction SilentlyContinue
+  if (-not $ts) { continue }
+  if ($ts.StartType -eq 'Disabled') {
+    $targetType = if ($tn -eq 'TextInputManagementService') { 'Automatic' } else { 'Manual' }
+    Set-Service -Name $tn -StartupType $targetType -ErrorAction SilentlyContinue
+  }
+  Restart-Service -Name $tn -Force -ErrorAction SilentlyContinue
+  $restarted += $tn
+}
+if ($restarted.Count -eq 0) { throw "Touch/Input service (TextInputManagementService / TabletInputService / hidserv) was not found." }
+Write-Output ("Touch & Precision Input services restarted: " + ($restarted -join ', '))`,
     loadingKo: '터치/펜 서비스 재시작 중...',
     loadingEn: 'Restarting Touch/Pen Service...'
   },
@@ -399,10 +535,12 @@ if (Test-Path $cdmManifest) { Add-AppxPackage -Register $cdmManifest -DisableDev
   },
   resetWMI: {
     actionId: 'reset-wmi',
-    cmd: `Stop-Service -Name winmgmt -Force -ErrorAction SilentlyContinue
+    cmd: `${buildResolveSysExePs('winmgmt.exe', 'winmgmtExe')}
+Stop-Service -Name winmgmt -Force -ErrorAction SilentlyContinue
 $wmiSvc = Get-Service -Name winmgmt -ErrorAction SilentlyContinue
-if ($wmiSvc -and $wmiSvc.StartType -eq 'Disabled') { Set-Service -Name winmgmt -StartupType Automatic -ErrorAction Stop }
-winmgmt /resetrepository
+if (-not $wmiSvc) { throw "WMI service (winmgmt) not found." }
+if ($wmiSvc.StartType -eq 'Disabled') { Set-Service -Name winmgmt -StartupType Automatic -ErrorAction Stop }
+& $winmgmtExe /resetrepository
 if ($LASTEXITCODE -ne 0) { throw "winmgmt /resetrepository failed (exit $LASTEXITCODE)" }
 Start-Service -Name winmgmt -ErrorAction Stop`,
     loadingKo: 'WMI 저장소 초기화 중...',
@@ -410,7 +548,11 @@ Start-Service -Name winmgmt -ErrorAction Stop`,
   },
   clearARP: {
     actionId: 'clear-arp',
-    cmd: `arp -d *`,
+    cmd: `netsh interface ip delete arpcache
+if ($LASTEXITCODE -ne 0) {
+  arp -d *
+  if ($LASTEXITCODE -ne 0) { throw "ARP cache clear failed (exit $LASTEXITCODE)" }
+}`,
     loadingKo: 'ARP 캐시 초기화 중...',
     loadingEn: 'Clearing ARP Cache...'
   },
@@ -489,7 +631,17 @@ Stop-Process -Name StartMenuExperienceHost -Force -ErrorAction SilentlyContinue`
   },
   reRegisterApps: {
     actionId: 're-register-apps',
-    cmd: `Get-AppXPackage -AllUsers -ErrorAction SilentlyContinue | Where-Object { $_.InstallLocation -and (Test-Path "$($_.InstallLocation)\\AppXManifest.xml") } | ForEach-Object { Add-AppxPackage -DisableDevelopmentMode -Register "$($_.InstallLocation)\\AppXManifest.xml" -ErrorAction SilentlyContinue }`,
+    cmd: `$appPkgs = @(Get-AppxPackage -AllUsers -ErrorAction SilentlyContinue | Where-Object { $_.InstallLocation -and (Test-Path "$($_.InstallLocation)\\AppXManifest.xml") })
+if ($appPkgs.Count -eq 0) { throw "No Appx packages with valid AppXManifest.xml were found." }
+$okCount = 0
+foreach ($pkg in $appPkgs) {
+  try {
+    Add-AppxPackage -DisableDevelopmentMode -Register "$($pkg.InstallLocation)\\AppXManifest.xml" -ErrorAction Stop
+    $okCount++
+  } catch {}
+}
+if ($okCount -eq 0) { throw "Failed to re-register any Appx package manifest (check AppXSvc / elevation)." }
+Write-Output ("Re-registered " + $okCount + "/" + $appPkgs.Count + " Windows app packages.")`,
     loadingKo: '기본 앱 재등록 중...',
     loadingEn: 'Re-registering Apps...'
   },
@@ -541,8 +693,7 @@ if (Test-Path $ngcPath) {
   },
   restartVSS: {
     actionId: 'restart-vss',
-    cmd: `Stop-Service -Name vss -Force -ErrorAction SilentlyContinue
-Start-Service -Name vss -ErrorAction SilentlyContinue`,
+    cmd: buildSafeRestartServicesPs([{ name: 'vss', startup: 'Manual' }]),
     loadingKo: 'VSS 서비스 재시작 중...',
     loadingEn: 'Restarting VSS...'
   },
@@ -556,7 +707,10 @@ Remove-Item -Path "$env:USERPROFILE\\Documents\\Default.rdp" -Force -ErrorAction
   },
   setNetworkPrivate: {
     actionId: 'set-network-private',
-    cmd: `Get-NetConnectionProfile | Set-NetConnectionProfile -NetworkCategory Private`,
+    cmd: `$profiles = @(Get-NetConnectionProfile -ErrorAction Stop)
+if ($profiles.Count -eq 0) { throw "No active network connection profile found." }
+$profiles | Set-NetConnectionProfile -NetworkCategory Private -ErrorAction Stop
+Write-Output ("Network profile(s) set to Private (" + $profiles.Count + ").")`,
     loadingKo: '네트워크 프로필 변경 중...',
     loadingEn: 'Setting Network to Private...'
   },
@@ -564,14 +718,14 @@ Remove-Item -Path "$env:USERPROFILE\\Documents\\Default.rdp" -Force -ErrorAction
     actionId: 'fix-wu-policies',
     cmd: `Remove-Item -Path "HKLM:\\Software\\Policies\\Microsoft\\Windows\\WindowsUpdate" -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -Path "HKCU:\\Software\\Policies\\Microsoft\\Windows\\WindowsUpdate" -Recurse -Force -ErrorAction SilentlyContinue
-Restart-Service -Name wuauserv -Force -ErrorAction SilentlyContinue`,
+${buildSafeRestartServicesPs([{ name: 'wuauserv', startup: 'Manual' }])}`,
     loadingKo: '업데이트 정책 초기화 중...',
     loadingEn: 'Resetting Update Policies...'
   },
   fixAudioMixer: {
     actionId: 'fix-audio-mixer',
     cmd: `Remove-Item -Path "HKCU:\\Software\\Microsoft\\Internet Explorer\\LowRegistry\\Audio\\PolicyConfig\\PropertyStore" -Recurse -Force -ErrorAction SilentlyContinue
-Restart-Service -Name Audiosrv -Force -ErrorAction SilentlyContinue`,
+${buildSafeRestartServicesPs([{ name: 'Audiosrv', startup: 'Automatic' }])}`,
     loadingKo: '볼륨 믹서 초기화 중...',
     loadingEn: 'Resetting Audio Mixer...'
   },
@@ -598,7 +752,18 @@ Start-Process explorer.exe`,
   },
   restartNetAdapters: {
     actionId: 'restart-net-adapters',
-    cmd: `Get-NetAdapter | Restart-NetAdapter -ErrorAction SilentlyContinue`,
+    cmd: `$adapters = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue)
+if ($adapters.Count -eq 0) { $adapters = @(Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -ne 'Not Present' }) }
+if ($adapters.Count -eq 0) { throw "No network adapters found to restart." }
+$okCnt = 0
+foreach ($ad in $adapters) {
+  try {
+    Restart-NetAdapter -Name $ad.Name -Confirm:$false -ErrorAction Stop
+    $okCnt++
+  } catch {}
+}
+if ($okCnt -eq 0) { throw "Failed to restart any network adapter (check administrator permissions)." }
+Write-Output ("Restarted " + $okCnt + "/" + $adapters.Count + " network adapter(s).")`,
     loadingKo: '네트워크 어댑터 재시작 중...',
     loadingEn: 'Restarting Network Adapters...'
   },
@@ -616,7 +781,8 @@ Start-Process explorer.exe`,
   },
   resetPerfCounters: {
     actionId: 'reset-perf-counters',
-    cmd: `lodctr /r
+    cmd: `${buildResolveSysExePs('lodctr.exe', 'lodctrExe')}
+& $lodctrExe /r
 if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 2) { throw "lodctr /r failed (exit $LASTEXITCODE)" }`,
     loadingKo: '성능 카운터 초기화 중...',
     loadingEn: 'Resetting Performance Counters...'
@@ -633,15 +799,20 @@ if ($LASTEXITCODE -ne 0) { throw "netsh winhttp reset proxy failed (exit $LASTEX
     cmd: `Stop-Service -Name wuauserv -Force -ErrorAction SilentlyContinue
 Stop-Service -Name bits -Force -ErrorAction SilentlyContinue
 Remove-Item -Path "$env:windir\\SoftwareDistribution\\Download\\*" -Recurse -Force -ErrorAction SilentlyContinue
-Start-Service -Name wuauserv -ErrorAction SilentlyContinue
-Start-Service -Name bits -ErrorAction SilentlyContinue`,
+${buildSafeRestartServicesPs([
+      { name: 'wuauserv', startup: 'Manual' },
+      { name: 'bits', startup: 'Manual', optional: true }
+    ])}`,
     loadingKo: '윈도우 업데이트 캐시 삭제 중...',
     loadingEn: 'Clearing Windows Update Cache...'
   },
   resetNetworkProfiles: {
     actionId: 'reset-network-profiles',
     cmd: `Remove-Item -Path "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\NetworkList\\Profiles\\*" -Recurse -Force -ErrorAction SilentlyContinue
-Restart-Service -Name nlasvc -Force -ErrorAction SilentlyContinue`,
+${buildSafeRestartServicesPs([
+      { name: 'NlaSvc', startup: 'Automatic' },
+      { name: 'netprofm', startup: 'Manual', optional: true }
+    ])}`,
     loadingKo: '네트워크 프로필 초기화 중...',
     loadingEn: 'Resetting Network Profiles...'
   },
@@ -665,13 +836,13 @@ if ($LASTEXITCODE -ne 0) { throw "MpCmdRun -SignatureUpdate failed (exit $LASTEX
   },
   restartVaultSvc: {
     actionId: 'restart-vaultsvc',
-    cmd: `Restart-Service -Name VaultSvc -Force -ErrorAction SilentlyContinue`,
+    cmd: buildSafeRestartServicesPs([{ name: 'VaultSvc', startup: 'Manual' }]),
     loadingKo: '자격 증명 관리자 재시작 중...',
     loadingEn: 'Restarting Credential Manager...'
   },
   restartAudioEndpoint: {
     actionId: 'restart-audio-endpoint',
-    cmd: `Restart-Service -Name AudioEndpointBuilder -Force -ErrorAction SilentlyContinue`,
+    cmd: buildSafeRestartServicesPs([{ name: 'AudioEndpointBuilder', startup: 'Automatic' }]),
     loadingKo: '오디오 엔드포인트 재시작 중...',
     loadingEn: 'Restarting Audio Endpoint Builder...'
   },
@@ -711,17 +882,11 @@ Start-Service -Name WSearch -ErrorAction Stop`,
   },
   fixOneDrive: {
     actionId: 'fix-onedrive',
-    cmd: `$onedrive = "$env:localappdata\\Microsoft\\OneDrive\\onedrive.exe"
-if (Test-Path $onedrive) {
-  Start-Process $onedrive -ArgumentList "/reset" -Wait -NoNewWindow
-  Start-Process $onedrive
-} else {
-  $onedrive = "$env:ProgramFiles\\Microsoft OneDrive\\onedrive.exe"
-  if (Test-Path $onedrive) {
-    Start-Process $onedrive -ArgumentList "/reset" -Wait -NoNewWindow
-    Start-Process $onedrive
-  }
-}`,
+    cmd: `$onedrive = @("$env:localappdata\\Microsoft\\OneDrive\\onedrive.exe", "$env:ProgramFiles\\Microsoft OneDrive\\onedrive.exe", "\${env:ProgramFiles(x86)}\\Microsoft OneDrive\\onedrive.exe") | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+if (-not $onedrive) { throw "OneDrive executable (onedrive.exe) was not found on this system." }
+Start-Process -FilePath $onedrive -ArgumentList "/reset" -Wait -NoNewWindow -ErrorAction Stop
+Start-Process -FilePath $onedrive -ErrorAction SilentlyContinue
+Write-Output "OneDrive reset and restarted: $onedrive"`,
     loadingKo: 'OneDrive 초기화 중...',
     loadingEn: 'Resetting OneDrive...'
   },
@@ -743,7 +908,7 @@ Remove-Item -Path "$env:localappdata\\AMD\\DxCache\\*" -Force -Recurse -ErrorAct
   },
   fixAppReadiness: {
     actionId: 'fix-app-readiness',
-    cmd: `Restart-Service -Name AppReadiness -Force -ErrorAction SilentlyContinue`,
+    cmd: buildSafeRestartServicesPs([{ name: 'AppReadiness', startup: 'Manual' }]),
     loadingKo: 'App Readiness 재시작 중...',
     loadingEn: 'Restarting App Readiness...'
   },
@@ -757,7 +922,7 @@ Remove-Item -Path "$env:appdata\\Microsoft\\Windows\\Recent\\CustomDestinations\
   },
   fixWLANAutoConfig: {
     actionId: 'fix-wlan-autoconfig',
-    cmd: `Restart-Service -Name WlanSvc -Force -ErrorAction SilentlyContinue`,
+    cmd: buildSafeRestartServicesPs([{ name: 'WlanSvc', startup: 'Automatic' }]),
     loadingKo: 'WLAN AutoConfig 재시작 중...',
     loadingEn: 'Restarting WLAN AutoConfig...'
   },
@@ -765,21 +930,35 @@ Remove-Item -Path "$env:appdata\\Microsoft\\Windows\\Recent\\CustomDestinations\
     actionId: 'clear-catroot2',
     cmd: `Stop-Service -Name cryptsvc -Force -ErrorAction SilentlyContinue
 Remove-Item -Path "$env:windir\\System32\\catroot2\\*" -Force -Recurse -ErrorAction SilentlyContinue
-Start-Service -Name cryptsvc -ErrorAction SilentlyContinue`,
+${buildSafeRestartServicesPs([{ name: 'cryptsvc', startup: 'Automatic' }])}`,
     loadingKo: 'Catroot2 초기화 중...',
     loadingEn: 'Clearing Catroot2...'
   },
   fixXboxLive: {
     actionId: 'fix-xbox-live',
-    cmd: `Restart-Service -Name XblAuthManager -Force -ErrorAction SilentlyContinue
-Restart-Service -Name XblGameSave -Force -ErrorAction SilentlyContinue
-Restart-Service -Name XboxNetApiSvc -Force -ErrorAction SilentlyContinue`,
+    cmd: `$xSvcs = @('XblAuthManager', 'XblGameSave', 'XboxNetApiSvc')
+$found = 0
+foreach ($xn in $xSvcs) {
+  $xs = Get-Service -Name $xn -ErrorAction SilentlyContinue
+  if (-not $xs) { continue }
+  $found++
+  if ($xs.StartType -eq 'Disabled') { Set-Service -Name $xn -StartupType Manual -ErrorAction SilentlyContinue }
+  Restart-Service -Name $xn -Force -ErrorAction Stop
+}
+if ($found -eq 0) { throw "Xbox Live services (XblAuthManager / XblGameSave / XboxNetApiSvc) were not found." }
+Write-Output ("Restarted " + $found + " Xbox Live service(s).")`,
     loadingKo: 'Xbox 서비스 재시작 중...',
     loadingEn: 'Restarting Xbox Services...'
   },
   clearSystemRestore: {
     actionId: 'clear-system-restore',
-    cmd: `vssadmin delete shadows /all /quiet`,
+    cmd: `${buildResolveSysExePs('vssadmin.exe', 'vssExe')}
+$vssOut = (& $vssExe delete shadows /all /quiet 2>&1 | Out-String).Trim()
+$vssCode = $LASTEXITCODE
+if ($vssCode -ne 0 -and -not ($vssOut -match "No items found|쿼리를 만족하는 항목이 없습니다")) {
+  throw "vssadmin delete shadows failed (exit $vssCode): $vssOut"
+}
+Write-Output ($(if ($vssOut) { $vssOut } else { "All System Restore shadow copies deleted." }))`,
     loadingKo: '시스템 복원 지점 삭제 중...',
     loadingEn: 'Deleting System Restore Points...'
   },
@@ -803,7 +982,7 @@ if ($LASTEXITCODE -ne 0) { throw "netsh int tcp reset failed (exit $LASTEXITCODE
   },
   fixWWANAutoConfig: {
     actionId: 'fix-wwan-autoconfig',
-    cmd: `Restart-Service -Name WwanSvc -Force -ErrorAction SilentlyContinue`,
+    cmd: buildSafeRestartServicesPs([{ name: 'WwanSvc', startup: 'Manual' }]),
     loadingKo: 'WWAN AutoConfig 재시작 중...',
     loadingEn: 'Restarting WWAN AutoConfig...'
   },
@@ -828,7 +1007,7 @@ if ($LASTEXITCODE -ne 0) { throw "netsh int tcp reset failed (exit $LASTEXITCODE
   },
   fixPnP: {
     actionId: 'fix-pnp',
-    cmd: `Restart-Service -Name PlugPlay -Force -ErrorAction SilentlyContinue`,
+    cmd: buildSafeRestartServicesPs([{ name: 'PlugPlay', startup: 'Automatic' }]),
     loadingKo: '플러그 앤 플레이 재시작 중...',
     loadingEn: 'Restarting Plug and Play...'
   },
@@ -901,20 +1080,35 @@ if ($steamPath) {
   },
   repairEdge: {
     actionId: 'repair-edge',
-    cmd: `Get-AppXPackage -AllUsers -Name Microsoft.MicrosoftEdge -ErrorAction SilentlyContinue | Where-Object { $_.InstallLocation -and (Test-Path "$($_.InstallLocation)\\AppXManifest.xml") } | ForEach-Object { Add-AppxPackage -DisableDevelopmentMode -Register "$($_.InstallLocation)\\AppXManifest.xml" -ErrorAction SilentlyContinue }`,
+    cmd: `$edgeExe = @("\${env:ProgramFiles(x86)}\\Microsoft\\Edge\\Application\\msedge.exe", "$env:ProgramFiles\\Microsoft\\Edge\\Application\\msedge.exe") | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+$edgeAppx = @(Get-AppxPackage -AllUsers -Name "*MicrosoftEdge*" -ErrorAction SilentlyContinue | Where-Object { $_.InstallLocation -and (Test-Path "$($_.InstallLocation)\\AppXManifest.xml") })
+foreach ($ep in $edgeAppx) {
+  Add-AppxPackage -DisableDevelopmentMode -Register "$($ep.InstallLocation)\\AppXManifest.xml" -ErrorAction SilentlyContinue
+}
+$evSvc = Get-Service -Name edgeupdate -ErrorAction SilentlyContinue
+if ($evSvc) { Start-Service -Name edgeupdate -ErrorAction SilentlyContinue }
+if (-not $edgeExe -and $edgeAppx.Count -eq 0) { throw "Microsoft Edge installation was not found on this system." }
+Write-Output "Microsoft Edge packages/updater verified ($($edgeAppx.Count) Appx package(s))."`,
     loadingKo: 'Edge 브라우저 복구 중...',
     loadingEn: 'Repairing Microsoft Edge...'
   },
   disableHibernation: {
     actionId: 'disable-hibernation',
-    cmd: `powercfg /h off`,
+    cmd: `powercfg /h off
+if ($LASTEXITCODE -ne 0) { throw "powercfg /h off failed (exit $LASTEXITCODE)" }`,
     loadingKo: '최대 절전 모드 끄기 중...',
     loadingEn: 'Disabling Hibernation...'
   },
   fixMsiExecReg: {
     actionId: 'fix-msiexec-reg',
-    cmd: `msiexec /unreg
-msiexec /regserver`,
+    cmd: `Stop-Service -Name msiserver -Force -ErrorAction SilentlyContinue
+${buildResolveSysExePs('msiexec.exe', 'msiExe')}
+$unregProc = Start-Process -FilePath $msiExe -ArgumentList "/unregister" -Wait -NoNewWindow -PassThru -ErrorAction Stop
+if ($unregProc.ExitCode -ne 0) { throw "msiexec /unregister failed (exit $($unregProc.ExitCode))" }
+$regProc = Start-Process -FilePath $msiExe -ArgumentList "/regserver" -Wait -NoNewWindow -PassThru -ErrorAction Stop
+if ($regProc.ExitCode -ne 0) { throw "msiexec /regserver failed (exit $($regProc.ExitCode))" }
+${buildSafeRestartServicesPs([{ name: 'msiserver', startup: 'Manual' }])}
+Write-Output "Windows Installer service re-registered successfully."`,
     loadingKo: 'Windows Installer 재등록 중...',
     loadingEn: 'Re-registering Windows Installer...'
   },
@@ -922,7 +1116,7 @@ msiexec /regserver`,
     actionId: 'clear-wu-datastore',
     cmd: `Stop-Service -Name wuauserv -Force -ErrorAction SilentlyContinue
 Remove-Item -Path "$env:windir\\SoftwareDistribution\\DataStore\\*" -Recurse -Force -ErrorAction SilentlyContinue
-Start-Service -Name wuauserv -ErrorAction SilentlyContinue`,
+${buildSafeRestartServicesPs([{ name: 'wuauserv', startup: 'Manual' }])}`,
     loadingKo: '업데이트 기록(DataStore) 삭제 중...',
     loadingEn: 'Clearing Update DataStore...'
   },
@@ -934,15 +1128,18 @@ Start-Service -Name wuauserv -ErrorAction SilentlyContinue`,
   },
   clearTelemetryLogs: {
     actionId: 'clear-telemetry-logs',
-    cmd: `Stop-Service -Name DiagTrack -Force -ErrorAction SilentlyContinue
+    cmd: `$dtSvc = Get-Service -Name DiagTrack -ErrorAction SilentlyContinue
+$wasRunning = ($dtSvc -and $dtSvc.Status -eq 'Running')
+if ($wasRunning) { Stop-Service -Name DiagTrack -Force -ErrorAction SilentlyContinue }
 Remove-Item -Path "$env:ProgramData\\Microsoft\\Diagnosis\\ETLLogs\\*" -Recurse -Force -ErrorAction SilentlyContinue
-Start-Service -Name DiagTrack -ErrorAction SilentlyContinue`,
+if ($wasRunning) { Start-Service -Name DiagTrack -ErrorAction Stop }
+Write-Output "Telemetry ETL logs cleared."`,
     loadingKo: '원격 분석(Telemetry) 로그 삭제 중...',
     loadingEn: 'Clearing Telemetry Logs...'
   },
   restartTaskScheduler: {
     actionId: 'restart-task-scheduler',
-    cmd: `Restart-Service -Name Schedule -Force -ErrorAction SilentlyContinue`,
+    cmd: buildSafeRestartServicesPs([{ name: 'Schedule', startup: 'Automatic' }]),
     loadingKo: '작업 스케줄러 재시작 중...',
     loadingEn: 'Restarting Task Scheduler...'
   },
@@ -966,7 +1163,7 @@ Start-Service -Name DiagTrack -ErrorAction SilentlyContinue`,
   },
   restartWscsvc: {
     actionId: 'restart-wscsvc',
-    cmd: `Restart-Service -Name wscsvc -Force -ErrorAction SilentlyContinue`,
+    cmd: buildSafeRestartServicesPs([{ name: 'wscsvc', startup: 'Automatic' }]),
     loadingKo: '보안 센터 서비스 재시작 중...',
     loadingEn: 'Restarting Security Center...'
   },
@@ -979,7 +1176,8 @@ Start-Service -Name DiagTrack -ErrorAction SilentlyContinue`,
   resetTaskbarToolbars: {
     actionId: 'reset-taskbar-toolbars',
     cmd: `Remove-Item -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Streams\\Desktop" -Force -ErrorAction SilentlyContinue
-Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue`,
+Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
+Start-Process explorer.exe`,
     loadingKo: '작업표시줄 도구 모음 초기화 중...',
     loadingEn: 'Resetting Taskbar Toolbars...'
   },
@@ -991,43 +1189,72 @@ Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue`,
   },
   resetSearchApp: {
     actionId: 'reset-search-app',
-    cmd: `Get-AppxPackage Microsoft.Windows.Search | Reset-AppxPackage -ErrorAction SilentlyContinue`,
+    cmd: buildSafeResetAppxPs({
+      patterns: ['MicrosoftWindows.Client.CBS*', 'Microsoft.Windows.Search*'],
+      killProcesses: ['SearchHost', 'SearchUI'],
+      postService: { name: 'WSearch', optional: true, startup: 'Automatic' },
+      label: 'Windows Search App'
+    }),
     loadingKo: 'Windows Search 앱 초기화 중...',
     loadingEn: 'Resetting Windows Search App...'
   },
   clearDeliveryOptCache: {
     actionId: 'clear-delivery-opt-cache',
-    cmd: `Remove-Item -Path "$env:windir\\SoftwareDistribution\\DeliveryOptimization\\*" -Recurse -Force -ErrorAction SilentlyContinue`,
+    cmd: `$doSvc = Get-Service -Name DoSvc -ErrorAction SilentlyContinue
+$wasRunning = ($doSvc -and $doSvc.Status -eq 'Running')
+if ($wasRunning) { Stop-Service -Name DoSvc -Force -ErrorAction SilentlyContinue }
+Remove-Item -Path "$env:windir\\SoftwareDistribution\\DeliveryOptimization\\*" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -Path "$env:ProgramData\\Microsoft\\Windows\\DeliveryOptimization\\Cache\\*" -Recurse -Force -ErrorAction SilentlyContinue
+if ($wasRunning) { Start-Service -Name DoSvc -ErrorAction Stop }
+Write-Output "Delivery Optimization cache cleared."`,
     loadingKo: '전송 최적화 캐시 삭제 중...',
     loadingEn: 'Clearing Delivery Optimization Cache...'
   },
   enableGameMode: {
     actionId: 'enable-game-mode',
-    cmd: `Set-ItemProperty -Path "HKCU:\\Software\\Microsoft\\GameBar" -Name "AutoGameModeEnabled" -Value 1 -ErrorAction SilentlyContinue`,
+    cmd: buildEnsureRegKeySetDwordPs([
+      { path: 'HKCU:\\Software\\Microsoft\\GameBar', name: 'AutoGameModeEnabled', value: 1 }
+    ]),
     loadingKo: '게임 모드 강제 활성화 중...',
     loadingEn: 'Enabling Game Mode...'
   },
   resetPhotosApp: {
     actionId: 'reset-photos-app',
-    cmd: `Get-AppxPackage Microsoft.Windows.Photos | Reset-AppxPackage -ErrorAction SilentlyContinue`,
+    cmd: buildSafeResetAppxPs({
+      patterns: ['Microsoft.Windows.Photos*'],
+      killProcesses: ['PhotosApp', 'Microsoft.Photos'],
+      label: 'Windows Photos App'
+    }),
     loadingKo: '사진 앱 초기화 중...',
     loadingEn: 'Resetting Photos App...'
   },
   resetSnippingTool: {
     actionId: 'reset-snipping-tool',
-    cmd: `Get-AppxPackage Microsoft.ScreenSketch | Reset-AppxPackage -ErrorAction SilentlyContinue`,
+    cmd: buildSafeResetAppxPs({
+      patterns: ['Microsoft.ScreenSketch*'],
+      killProcesses: ['SnippingTool', 'ScreenSketch'],
+      label: 'Snipping Tool'
+    }),
     loadingKo: '캡처 도구 초기화 중...',
     loadingEn: 'Resetting Snipping Tool...'
   },
   resetCalculator: {
     actionId: 'reset-calculator',
-    cmd: `Get-AppxPackage Microsoft.WindowsCalculator | Reset-AppxPackage -ErrorAction SilentlyContinue`,
+    cmd: buildSafeResetAppxPs({
+      patterns: ['Microsoft.WindowsCalculator*'],
+      killProcesses: ['CalculatorApp', 'Calculator'],
+      label: 'Windows Calculator App'
+    }),
     loadingKo: '계산기 앱 초기화 중...',
     loadingEn: 'Resetting Calculator App...'
   },
   resetStickyNotes: {
     actionId: 'reset-sticky-notes',
-    cmd: `Get-AppxPackage Microsoft.MicrosoftStickyNotes | Reset-AppxPackage -ErrorAction SilentlyContinue`,
+    cmd: buildSafeResetAppxPs({
+      patterns: ['Microsoft.MicrosoftStickyNotes*'],
+      killProcesses: ['Microsoft.Notes'],
+      label: 'Microsoft Sticky Notes'
+    }),
     loadingKo: '스티커 메모 초기화 중...',
     loadingEn: 'Resetting Sticky Notes...'
   },
@@ -1039,13 +1266,15 @@ Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue`,
   },
   enableUltimatePerformance: {
     actionId: 'enable-ultimate-performance',
-    cmd: `powercfg -duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61`,
+    cmd: `powercfg -duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61
+if ($LASTEXITCODE -ne 0) { throw "powercfg -duplicatescheme failed (exit $LASTEXITCODE)" }`,
     loadingKo: '최고의 성능 전원 옵션 활성화 중...',
     loadingEn: 'Enabling Ultimate Performance Plan...'
   },
   disableUsbSelectiveSuspend: {
     actionId: 'disable-usb-selective-suspend',
     cmd: `powercfg /setacvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bea1222653 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0
+if ($LASTEXITCODE -ne 0) { throw "powercfg AC USB selective suspend failed (exit $LASTEXITCODE)" }
 powercfg /setdcvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bea1222653 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0
 powercfg /setactive SCHEME_CURRENT`,
     loadingKo: 'USB 선택적 절전 모드 끄는 중...',
@@ -1054,6 +1283,7 @@ powercfg /setactive SCHEME_CURRENT`,
   disablePcieLspm: {
     actionId: 'disable-pcie-lspm',
     cmd: `powercfg /setacvalueindex SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 0
+if ($LASTEXITCODE -ne 0) { throw "powercfg AC PCIe LSPM failed (exit $LASTEXITCODE)" }
 powercfg /setdcvalueindex SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 0
 powercfg /setactive SCHEME_CURRENT`,
     loadingKo: 'PCIe 링크 상태 전원 관리 끄는 중...',
@@ -1064,33 +1294,59 @@ powercfg /setactive SCHEME_CURRENT`,
     cmd: `$sysDrv = if ($env:SystemDrive) { $env:SystemDrive.Substring(0, 2) } else { "C:" }
 $reportPath = "$sysDrv\\battery-report.html"
 powercfg /batteryreport /output $reportPath
-if ($LASTEXITCODE -ne 0 -and -not (Test-Path $reportPath)) { throw "powercfg /batteryreport failed (exit $LASTEXITCODE)" }
-if (Test-Path $reportPath) { Invoke-Item $reportPath }`,
+if ($LASTEXITCODE -ne 0 -and -not (Test-Path $reportPath)) {
+  $hasBat = Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue
+  if (-not $hasBat) { throw "No system battery detected (desktop PC); battery-report was not generated." }
+  throw "powercfg /batteryreport failed (exit $LASTEXITCODE)"
+}
+if (Test-Path $reportPath) {
+  Start-Process -FilePath $reportPath -ErrorAction SilentlyContinue
+  Write-Output "Battery report generated: $reportPath"
+}`,
     loadingKo: '배터리 보고서 생성 중...',
     loadingEn: 'Generating Battery Report...'
   },
   clearPagefileOnShutdown: {
     actionId: 'clear-pagefile-on-shutdown',
-    cmd: `Set-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management" -Name "ClearPageFileAtShutdown" -Value 1 -Type DWord -Force`,
+    cmd: buildEnsureRegKeySetDwordPs([
+      {
+        path: 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management',
+        name: 'ClearPageFileAtShutdown',
+        value: 1
+      }
+    ]),
     loadingKo: '종료 시 Pagefile 초기화 설정 중...',
     loadingEn: 'Setting Clear Pagefile on Shutdown...'
   },
   rebuildPerfCounters: {
     actionId: 'rebuild-perf-counters',
-    cmd: `lodctr /R`,
+    cmd: `${buildResolveSysExePs('lodctr.exe', 'lodctrExe')}
+& $lodctrExe /R
+if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 2) { throw "lodctr /R failed (exit $LASTEXITCODE)" }`,
     loadingKo: '성능 카운터 재구축 중...',
     loadingEn: 'Rebuilding Performance Counters...'
   },
   disableVbs: {
     actionId: 'disable-vbs',
-    cmd: `Set-ItemProperty -Path "HKLM:\\System\\CurrentControlSet\\Control\\DeviceGuard" -Name "EnableVirtualizationBasedSecurity" -Value 0 -Type DWord -Force`,
+    cmd: buildEnsureRegKeySetDwordPs([
+      {
+        path: 'HKLM:\\System\\CurrentControlSet\\Control\\DeviceGuard',
+        name: 'EnableVirtualizationBasedSecurity',
+        value: 0
+      }
+    ]),
     loadingKo: 'VBS 비활성화 중...',
     loadingEn: 'Disabling VBS...'
   },
   disableWebSearch: {
     actionId: 'disable-web-search',
-    cmd: `New-Item -Path "HKCU:\\Software\\Policies\\Microsoft\\Windows\\Explorer" -Force -ErrorAction SilentlyContinue
-Set-ItemProperty -Path "HKCU:\\Software\\Policies\\Microsoft\\Windows\\Explorer" -Name "DisableSearchBoxSuggestions" -Value 1 -Type DWord -Force`,
+    cmd: buildEnsureRegKeySetDwordPs([
+      {
+        path: 'HKCU:\\Software\\Policies\\Microsoft\\Windows\\Explorer',
+        name: 'DisableSearchBoxSuggestions',
+        value: 1
+      }
+    ]),
     loadingKo: '웹 검색 차단 중...',
     loadingEn: 'Disabling Web Search...'
   },
@@ -1150,7 +1406,13 @@ Set-ItemProperty -Path "HKLM:\\Software\\Policies\\Microsoft\\Windows\\AppPrivac
   },
   disableTelemetry: {
     actionId: 'disable-telemetry',
-    cmd: `Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection" -Name "AllowTelemetry" -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue
+    cmd: `${buildEnsureRegKeySetDwordPs([
+      {
+        path: 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection',
+        name: 'AllowTelemetry',
+        value: 0
+      }
+    ])}
 Stop-Service -Name DiagTrack -Force -ErrorAction SilentlyContinue
 Set-Service -Name DiagTrack -StartupType Disabled -ErrorAction SilentlyContinue
 Stop-Service -Name dmwappushservice -Force -ErrorAction SilentlyContinue
@@ -1160,14 +1422,30 @@ Set-Service -Name dmwappushservice -StartupType Disabled -ErrorAction SilentlyCo
   },
   enableVerboseStatus: {
     actionId: 'enable-verbose-status',
-    cmd: `Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System" -Name "verbosestatus" -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue`,
+    cmd: buildEnsureRegKeySetDwordPs([
+      {
+        path: 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System',
+        name: 'verbosestatus',
+        value: 1
+      }
+    ]),
     loadingKo: '상세 상태 표시 설정 중...',
     loadingEn: 'Enabling Verbose Status...'
   },
   disableUac: {
     actionId: 'disable-uac',
-    cmd: `Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System" -Name "EnableLUA" -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue
-Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System" -Name "ConsentPromptBehaviorAdmin" -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue`,
+    cmd: buildEnsureRegKeySetDwordPs([
+      {
+        path: 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System',
+        name: 'EnableLUA',
+        value: 0
+      },
+      {
+        path: 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System',
+        name: 'ConsentPromptBehaviorAdmin',
+        value: 0
+      }
+    ]),
     loadingKo: 'UAC 비활성화 중...',
     loadingEn: 'Disabling UAC...'
   },
@@ -1230,25 +1508,33 @@ ipconfig /flushdns`,
   },
   ultimatePower: {
     actionId: 'ultimate-power',
-    cmd: `powercfg -duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61`,
+    cmd: `powercfg -duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61
+if ($LASTEXITCODE -ne 0) { throw "powercfg -duplicatescheme failed (exit $LASTEXITCODE)" }`,
     loadingKo: '최고의 성능 전원 옵션 추가 중...',
     loadingEn: 'Enabling Ultimate Performance...'
   },
   wifiExport: {
     actionId: 'wifi-export',
-    cmd: `netsh wlan export profile folder="$env:userprofile\\Desktop" key=clear`,
+    cmd: `$destDir = Join-Path ([Environment]::GetFolderPath("Desktop")) "WiFi_Backups"
+if (-not (Test-Path $destDir)) { New-Item -ItemType Directory -Path $destDir -Force | Out-Null }
+$wlOut = (netsh wlan export profile folder="$destDir" key=clear 2>&1 | Out-String).Trim()
+if ($LASTEXITCODE -ne 0) { throw "netsh wlan export failed (exit $LASTEXITCODE): $wlOut" }
+Write-Output "Wi-Fi profiles exported to: $destDir"`,
     loadingKo: 'WiFi 프로필 바탕화면에 내보내는 중...',
     loadingEn: 'Exporting WiFi Profiles to Desktop...'
   },
   driverUpdate: {
     actionId: 'driver-update',
-    cmd: `pnputil /scan-devices
-$session = New-Object -ComObject Microsoft.Update.Session
-$searcher = $session.CreateUpdateSearcher()
-$searcher.Search("IsInstalled=0 and Type='Driver'") | Out-Null
-Write-Host "Driver scan completed."`,
-    loadingKo: '드라이버 업데이트 수동 검색 및 동기화 중...',
-    loadingEn: 'Scanning and Triggering Driver Updates...'
+    cmd: `${buildEnsureRegKeySetDwordPs([
+      {
+        path: 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate',
+        name: 'ExcludeWUDriversInQualityUpdate',
+        value: 1
+      }
+    ])}
+Write-Output "Windows Update automatic driver updates blocked (ExcludeWUDriversInQualityUpdate=1)."`,
+    loadingKo: 'Windows Update 자동 드라이버 차단 정책 적용 중...',
+    loadingEn: 'Blocking Automatic Driver Updates via Policy...'
   },
   pauseUpdate: {
     actionId: 'pause-update',
@@ -1257,34 +1543,63 @@ $currentDate = (Get-Date).ToString("yyyy-MM-ddTHH:mm:ssZ")
 if (!(Test-Path "HKLM:\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings")) {
   New-Item -Path "HKLM:\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings" -Force | Out-Null
 }
-Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings" -Name "PauseFeatureUpdatesStartTime" -Value $currentDate -Force -ErrorAction SilentlyContinue
-Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings" -Name "PauseQualityUpdatesStartTime" -Value $currentDate -Force -ErrorAction SilentlyContinue
-Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings" -Name "PauseUpdatesExpiryTime" -Value $targetDate -Force -ErrorAction SilentlyContinue
-Write-Host "Windows Update paused for 35 days until $targetDate"`,
+Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings" -Name "PauseFeatureUpdatesStartTime" -Value $currentDate -Force -ErrorAction Stop
+Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings" -Name "PauseQualityUpdatesStartTime" -Value $currentDate -Force -ErrorAction Stop
+Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings" -Name "PauseUpdatesExpiryTime" -Value $targetDate -Force -ErrorAction Stop
+Write-Output "Windows Update paused for 35 days until $targetDate"`,
     loadingKo: '업데이트 35일간 일시 중지 설정 중...',
     loadingEn: 'Pausing Windows Updates for 35 Days...'
   },
   deliveryOptimization: {
     actionId: 'delivery-optimization',
-    cmd: `Set-Service -Name DoSvc -StartupType Disabled -ErrorAction SilentlyContinue
-Stop-Service -Name DoSvc -Force -ErrorAction SilentlyContinue`,
+    cmd: `${buildEnsureRegKeySetDwordPs([
+      {
+        path: 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization',
+        name: 'DODownloadMode',
+        value: 0
+      }
+    ])}
+Stop-Service -Name DoSvc -Force -ErrorAction SilentlyContinue
+Set-Service -Name DoSvc -StartupType Manual -ErrorAction SilentlyContinue
+Write-Output "Delivery Optimization P2P sharing disabled (DODownloadMode=0)."`,
     loadingKo: '배달 최적화 비활성화 중...',
     loadingEn: 'Disabling Delivery Optimization...'
   },
   updateReset: {
     actionId: 'update-reset',
-    cmd: `Stop-Service -Name wuauserv, bits, cryptsvc, msiserver -Force -ErrorAction SilentlyContinue
-Remove-Item -Path "$env:windir\\SoftwareDistribution\\*" -Recurse -Force -ErrorAction SilentlyContinue
-Remove-Item -Path "$env:windir\\System32\\catroot2\\*" -Recurse -Force -ErrorAction SilentlyContinue
-Start-Service -Name wuauserv, bits, cryptsvc -ErrorAction SilentlyContinue
-Write-Host "Windows Update and cache reset completed."`,
+    cmd: `$ts = Get-Date -Format 'yyyyMMdd_HHmmss'
+foreach ($svc in @('wuauserv','bits','cryptsvc','msiserver')) { Stop-Service -Name $svc -Force -ErrorAction SilentlyContinue }
+if (Test-Path "$env:windir\\SoftwareDistribution") {
+  try { Rename-Item -Path "$env:windir\\SoftwareDistribution" -NewName "SoftwareDistribution.old_$ts" -Force -ErrorAction Stop }
+  catch { Remove-Item -Path "$env:windir\\SoftwareDistribution\\*" -Recurse -Force -ErrorAction SilentlyContinue }
+}
+if (Test-Path "$env:windir\\System32\\catroot2") {
+  try { Rename-Item -Path "$env:windir\\System32\\catroot2" -NewName "catroot2.old_$ts" -Force -ErrorAction Stop }
+  catch { Remove-Item -Path "$env:windir\\System32\\catroot2\\*" -Recurse -Force -ErrorAction SilentlyContinue }
+}
+${buildSafeRestartServicesPs([
+      { name: 'cryptsvc', startup: 'Automatic' },
+      { name: 'bits', startup: 'Manual', optional: true },
+      { name: 'wuauserv', startup: 'Manual' }
+    ])}
+Write-Output "Windows Update and cache reset completed."`,
     loadingKo: '윈도우 업데이트 및 캐시 완전 초기화 중...',
     loadingEn: 'Completely Resetting Windows Update & Cache...'
   },
   darkMode: {
     actionId: 'dark-mode',
-    cmd: `Set-ItemProperty -Path "HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize" -Name "AppsUseLightTheme" -Value 0 -Force
-Set-ItemProperty -Path "HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize" -Name "SystemUsesLightTheme" -Value 0 -Force`,
+    cmd: buildEnsureRegKeySetDwordPs([
+      {
+        path: 'HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize',
+        name: 'AppsUseLightTheme',
+        value: 0
+      },
+      {
+        path: 'HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize',
+        name: 'SystemUsesLightTheme',
+        value: 0
+      }
+    ]),
     loadingKo: '시스템 다크 모드 적용 중...',
     loadingEn: 'Applying Dark Mode...'
   },
@@ -1300,27 +1615,102 @@ Start-Process explorer.exe`,
   },
   tcpPing: {
     actionId: 'tcp-ping',
-    cmd: `Test-Connection -ComputerName 8.8.8.8 -Count 4`,
-    loadingKo: '네트워크 Ping 4회 진단 중...',
-    loadingEn: 'Running 4-count Network Ping Diagnostics...'
+    cmd: `$ifRoot = "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces"
+$keys = @(Get-ChildItem $ifRoot -ErrorAction Stop)
+if ($keys.Count -eq 0) { throw "No TCP/IP interface keys found." }
+$applied = 0
+foreach ($k in $keys) {
+  Set-ItemProperty -Path $k.PSPath -Name "TcpAckFrequency" -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
+  Set-ItemProperty -Path $k.PSPath -Name "TCPNoDelay" -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
+  $applied++
+}
+Write-Output ("TCP Nagle optimization (TcpAckFrequency=1, TCPNoDelay=1) applied to " + $applied + " interface(s).")`,
+    loadingKo: 'TCP Nagle 지연 최적화 적용 중...',
+    loadingEn: 'Applying TCP Ping Optimization (Nagle Off)...'
   },
   winPurify: {
     actionId: 'win-purify',
-    cmd: `Cleanmgr.exe /sagerun:1`,
-    loadingKo: '시스템 용량 확보 실행 중...',
-    loadingEn: 'Running System Space Purification...'
+    cmd: `$targets = @(
+  "$env:TEMP",
+  "$env:windir\\Temp",
+  "$env:windir\\Prefetch",
+  "$env:ProgramData\\Microsoft\\Windows\\WER\\ReportArchive",
+  "$env:ProgramData\\Microsoft\\Windows\\WER\\ReportQueue",
+  "$env:ProgramData\\Microsoft\\Windows\\DeliveryOptimization\\Cache",
+  "$env:localappdata\\D3DSCache",
+  "$env:localappdata\\CrashDumps",
+  "$env:windir\\Logs\\WindowsUpdate"
+)
+$beforeBytes = 0L
+$afterBytes = 0L
+foreach ($tp in $targets) {
+  if (Test-Path $tp) {
+    $szBefore = (Get-ChildItem -Path $tp -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+    if ($szBefore) { $beforeBytes += [int64]$szBefore }
+    Remove-Item -Path "$tp\\*" -Recurse -Force -ErrorAction SilentlyContinue
+    $szAfter = (Get-ChildItem -Path $tp -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+    if ($szAfter) { $afterBytes += [int64]$szAfter }
+  }
+}
+try { Clear-RecycleBin -Force -ErrorAction SilentlyContinue } catch {}
+$freedMb = [math]::Round([math]::Max(0, $beforeBytes - $afterBytes) / 1MB, 2)
+Write-Output ("WinPurify deep cleanup completed (" + $freedMb + " MB freed across temp, logs, shader, WER & DO caches).")`,
+    loadingKo: 'WinPurify 시스템 정밀 용량 확보 중...',
+    loadingEn: 'Running WinPurify Deep Space Cleanup...'
   },
   uwpPurge: {
     actionId: 'uwp-purge',
-    cmd: `Get-AppxPackage -AllUsers | Where-Object {$_.IsFramework -eq $false} | Select-Object Name, PackageFullName`,
-    loadingKo: '유휴 UWP 앱 목록 분석 중...',
-    loadingEn: 'Analyzing Unused UWP Apps...'
+    cmd: `if (-not $env:LOCALAPPDATA) { throw "LOCALAPPDATA environment variable is unavailable." }
+$pkgRoot = Join-Path $env:LOCALAPPDATA "Packages"
+if (-not (Test-Path $pkgRoot)) { throw "UWP Packages folder was not found at $pkgRoot." }
+$pkgDirs = @(Get-ChildItem -Path $pkgRoot -Directory -ErrorAction Stop)
+$cleared = 0
+$beforeBytes = 0L
+$afterBytes = 0L
+foreach ($pd in $pkgDirs) {
+  foreach ($sub in @('LocalCache', 'TempState', 'AC\\Temp')) {
+    $tp = Join-Path $pd.FullName $sub
+    if (Test-Path $tp) {
+      $b = (Get-ChildItem -Path $tp -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+      if ($b) { $beforeBytes += [int64]$b }
+      Remove-Item -Path "$tp\\*" -Recurse -Force -ErrorAction SilentlyContinue
+      $a = (Get-ChildItem -Path $tp -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+      if ($a) { $afterBytes += [int64]$a }
+      $cleared++
+    }
+  }
+}
+$freedMb = [math]::Round([math]::Max(0, $beforeBytes - $afterBytes) / 1MB, 2)
+Write-Output ("UWP app cache purge finished across " + $pkgDirs.Count + " packages (" + $cleared + " cache locations, " + $freedMb + " MB freed).")`,
+    loadingKo: 'UWP 앱 캐시 및 임시 데이터 정리 중...',
+    loadingEn: 'Purging UWP App Caches...'
   },
   appRepair: {
     actionId: 'app-repair',
-    cmd: `wsreset.exe`,
-    loadingKo: '마이크로소프트 스토어 초기화 중...',
-    loadingEn: 'Resetting MS Store...'
+    cmd: `$corePatterns = @('*WindowsStore*','*WindowsCalculator*','*Windows.Photos*','*ScreenSketch*','*SecHealthUI*','*WindowsNotepad*','*Paint*','*XboxGamingOverlay*')
+$manifests = New-Object System.Collections.Generic.List[string]
+foreach ($pat in $corePatterns) {
+  $pkgs = @(Get-AppxPackage -Name $pat -ErrorAction SilentlyContinue)
+  if ($pkgs.Count -eq 0) { $pkgs = @(Get-AppxPackage -AllUsers -Name $pat -ErrorAction SilentlyContinue) }
+  foreach ($p in $pkgs) {
+    if ($p.InstallLocation) {
+      $m = Join-Path $p.InstallLocation "AppxManifest.xml"
+      if ((Test-Path $m) -and -not $manifests.Contains($m)) { $manifests.Add($m) }
+    }
+  }
+}
+if ($manifests.Count -eq 0) { throw "No built-in Windows app manifests were found to repair." }
+$repaired = 0
+foreach ($m in $manifests) {
+  try {
+    Add-AppxPackage -DisableDevelopmentMode -Register $m -ErrorAction Stop
+    $repaired++
+  } catch {}
+}
+if ($repaired -eq 0) { throw "Failed to re-register any inbox Windows app manifests." }
+Write-Output ("Repaired and re-registered " + $repaired + "/" + $manifests.Count + " core Windows app manifests.")`,
+    loadingKo: '기본 앱 매니페스트 재등록 복구 중...',
+    loadingEn: 'Repairing Default Windows App Manifests...'
   },
   sfc: {
     actionId: 'sfc',
@@ -1391,21 +1781,47 @@ Write-Output ("Group Policy Editor packages installed (" + $packages.Count + ").
   },
   advancedSharing: {
     actionId: 'advanced-sharing',
-    cmd: `netsh advfirewall firewall set rule group="File and Printer Sharing" new enable=Yes`,
-    loadingKo: '고급 공유 방화벽 허용 중...',
-    loadingEn: 'Enabling Advanced Sharing Firewall Rules...'
+    cmd: `${buildEnsureRegKeySetDwordPs([
+      {
+        path: 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced',
+        name: 'SharingWizardOn',
+        value: 0
+      }
+    ])}
+Get-NetFirewallRule -Group '@FirewallAPI.dll,-28502' -ErrorAction SilentlyContinue | Enable-NetFirewallRule -ErrorAction SilentlyContinue
+netsh advfirewall firewall set rule group="@FirewallAPI.dll,-28502" new enable=Yes 2>&1 | Out-Null
+Write-Output "Classic Advanced Sharing (SharingWizardOn=0) and File & Printer Sharing firewall rules enabled."`,
+    loadingKo: '고급 공유 설정 및 방화벽 허용 중...',
+    loadingEn: 'Enabling Advanced Sharing & Firewall Rules...'
   },
   pathProtection: {
     actionId: 'path-protection',
-    cmd: `Set-MpPreference -DisableRealtimeMonitoring $false`,
-    loadingKo: '실시간 감시 활성화 중...',
-    loadingEn: 'Enabling Real-time Protection...'
+    cmd: `${buildEnsureRegKeySetDwordPs([
+      {
+        path: 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Parameters',
+        name: 'NoPathDisclosure',
+        value: 1
+      }
+    ])}
+Write-Output "SMB share path disclosure protection enabled (NoPathDisclosure=1)."`,
+    loadingKo: '공유 경로 노출 보호(NoPathDisclosure) 설정 중...',
+    loadingEn: 'Enabling Share Path Disclosure Protection...'
   },
   passwordSharing: {
     actionId: 'password-sharing',
-    cmd: `Set-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Lsa" -Name "everyoneincludesanonymous" -Value 0 -Force -ErrorAction SilentlyContinue
-Set-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Lsa" -Name "limitblankpassworduse" -Value 1 -Force -ErrorAction SilentlyContinue
-Write-Host "Password protected sharing configured."`,
+    cmd: `${buildEnsureRegKeySetDwordPs([
+      {
+        path: 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Lsa',
+        name: 'everyoneincludesanonymous',
+        value: 0
+      },
+      {
+        path: 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Lsa',
+        name: 'limitblankpassworduse',
+        value: 1
+      }
+    ])}
+Write-Output "Password protected sharing configured."`,
     loadingKo: '암호 보호 공유 제어 중...',
     loadingEn: 'Configuring Password Protected Sharing...'
   },
@@ -1430,13 +1846,46 @@ Write-Output ("Core services verified/started: " + $(if ($repaired.Count -gt 0) 
   },
   accountPreset: {
     actionId: 'account-preset',
-    cmd: `net user`,
-    loadingKo: '계정 정보 분석 중...',
-    loadingEn: 'Analyzing User Accounts...'
+    cmd: `$acctName = "Guest_Share"
+$acctPass = "1234"
+$existing = Get-LocalUser -Name $acctName -ErrorAction SilentlyContinue
+$secPass = ConvertTo-SecureString $acctPass -AsPlainText -Force
+if (-not $existing) {
+  try {
+    New-LocalUser -Name $acctName -Password $secPass -Description "AhBi_BaroFix Share Preset" -PasswordNeverExpires -ErrorAction Stop | Out-Null
+  } catch {
+    net user $acctName $acctPass /add
+    if ($LASTEXITCODE -ne 0) { throw "Failed to create Guest_Share user (exit $LASTEXITCODE)" }
+  }
+} else {
+  try {
+    Set-LocalUser -Name $acctName -Password $secPass -PasswordNeverExpires $true -ErrorAction Stop
+    Enable-LocalUser -Name $acctName -ErrorAction SilentlyContinue
+  } catch {
+    net user $acctName $acctPass /active:yes
+    if ($LASTEXITCODE -ne 0) { throw "Failed to update Guest_Share user (exit $LASTEXITCODE)" }
+  }
+}
+try {
+  $usersGrp = ([System.Security.Principal.SecurityIdentifier]"S-1-5-32-545").Translate([System.Security.Principal.NTAccount]).Value.Split('\\')[-1]
+  Add-LocalGroupMember -Group $usersGrp -Member $acctName -ErrorAction SilentlyContinue
+} catch {}
+Write-Output "Guest_Share account ready in Users group."`,
+    loadingKo: '공유 전용 Guest_Share 계정 생성 중...',
+    loadingEn: 'Creating Guest_Share Preset Account...'
   },
   logonFix: {
     actionId: 'logon-fix',
-    cmd: `reg add "HKLM\\SYSTEM\\CurrentControlSet\\Services\\LanmanWorkstation\\Parameters" /v "AllowInsecureGuestAuth" /t REG_DWORD /d 1 /f`,
+    cmd: `${buildEnsureRegKeySetDwordPs([
+      {
+        path: 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\LanmanWorkstation\\Parameters',
+        name: 'AllowInsecureGuestAuth',
+        value: 1
+      }
+    ])}
+${buildSafeRestartServicesPs([{ name: 'VaultSvc', optional: true, startup: 'Manual' }])}
+cmd.exe /c "net use * /delete /y >nul 2>&1"
+Write-Output "Logon guest SMB auth enabled and stale network sessions cleared."`,
     loadingKo: '안전하지 않은 게스트 로그온 수정 중...',
     loadingEn: 'Enabling Insecure Guest Logon...'
   },
@@ -1452,15 +1901,29 @@ Write-Output "MSA TokenBroker & Identity cache cleaned."`,
   },
   adminAccount: {
     actionId: 'admin-account',
-    cmd: `net user administrator /active:yes`,
+    cmd: `$adminUser = Get-LocalUser -ErrorAction SilentlyContinue | Where-Object { $_.SID.Value -match '-500$' } | Select-Object -First 1
+$adminName = if ($adminUser) { $adminUser.Name } else { "Administrator" }
+if ($adminUser) {
+  Enable-LocalUser -Name $adminName -ErrorAction Stop
+} else {
+  net user "$adminName" /active:yes
+  if ($LASTEXITCODE -ne 0) { throw "Failed to activate $adminName account (exit $LASTEXITCODE)" }
+}
+Write-Output "Built-in administrator account ($adminName) activated."`,
     loadingKo: '기본 관리자 계정 활성화 중...',
     loadingEn: 'Activating Administrator Account...'
   },
   energyRec: {
     actionId: 'energy-rec',
-    cmd: `powercfg /energy /output "$env:userprofile\\Desktop\\energy-report.html"`,
-    loadingKo: '에너지 효율 분석 보고서 생성 중...',
-    loadingEn: 'Generating Power Efficiency Report...'
+    cmd: `try {
+  Start-Process "ms-settings:energyrecommendations" -ErrorAction Stop
+  Write-Output "Opened Windows Energy Recommendations settings."
+} catch {
+  Start-Process "ms-settings:powersleep" -ErrorAction Stop
+  Write-Output "Opened Windows Power & Sleep settings (Win10 fallback)."
+}`,
+    loadingKo: '에너지 효율 권장 사항 설정 여는 중...',
+    loadingEn: 'Opening Energy Recommendations Settings...'
   },
   godMode: {
     actionId: 'god-mode',
@@ -1471,28 +1934,54 @@ if (!(Test-Path $path)) { New-Item -ItemType Directory -Path $path -Force }`,
   },
   smartAppControl: {
     actionId: 'smart-app-control',
-    cmd: `Get-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\CI\\Policy" -Name "VerifiedAndReputablePolicyState" -ErrorAction SilentlyContinue`,
-    loadingKo: '스마트 앱 컨트롤 상태 확인 중...',
-    loadingEn: 'Checking Smart App Control Status...'
+    cmd: `$ciKey = "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\CI\\Policy"
+if (-not (Test-Path $ciKey)) { New-Item -Path $ciKey -Force -ErrorAction Stop | Out-Null }
+$curSac = (Get-ItemProperty -Path $ciKey -Name "VerifiedAndReputablePolicyState" -ErrorAction SilentlyContinue).VerifiedAndReputablePolicyState
+if ($curSac -eq 0) {
+  throw "Smart App Control is currently Off (0); Windows blocks re-enabling VerifiedAndReputablePolicyState=1 without an OS reset."
+}
+try {
+  Set-ItemProperty -Path $ciKey -Name "VerifiedAndReputablePolicyState" -Value 1 -Type DWord -Force -ErrorAction Stop
+  Write-Output "Smart App Control policy enabled (VerifiedAndReputablePolicyState=1)."
+} catch {
+  Set-ItemProperty -Path $ciKey -Name "VerifiedAndReputablePolicyState" -Value 2 -Type DWord -Force -ErrorAction Stop
+  Write-Output "Smart App Control set to Evaluation mode (VerifiedAndReputablePolicyState=2)."
+}`,
+    loadingKo: '스마트 앱 컨트롤 정책 설정 중...',
+    loadingEn: 'Configuring Smart App Control Policy...'
   },
   notificationsGlobal: {
     actionId: 'notifications-global',
-    cmd: `if (!(Test-Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications")) {
-  New-Item -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications" -Force | Out-Null
-}
-Set-ItemProperty -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications" -Name "ToastEnabled" -Value 1 -Force -ErrorAction SilentlyContinue
-Set-ItemProperty -Path "HKCU:\\Software\\Policies\\Microsoft\\Windows\\CurrentVersion\\PushNotifications" -Name "NoToastApplicationNotification" -Value 0 -Force -ErrorAction SilentlyContinue
-Write-Host "Global toast notifications enabled."`,
+    cmd: `${buildEnsureRegKeySetDwordPs([
+      {
+        path: 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications',
+        name: 'ToastEnabled',
+        value: 1
+      },
+      {
+        path: 'HKCU:\\Software\\Policies\\Microsoft\\Windows\\CurrentVersion\\PushNotifications',
+        name: 'NoToastApplicationNotification',
+        value: 0,
+        optional: true
+      }
+    ])}
+Write-Output "Global toast notifications enabled."`,
     loadingKo: '전역 알림 활성화 설정 중...',
     loadingEn: 'Enabling Global Toast Notifications...'
   },
   hiddenNotificationTray: {
     actionId: 'hidden-notification-tray',
-    cmd: `Set-ItemProperty -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer" -Name "EnableAutoTray" -Value 0 -Force -ErrorAction SilentlyContinue
+    cmd: `${buildEnsureRegKeySetDwordPs([
+      {
+        path: 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer',
+        name: 'EnableAutoTray',
+        value: 0
+      }
+    ])}
 Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 500
 Start-Process explorer.exe
-Write-Host "All notification tray icons set to always visible."`,
+Write-Output "All notification tray icons set to always visible."`,
     loadingKo: '숨겨진 트레이 아이콘 항상 표시 설정 중...',
     loadingEn: 'Setting All Tray Icons Always Visible...'
   },
@@ -1552,81 +2041,151 @@ Write-Host "Focus Assist policy configured."`,
   },
   guestAccount: {
     actionId: 'guest-account',
-    cmd: `net user guest /active:yes`,
+    cmd: `$guestUser = Get-LocalUser -ErrorAction SilentlyContinue | Where-Object { $_.SID.Value -match '-501$' } | Select-Object -First 1
+$guestName = if ($guestUser) { $guestUser.Name } else { "Guest" }
+if ($guestUser) {
+  Enable-LocalUser -Name $guestName -ErrorAction Stop
+} else {
+  net user "$guestName" /active:yes
+  if ($LASTEXITCODE -ne 0) { throw "Failed to enable $guestName account (exit $LASTEXITCODE)" }
+}
+Write-Output "Built-in Guest account ($guestName) enabled."`,
     loadingKo: '게스트 계정 활성화 중...',
     loadingEn: 'Enabling Guest Account...'
   },
   pingIpScan: {
     actionId: 'ping-ip-scan',
-    cmd: `arp -a`,
-    loadingKo: '로컬 IP 대역 스캔 중...',
-    loadingEn: 'Scanning Local IP Network...'
+    cmd: `$targets = New-Object System.Collections.Generic.List[string]
+$gw = (Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Sort-Object RouteMetric | Select-Object -First 1).NextHop
+if ($gw -and $gw -ne '0.0.0.0') { $targets.Add($gw) }
+foreach ($n in @(Get-NetNeighbor -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.State -in @('Reachable','Stale','Permanent') -and $_.IPAddress -notmatch '^(127\\.|169\\.254\\.|224\\.|239\\.|255\\.)' })) {
+  if (-not $targets.Contains($n.IPAddress)) { $targets.Add($n.IPAddress) }
+}
+if ($targets.Count -eq 0) {
+  arp -a | ForEach-Object { if ($_ -match '(\\d+\\.\\d+\\.\\d+\\.\\d+)\\s+([0-9a-f-]+)\\s+(dynamic|static)') { if (-not $targets.Contains($matches[1]) -and $matches[1] -notmatch '^(224\\.|239\\.|255\\.)') { $targets.Add($matches[1]) } } }
+}
+$probeList = @($targets | Select-Object -First 12)
+if ($probeList.Count -eq 0) { throw "No active IPv4 LAN hosts detected." }
+foreach ($ip in $probeList) {
+  $pingOk = Test-Connection -ComputerName $ip -Count 1 -Quiet -ErrorAction SilentlyContinue
+  $smbOk = $false
+  try {
+    $tc = New-Object System.Net.Sockets.TcpClient
+    $ar = $tc.BeginConnect($ip, 445, $null, $null)
+    if ($ar.AsyncWaitHandle.WaitOne(250, $false)) { $tc.EndConnect($ar); $smbOk = $tc.Connected }
+    $tc.Close()
+  } catch {}
+  Write-Output ("$ip | Ping=" + $(if ($pingOk) { "OK" } else { "NO" }) + " | SMB(445)=" + $(if ($smbOk) { "OPEN" } else { "CLOSED" }))
+}`,
+    loadingKo: '로컬 IP Ping 및 SMB(445) 포트 스캔 중...',
+    loadingEn: 'Scanning LAN IPs (Ping & SMB Port 445)...'
   },
   disableFirstLogonAnimation: {
     actionId: 'disable-first-logon-animation',
-    cmd: `reg add "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System" /v "EnableFirstLogonAnimation" /t REG_DWORD /d 0 /f`,
+    cmd: buildEnsureRegKeySetDwordPs([
+      {
+        path: 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System',
+        name: 'EnableFirstLogonAnimation',
+        value: 0
+      }
+    ]),
     loadingKo: '최초 로그인 애니메이션 비활성화 중...',
     loadingEn: 'Disabling First Logon Animation...'
   },
   captureWim: {
     actionId: 'capture-wim',
-    cmd: `Get-Volume | Select-Object DriveLetter, FileSystemLabel, SizeRemaining, Size
-Write-Host "Ready for storage imaging capture in Disk Tab."`,
-    loadingKo: '드라이브 볼륨 현황 점검 중...',
-    loadingEn: 'Checking Drive Volume States for Capture...'
+    cmd: `$vols = @(Get-Volume -ErrorAction Stop | Where-Object { $_.DriveLetter })
+if ($vols.Count -eq 0) { throw "No mounted volume drive letters detected." }
+$vols | Select-Object DriveLetter, FileSystemLabel, FileSystem, @{N='FreeGB';E={[math]::Round($_.SizeRemaining/1GB,2)}}, @{N='TotalGB';E={[math]::Round($_.Size/1GB,2)}} | Format-Table -AutoSize | Out-String | Write-Output
+Write-Output "[Disk Tab Ready] Select source drive and destination .wim path safely inside the Disk & WIM Tab before running DISM /Capture-Image."`,
+    loadingKo: 'WIM 캡처용 드라이브 볼륨 현황 점검 중...',
+    loadingEn: 'Checking Drive Volumes for WIM Capture...'
   },
   applyWim: {
     actionId: 'apply-wim',
-    cmd: `Get-Disk | Select-Object Number, FriendlyName, OperationalStatus, TotalSize
-Write-Host "Ready for storage imaging apply in Disk Tab."`,
-    loadingKo: '적용 대상 디스크 점검 중...',
-    loadingEn: 'Checking Target Disks for Apply...'
+    cmd: `$disks = @(Get-Disk -ErrorAction Stop)
+if ($disks.Count -eq 0) { throw "No physical disks detected." }
+$disks | Select-Object Number, FriendlyName, OperationalStatus, PartitionStyle, @{N='SizeGB';E={[math]::Round($_.Size/1GB,2)}} | Format-Table -AutoSize | Out-String | Write-Output
+Write-Output "[Disk Tab Ready] Choose target drive and WIM index carefully inside the Disk & WIM Tab before running DISM /Apply-Image."`,
+    loadingKo: 'WIM 복구 대상 디스크 점검 중...',
+    loadingEn: 'Checking Target Disks for WIM Apply...'
   },
   formatPartition: {
     actionId: 'format-partition',
-    cmd: `Get-Partition | Select-Object DiskNumber, PartitionNumber, DriveLetter, Size, Type`,
-    loadingKo: '파티션 레이아웃 분석 중...',
-    loadingEn: 'Analyzing Partition Layout...'
+    cmd: `$parts = @(Get-Partition -ErrorAction Stop)
+if ($parts.Count -eq 0) { throw "No disk partitions detected." }
+$parts | Select-Object DiskNumber, PartitionNumber, DriveLetter, Type, @{N='SizeGB';E={[math]::Round($_.Size/1GB,2)}} | Format-Table -AutoSize | Out-String | Write-Output
+Write-Output "[Disk Tab Ready] Confirm exact target partition inside the Disk & WIM Tab before destructive Quick Format."`,
+    loadingKo: '포맷 안전 검증용 파티션 레이아웃 점검 중...',
+    loadingEn: 'Checking Partition Layout Safely...'
   },
   defenderScan: {
     actionId: 'defender-scan',
-    cmd: `Start-MpScan -ScanType QuickScan -ErrorAction Stop`,
-    loadingKo: '디펜더 빠른 검사 트리거 중...',
-    loadingEn: 'Triggering Defender Quick Scan...'
+    cmd: `$wdSvc = Get-Service -Name WinDefend -ErrorAction SilentlyContinue
+if (-not $wdSvc) { throw "Windows Defender service (WinDefend) was not found." }
+if ($wdSvc.Status -ne 'Running') { Start-Service -Name WinDefend -ErrorAction SilentlyContinue }
+Start-MpScan -ScanType QuickScan -ErrorAction Stop
+Write-Output "Windows Defender QuickScan completed."`,
+    loadingKo: '디펜더 빠른 검사 실행 중...',
+    loadingEn: 'Running Windows Defender Quick Scan...'
   },
   fastStartup: {
     actionId: 'fast-startup',
-    cmd: `powercfg /h on
-if ($LASTEXITCODE -ne 0) { throw "powercfg /h on failed (exit $LASTEXITCODE)" }
-reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power" /v "HiberbootEnabled" /t REG_DWORD /d 1 /f`,
-    loadingKo: '빠른 시작 켜기 설정 중...',
-    loadingEn: 'Enabling Fast Startup...'
+    cmd: `${buildEnsureRegKeySetDwordPs([
+      {
+        path: 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power',
+        name: 'HiberbootEnabled',
+        value: 0
+      }
+    ])}
+Write-Output "Fast Startup (HiberbootEnabled=0) disabled cleanly."`,
+    loadingKo: '빠른 시작(Hiberboot) 비활성화 중...',
+    loadingEn: 'Disabling Fast Startup (Hiberboot)...'
   },
   disableFastStartup: {
     actionId: 'disable-fast-startup',
-    cmd: `reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power" /v "HiberbootEnabled" /t REG_DWORD /d 0 /f
-if ($LASTEXITCODE -ne 0) { throw "reg add HiberbootEnabled=0 failed (exit $LASTEXITCODE)" }`,
+    cmd: `${buildEnsureRegKeySetDwordPs([
+      {
+        path: 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power',
+        name: 'HiberbootEnabled',
+        value: 0
+      }
+    ])}
+Write-Output "Fast Startup (HiberbootEnabled=0) disabled cleanly."`,
     loadingKo: '빠른 시작(Hiberboot) 비활성화 중...',
     loadingEn: 'Disabling Fast Startup (Hiberboot)...'
   },
   fixWinRE: {
     actionId: 'fix-winre',
-    cmd: `reagentc /enable
+    cmd: `${buildResolveSysExePs('reagentc.exe', 'reagentExe')}
+& $reagentExe /enable
 $reCode = $LASTEXITCODE
 if ($reCode -ne 0) { throw "reagentc /enable failed (exit $reCode)" }
-reagentc /info`,
+& $reagentExe /info`,
     loadingKo: 'Windows 복구 환경(WinRE) 활성화 중...',
     loadingEn: 'Enabling Windows Recovery Environment (WinRE)...'
   },
   storeUpdateBlock: {
     actionId: 'store-update-block',
-    cmd: `reg add "HKLM\\SOFTWARE\\Policies\\Microsoft\\WindowsStore" /v "AutoDownload" /t REG_DWORD /d 2 /f`,
+    cmd: buildEnsureRegKeySetDwordPs([
+      {
+        path: 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\WindowsStore',
+        name: 'AutoDownload',
+        value: 2
+      }
+    ]),
     loadingKo: '스토어 앱 자동 업데이트 비활성화 중...',
     loadingEn: 'Blocking Store Auto-Updates...'
   },
   visualEffects: {
     actionId: 'visual-effects',
-    cmd: `reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VisualEffects" /v "VisualFXSetting" /t REG_DWORD /d 2 /f`,
+    cmd: buildEnsureRegKeySetDwordPs([
+      {
+        path: 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VisualEffects',
+        name: 'VisualFXSetting',
+        value: 2
+      }
+    ]),
     loadingKo: '시각 효과 성능 최적화 중...',
     loadingEn: 'Optimizing Visual Effects for Performance...'
   },
@@ -1638,14 +2197,23 @@ reagentc /info`,
   },
   skipLockScreen: {
     actionId: 'skip-lock-screen',
-    cmd: `reg add "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\Personalization" /v "NoLockScreen" /t REG_DWORD /d 1 /f`,
+    cmd: buildEnsureRegKeySetDwordPs([
+      {
+        path: 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\Personalization',
+        name: 'NoLockScreen',
+        value: 1
+      }
+    ]),
     loadingKo: '잠금 화면 건너뛰기 등록 중...',
     loadingEn: 'Configuring Lock Screen Bypass...'
   },
   disableIndexer: {
     actionId: 'disable-indexer',
-    cmd: `Stop-Service -Name WSearch -Force -ErrorAction SilentlyContinue
-Set-Service -Name WSearch -StartupType Disabled`,
+    cmd: `$ws = Get-Service -Name WSearch -ErrorAction SilentlyContinue
+if (-not $ws) { throw "Windows Search service (WSearch) not found." }
+Stop-Service -Name WSearch -Force -ErrorAction SilentlyContinue
+Set-Service -Name WSearch -StartupType Disabled -ErrorAction Stop
+Write-Output "Windows Search Indexer (WSearch) stopped and disabled."`,
     loadingKo: '인덱서(검색 서비스) 비활성화 중...',
     loadingEn: 'Disabling Windows Search Indexer...'
   },
@@ -1656,16 +2224,34 @@ powercfg /setacvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bea1222653 48
 powercfg /setdcvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bea1222653 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0
 powercfg /setacvalueindex SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 0
 powercfg /setdcvalueindex SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 0
-reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers" /v "TdrDelay" /t REG_DWORD /d 8 /f
-powercfg /setactive SCHEME_CURRENT`,
+${buildEnsureRegKeySetDwordPs([
+      {
+        path: 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers',
+        name: 'TdrDelay',
+        value: 8
+      }
+    ])}
+powercfg /setactive SCHEME_CURRENT
+if ($LASTEXITCODE -ne 0) { throw "powercfg /setactive SCHEME_CURRENT failed (exit $LASTEXITCODE)" }
+Write-Output "Sleep wake & GPU TDR black screen mitigations applied."`,
     loadingKo: '절전 모드 깨어남/블랙스크린 오류 해결 중...',
     loadingEn: 'Fixing Sleep Wake & Black Screen Issues...'
   },
   enableMinidump: {
     actionId: 'enable-minidump',
-    cmd: `reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\CrashControl" /v "CrashDumpEnabled" /t REG_DWORD /d 3 /f
-reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\CrashControl" /v "LogEvent" /t REG_DWORD /d 1 /f
-reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\CrashControl" /v "MinidumpDir" /t REG_EXPAND_SZ /d "%SystemRoot%\\Minidump" /f`,
+    cmd: `${buildEnsureRegKeySetDwordPs([
+      {
+        path: 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\CrashControl',
+        name: 'CrashDumpEnabled',
+        value: 3
+      },
+      {
+        path: 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\CrashControl',
+        name: 'LogEvent',
+        value: 1
+      }
+    ])}
+Set-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\CrashControl" -Name "MinidumpDir" -Value "%SystemRoot%\\Minidump" -Type ExpandString -Force -ErrorAction Stop`,
     loadingKo: '블루스크린(BSOD) 소형 메모리 덤프 및 로그 기록 활성화 중...',
     loadingEn: 'Enabling BSOD Minidump & System Event Logging...'
   }

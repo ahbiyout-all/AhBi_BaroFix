@@ -159,8 +159,11 @@ import {
   normalizeRebootResumeSession,
   readLocalResumeSession,
   registerPostRebootAutoLaunch,
-  unregisterPostRebootAutoLaunch
+  unregisterPostRebootAutoLaunch,
+  doesFixRequireReboot
 } from '@/services/rebootResumeService';
+import { HELP_DATA } from '@/constants/helpData';
+import { APPX_REPAIR_PS_TIMEOUT_MS, getPowerShellTimeoutMs } from '@/services/systemApi';
 import { useAppStore } from '@/store/useAppStore';
 import { useModalStore } from '@/store/useModalStore';
 import { safeStorage } from '@/utils/safeStorage';
@@ -9582,4 +9585,84 @@ describe('TS-80: Header external SFC & DISM CMD runner quick-launch buttons', ()
     assert.ok(!menuSrc.includes('window.confirm'));
   });
 });
+
+describe('TS-81: v0.66.1 Full One-Click Fix Catalog (182 items) Audit Fixes', () => {
+  it('TS-81-1: removes nonexistent Reset-AppxPackage and invalid msiexec /unreg across all 182 catalog commands', () => {
+    const keys = Object.keys(FIX_COMMAND_CATALOG);
+    assert.equal(keys.length, 182);
+
+    for (const key of keys) {
+      const cmd = FIX_COMMAND_CATALOG[key].cmd;
+      assert.ok(!/\bReset-AppxPackage\b/i.test(cmd), `${key} must not call nonexistent Reset-AppxPackage`);
+      assert.ok(!/\bmsiexec\s+\/unreg(?:\s|$)/i.test(cmd), `${key} must not call invalid msiexec /unreg flag`);
+    }
+
+    for (const uwpKey of ['fixDefender', 'fixGameBar', 'resetSearchApp', 'resetPhotosApp', 'resetSnippingTool', 'resetCalculator', 'resetStickyNotes']) {
+      const cmd = FIX_COMMAND_CATALOG[uwpKey].cmd;
+      assert.ok(cmd.includes('Get-AppxPackage'), `${uwpKey} must probe Get-AppxPackage`);
+      assert.ok(cmd.includes('Add-AppxPackage -DisableDevelopmentMode -Register'), `${uwpKey} must re-register AppxManifest.xml`);
+    }
+
+    assert.ok(FIX_COMMAND_CATALOG.resetSearchApp.cmd.includes('MicrosoftWindows.Client.CBS*'));
+    assert.ok(FIX_COMMAND_CATALOG.fixTouchpad.cmd.includes('TextInputManagementService'));
+    assert.ok(FIX_COMMAND_CATALOG.fixTouchpad.cmd.includes('TabletInputService'));
+    assert.ok(FIX_COMMAND_CATALOG.fixMsiExecReg.cmd.includes('/unregister'));
+    assert.ok(FIX_COMMAND_CATALOG.fixInstaller.cmd.includes('/unregister'));
+  });
+
+  it('TS-81-2: repairs reversed/stub catalog commands (fastStartup, pathProtection, advancedSharing, driverUpdate, tcpPing, accountPreset, logonFix, energyRec, smartAppControl, pingIpScan, winPurify, uwpPurge, appRepair)', () => {
+    assert.ok(FIX_COMMAND_CATALOG.fastStartup.cmd.includes('"HiberbootEnabled" -Value 0'));
+    assert.ok(!FIX_COMMAND_CATALOG.fastStartup.cmd.includes('/d 1'));
+
+    assert.ok(FIX_COMMAND_CATALOG.pathProtection.cmd.includes('"NoPathDisclosure" -Value 1'));
+    assert.ok(!FIX_COMMAND_CATALOG.pathProtection.cmd.includes('DisableRealtimeMonitoring'));
+
+    assert.ok(FIX_COMMAND_CATALOG.advancedSharing.cmd.includes('"SharingWizardOn" -Value 0'));
+    assert.ok(FIX_COMMAND_CATALOG.advancedSharing.cmd.includes('@FirewallAPI.dll,-28502'));
+
+    assert.ok(FIX_COMMAND_CATALOG.driverUpdate.cmd.includes('"ExcludeWUDriversInQualityUpdate" -Value 1'));
+    assert.ok(!FIX_COMMAND_CATALOG.driverUpdate.cmd.includes('pnputil /scan-devices'));
+
+    assert.ok(FIX_COMMAND_CATALOG.tcpPing.cmd.includes('TcpAckFrequency'));
+    assert.ok(FIX_COMMAND_CATALOG.tcpPing.cmd.includes('TCPNoDelay'));
+
+    assert.ok(FIX_COMMAND_CATALOG.accountPreset.cmd.includes('Guest_Share'));
+    assert.ok(FIX_COMMAND_CATALOG.logonFix.cmd.includes('AllowInsecureGuestAuth'));
+    assert.ok(FIX_COMMAND_CATALOG.energyRec.cmd.includes('ms-settings:energyrecommendations'));
+    assert.ok(FIX_COMMAND_CATALOG.smartAppControl.cmd.includes('VerifiedAndReputablePolicyState'));
+    assert.ok(FIX_COMMAND_CATALOG.pingIpScan.cmd.includes('TcpClient') && FIX_COMMAND_CATALOG.pingIpScan.cmd.includes('445'));
+    assert.ok(FIX_COMMAND_CATALOG.winPurify.cmd.includes('freedMb'));
+    assert.ok(FIX_COMMAND_CATALOG.uwpPurge.cmd.includes('LocalCache') && FIX_COMMAND_CATALOG.uwpPurge.cmd.includes('Remove-Item'));
+    assert.ok(FIX_COMMAND_CATALOG.appRepair.cmd.includes('Add-AppxPackage -DisableDevelopmentMode -Register'));
+  });
+
+  it('TS-81-3: enforces Sysnative resolution, service/registry error guards, Appx 10m timeout, and WinPE badge parity', () => {
+    for (const sysKey of ['clearSystemRestore', 'resetPerfCounters', 'rebuildPerfCounters', 'fixWinRE', 'resetWMI', 'fixMsiExecReg']) {
+      assert.ok(FIX_COMMAND_CATALOG[sysKey].cmd.includes('Sysnative\\'), `${sysKey} must prefer Sysnative on WOW64 hosts`);
+    }
+
+    for (const svcKey of ['fixNetworkIcon', 'restartAudio', 'restartBluetooth', 'fixCamera', 'fixSysMain', 'fixBiometrics', 'fixActivation', 'restartTaskScheduler', 'restartWscsvc', 'fixWWANAutoConfig', 'fixPnP']) {
+      assert.ok(
+        FIX_COMMAND_CATALOG[svcKey].cmd.includes('Get-Service') && FIX_COMMAND_CATALOG[svcKey].cmd.includes('-ErrorAction Stop'),
+        `${svcKey} must verify service existence and fail loudly on Stop`
+      );
+    }
+
+    for (const regKey of ['clearPagefileOnShutdown', 'disableVbs', 'disableTelemetry', 'enableVerboseStatus', 'disableUac', 'darkMode', 'notificationsGlobal', 'hiddenNotificationTray', 'enableGameMode']) {
+      assert.ok(FIX_COMMAND_CATALOG[regKey].cmd.includes('New-Item -Path'), `${regKey} must ensure registry parent key exists`);
+    }
+
+    assert.equal(getPowerShellTimeoutMs(FIX_COMMAND_CATALOG.reRegisterApps.cmd, FIX_COMMAND_CATALOG.reRegisterApps.actionId), APPX_REPAIR_PS_TIMEOUT_MS);
+    assert.equal(getPowerShellTimeoutMs(FIX_COMMAND_CATALOG.appRepair.cmd, FIX_COMMAND_CATALOG.appRepair.actionId), APPX_REPAIR_PS_TIMEOUT_MS);
+    assert.equal(doesFixRequireReboot('defenderScan'), false);
+
+    // Every HELP_DATA entry marked winpeReady must actually be supported in OFFLINE_SUPPORTED_FIX_KEYS
+    for (const [key, item] of Object.entries(HELP_DATA)) {
+      if (item.winpeReady) {
+        assert.ok(OFFLINE_SUPPORTED_FIX_KEYS.has(key), `HELP_DATA.${key}.winpeReady=true must exist in OFFLINE_SUPPORTED_FIX_KEYS`);
+      }
+    }
+  });
+});
+
 

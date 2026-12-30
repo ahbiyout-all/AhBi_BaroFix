@@ -99,7 +99,6 @@ export const REBOOT_REQUIRED_FIX_KEYS = new Set<string>([
   'fixDefender',
   'skipLockScreen',
   'enableVerboseStatus',
-  'defenderScan',
   'gpedit',
   'resetNgc',
   'resetGPO'
