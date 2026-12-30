@@ -932,7 +932,46 @@ const getWebMockResponse = (action: string, script?: string): string => {
     return '{"Mock":"Data"}';
   }
 
+  if (normAction === 'sfc' || normAction === 'dism' || normAction === 'master-repair') {
+    return `[Mock ${action.toUpperCase()}] Simulated integrity scan/repair completed successfully.\n(Web preview mock — real ${action.toUpperCase()} runs on Windows Electron/Tauri.)`;
+  }
+
   return `[Mock Action Run] Action '${action}' completed successfully.\n(Mock response)`;
+};
+
+const LONG_RUNNING_PS_PATTERN = /\b(?:sfc(?:\.exe)?|dism(?:\.exe)?|chkdsk(?:\.exe)?|wim|imaging-op|master-repair|masterrepair|scrub_cache)\b/i;
+const DISM_PS_PATTERN = /\b(?:dism(?:\.exe)?|scrub_cache)\b/i;
+const SFC_PS_PATTERN = /\bsfc(?:\.exe)?\b/i;
+const MASTER_REPAIR_PS_PATTERN = /\b(?:master-repair|masterrepair)\b/i;
+
+export const DEFAULT_PS_TIMEOUT_MS = 25_000;
+export const LONG_RUNNING_PS_TIMEOUT_MS = 1_800_000; // 30m: sfc, chkdsk, wim, imaging-op
+export const DISM_PS_TIMEOUT_MS = 3_600_000; // 60m: dism, scrub_cache
+export const MASTER_REPAIR_PS_TIMEOUT_MS = 5_400_000; // 90m: master-repair (dism + sfc)
+
+const formatTimeoutLabel = (timeoutMs: number): string => {
+  if (timeoutMs >= 60_000) {
+    return `${Math.round(timeoutMs / 60_000)}m (${timeoutMs / 1000}s)`;
+  }
+  return `${timeoutMs / 1000}s`;
+};
+
+export const isLongRunningPowerShell = (script: string, actionName?: string): boolean => {
+  return LONG_RUNNING_PS_PATTERN.test(actionName || '') || LONG_RUNNING_PS_PATTERN.test(script || '');
+};
+
+export const getPowerShellTimeoutMs = (script: string, actionName?: string): number => {
+  const combined = `${actionName || ''}\n${script || ''}`;
+  if (MASTER_REPAIR_PS_PATTERN.test(combined) || (DISM_PS_PATTERN.test(combined) && SFC_PS_PATTERN.test(combined))) {
+    return MASTER_REPAIR_PS_TIMEOUT_MS;
+  }
+  if (DISM_PS_PATTERN.test(combined)) {
+    return DISM_PS_TIMEOUT_MS;
+  }
+  if (isLongRunningPowerShell(script, actionName)) {
+    return LONG_RUNNING_PS_TIMEOUT_MS;
+  }
+  return DEFAULT_PS_TIMEOUT_MS;
 };
 
 export const systemApi = {
@@ -941,13 +980,12 @@ export const systemApi = {
       commandQueue = commandQueue
         .then(async () => {
           try {
-            const isLongRunning = actionName?.includes('WIM') || actionName?.includes('DISM') || actionName?.includes('CHKDSK') || actionName?.includes('imaging-op') || script.includes('dism.exe') || script.includes('chkdsk');
-            const timeoutMs = isLongRunning ? 180000 : 25000;
+            const timeoutMs = getPowerShellTimeoutMs(script, actionName);
             
             let timer: NodeJS.Timeout | null = null;
             const timeoutPromise = new Promise<{ success: boolean; error: string }>((res) => {
               timer = setTimeout(() => {
-                res({ success: false, error: `Command execution timed out after ${timeoutMs / 1000}s` });
+                res({ success: false, error: `Command execution timed out after ${formatTimeoutLabel(timeoutMs)}` });
               }, timeoutMs);
             });
 
@@ -962,13 +1000,12 @@ export const systemApi = {
         .catch(async (err) => {
           // Heal the queue chain if a prior command failed/rejected
           try {
-            const isLongRunning = actionName?.includes('WIM') || actionName?.includes('DISM') || actionName?.includes('CHKDSK') || actionName?.includes('imaging-op') || script.includes('dism.exe') || script.includes('chkdsk');
-            const timeoutMs = isLongRunning ? 180000 : 25000;
+            const timeoutMs = getPowerShellTimeoutMs(script, actionName);
             
             let timer: NodeJS.Timeout | null = null;
             const timeoutPromise = new Promise<{ success: boolean; error: string }>((res) => {
               timer = setTimeout(() => {
-                res({ success: false, error: `Command execution timed out after ${timeoutMs / 1000}s` });
+                res({ success: false, error: `Command execution timed out after ${formatTimeoutLabel(timeoutMs)}` });
               }, timeoutMs);
             });
 
@@ -1021,6 +1058,226 @@ export const systemApi = {
     logService.info(`[Mock] ${logTitle}`, script);
     const mockOutput = getWebMockResponse(actionName || '', script);
     return { success: true, output: mockOutput };
+  },
+
+  startLongPowerShell: async (params: {
+    jobId: string;
+    script: string;
+    actionName?: string;
+    timeoutMs?: number;
+    onEvent: (event: {
+      jobId: string;
+      type: 'stdout' | 'stderr' | 'done';
+      chunk?: string;
+      success?: boolean;
+      output?: string;
+      error?: string;
+      exitCode?: number;
+      cancelled?: boolean;
+    }) => void;
+  }): Promise<{ cancel: () => Promise<void> }> => {
+    const { jobId, script, actionName, timeoutMs, onEvent } = params;
+    const effectiveTimeoutMs = timeoutMs ?? getPowerShellTimeoutMs(script, actionName);
+    let settled = false;
+    let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
+    let unlisten: (() => void) | null = null;
+
+    const finishOnce = (event: {
+      type: 'done';
+      success: boolean;
+      output?: string;
+      error?: string;
+      exitCode?: number;
+      cancelled?: boolean;
+    }) => {
+      if (settled) return;
+      settled = true;
+      if (timeoutHandle) {
+        clearTimeout(timeoutHandle);
+        timeoutHandle = null;
+      }
+      if (unlisten) {
+        unlisten();
+        unlisten = null;
+      }
+      onEvent({ jobId, ...event });
+    };
+
+    if (isTauri()) {
+      const { listen } = await import('@tauri-apps/api/event');
+      const stopListen = await listen<any>('long-ps-event', (ev) => {
+        const payload = ev.payload;
+        if (!payload || payload.jobId !== jobId) return;
+        if (payload.type === 'done') {
+          finishOnce({
+            type: 'done',
+            success: Boolean(payload.success),
+            output: payload.output,
+            error: payload.error,
+            exitCode: typeof payload.exitCode === 'number' ? payload.exitCode : undefined,
+            cancelled: Boolean(payload.cancelled)
+          });
+        } else {
+          onEvent({ jobId, type: payload.type, chunk: payload.chunk });
+        }
+      });
+      unlisten = stopListen;
+
+      const cancel = async () => {
+        try {
+          await invoke('run_long_ps_cancel', { jobId });
+        } catch {}
+      };
+
+      timeoutHandle = setTimeout(() => {
+        void cancel();
+        finishOnce({
+          type: 'done',
+          success: false,
+          error: `Command execution timed out after ${formatTimeoutLabel(effectiveTimeoutMs)}`,
+          exitCode: -1,
+          cancelled: false
+        });
+      }, effectiveTimeoutMs);
+
+      try {
+        await invoke('run_long_ps_start', { jobId, script });
+      } catch (err: any) {
+        finishOnce({
+          type: 'done',
+          success: false,
+          error: err?.toString() || 'Failed to start streaming PowerShell',
+          exitCode: -1
+        });
+      }
+      return { cancel };
+    }
+
+    if (
+      window.electron?.startLongPowerShell &&
+      window.electron?.cancelLongPowerShell &&
+      window.electron?.onLongPowerShellEvent
+    ) {
+      unlisten = window.electron.onLongPowerShellEvent((payload) => {
+        if (!payload || payload.jobId !== jobId) return;
+        if (payload.type === 'done') {
+          finishOnce({
+            type: 'done',
+            success: Boolean(payload.success),
+            output: payload.output,
+            error: payload.error,
+            exitCode: typeof payload.exitCode === 'number' ? payload.exitCode : undefined,
+            cancelled: Boolean(payload.cancelled)
+          });
+        } else {
+          onEvent({ jobId, type: payload.type, chunk: payload.chunk });
+        }
+      });
+
+      const cancel = async () => {
+        try {
+          await window.electron?.cancelLongPowerShell?.(jobId);
+        } catch {}
+      };
+
+      timeoutHandle = setTimeout(() => {
+        void cancel();
+        finishOnce({
+          type: 'done',
+          success: false,
+          error: `Command execution timed out after ${formatTimeoutLabel(effectiveTimeoutMs)}`,
+          exitCode: -1,
+          cancelled: false
+        });
+      }, effectiveTimeoutMs);
+
+      const started = await window.electron.startLongPowerShell({ jobId, command: script });
+      if (!started?.success) {
+        finishOnce({
+          type: 'done',
+          success: false,
+          error: started?.error || 'Failed to start streaming PowerShell',
+          exitCode: -1
+        });
+      }
+      return { cancel };
+    }
+
+    // Web Preview live streaming simulation (real % ticking & cancel support)
+    logService.info(`[Mock Stream] ${actionName || jobId}`, script);
+    let mockCancelled = false;
+    const isMaster = /master-repair|masterrepair/i.test(actionName || '') || (/\bdism\b/i.test(script) && /\bsfc\b/i.test(script));
+    const isSfc = /\bsfc\b/i.test(actionName || '') && !isMaster;
+    const lines = isMaster
+      ? [
+          '[STEP 1/2] DISM RestoreHealth',
+          '[DISM] Starting component store health repair...',
+          '[=====       12.4%       ]',
+          '[============ 38.0%      ]',
+          '[================== 72.5%]',
+          '[==========================100.0%==========================]',
+          'The restore operation completed successfully.',
+          '[STEP 2/2] SFC /scannow',
+          '[SFC] Starting system file verification...',
+          'Verification 34% complete.',
+          'Verification 78% complete.',
+          'Verification 100% complete.',
+          'Windows Resource Protection did not find any integrity violations.'
+        ]
+      : isSfc
+      ? [
+          '[SFC] Starting system file verification...',
+          'Beginning system scan.  This process will take some time.',
+          'Verification 18% complete.',
+          'Verification 47% complete.',
+          'Verification 76% complete.',
+          'Verification 100% complete.',
+          'Windows Resource Protection did not find any integrity violations.'
+        ]
+      : [
+          '[DISM] Starting component store health repair...',
+          'Deployment Image Servicing and Management tool',
+          '[=====       16.8%       ]',
+          '[============ 44.2%      ]',
+          '[================== 79.1%]',
+          '[==========================100.0%==========================]',
+          'The restore operation completed successfully.'
+        ];
+
+    let idx = 0;
+    const tick = setInterval(() => {
+      if (mockCancelled || settled) {
+        clearInterval(tick);
+        return;
+      }
+      if (idx < lines.length) {
+        onEvent({ jobId, type: 'stdout', chunk: `${lines[idx]}\n` });
+        idx += 1;
+      } else {
+        clearInterval(tick);
+        finishOnce({
+          type: 'done',
+          success: true,
+          output: lines.join('\n'),
+          exitCode: 0,
+          cancelled: false
+        });
+      }
+    }, 320);
+
+    return {
+      cancel: async () => {
+        mockCancelled = true;
+        clearInterval(tick);
+        finishOnce({
+          type: 'done',
+          success: false,
+          error: 'Cancelled by user',
+          exitCode: -1,
+          cancelled: true
+        });
+      }
+    };
   },
 
   runNativeCpp: async (action: string, payload?: any): Promise<{ success: boolean; output?: string; error?: string }> => {
@@ -1916,7 +2173,10 @@ export const systemApi = {
       action !== 'set-fast-startup' &&
       action !== 'set-hibernate' &&
       action !== 'set-wol-optimize' &&
-      action !== 'system-reboot'
+      action !== 'system-reboot' &&
+      action !== 'sfc' &&
+      action !== 'dism' &&
+      action !== 'master-repair'
     ) {
       try {
         const res = await systemApi.runNativeCpp(action, payload);

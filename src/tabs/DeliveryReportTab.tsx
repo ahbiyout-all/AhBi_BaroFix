@@ -5,10 +5,8 @@ import {
   Copy,
   Download,
   Eye,
-  EyeOff,
   FileDown,
   FileText,
-  HardDrive,
   Hash,
   History,
   Loader2,
@@ -35,8 +33,6 @@ import {
 } from '@/services/windowsAutoScanner';
 import {
   DELIVERY_BUILD_TYPE_META,
-  DELIVERY_CATEGORY_META,
-  DELIVERY_CHECKLIST_PRESETS,
   DeliveryBuildType,
   DeliveryCheckItem,
   DeliveryCheckStatus,
@@ -49,7 +45,6 @@ import {
   DeliveryShopProfile,
   DeliverySpecsSnapshot,
   DeliveryStorageDevice,
-  DeliveryStorageMediaType,
   DeliveryTextTemplate,
   DeliveryTextTemplateKind,
   HardwareSerialPartRow,
@@ -79,7 +74,6 @@ import {
   formatDeliverySummaryText,
   formatStorageSummaryLine,
   getActiveChecklistItems,
-  getChecklistItemNotePresets,
   issueNextNumber,
   listCustomChecklistPresets,
   listDeliveryHistory,
@@ -100,7 +94,11 @@ import {
   sortStorageDevicesOsFirst,
   toggleChecklistItemExcluded
 } from '@/services/deliveryInspectionService';
-import { syncShopFieldsToCustomTemplateStorage } from '@/services/printTemplateService';
+import {
+  printHtmlViaHiddenIframe,
+  syncShopFieldsToCustomTemplateStorage
+} from '@/services/printTemplateService';
+import { DeliveryHistoryPanel } from '@/components/delivery/DeliveryHistoryPanel';
 import { systemApi } from '@/services/systemApi';
 import {
   buildDeliveryServerPayload,
@@ -111,6 +109,8 @@ import {
 import { ServerSyncModal } from '@/components/ServerSyncModal';
 import { DeliveryNumberingRulesModal } from '@/components/delivery/DeliveryNumberingRulesModal';
 import { CustomPrintTemplateModal } from '@/components/delivery/CustomPrintTemplateModal';
+import { DeliveryStorageSection } from '@/components/delivery/DeliveryStorageSection';
+import { DeliveryChecklistSection } from '@/components/delivery/DeliveryChecklistSection';
 import {
   SHOP_PROFILE_CHANGE_EVENT,
   ShopStampSignatureUploader,
@@ -170,6 +170,7 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
   const [linkedScan, setLinkedScan] = useState<DeliveryLinkedScanSummary | null>(null);
   const [history, setHistory] = useState<DeliveryInspectionRecord[]>(() => listDeliveryHistory());
   const [showHistory, setShowHistory] = useState(false);
+  const [historySearchQuery, setHistorySearchQuery] = useState('');
   const [isScanning, setIsScanning] = useState(false);
   const [scanProgressPct, setScanProgressPct] = useState(0);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
@@ -969,6 +970,49 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
     );
   };
 
+  const handleReprintHistoryRecord = (rec: DeliveryInspectionRecord) => {
+    const html = formatDeliveryCertificateHtml(
+      {
+        shop: {
+          ...rec.shop,
+          stampImageDataUrl: sanitizeShopImageDataUrl(rec.shop?.stampImageDataUrl),
+          signatureImageDataUrl: sanitizeShopImageDataUrl(rec.shop?.signatureImageDataUrl)
+        },
+        order: rec.order,
+        specs: rec.specs,
+        storageDevices: rec.storageDevices || [],
+        checklist: rec.checklist,
+        linkedScan: rec.linkedScan || null,
+        verdict: rec.verdict
+      },
+      isKo
+    );
+    const printed = printHtmlViaHiddenIframe(html);
+    if (printed) {
+      flashNotice(
+        'ok',
+        isKo
+          ? `이력(${rec.order.certificateNo}) 인쇄 창을 열었습니다.`
+          : `Opened print dialog for ${rec.order.certificateNo}.`
+      );
+    } else {
+      const filename = buildDeliveryExportFilename(
+        rec.order,
+        'html',
+        isKo,
+        { shopName: rec.shop?.shopName || shop.shopName, format: 'A4' },
+        numberingRules.filenameRule
+      );
+      triggerTextDownload(filename, html, 'text/html;charset=utf-8');
+      flashNotice(
+        'ok',
+        isKo
+          ? `직접 인쇄를 지원하지 않아 HTML(${rec.order.certificateNo})로 저장했습니다.`
+          : `Saved HTML certificate (${rec.order.certificateNo}).`
+      );
+    }
+  };
+
   const handleDeleteHistoryRecord = (id: string) => {
     const next = deleteDeliveryRecord(id);
     setHistory(next);
@@ -1460,90 +1504,20 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
 
         {/* Saved Certificate History Panel */}
         {showHistory && (
-          <div
-            className={`p-3 rounded-xl border space-y-2 ${
-              isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/50 border-white/10'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="text-xs font-bold">
-                {isKo ? '저장된 출고 검수 발급 이력' : 'Issued Delivery Certificates'}
-              </div>
-              {history.length > 0 && (
-                <div className="flex items-center gap-1.5">
-                  {confirmClearHistory ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={handleClearHistory}
-                        className="px-2 py-1 rounded bg-rose-600 text-white text-[11px] font-bold cursor-pointer"
-                      >
-                        {isKo ? '전체 삭제 확인' : 'Confirm Clear'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmClearHistory(false)}
-                        className="px-2 py-1 rounded border border-slate-400/40 text-[11px] cursor-pointer"
-                      >
-                        {isKo ? '취소' : 'Cancel'}
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmClearHistory(true)}
-                      className={`text-[11px] font-semibold cursor-pointer ${
-                        isLight ? 'text-rose-700 hover:underline' : 'text-rose-300 hover:underline'
-                      }`}
-                    >
-                      {isKo ? '이력 전체 비우기' : 'Clear All'}
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-            {history.length === 0 ? (
-              <p className={`text-xs ${mutedText}`}>
-                {isKo ? '저장된 출고 검수 이력이 없습니다.' : 'No saved delivery certificates yet.'}
-              </p>
-            ) : (
-              <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
-                {history.map((rec) => (
-                  <div
-                    key={rec.id}
-                    className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border text-xs ${
-                      isLight ? 'bg-white border-slate-200' : 'bg-slate-900/70 border-white/10'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <span className="font-mono font-bold mr-2">{rec.order.certificateNo}</span>
-                      <span className="font-semibold mr-2">
-                        {rec.order.customerName || (isKo ? '고객명 미입력' : 'Walk-in')}
-                      </span>
-                      <span className={mutedText}>{rec.order.inspectionDate}</span>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => handleLoadHistoryRecord(rec)}
-                        className="px-2 py-1 rounded border border-indigo-500/40 text-indigo-500 hover:bg-indigo-500/10 text-[11px] font-bold cursor-pointer"
-                      >
-                        {isKo ? '불러오기' : 'Load'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteHistoryRecord(rec.id)}
-                        aria-label={isKo ? '이력 삭제' : 'Delete record'}
-                        className="p-1 rounded text-rose-500 hover:bg-rose-500/10 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+          <DeliveryHistoryPanel
+            isKo={isKo}
+            isLight={isLight}
+            mutedText={mutedText}
+            history={history}
+            searchQuery={historySearchQuery}
+            onSearchQueryChange={setHistorySearchQuery}
+            confirmClearHistory={confirmClearHistory}
+            onConfirmClearChange={setConfirmClearHistory}
+            onClearHistory={handleClearHistory}
+            onReprintRecord={handleReprintHistoryRecord}
+            onLoadRecord={handleLoadHistoryRecord}
+            onDeleteRecord={handleDeleteHistoryRecord}
+          />
         )}
       </div>
 
@@ -1849,830 +1823,59 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
       </div>
 
       {/* Multi-Storage Devices & Windows OS Boot Disk Card */}
-      <div
-        data-testid="delivery-storage-devices-card"
-        className={`p-4 rounded-2xl border space-y-3 ${cardClass}`}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <HardDrive className={`w-4 h-4 shrink-0 ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`} />
-            <h3 className="text-sm font-bold">
-              {isKo ? '저장장치 구성 · Windows 설치 디스크 별도 표시' : 'Storage Devices & OS Boot Drive'}
-            </h3>
-            {sortedStorageDevices.length > 0 && (
-              <span className={`text-[11px] font-mono ${mutedText}`}>
-                {isKo
-                  ? `총 ${sortedStorageDevices.length}개 · OS ${osStorageDevices.length}개 · 추가 ${extraStorageDevices.length}개`
-                  : `${sortedStorageDevices.length} total · ${osStorageDevices.length} OS · ${extraStorageDevices.length} extra`}
-              </span>
-            )}
-            <span
-              data-testid="delivery-usb-excluded-badge"
-              className={`text-[10px] font-semibold ${mutedText}`}
-            >
-              {isKo
-                ? excludedUsbCount > 0
-                  ? `(담당자용 USB ${excludedUsbCount}개 제외됨)`
-                  : '(담당자용 USB 자동 제외)'
-                : excludedUsbCount > 0
-                ? `(${excludedUsbCount} tech USB excluded)`
-                : '(Tech USB excluded)'}
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              disabled={isDetectingStorage}
-              onClick={() => handleDetectStorageDevices(false)}
-              className={secondaryBtnClass}
-            >
-              {isDetectingStorage ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <RefreshCw className="w-3.5 h-3.5" />
-              )}
-              <span>{isKo ? '저장장치 자동 감지' : 'Detect Drives'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleAddStorageDevice(sortedStorageDevices.length === 0)}
-              className={secondaryBtnClass}
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>{isKo ? '저장장치 추가' : 'Add Drive'}</span>
-            </button>
-          </div>
-        </div>
-
-        {sortedStorageDevices.length === 0 ? (
-          <div
-            className={`p-3 rounded-xl border text-xs ${
-              isLight ? 'bg-slate-50 border-slate-200 text-slate-600' : 'bg-slate-950/40 border-white/10 text-slate-400'
-            }`}
-          >
-            {isKo
-              ? '연결된 저장장치 목록이 아직 없습니다. [원클릭 검수 스캔] 또는 [저장장치 자동 감지]를 누르면 NVMe/SATA SSD/HDD가 여러 개일 때 Windows가 설치된 디스크를 별도로 구분해 표시하고 A4 보고서에 표로 출력합니다.'
-              : 'No storage devices listed yet. Run Inspection Scan or click Detect Drives to highlight the Windows OS drive separately from additional data drives.'}
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {/* Render OS-installed disk(s) in a visually distinct section */}
-            {osStorageDevices.length > 0 && (
-              <div data-testid="delivery-os-storage-section" className="space-y-2">
-                <div className={`text-[11px] font-bold flex items-center gap-1.5 ${isLight ? 'text-emerald-800' : 'text-emerald-300'}`}>
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>{isKo ? 'Windows 설치된 저장장치 (OS 부팅 디스크)' : 'Windows OS Boot Drive'}</span>
-                </div>
-                {osStorageDevices.map((disk) => (
-                  <div
-                    key={disk.id}
-                    className={`p-3 rounded-xl border-2 space-y-2.5 ${
-                      isLight
-                        ? 'bg-emerald-50/55 border-emerald-400'
-                        : 'bg-emerald-950/25 border-emerald-500/60'
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span
-                          className={`px-2 py-0.5 rounded text-[10.5px] font-bold border ${
-                            isLight
-                              ? 'bg-emerald-600 border-emerald-600 text-white'
-                              : 'bg-emerald-500/25 border-emerald-400/50 text-emerald-200'
-                          }`}
-                        >
-                          {isKo ? 'Windows 설치됨' : 'OS INSTALLED'}
-                        </span>
-                        {typeof disk.diskNumber === 'number' && (
-                          <span className={`font-mono text-[11px] font-bold ${mutedText}`}>
-                            Disk {disk.diskNumber}
-                          </span>
-                        )}
-                        {disk.hasEfiSystem && (
-                          <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${isLight ? 'bg-white border-emerald-200 text-emerald-700' : 'bg-slate-900 border-emerald-500/30 text-emerald-300'}`}>
-                            EFI
-                          </span>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveStorageDevice(disk.id)}
-                        aria-label={isKo ? '저장장치 삭제' : 'Remove drive'}
-                        className="p-1 rounded text-rose-500 hover:bg-rose-500/10 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2">
-                      <label className="space-y-0.5 lg:col-span-2">
-                        <span className={`text-[10px] font-semibold ${mutedText}`}>{isKo ? '모델명' : 'Model'}</span>
-                        <input
-                          type="text"
-                          className={inputClass}
-                          value={disk.model}
-                          placeholder="Samsung SSD 990 PRO 1TB"
-                          onChange={(e) => handleUpdateStorageDevice(disk.id, { model: e.target.value })}
-                        />
-                      </label>
-                      <label className="space-y-0.5">
-                        <span className={`text-[10px] font-semibold ${mutedText}`}>{isKo ? '유형' : 'Type'}</span>
-                        <select
-                          className={inputClass}
-                          value={disk.mediaType}
-                          onChange={(e) =>
-                            handleUpdateStorageDevice(disk.id, {
-                              mediaType: e.target.value as DeliveryStorageMediaType
-                            })
-                          }
-                        >
-                          {(['NVMe SSD', 'SATA SSD', 'SSD', 'HDD', 'Unknown'] as DeliveryStorageMediaType[]).map((mt) => (
-                            <option key={mt} value={mt}>{mt}</option>
-                          ))}
-                        </select>
-                      </label>
-                      <label className="space-y-0.5">
-                        <span className={`text-[10px] font-semibold ${mutedText}`}>{isKo ? '드라이브 문자' : 'Letters'}</span>
-                        <input
-                          type="text"
-                          className={`${inputClass} font-mono`}
-                          value={disk.driveLetters.join(', ')}
-                          placeholder="C:"
-                          onChange={(e) =>
-                            handleUpdateStorageDevice(disk.id, {
-                              driveLetters: e.target.value
-                                .split(',')
-                                .map((s) => s.trim().toUpperCase())
-                                .filter(Boolean)
-                            })
-                          }
-                        />
-                      </label>
-                      <label className="space-y-0.5">
-                        <span className={`text-[10px] font-semibold ${mutedText}`}>{isKo ? '용량 / 여유 (GB)' : 'Size / Free (GB)'}</span>
-                        <div className="flex items-center gap-1">
-                          <input
-                            type="number"
-                            min={0}
-                            className={inputClass}
-                            value={disk.totalGb || ''}
-                            placeholder="1000"
-                            onChange={(e) =>
-                              handleUpdateStorageDevice(disk.id, { totalGb: Number(e.target.value) || 0 })
-                            }
-                          />
-                          <input
-                            type="number"
-                            min={0}
-                            className={inputClass}
-                            value={disk.freeGb ?? ''}
-                            placeholder="여유"
-                            onChange={(e) =>
-                              handleUpdateStorageDevice(disk.id, {
-                                freeGb: e.target.value === '' ? undefined : Number(e.target.value) || 0
-                              })
-                            }
-                          />
-                        </div>
-                      </label>
-                      <label className="space-y-0.5">
-                        <span className={`text-[10px] font-semibold ${mutedText}`}>{isKo ? '상태 / 파티션' : 'Health / Style'}</span>
-                        <input
-                          type="text"
-                          className={inputClass}
-                          value={disk.healthStatus || ''}
-                          placeholder="Healthy"
-                          onChange={(e) => handleUpdateStorageDevice(disk.id, { healthStatus: e.target.value })}
-                        />
-                      </label>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {/* Additional data / secondary storage devices */}
-            {extraStorageDevices.length > 0 && (
-              <div data-testid="delivery-extra-storage-section" className="space-y-2">
-                <div className={`text-[11px] font-bold ${mutedText}`}>
-                  {isKo
-                    ? `추가 저장장치 · 보조 / 데이터 디스크 (${extraStorageDevices.length}개)`
-                    : `Additional Storage / Data Drives (${extraStorageDevices.length})`}
-                </div>
-                {extraStorageDevices.map((disk) => (
-                  <div
-                    key={disk.id}
-                    className={`p-3 rounded-xl border space-y-2.5 ${
-                      isLight ? 'bg-slate-50/80 border-slate-200' : 'bg-slate-950/45 border-white/10'
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span
-                          className={`px-2 py-0.5 rounded text-[10.5px] font-bold border ${
-                            isLight
-                              ? 'bg-slate-200/80 border-slate-300 text-slate-700'
-                              : 'bg-slate-800 border-white/10 text-slate-300'
-                          }`}
-                        >
-                          {isKo ? '보조 / 데이터' : 'Data / Extra'}
-                        </span>
-                        {typeof disk.diskNumber === 'number' && (
-                          <span className={`font-mono text-[11px] font-bold ${mutedText}`}>
-                            Disk {disk.diskNumber}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleSetOsDisk(disk.id)}
-                          className={`px-2 py-0.5 rounded border text-[10.5px] font-semibold cursor-pointer ${
-                            isLight
-                              ? 'border-emerald-300 text-emerald-800 hover:bg-emerald-50'
-                              : 'border-emerald-500/40 text-emerald-300 hover:bg-emerald-950/40'
-                          }`}
-                        >
-                          {isKo ? 'Windows 설치 디스크로 지정' : 'Mark as OS Drive'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveStorageDevice(disk.id)}
-                          aria-label={isKo ? '저장장치 삭제' : 'Remove drive'}
-                          className="p-1 rounded text-rose-500 hover:bg-rose-500/10 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2">
-                      <label className="space-y-0.5 lg:col-span-2">
-                        <span className={`text-[10px] font-semibold ${mutedText}`}>{isKo ? '모델명' : 'Model'}</span>
-                        <input
-                          type="text"
-                          className={inputClass}
-                          value={disk.model}
-                          placeholder="WD Blue 2TB HDD"
-                          onChange={(e) => handleUpdateStorageDevice(disk.id, { model: e.target.value })}
-                        />
-                      </label>
-                      <label className="space-y-0.5">
-                        <span className={`text-[10px] font-semibold ${mutedText}`}>{isKo ? '유형' : 'Type'}</span>
-                        <select
-                          className={inputClass}
-                          value={disk.mediaType}
-                          onChange={(e) =>
-                            handleUpdateStorageDevice(disk.id, {
-                              mediaType: e.target.value as DeliveryStorageMediaType
-                            })
-                          }
-                        >
-                          {(['NVMe SSD', 'SATA SSD', 'SSD', 'HDD', 'Unknown'] as DeliveryStorageMediaType[]).map((mt) => (
-                            <option key={mt} value={mt}>{mt}</option>
-                          ))}
-                        </select>
-                      </label>
-                      <label className="space-y-0.5">
-                        <span className={`text-[10px] font-semibold ${mutedText}`}>{isKo ? '드라이브 문자' : 'Letters'}</span>
-                        <input
-                          type="text"
-                          className={`${inputClass} font-mono`}
-                          value={disk.driveLetters.join(', ')}
-                          placeholder="D:"
-                          onChange={(e) =>
-                            handleUpdateStorageDevice(disk.id, {
-                              driveLetters: e.target.value
-                                .split(',')
-                                .map((s) => s.trim().toUpperCase())
-                                .filter(Boolean)
-                            })
-                          }
-                        />
-                      </label>
-                      <label className="space-y-0.5">
-                        <span className={`text-[10px] font-semibold ${mutedText}`}>{isKo ? '용량 / 여유 (GB)' : 'Size / Free (GB)'}</span>
-                        <div className="flex items-center gap-1">
-                          <input
-                            type="number"
-                            min={0}
-                            className={inputClass}
-                            value={disk.totalGb || ''}
-                            placeholder="2000"
-                            onChange={(e) =>
-                              handleUpdateStorageDevice(disk.id, { totalGb: Number(e.target.value) || 0 })
-                            }
-                          />
-                          <input
-                            type="number"
-                            min={0}
-                            className={inputClass}
-                            value={disk.freeGb ?? ''}
-                            placeholder="여유"
-                            onChange={(e) =>
-                              handleUpdateStorageDevice(disk.id, {
-                                freeGb: e.target.value === '' ? undefined : Number(e.target.value) || 0
-                              })
-                            }
-                          />
-                        </div>
-                      </label>
-                      <label className="space-y-0.5">
-                        <span className={`text-[10px] font-semibold ${mutedText}`}>{isKo ? '상태 / 파티션' : 'Health / Style'}</span>
-                        <input
-                          type="text"
-                          className={inputClass}
-                          value={disk.healthStatus || ''}
-                          placeholder="Healthy"
-                          onChange={(e) => handleUpdateStorageDevice(disk.id, { healthStatus: e.target.value })}
-                        />
-                      </label>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
+      <DeliveryStorageSection
+        isKo={isKo}
+        isLight={isLight}
+        cardClass={cardClass}
+        mutedText={mutedText}
+        inputClass={inputClass}
+        secondaryBtnClass={secondaryBtnClass}
+        sortedStorageDevices={sortedStorageDevices}
+        osStorageDevices={osStorageDevices}
+        extraStorageDevices={extraStorageDevices}
+        excludedUsbCount={excludedUsbCount}
+        isDetectingStorage={isDetectingStorage}
+        onDetectStorageDevices={(silent) => void handleDetectStorageDevices(silent)}
+        onAddStorageDevice={handleAddStorageDevice}
+        onUpdateStorageDevice={handleUpdateStorageDevice}
+        onSetOsDisk={handleSetOsDisk}
+        onRemoveStorageDevice={handleRemoveStorageDevice}
+      />
 
       {/* 12-Item Interactive Delivery Checklist */}
-      <div className={`p-4 rounded-2xl border space-y-3 ${cardClass}`}>
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
-          <div className="space-y-0.5">
-            <h3 className="text-sm font-bold">
-              {isKo
-                ? `출고 검수 체크리스트 (${verdict.completedCount}/${verdict.totalCount} 완료)`
-                : `Inspection Checklist (${verdict.completedCount}/${verdict.totalCount} done)`}
-            </h3>
-            <p className={`text-[11px] ${mutedText}`}>
-              {isKo
-                ? `정상 ${verdict.passCount} · 불량 ${verdict.failCount} · 해당없음 ${verdict.naCount} · 미확인 ${verdict.pendingCount}${
-                    excludedChecklist.length > 0 ? ` · 제외 ${excludedChecklist.length}` : ''
-                  }`
-                : `Pass ${verdict.passCount} · Fail ${verdict.failCount} · N/A ${verdict.naCount} · Pending ${verdict.pendingCount}${
-                    excludedChecklist.length > 0 ? ` · Excluded ${excludedChecklist.length}` : ''
-                  }`}
-            </p>
-          </div>
-
-          <div
-            data-testid="delivery-bulk-action-bar"
-            className="flex flex-wrap items-center gap-1.5"
-          >
-            <button
-              type="button"
-              disabled={verdict.pendingCount === 0}
-              onClick={() => handleApplyBulkStatus('pass', 'pending')}
-              className={secondaryBtnClass}
-            >
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
-              <span>{isKo ? '남은 항목 정상' : 'Pending → Pass'}</span>
-            </button>
-            <button
-              type="button"
-              disabled={verdict.pendingCount === 0}
-              onClick={() => handleApplyBulkStatus('na', 'pending')}
-              className={secondaryBtnClass}
-            >
-              <span>{isKo ? '남은 항목 해당없음' : 'Pending → N/A'}</span>
-            </button>
-
-            <div
-              className={`inline-flex flex-wrap items-center gap-1 p-1 rounded-lg border ${
-                isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-white/10'
-              }`}
-            >
-              <select
-                aria-label={isKo ? '일괄 적용 상태' : 'Bulk target status'}
-                data-testid="delivery-bulk-status-select"
-                value={bulkStatus}
-                onChange={(e) => setBulkStatus(e.target.value as DeliveryCheckStatus)}
-                className={`px-2 py-1 rounded border text-[11px] font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500/40 ${
-                  isLight
-                    ? 'bg-white border-slate-300 text-slate-800'
-                    : 'bg-slate-900 border-white/15 text-slate-100'
-                }`}
-              >
-                <option value="pass">{isKo ? '정상' : 'PASS'}</option>
-                <option value="na">{isKo ? '해당없음' : 'N/A'}</option>
-                <option value="fail">{isKo ? '불량/조치필요' : 'FAIL'}</option>
-                <option value="pending">{isKo ? '대기(미확인)' : 'PENDING'}</option>
-              </select>
-              <select
-                aria-label={isKo ? '일괄 적용 범위' : 'Bulk target scope'}
-                data-testid="delivery-bulk-scope-select"
-                value={bulkScope}
-                onChange={(e) => setBulkScope(e.target.value as 'pending' | 'all')}
-                className={`px-2 py-1 rounded border text-[11px] font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500/40 ${
-                  isLight
-                    ? 'bg-white border-slate-300 text-slate-800'
-                    : 'bg-slate-900 border-white/15 text-slate-100'
-                }`}
-              >
-                <option value="pending">
-                  {isKo ? `미확인만 (${verdict.pendingCount})` : `Pending (${verdict.pendingCount})`}
-                </option>
-                <option value="all">
-                  {isKo ? `전체 (${verdict.totalCount})` : `All (${verdict.totalCount})`}
-                </option>
-              </select>
-              <button
-                type="button"
-                data-testid="delivery-bulk-apply-button"
-                onClick={() => handleApplyBulkStatus()}
-                className={`px-2.5 py-1 rounded text-[11px] font-bold text-white cursor-pointer transition-colors ${
-                  bulkStatus === 'fail'
-                    ? 'bg-rose-600 hover:bg-rose-500'
-                    : bulkStatus === 'na'
-                    ? 'bg-slate-600 hover:bg-slate-500'
-                    : bulkStatus === 'pending'
-                    ? 'bg-amber-600 hover:bg-amber-500'
-                    : 'bg-emerald-600 hover:bg-emerald-500'
-                }`}
-              >
-                {isKo ? '일괄 적용' : 'Apply'}
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Checklist Presets Bar (Built-in & Custom) */}
-        <div
-          data-testid="delivery-checklist-presets-bar"
-          className={`p-3 rounded-xl border space-y-2 ${
-            isLight ? 'bg-slate-50/80 border-slate-200' : 'bg-slate-950/45 border-white/10'
-          }`}
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
-              <SlidersHorizontal className={`w-3.5 h-3.5 ${isLight ? 'text-indigo-700' : 'text-indigo-400'}`} />
-              <span className="text-[11px] font-bold">
-                {isKo ? '체크리스트 프리셋' : 'Checklist Presets'}
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <label className={`inline-flex items-center gap-1.5 text-[11px] cursor-pointer ${mutedText}`}>
-                <input
-                  type="checkbox"
-                  checked={presetOnlyPending}
-                  onChange={(e) => setPresetOnlyPending(e.target.checked)}
-                  className="rounded border-slate-400 text-indigo-600 focus:ring-indigo-500/40"
-                />
-                <span>{isKo ? '미확인 항목만 적용' : 'Pending items only'}</span>
-              </label>
-              <button
-                type="button"
-                data-testid="delivery-fill-default-notes-btn"
-                onClick={handleFillDefaultNotes}
-                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-semibold cursor-pointer ${
-                  isLight
-                    ? 'bg-white border-emerald-300 text-emerald-700 hover:bg-emerald-50'
-                    : 'bg-slate-900 border-emerald-500/40 text-emerald-300 hover:bg-emerald-950/40'
-                }`}
-              >
-                <FileText className="w-3 h-3" />
-                <span>{isKo ? '빈 메모 대표값 채우기' : 'Fill Default Notes'}</span>
-              </button>
-              <button
-                type="button"
-                data-testid="delivery-save-preset-toggle"
-                onClick={() => setShowSavePresetForm((prev) => !prev)}
-                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-semibold cursor-pointer ${
-                  isLight
-                    ? 'bg-white border-indigo-300 text-indigo-700 hover:bg-indigo-50'
-                    : 'bg-slate-900 border-indigo-500/40 text-indigo-300 hover:bg-indigo-950/50'
-                }`}
-              >
-                <Plus className="w-3 h-3" />
-                <span>{isKo ? '현재 상태 저장' : 'Save Current'}</span>
-              </button>
-            </div>
-          </div>
-
-          {showSavePresetForm && (
-            <div className="flex flex-wrap items-center gap-1.5 pt-1">
-              <input
-                type="text"
-                data-testid="delivery-custom-preset-name"
-                value={newPresetName}
-                maxLength={40}
-                placeholder={isKo ? '프리셋 이름 (예: 게이밍 조립 표준)' : 'Preset name'}
-                onChange={(e) => setNewPresetName(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') handleSaveCustomPreset();
-                }}
-                className={`flex-1 min-w-[180px] px-2.5 py-1 rounded-lg border text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/40 ${
-                  isLight
-                    ? 'bg-white border-slate-300 text-slate-900'
-                    : 'bg-slate-900 border-white/15 text-slate-100'
-                }`}
-              />
-              <button
-                type="button"
-                data-testid="delivery-custom-preset-save-btn"
-                onClick={handleSaveCustomPreset}
-                className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold cursor-pointer"
-              >
-                {isKo ? '저장' : 'Save'}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowSavePresetForm(false);
-                  setNewPresetName('');
-                }}
-                className={`px-2 py-1 rounded-lg border text-[11px] cursor-pointer ${
-                  isLight ? 'border-slate-300 text-slate-700' : 'border-white/15 text-slate-300'
-                }`}
-              >
-                {isKo ? '취소' : 'Cancel'}
-              </button>
-            </div>
-          )}
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            {DELIVERY_CHECKLIST_PRESETS.map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                title={isKo ? preset.descriptionKo : preset.descriptionEn}
-                onClick={() => handleApplyPreset(preset)}
-                className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${
-                  preset.id === 'preset_all_pending'
-                    ? isLight
-                      ? 'bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100'
-                      : 'bg-amber-950/30 border-amber-500/30 text-amber-300 hover:bg-amber-950/50'
-                    : isLight
-                    ? 'bg-white border-slate-300 text-slate-800 hover:bg-indigo-50 hover:border-indigo-300'
-                    : 'bg-slate-900 border-white/15 text-slate-200 hover:bg-indigo-950/40 hover:border-indigo-400/40'
-                }`}
-              >
-                {isKo ? preset.nameKo : preset.nameEn}
-              </button>
-            ))}
-
-            {customPresets.map((preset) => (
-              <div
-                key={preset.id}
-                className={`inline-flex items-center rounded-lg border overflow-hidden ${
-                  isLight
-                    ? 'bg-indigo-50 border-indigo-200 text-indigo-800'
-                    : 'bg-indigo-950/40 border-indigo-500/40 text-indigo-200'
-                }`}
-              >
-                <button
-                  type="button"
-                  title={isKo ? preset.descriptionKo : preset.descriptionEn}
-                  onClick={() => handleApplyPreset(preset)}
-                  className="px-2.5 py-1 text-[11px] font-semibold cursor-pointer hover:bg-indigo-500/15 transition-colors"
-                >
-                  ★ {isKo ? preset.nameKo : preset.nameEn}
-                </button>
-                <button
-                  type="button"
-                  aria-label={isKo ? `${preset.nameKo} 프리셋 삭제` : `Delete ${preset.nameEn}`}
-                  onClick={() => handleDeleteCustomPreset(preset.id, isKo ? preset.nameKo : preset.nameEn)}
-                  className="px-1.5 py-1 border-l border-indigo-500/20 hover:bg-rose-500/20 text-rose-500 cursor-pointer"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Excluded Checklist Items Bar */}
-        {(excludedChecklist.length > 0 || savedExcludedIds.length > 0) && (
-          <div
-            data-testid="delivery-excluded-items-bar"
-            className={`p-2.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
-              isLight ? 'bg-amber-50/70 border-amber-200' : 'bg-amber-950/20 border-amber-500/30'
-            }`}
-          >
-            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-              <EyeOff className={`w-3.5 h-3.5 shrink-0 ${isLight ? 'text-amber-700' : 'text-amber-400'}`} />
-              <span className={`text-[11px] font-bold shrink-0 ${isLight ? 'text-amber-900' : 'text-amber-200'}`}>
-                {excludedChecklist.length > 0
-                  ? isKo
-                    ? `제외된 항목 (${excludedChecklist.length}개 · 판정/A4 출력에서 제외)`
-                    : `Excluded (${excludedChecklist.length} · omitted from verdict & print)`
-                  : isKo
-                  ? `저장된 기본 제외 설정 (${savedExcludedIds.length}개)`
-                  : `Saved excluded defaults (${savedExcludedIds.length})`}
-              </span>
-              {excludedChecklist.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  data-testid={`restore-item-btn-${item.id}`}
-                  onClick={() =>
-                    handleToggleItemExcluded(item.id, isKo ? item.labelKo : item.labelEn, false)
-                  }
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10.5px] font-semibold cursor-pointer ${
-                    isLight
-                      ? 'bg-white border-amber-300 text-amber-900 hover:bg-amber-100'
-                      : 'bg-slate-900 border-amber-500/40 text-amber-200 hover:bg-amber-950/60'
-                  }`}
-                >
-                  <Plus className="w-2.5 h-2.5" />
-                  <span>{isKo ? item.labelKo : item.labelEn}</span>
-                </button>
-              ))}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                data-testid="delivery-save-excluded-btn"
-                onClick={() => handleSaveExcludedDefaults()}
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10.5px] font-semibold cursor-pointer ${
-                  isLight
-                    ? 'bg-white border-emerald-300 text-emerald-800 hover:bg-emerald-50'
-                    : 'bg-slate-900 border-emerald-500/40 text-emerald-300 hover:bg-emerald-950/50'
-                }`}
-              >
-                <Save className="w-2.5 h-2.5" />
-                <span>
-                  {excludedChecklist.length > 0
-                    ? isKo
-                      ? '제외 설정 기본 저장'
-                      : 'Save Defaults'
-                    : isKo
-                    ? '기본 제외 해제'
-                    : 'Clear Defaults'}
-                </span>
-              </button>
-              {excludedChecklist.length > 0 && (
-                <button
-                  type="button"
-                  data-testid="delivery-restore-all-excluded-btn"
-                  onClick={handleRestoreAllExcluded}
-                  className={`px-2 py-0.5 rounded-md border text-[10.5px] font-semibold cursor-pointer ${
-                    isLight
-                      ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
-                      : 'bg-slate-900 border-white/15 text-slate-200 hover:bg-white/10'
-                  }`}
-                >
-                  {isKo ? '모두 복원' : 'Restore All'}
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-
-        <div className="space-y-2">
-          {activeChecklist.length === 0 ? (
-            <div
-              className={`p-4 rounded-xl border text-center text-xs ${
-                isLight ? 'bg-slate-50 border-slate-200 text-slate-600' : 'bg-slate-950/40 border-white/10 text-slate-400'
-              }`}
-            >
-              {isKo
-                ? '모든 체크리스트 항목이 제외되었습니다. 상단의 [모두 복원] 또는 항목 칩을 눌러 다시 포함해 주세요.'
-                : 'All checklist items are excluded. Click Restore All or an item chip above to re-include items.'}
-            </div>
-          ) : (
-            activeChecklist.map((item, idx) => {
-              const catMeta = DELIVERY_CATEGORY_META[item.category];
-              const notePresets = getChecklistItemNotePresets(item.id, isKo);
-              const datalistId = `delivery-note-presets-${item.id}`;
-              return (
-                <div
-                  key={item.id}
-                  className={`p-3 rounded-xl border flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 ${
-                    isLight ? 'bg-slate-50/70 border-slate-200' : 'bg-slate-950/45 border-white/10'
-                  }`}
-                >
-                <div className="space-y-0.5 min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className={`text-[11px] font-mono font-bold ${mutedText}`}>
-                      {String(idx + 1).padStart(2, '0')}
-                    </span>
-                    <span
-                      className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
-                        isLight
-                          ? 'bg-white border-slate-200 text-slate-600'
-                          : 'bg-slate-900 border-white/10 text-slate-400'
-                      }`}
-                    >
-                      {isKo ? catMeta.labelKo : catMeta.labelEn}
-                    </span>
-                    <span className="text-xs font-bold">
-                      {isKo ? item.labelKo : item.labelEn}
-                    </span>
-                    {item.autoMeasured && (
-                      <span
-                        className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${
-                          isLight ? 'bg-indigo-50 text-indigo-700' : 'bg-indigo-950/60 text-indigo-300'
-                        }`}
-                      >
-                        {item.autoMeasured}
-                      </span>
-                    )}
-                  </div>
-                  <p className={`text-[11px] ${mutedText}`}>
-                    {isKo ? item.detailKo : item.detailEn}
-                  </p>
-                </div>
-
-                <div className="flex flex-col sm:flex-row sm:items-center gap-2 shrink-0">
-                  <div className="flex items-center gap-1">
-                    {notePresets.length > 0 && (
-                      <>
-                        <datalist id={datalistId}>
-                          {notePresets.map((presetText) => (
-                            <option key={presetText} value={presetText} />
-                          ))}
-                        </datalist>
-                        <select
-                          aria-label={`${isKo ? item.labelKo : item.labelEn} ${isKo ? '메모 프리셋' : 'note preset'}`}
-                          data-testid={`note-preset-select-${item.id}`}
-                          defaultValue=""
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            if (val) {
-                              handleSetItemNote(item.id, val);
-                              e.target.value = '';
-                            }
-                          }}
-                          className={`max-w-[116px] px-1.5 py-1 rounded-lg border text-[11px] font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500/40 cursor-pointer ${
-                            isLight
-                              ? 'bg-slate-100 border-slate-300 text-slate-700'
-                              : 'bg-slate-800 border-white/15 text-slate-200'
-                          }`}
-                        >
-                          <option value="">{isKo ? '자주 쓰는 메모' : 'Note presets'}</option>
-                          {notePresets.map((presetText) => (
-                            <option key={presetText} value={presetText}>
-                              {presetText}
-                            </option>
-                          ))}
-                        </select>
-                      </>
-                    )}
-                    <input
-                      type="text"
-                      list={notePresets.length > 0 ? datalistId : undefined}
-                      value={item.note || ''}
-                      placeholder={isKo ? '메모 (선택)' : 'Note (optional)'}
-                      aria-label={`${isKo ? item.labelKo : item.labelEn} ${isKo ? '메모' : 'note'}`}
-                      onChange={(e) => handleSetItemNote(item.id, e.target.value)}
-                      className={`sm:w-44 px-2.5 py-1 rounded-lg border text-[11px] focus:outline-none focus:ring-2 focus:ring-indigo-500/40 ${
-                        isLight
-                          ? 'bg-white border-slate-300 text-slate-800'
-                          : 'bg-slate-900 border-white/15 text-slate-200'
-                      }`}
-                    />
-                  </div>
-                  <div
-                    role="group"
-                    aria-label={isKo ? item.labelKo : item.labelEn}
-                    className="inline-flex items-center gap-1"
-                  >
-                    {statusButtons.map((btn) => {
-                      const active = item.status === btn.value;
-                      return (
-                        <button
-                          key={btn.value}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() => handleSetItemStatus(item.id, btn.value)}
-                          className={`px-2 py-1 rounded-md border text-[11px] font-semibold cursor-pointer transition-colors whitespace-nowrap ${
-                            active
-                              ? btn.activeClass
-                              : isLight
-                              ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
-                              : 'bg-slate-900 border-white/10 text-slate-300 hover:bg-white/10'
-                          }`}
-                        >
-                          {isKo ? btn.labelKo : btn.labelEn}
-                        </button>
-                      );
-                    })}
-                    <button
-                      type="button"
-                      data-testid={`exclude-item-btn-${item.id}`}
-                      title={isKo ? '이 항목을 검수 및 A4 보고서에서 제외' : 'Exclude this item'}
-                      aria-label={`${isKo ? item.labelKo : item.labelEn} ${isKo ? '제외' : 'exclude'}`}
-                      onClick={() =>
-                        handleToggleItemExcluded(item.id, isKo ? item.labelKo : item.labelEn, true)
-                      }
-                      className={`ml-1 p-1 rounded-md border text-[11px] cursor-pointer transition-colors ${
-                        isLight
-                          ? 'bg-white border-slate-200 text-slate-400 hover:text-amber-700 hover:border-amber-300 hover:bg-amber-50'
-                          : 'bg-slate-900 border-white/10 text-slate-500 hover:text-amber-300 hover:border-amber-500/40 hover:bg-amber-950/40'
-                      }`}
-                    >
-                      <EyeOff className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            );
-            })
-          )}
-        </div>
-      </div>
+      <DeliveryChecklistSection
+        isKo={isKo}
+        isLight={isLight}
+        cardClass={cardClass}
+        mutedText={mutedText}
+        secondaryBtnClass={secondaryBtnClass}
+        verdict={verdict}
+        activeChecklist={activeChecklist}
+        excludedChecklist={excludedChecklist}
+        savedExcludedIds={savedExcludedIds}
+        bulkStatus={bulkStatus}
+        bulkScope={bulkScope}
+        onBulkStatusChange={setBulkStatus}
+        onBulkScopeChange={setBulkScope}
+        onApplyBulkStatus={handleApplyBulkStatus}
+        customPresets={customPresets}
+        presetOnlyPending={presetOnlyPending}
+        onPresetOnlyPendingChange={setPresetOnlyPending}
+        showSavePresetForm={showSavePresetForm}
+        onToggleSavePresetForm={() => setShowSavePresetForm((prev) => !prev)}
+        newPresetName={newPresetName}
+        onNewPresetNameChange={setNewPresetName}
+        onApplyPreset={handleApplyPreset}
+        onSaveCustomPreset={handleSaveCustomPreset}
+        onDeleteCustomPreset={handleDeleteCustomPreset}
+        onFillDefaultNotes={handleFillDefaultNotes}
+        onSetItemStatus={handleSetItemStatus}
+        onSetItemNote={handleSetItemNote}
+        onToggleItemExcluded={handleToggleItemExcluded}
+        onSaveExcludedDefaults={() => handleSaveExcludedDefaults()}
+        onRestoreAllExcluded={handleRestoreAllExcluded}
+        statusButtons={statusButtons}
+      />
 
       {/* Remarks & Warranty Preview Card */}
       <div

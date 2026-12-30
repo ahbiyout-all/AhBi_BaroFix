@@ -51,6 +51,7 @@ import {
   type PrintDocumentType
 } from '@/services/printTemplateService';
 import { CustomPrintTemplateModal } from '@/components/delivery/CustomPrintTemplateModal';
+import { filterInboxReports } from '@/services/deliveryHistorySearch';
 
 interface ServerInboxTabProps {
   lang: 'KO' | 'EN';
@@ -333,6 +334,11 @@ const ServerInboxTab: React.FC<ServerInboxTabProps> = ({ lang, isLight, isInstal
       }
     },
     [isInstalledEdition, kindFilter, searchQuery, page]
+  );
+
+  const visibleItems = React.useMemo(
+    () => filterInboxReports(items, searchQuery),
+    [items, searchQuery]
   );
 
   React.useEffect(() => {
@@ -769,13 +775,31 @@ const ServerInboxTab: React.FC<ServerInboxTabProps> = ({ lang, isLight, isInstal
                   setSearchQuery(e.target.value);
                   setPage(1);
                 }}
-                placeholder={isKo ? '고객명, 문서번호, 보낸 PC 검색...' : 'Search customer, cert no, sender...'}
-                className={`w-full pl-9 pr-3 py-2 rounded-xl border text-xs ${
+                placeholder={
+                  isKo
+                    ? '고객명, 연락처(하이픈 제외), 문서번호, 보낸 PC 검색...'
+                    : 'Search customer, phone, cert no, sender...'
+                }
+                className={`w-full pl-9 pr-8 py-2 rounded-xl border text-xs ${
                   isLight
                     ? 'bg-slate-50 border-slate-300 text-slate-900 placeholder:text-slate-400'
                     : 'bg-slate-950/60 border-white/15 text-white placeholder:text-slate-500'
                 }`}
               />
+              {searchQuery && (
+                <button
+                  type="button"
+                  data-testid="inbox-search-clear-btn"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setPage(1);
+                  }}
+                  aria-label={isKo ? '검색어 지우기' : 'Clear search'}
+                  className={`absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded hover:bg-slate-500/20 cursor-pointer ${subTextClass}`}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
 
             <div className="flex items-center gap-1.5 flex-wrap">
@@ -811,7 +835,7 @@ const ServerInboxTab: React.FC<ServerInboxTabProps> = ({ lang, isLight, isInstal
           </div>
 
           {/* Received List */}
-          {items.length === 0 ? (
+          {visibleItems.length === 0 ? (
             <div className={`py-12 text-center space-y-2 ${subTextClass}`}>
               <Printer className="w-8 h-8 mx-auto opacity-40" />
               <p className="text-sm font-semibold">
@@ -831,7 +855,7 @@ const ServerInboxTab: React.FC<ServerInboxTabProps> = ({ lang, isLight, isInstal
             </div>
           ) : (
             <div className={`divide-y rounded-xl border ${isLight ? 'divide-slate-200 border-slate-200' : 'divide-white/10 border-white/10'}`}>
-              {items.map((entry) => {
+              {visibleItems.map((entry) => {
                 const isBusy = busyItemId === entry.id;
                 const isConfirmDelete = confirmDeleteId === entry.id;
                 const verdictText =

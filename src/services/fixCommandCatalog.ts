@@ -5,6 +5,91 @@ export interface FixCommandSpec {
   loadingEn: string;
 }
 
+const buildResolveSysExePs = (exeName: string, varName: string): string =>
+  `$${varName} = @((Join-Path $env:SystemRoot "Sysnative\\${exeName}"), (Join-Path $env:SystemRoot "System32\\${exeName}")) | Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $${varName}) { $${varName} = (Get-Command "${exeName}" -ErrorAction SilentlyContinue).Source }
+if (-not $${varName}) { throw "${exeName} was not found in Sysnative, System32, or PATH." }`;
+
+export const buildHardenedSfcScript = (options?: { offlineDrive?: string }): string => {
+  const drv = (options?.offlineDrive || '').trim().toUpperCase();
+  const isOffline = Boolean(drv);
+  const cleanDrv = isOffline ? (drv.endsWith(':') ? drv : `${drv[0]}:`) : '';
+  const guard = isOffline
+    ? `if (-not (Test-Path "${cleanDrv}\\Windows")) { throw "Offline Windows folder not found on ${cleanDrv}." }\n`
+    : '';
+  const argsExpr = isOffline
+    ? `@("/SCANNOW", "/OFFBOOTDIR=${cleanDrv}\\", "/OFFWINDIR=${cleanDrv}\\Windows")`
+    : `@("/scannow")`;
+  const failPrefix = isOffline ? 'Offline SFC execution failed' : 'SFC system file scan failed';
+  const cbsRoot = isOffline ? `${cleanDrv}\\Windows` : '$env:SystemRoot';
+  return `${guard}${buildResolveSysExePs('sfc.exe', 'sfcExe')}
+$sfcOutFile = [System.IO.Path]::GetTempFileName()
+$sfcErrFile = [System.IO.Path]::GetTempFileName()
+try {
+  $sfcProc = Start-Process -FilePath $sfcExe -ArgumentList ${argsExpr} -NoNewWindow -PassThru -RedirectStandardOutput $sfcOutFile -RedirectStandardError $sfcErrFile
+  $null = $sfcProc.Handle
+  $sfcProc.WaitForExit()
+  $sfcCode = [int]$sfcProc.ExitCode
+  $sfcRawBytes = if (Test-Path $sfcOutFile) { [System.IO.File]::ReadAllBytes($sfcOutFile) } else { @() }
+  $sfcErrBytes = if (Test-Path $sfcErrFile) { [System.IO.File]::ReadAllBytes($sfcErrFile) } else { @() }
+  $sfcOutText = if ($sfcRawBytes -contains 0) { [System.Text.Encoding]::Unicode.GetString($sfcRawBytes) } elseif ($sfcRawBytes.Length -gt 0) { [System.Text.Encoding]::UTF8.GetString($sfcRawBytes) } else { "" }
+  $sfcErrText = if ($sfcErrBytes -contains 0) { [System.Text.Encoding]::Unicode.GetString($sfcErrBytes) } elseif ($sfcErrBytes.Length -gt 0) { [System.Text.Encoding]::UTF8.GetString($sfcErrBytes) } else { "" }
+} finally {
+  Remove-Item $sfcOutFile, $sfcErrFile -Force -ErrorAction SilentlyContinue
+}
+$sfcMerged = ($sfcOutText + "\`n" + $sfcErrText).Replace("\`0", "")
+$sfcLines = @($sfcMerged -split "\\r?\\n|\\r" | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" })
+if ($sfcLines.Count -gt 0) {
+  $sfcTail = if ($sfcLines.Count -gt 12) { $sfcLines | Select-Object -Last 12 } else { $sfcLines }
+  Write-Output ($sfcTail -join "\`n")
+}
+$sfcUnrepaired = $sfcMerged -match "unable to fix some of them|일부를 복구할 수 없습니다"
+$sfcBlocked = $sfcMerged -match "could not perform the requested operation|요청된 작업을 수행할 수 없습니다|must be an administrator|콘솔 세션을 실행하는 관리자"
+if ($sfcBlocked -or $sfcUnrepaired -or ($sfcCode -ne 0 -and $sfcCode -ne 3010)) {
+  $sfcHint = if ($sfcUnrepaired) { " Run DISM RestoreHealth first and inspect ${cbsRoot}\\Logs\\CBS\\CBS.log." } else { "" }
+  $sfcSummary = ($sfcLines | Select-Object -Last 4) -join " "
+  throw "${failPrefix} with exit code $sfcCode.$sfcHint $sfcSummary".Trim()
+}`;
+};
+
+export const buildHardenedDismScript = (options?: { offlineDrive?: string }): string => {
+  const drv = (options?.offlineDrive || '').trim().toUpperCase();
+  const isOffline = Boolean(drv);
+  const cleanDrv = isOffline ? (drv.endsWith(':') ? drv : `${drv[0]}:`) : '';
+  const guard = isOffline
+    ? `if (-not (Test-Path "${cleanDrv}\\Windows")) { throw "Offline Windows folder not found on ${cleanDrv}." }\n$scratch = "${cleanDrv}\\Windows\\Temp"\nif (-not (Test-Path $scratch)) { New-Item -ItemType Directory -Path $scratch -Force | Out-Null }\n`
+    : '';
+  const argsExpr = isOffline
+    ? `@("/Image:${cleanDrv}\\", "/ScratchDir:$scratch", "/Cleanup-Image", "/RestoreHealth")`
+    : `@("/online", "/cleanup-image", "/restorehealth")`;
+  const failPrefix = isOffline ? 'Offline DISM failed' : 'DISM RestoreHealth failed';
+  return `${guard}${buildResolveSysExePs('dism.exe', 'dismExe')}
+$dismOutFile = [System.IO.Path]::GetTempFileName()
+$dismErrFile = [System.IO.Path]::GetTempFileName()
+try {
+  $dismProc = Start-Process -FilePath $dismExe -ArgumentList ${argsExpr} -NoNewWindow -PassThru -RedirectStandardOutput $dismOutFile -RedirectStandardError $dismErrFile
+  $null = $dismProc.Handle
+  $dismProc.WaitForExit()
+  $dismCode = [int]$dismProc.ExitCode
+  $dismRawBytes = if (Test-Path $dismOutFile) { [System.IO.File]::ReadAllBytes($dismOutFile) } else { @() }
+  $dismErrBytes = if (Test-Path $dismErrFile) { [System.IO.File]::ReadAllBytes($dismErrFile) } else { @() }
+  $dismOutText = if ($dismRawBytes -contains 0) { [System.Text.Encoding]::Unicode.GetString($dismRawBytes) } elseif ($dismRawBytes.Length -gt 0) { [System.Text.Encoding]::UTF8.GetString($dismRawBytes) } else { "" }
+  $dismErrText = if ($dismErrBytes -contains 0) { [System.Text.Encoding]::Unicode.GetString($dismErrBytes) } elseif ($dismErrBytes.Length -gt 0) { [System.Text.Encoding]::UTF8.GetString($dismErrBytes) } else { "" }
+} finally {
+  Remove-Item $dismOutFile, $dismErrFile -Force -ErrorAction SilentlyContinue
+}
+$dismMerged = ($dismOutText + "\`n" + $dismErrText).Replace("\`0", "")
+$dismLines = @($dismMerged -split "\\r?\\n|\\r" | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" -and $_ -notmatch "^\\[=+\\s*[0-9.]+%.*\\]$" })
+if ($dismLines.Count -gt 0) {
+  $dismTail = if ($dismLines.Count -gt 15) { $dismLines | Select-Object -Last 15 } else { $dismLines }
+  Write-Output ($dismTail -join "\`n")
+}
+if ($dismCode -ne 0 -and $dismCode -ne 3010) {
+  $dismSummary = ($dismLines | Select-Object -Last 5) -join " "
+  throw "${failPrefix} with exit code $dismCode. $dismSummary".Trim()
+}`;
+};
+
 export const FIX_COMMAND_CATALOG: Record<string, FixCommandSpec> = {
   fixPrintSpooler: {
     actionId: 'fix-print-spooler',
@@ -256,7 +341,16 @@ Start-Service -Name sppsvc -ErrorAction SilentlyContinue`,
   },
   fixHyperV: {
     actionId: 'fix-hyper-v',
-    cmd: `Restart-Service -Name vmcompute -Force -ErrorAction SilentlyContinue`,
+    cmd: `$edId = (Get-ItemProperty "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion" -ErrorAction SilentlyContinue).EditionID
+$vmSvc = Get-Service -Name vmcompute -ErrorAction SilentlyContinue
+if (-not $vmSvc) {
+  if ($edId -match '^(Core|Home)') {
+    throw "Hyper-V (vmcompute) is not included in Windows Home ($edId). Upgrade to Pro/Enterprise or use WSL2/VirtualBox."
+  }
+  throw "Hyper-V Host Compute Service (vmcompute) is not installed or enabled on this system."
+}
+Restart-Service -Name vmcompute -Force -ErrorAction Stop
+Write-Output "Hyper-V Host Compute Service (vmcompute) restarted."`,
     loadingKo: '가상화 서비스 재시작 중...',
     loadingEn: 'Restarting Hyper-V Service...'
   },
@@ -294,8 +388,10 @@ if ($LASTEXITCODE -ne 0) { throw "powercfg -restoredefaultschemes failed (exit $
   },
   fixSpotlight: {
     actionId: 'fix-spotlight',
-    cmd: `Remove-Item -Path "$env:localappdata\\Packages\\Microsoft.Windows.ContentDeliveryManager_cw5n1h2txyewy\\LocalState\\Assets\\*" -Force -ErrorAction SilentlyContinue
-Remove-Item -Path "$env:localappdata\\Packages\\Microsoft.Windows.ContentDeliveryManager_cw5n1h2txyewy\\Settings\\*" -Force -ErrorAction SilentlyContinue
+    cmd: `if ($env:localappdata) {
+  Remove-Item -Path "$env:localappdata\\Packages\\Microsoft.Windows.ContentDeliveryManager_cw5n1h2txyewy\\LocalState\\Assets\\*" -Force -ErrorAction SilentlyContinue
+  Remove-Item -Path "$env:localappdata\\Packages\\Microsoft.Windows.ContentDeliveryManager_cw5n1h2txyewy\\Settings\\*" -Force -ErrorAction SilentlyContinue
+}
 $cdmManifest = "$env:windir\\SystemApps\\Microsoft.Windows.ContentDeliveryManager_cw5n1h2txyewy\\AppxManifest.xml"
 if (Test-Path $cdmManifest) { Add-AppxPackage -Register $cdmManifest -DisableDevelopmentMode -ErrorAction SilentlyContinue }`,
     loadingKo: '잠금화면 배경 복구 중...',
@@ -320,9 +416,44 @@ Start-Service -Name winmgmt -ErrorAction Stop`,
   },
   resetGPO: {
     actionId: 'reset-gpo',
-    cmd: `Remove-Item -Path "$env:windir\\System32\\GroupPolicyUsers" -Recurse -Force -ErrorAction SilentlyContinue
+    cmd: `$edId = (Get-ItemProperty "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion" -ErrorAction SilentlyContinue).EditionID
+$isHomeEd = $edId -match '^(Core|Home)'
+Remove-Item -Path "$env:windir\\System32\\GroupPolicyUsers" -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -Path "$env:windir\\System32\\GroupPolicy" -Recurse -Force -ErrorAction SilentlyContinue
-gpupdate /force`,
+$applyGpoRegFallback = {
+  $wuAuKey = "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU"
+  if (Test-Path $wuAuKey) {
+    Remove-ItemProperty -Path $wuAuKey -Name "NoAutoUpdate" -Force -ErrorAction SilentlyContinue
+    Remove-ItemProperty -Path $wuAuKey -Name "AUOptions" -Force -ErrorAction SilentlyContinue
+  }
+  $hkcuSysPol = "HKCU:\\Software\\Policies\\Microsoft\\Windows\\System"
+  if (Test-Path $hkcuSysPol) {
+    Remove-ItemProperty -Path $hkcuSysPol -Name "DisableCMD" -Force -ErrorAction SilentlyContinue
+  }
+  foreach ($polSys in @("HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System")) {
+    if (Test-Path $polSys) {
+      Remove-ItemProperty -Path $polSys -Name "DisableTaskMgr" -Force -ErrorAction SilentlyContinue
+      Remove-ItemProperty -Path $polSys -Name "DisableRegistryTools" -Force -ErrorAction SilentlyContinue
+    }
+  }
+  $hklmUac = "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System"
+  if (-not (Test-Path $hklmUac)) { New-Item -Path $hklmUac -Force | Out-Null }
+  Set-ItemProperty -Path $hklmUac -Name "EnableLUA" -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
+}
+$gpCmd = Get-Command gpupdate.exe -ErrorAction SilentlyContinue
+$gpPath = if ($gpCmd) { $gpCmd.Source } else { @((Join-Path $env:SystemRoot "Sysnative\\gpupdate.exe"), (Join-Path $env:SystemRoot "System32\\gpupdate.exe")) | Where-Object { Test-Path $_ } | Select-Object -First 1 }
+if (-not $isHomeEd -and $gpPath) {
+  & $gpPath /force
+  if ($LASTEXITCODE -ne 0) {
+    & $applyGpoRegFallback
+    Write-Output "[HOME_REG_FALLBACK] gpupdate /force failed (code $LASTEXITCODE); stale policy registry locks cleared directly."
+  } else {
+    Write-Output "Group Policy cache cleared and refreshed via gpupdate."
+  }
+} else {
+  & $applyGpoRegFallback
+  Write-Output "[HOME_REG_FALLBACK] Windows Home/missing gpupdate.exe ($edId): GroupPolicy cache cleaned and stale policy registry locks bypassed directly."
+}`,
     loadingKo: '그룹 정책 초기화 중...',
     loadingEn: 'Resetting Group Policy...'
   },
@@ -703,14 +834,57 @@ if ($LASTEXITCODE -ne 0) { throw "netsh int tcp reset failed (exit $LASTEXITCODE
   },
   clearBranchCache: {
     actionId: 'clear-branchcache',
-    cmd: `Clear-BCCache -Force -ErrorAction SilentlyContinue`,
+    cmd: `$bcCmd = Get-Command Clear-BCCache -ErrorAction SilentlyContinue
+if ($bcCmd) {
+  Clear-BCCache -Force -ErrorAction SilentlyContinue
+  Write-Output "BranchCache cleared via Clear-BCCache."
+} else {
+  $edId = (Get-ItemProperty "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion" -ErrorAction SilentlyContinue).EditionID
+  $doCache = Join-Path $env:ProgramData "Microsoft\\Windows\\DeliveryOptimization\\Cache"
+  if (Test-Path $doCache) {
+    Remove-Item -Path "$doCache\\*" -Recurse -Force -ErrorAction SilentlyContinue
+  }
+  $doPolKey = "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization"
+  if (Test-Path $doPolKey) {
+    $modeVal = (Get-ItemProperty -Path $doPolKey -Name "DODownloadMode" -ErrorAction SilentlyContinue).DODownloadMode
+    if ($null -eq $modeVal) {
+      Set-ItemProperty -Path $doPolKey -Name "DODownloadMode" -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
+    }
+  }
+  Write-Output "[HOME_REG_FALLBACK] Clear-BCCache is unavailable ($edId); Delivery Optimization cache cleaned as fallback."
+}`,
     loadingKo: 'BranchCache 초기화 중...',
     loadingEn: 'Clearing BranchCache...'
   },
   resetWinRM: {
     actionId: 'reset-winrm',
-    cmd: `winrm quickconfig -q
-Restart-Service -Name WinRM -Force -ErrorAction SilentlyContinue`,
+    cmd: `$edId = (Get-ItemProperty "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion" -ErrorAction SilentlyContinue).EditionID
+$isHomeEd = $edId -match '^(Core|Home)'
+$wsmanRegFallback = {
+  $wsmanKey = "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WSMAN\\Service"
+  if (-not (Test-Path $wsmanKey)) { New-Item -Path $wsmanKey -Force -ErrorAction SilentlyContinue | Out-Null }
+  Set-ItemProperty -Path $wsmanKey -Name "AllowAutoConfig" -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
+  $rmSvc = Get-Service -Name WinRM -ErrorAction SilentlyContinue
+  if ($rmSvc) {
+    Set-Service -Name WinRM -StartupType Manual -ErrorAction SilentlyContinue
+    Restart-Service -Name WinRM -Force -ErrorAction SilentlyContinue
+  }
+}
+$winrmCmd = Get-Command winrm.cmd -ErrorAction SilentlyContinue
+if (-not $winrmCmd) { $winrmCmd = Get-Command winrm -ErrorAction SilentlyContinue }
+if ($isHomeEd -or -not $winrmCmd) {
+  & $wsmanRegFallback
+  Write-Output "[HOME_REG_FALLBACK] Windows Home/missing winrm ($edId): applied WSMAN AllowAutoConfig=1 registry fallback and set WinRM startup to Manual."
+} else {
+  $qcOut = (& $winrmCmd.Source quickconfig -q 2>&1 | Out-String).Trim()
+  if ($LASTEXITCODE -ne 0) {
+    & $wsmanRegFallback
+    Write-Output "[HOME_REG_FALLBACK] winrm quickconfig failed ($LASTEXITCODE); applied WSMAN registry fallback. Note: Public network profiles block WinRM quickconfig."
+  } else {
+    Restart-Service -Name WinRM -Force -ErrorAction SilentlyContinue
+    Write-Output "WinRM reset and quickconfig completed."
+  }
+}`,
     loadingKo: 'WinRM 초기화 중...',
     loadingEn: 'Resetting WinRM...'
   },
@@ -887,8 +1061,11 @@ powercfg /setactive SCHEME_CURRENT`,
   },
   generateBatteryReport: {
     actionId: 'generate-battery-report',
-    cmd: `powercfg /batteryreport /output "C:\\battery-report.html"
-Invoke-Item "C:\\battery-report.html"`,
+    cmd: `$sysDrv = if ($env:SystemDrive) { $env:SystemDrive.Substring(0, 2) } else { "C:" }
+$reportPath = "$sysDrv\\battery-report.html"
+powercfg /batteryreport /output $reportPath
+if ($LASTEXITCODE -ne 0 -and -not (Test-Path $reportPath)) { throw "powercfg /batteryreport failed (exit $LASTEXITCODE)" }
+if (Test-Path $reportPath) { Invoke-Item $reportPath }`,
     loadingKo: '배터리 보고서 생성 중...',
     loadingEn: 'Generating Battery Report...'
   },
@@ -919,7 +1096,46 @@ Set-ItemProperty -Path "HKCU:\\Software\\Policies\\Microsoft\\Windows\\Explorer"
   },
   resetSecPol: {
     actionId: 'reset-secpol',
-    cmd: `secedit /configure /cfg $env:windir\\inf\\defltbase.inf /db defltbase.sdb /verbose`,
+    cmd: `$edId = (Get-ItemProperty "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion" -ErrorAction SilentlyContinue).EditionID
+$isHomeEd = $edId -match '^(Core|Home)'
+$uacKey = "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System"
+$restoreUacReg = {
+  if (-not (Test-Path $uacKey)) { New-Item -Path $uacKey -Force | Out-Null }
+  Set-ItemProperty -Path $uacKey -Name "EnableLUA" -Value 1 -Type DWord -Force -ErrorAction Stop
+  Set-ItemProperty -Path $uacKey -Name "ConsentPromptBehaviorAdmin" -Value 5 -Type DWord -Force -ErrorAction SilentlyContinue
+  Set-ItemProperty -Path $uacKey -Name "PromptOnSecureDesktop" -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
+  Set-ItemProperty -Path $uacKey -Name "DisableTaskMgr" -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue
+  Set-ItemProperty -Path $uacKey -Name "DisableRegistryTools" -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue
+  $hkcuPol = "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System"
+  if (Test-Path $hkcuPol) {
+    Remove-ItemProperty -Path $hkcuPol -Name "DisableTaskMgr" -Force -ErrorAction SilentlyContinue
+    Remove-ItemProperty -Path $hkcuPol -Name "DisableRegistryTools" -Force -ErrorAction SilentlyContinue
+  }
+  $lsaKey = "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Lsa"
+  if (Test-Path $lsaKey) {
+    Set-ItemProperty -Path $lsaKey -Name "LimitBlankPasswordUse" -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
+    Set-ItemProperty -Path $lsaKey -Name "EveryoneIncludesAnonymous" -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue
+  }
+}
+$secCfg = Join-Path $env:windir "inf\\defltbase.inf"
+$secExe = @((Join-Path $env:SystemRoot "Sysnative\\secedit.exe"), (Join-Path $env:SystemRoot "System32\\secedit.exe")) | Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $secExe) { $secExe = (Get-Command secedit.exe -ErrorAction SilentlyContinue).Source }
+if ($isHomeEd -or -not $secExe -or -not (Test-Path $secCfg)) {
+  & $restoreUacReg
+  Write-Output "[HOME_REG_FALLBACK] Windows Home fallback applied: UAC/LSA/policy registry defaults (EnableLUA=1) restored directly."
+} else {
+  $secDb = Join-Path $env:TEMP "ahbi_defltbase.sdb"
+  & $secExe /configure /cfg $secCfg /db $secDb /verbose
+  $secExit = $LASTEXITCODE
+  Remove-Item -Path $secDb -Force -ErrorAction SilentlyContinue
+  if ($secExit -ne 0) {
+    & $restoreUacReg
+    Write-Output "[HOME_REG_FALLBACK] secedit returned code $secExit; applied direct UAC/LSA registry restoration (EnableLUA=1)."
+  } else {
+    & $restoreUacReg
+    Write-Output "Security Policy reset completed and UAC verified (EnableLUA=1)."
+  }
+}`,
     loadingKo: '보안 정책 초기화 중...',
     loadingEn: 'Resetting Security Policy...'
   },
@@ -964,8 +1180,8 @@ Set-ItemProperty -Path $path -Name "NoWorkingDirectory" -Value ""
 Set-ItemProperty -Path $path -Name "Position" -Value "middle"
 $cmdPath = "$path\\command"
 New-Item -Path $cmdPath -Force | Out-Null
-Set-ItemProperty -Path $cmdPath -Name "(default)" -Value 'cmd.exe /c takeown /f "%1" && icacls "%1" /grant *S-1-5-32-544:F /c /l & pause'
-Set-ItemProperty -Path "$path" -Name "IsolatedCommand" -Value 'cmd.exe /c takeown /f "%1" && icacls "%1" /grant *S-1-5-32-544:F /c /l & pause'
+Set-ItemProperty -Path $cmdPath -Name "(default)" -Value 'cmd.exe /c takeown /f "%1" && icacls "%1" /grant "*S-1-5-32-544:F" /c /l & pause'
+Set-ItemProperty -Path "$path" -Name "IsolatedCommand" -Value 'cmd.exe /c takeown /f "%1" && icacls "%1" /grant "*S-1-5-32-544:F" /c /l & pause'
 
 $pathDir = "HKCR:\\Directory\\shell\\runas"
 New-Item -Path $pathDir -Force | Out-Null
@@ -974,8 +1190,8 @@ Set-ItemProperty -Path $pathDir -Name "NoWorkingDirectory" -Value ""
 Set-ItemProperty -Path $pathDir -Name "Position" -Value "middle"
 $cmdDir = "$pathDir\\command"
 New-Item -Path $cmdDir -Force | Out-Null
-Set-ItemProperty -Path $cmdDir -Name "(default)" -Value 'cmd.exe /c takeown /f "%1" /r /d y && icacls "%1" /grant *S-1-5-32-544:F /t /c /l /q & pause'
-Set-ItemProperty -Path "$pathDir" -Name "IsolatedCommand" -Value 'cmd.exe /c takeown /f "%1" /r /d y && icacls "%1" /grant *S-1-5-32-544:F /t /c /l /q & pause'`,
+Set-ItemProperty -Path $cmdDir -Name "(default)" -Value 'cmd.exe /c takeown /f "%1" /r /d y && icacls "%1" /grant "*S-1-5-32-544:F" /t /c /l /q & pause'
+Set-ItemProperty -Path "$pathDir" -Name "IsolatedCommand" -Value 'cmd.exe /c takeown /f "%1" /r /d y && icacls "%1" /grant "*S-1-5-32-544:F" /t /c /l /q & pause'`,
     loadingKo: '소유권 가져오기 메뉴 추가 중...',
     loadingEn: 'Adding Take Ownership Menu...'
   },
@@ -988,7 +1204,7 @@ Remove-Item -Path "HKCR:\\Directory\\shell\\runas" -Recurse -Force -ErrorAction 
   },
   createRestorePoint: {
     actionId: 'create-restore-point',
-    cmd: `if (Test-Path "HKLM:\\System\\CurrentControlSet\\Control\\MiniNT") { throw "WinPE offline environment does not support live System Restore checkpoints." }
+    cmd: `if ((Test-Path "X:\\Windows\\System32\\winpe.bmp") -or (Test-Path "HKLM:\\System\\CurrentControlSet\\Control\\MiniNT")) { throw "WinPE offline environment does not support live System Restore checkpoints." }
 $sysDrv = if ($env:SystemDrive) { $env:SystemDrive.Substring(0, 2) } else { "C:" }
 try { Enable-ComputerRestore -Drive "$sysDrv\\" -ErrorAction SilentlyContinue } catch {}
 Checkpoint-Computer -Description "AhBiYoutHelper_Manual_$(Get-Date -Format 'yyyyMMdd_HHmm')" -RestorePointType "MODIFY_SETTINGS" -ErrorAction Stop`,
@@ -1008,12 +1224,7 @@ ipconfig /flushdns`,
   },
   masterRepair: {
     actionId: 'master-repair',
-    cmd: `dism.exe /online /cleanup-image /restorehealth
-$dismCode = $LASTEXITCODE
-if ($dismCode -ne 0 -and $dismCode -ne 3010) { throw "DISM RestoreHealth failed with exit code $dismCode" }
-sfc /scannow
-$sfcCode = $LASTEXITCODE
-if ($sfcCode -ne 0 -and $sfcCode -ne 3010) { throw "SFC failed with exit code $sfcCode" }`,
+    cmd: `${buildHardenedDismScript()}\n${buildHardenedSfcScript()}`,
     loadingKo: '마스터 시스템 복구 중...',
     loadingEn: 'Running Master System Repair...'
   },
@@ -1113,29 +1324,70 @@ Start-Process explorer.exe`,
   },
   sfc: {
     actionId: 'sfc',
-    cmd: `sfc /scannow
-$sfcCode = $LASTEXITCODE
-if ($sfcCode -ne 0 -and $sfcCode -ne 3010) { throw "SFC system file scan failed with exit code $sfcCode" }`,
+    cmd: buildHardenedSfcScript(),
     loadingKo: 'SFC 시스템 파일 무결성 검사 중...',
     loadingEn: 'Running SFC System File Scan...'
   },
   dism: {
     actionId: 'dism',
-    cmd: `dism.exe /online /cleanup-image /restorehealth
-$dismCode = $LASTEXITCODE
-if ($dismCode -ne 0 -and $dismCode -ne 3010) { throw "DISM RestoreHealth failed with exit code $dismCode" }`,
+    cmd: buildHardenedDismScript(),
     loadingKo: 'DISM 이미지 복구 중...',
     loadingEn: 'Running DISM Component Restore...'
   },
   gpedit: {
     actionId: 'gpedit',
-    cmd: `$packages = Get-ChildItem "$env:SystemRoot\\servicing\\Packages\\Microsoft-Windows-GroupPolicy-ClientExtensions-Package~3*.mum", "$env:SystemRoot\\servicing\\Packages\\Microsoft-Windows-GroupPolicy-ClientTools-Package~3*.mum" -ErrorAction SilentlyContinue
-foreach ($pkg in $packages) {
-  dism /online /norestart /add-package:"$($pkg.FullName)"
+    cmd: `$edId = (Get-ItemProperty "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion" -ErrorAction SilentlyContinue).EditionID
+$isHomeEd = $edId -match '^(Core|Home)'
+$applyGpeditRegFallback = {
+  $roots = @(
+    "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows",
+    "HKCU:\\Software\\Policies\\Microsoft\\Windows",
+    "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System"
+  )
+  foreach ($rk in $roots) {
+    if (-not (Test-Path $rk)) { New-Item -Path $rk -Force -ErrorAction SilentlyContinue | Out-Null }
+  }
+  $uacKey = "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System"
+  if ($null -eq (Get-ItemProperty -Path $uacKey -Name "EnableLUA" -ErrorAction SilentlyContinue).EnableLUA) {
+    Set-ItemProperty -Path $uacKey -Name "EnableLUA" -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
+  }
+  Write-Output "[HOME_REG_FALLBACK] gpedit.msc package missing on Windows Home ($edId); verified direct policy registry roots (HKLM/HKCU Policies\\Microsoft\\Windows) as bypass."
 }
-Write-Host "Group Policy Editor installation completed."`,
-    loadingKo: '로컬 그룹 정책 편집기(gpedit.msc) 설치 중...',
-    loadingEn: 'Installing Group Policy Editor...'
+$gpeditMsc = @((Join-Path $env:SystemRoot "Sysnative\\gpedit.msc"), (Join-Path $env:SystemRoot "System32\\gpedit.msc")) | Where-Object { Test-Path $_ } | Select-Object -First 1
+if ($gpeditMsc) {
+  Write-Output "Local Group Policy Editor (gpedit.msc) is already available at $gpeditMsc."
+  return
+}
+$packages = @(Get-ChildItem "$env:SystemRoot\\servicing\\Packages\\Microsoft-Windows-GroupPolicy-ClientExtensions-Package~3*.mum", "$env:SystemRoot\\servicing\\Packages\\Microsoft-Windows-GroupPolicy-ClientTools-Package~3*.mum" -ErrorAction SilentlyContinue)
+if ($packages.Count -eq 0) {
+  if ($isHomeEd) {
+    & $applyGpeditRegFallback
+    return
+  }
+  throw "Local Group Policy (.mum) packages were not found in this Windows servicing store. Some Windows Home images omit these packages."
+}
+$dismExe = @((Join-Path $env:SystemRoot "Sysnative\\dism.exe"), (Join-Path $env:SystemRoot "System32\\dism.exe")) | Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $dismExe) { $dismExe = (Get-Command "dism.exe" -ErrorAction SilentlyContinue).Source }
+if (-not $dismExe) {
+  if ($isHomeEd) {
+    & $applyGpeditRegFallback
+    return
+  }
+  throw "dism.exe was not found to install gpedit.msc packages."
+}
+foreach ($pkg in $packages) {
+  & $dismExe /online /norestart /add-package:"$($pkg.FullName)"
+  if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 3010) {
+    if ($isHomeEd) {
+      & $applyGpeditRegFallback
+      return
+    }
+    throw "DISM failed adding $($pkg.Name) (exit code $LASTEXITCODE)."
+  }
+}
+Write-Output ("Group Policy Editor packages installed (" + $packages.Count + ").")`,
+    loadingKo: '로컬 그룹 정책 편집기(gpedit.msc) 설치/레지스트리 우회 중...',
+    loadingEn: 'Installing gpedit.msc / Applying Registry Bypass...'
   },
   advancedSharing: {
     actionId: 'advanced-sharing',
@@ -1190,9 +1442,11 @@ Write-Output ("Core services verified/started: " + $(if ($repaired.Count -gt 0) 
   },
   msaClean: {
     actionId: 'msa-clean',
-    cmd: `Remove-Item -Path "$env:LOCALAPPDATA\\Microsoft\\TokenBroker\\Cache\\*" -Recurse -Force -ErrorAction SilentlyContinue
-Remove-Item -Path "$env:LOCALAPPDATA\\Microsoft\\IdentityCache\\*" -Recurse -Force -ErrorAction SilentlyContinue
-Write-Host "MSA TokenBroker & Identity cache cleaned."`,
+    cmd: `if ($env:LOCALAPPDATA) {
+  Remove-Item -Path "$env:LOCALAPPDATA\\Microsoft\\TokenBroker\\Cache\\*" -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-Item -Path "$env:LOCALAPPDATA\\Microsoft\\IdentityCache\\*" -Recurse -Force -ErrorAction SilentlyContinue
+}
+Write-Output "MSA TokenBroker & Identity cache cleaned."`,
     loadingKo: 'MSA 계정 인증 토큰 캐시 정리 중...',
     loadingEn: 'Cleaning MSA Authentication Cache...'
   },
@@ -1422,6 +1676,8 @@ export interface FixRuntimeContext {
   isWinPE?: boolean;
   targetDrive?: string;
   isOfflineTarget?: boolean;
+  editionId?: string;
+  isWindowsHome?: boolean;
 }
 
 export interface ContextualFixCommandSpec extends FixCommandSpec {
@@ -1504,10 +1760,10 @@ export const getContextualFixCommandSpec = (
       offlineCmd = `$pXml = "${drv}\\Windows\\WinSxS\\pending.xml"\nif (Test-Path $pXml) {\n  takeown /f $pXml /a 2>$null | Out-Null\n  icacls $pXml /grant "*S-1-5-32-544:F" /q 2>$null | Out-Null\n  Remove-Item -Path $pXml -Force -ErrorAction SilentlyContinue\n  Write-Output "Offline pending.xml removed from ${drv}."\n} else {\n  Write-Output "No pending.xml found on ${drv}."\n}`;
       break;
     case 'dism':
-      offlineCmd = `if (-not (Test-Path "${drv}\\Windows")) { throw "Offline Windows folder not found on ${drv}." }\n$scratch = "${drv}\\Windows\\Temp"\nif (-not (Test-Path $scratch)) { New-Item -ItemType Directory -Path $scratch -Force | Out-Null }\ndism.exe /Image:${drv}\\ /ScratchDir:"$scratch" /Cleanup-Image /RestoreHealth\n$dismCode = $LASTEXITCODE\nif ($dismCode -ne 0 -and $dismCode -ne 3010) { throw "Offline DISM failed with exit code $dismCode" }`;
+      offlineCmd = buildHardenedDismScript({ offlineDrive: drv });
       break;
     case 'sfc':
-      offlineCmd = `if (-not (Test-Path "${drv}\\Windows")) { throw "Offline Windows folder not found on ${drv}." }\nsfc /SCANNOW /OFFBOOTDIR=${drv}\\ /OFFWINDIR=${drv}\\Windows\n$sfcCode = $LASTEXITCODE\nif ($sfcCode -ne 0 -and $sfcCode -ne 3010) { throw "Offline SFC execution failed with exit code $sfcCode" }`;
+      offlineCmd = buildHardenedSfcScript({ offlineDrive: drv });
       break;
     case 'clearWUCache':
       offlineCmd = `Remove-Item -Path "${drv}\\Windows\\SoftwareDistribution\\Download\\*" -Recurse -Force -ErrorAction SilentlyContinue`;
@@ -1687,3 +1943,189 @@ export const buildRegistryBackupScript = (
   });
   return lines.join('\n');
 };
+
+export type FixPreflightReasonCode =
+  | 'unknown_fix'
+  | 'offline_unsupported'
+  | 'winpe_restore_point_unsupported'
+  | 'home_edition_unsupported';
+
+export interface FixPreflightResult {
+  ok: boolean;
+  spec: FixCommandSpec | null;
+  reasonCode?: FixPreflightReasonCode;
+  messageKo?: string;
+  messageEn?: string;
+  warningKo?: string;
+  warningEn?: string;
+}
+
+const isHomeEditionContext = (ctx?: FixRuntimeContext | null): boolean => {
+  if (!ctx) return false;
+  if (typeof ctx.isWindowsHome === 'boolean') return ctx.isWindowsHome;
+  const ed = String(ctx.editionId || '').trim();
+  if (!ed) return false;
+  return /^(?:Core|CoreN|CoreSingleLanguage|CoreCountrySpecific|CoreConnected|CoreConnectedN|CoreConnectedSingleLanguage|Home|HomeN|HomeSingleLanguage)$/i.test(
+    ed
+  );
+};
+
+export interface HomeToolFallbackSpec {
+  fixKey: string;
+  missingTool: string;
+  strategy: 'registry_bypass' | 'unsupported_block';
+  registryKeys: string[];
+  warningKo: string;
+  warningEn: string;
+}
+
+export const HOME_TOOL_FALLBACK_CATALOG: Record<string, HomeToolFallbackSpec> = {
+  resetSecPol: {
+    fixKey: 'resetSecPol',
+    missingTool: 'secedit.exe',
+    strategy: 'registry_bypass',
+    registryKeys: [
+      'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System',
+      'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System',
+      'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa'
+    ],
+    warningKo: 'Windows Home 감지: secedit 대신 UAC·LSA·정책 레지스트리(EnableLUA=1) 직접 복원 스크립트로 우회 적용합니다.',
+    warningEn: 'Windows Home detected: bypasses secedit with direct UAC/LSA/policy registry restoration (EnableLUA=1).'
+  },
+  resetGPO: {
+    fixKey: 'resetGPO',
+    missingTool: 'gpupdate.exe',
+    strategy: 'registry_bypass',
+    registryKeys: [
+      'HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU',
+      'HKCU\\Software\\Policies\\Microsoft\\Windows\\System',
+      'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System',
+      'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System'
+    ],
+    warningKo: 'Windows Home 감지: gpupdate.exe 누락 시 GroupPolicy 캐시와 잔여 정책 잠금 레지스트리를 직접 정리합니다.',
+    warningEn: 'Windows Home detected: cleans GroupPolicy cache and bypasses missing gpupdate.exe by clearing stale policy registry locks.'
+  },
+  gpedit: {
+    fixKey: 'gpedit',
+    missingTool: 'gpedit.msc',
+    strategy: 'registry_bypass',
+    registryKeys: [
+      'HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows',
+      'HKCU\\Software\\Policies\\Microsoft\\Windows',
+      'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System'
+    ],
+    warningKo: 'Windows Home 감지: .mum 패키지 존재 시 gpedit.msc를 설치하고, 누락·실패 시 대체 정책 레지스트리 루트를 구성해 우회합니다.',
+    warningEn: 'Windows Home detected: installs gpedit.msc if .mum packages exist, otherwise initializes direct policy registry roots as bypass.'
+  },
+  clearBranchCache: {
+    fixKey: 'clearBranchCache',
+    missingTool: 'Clear-BCCache',
+    strategy: 'registry_bypass',
+    registryKeys: [
+      'HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization'
+    ],
+    warningKo: 'Windows Home 감지: Clear-BCCache 미지원 시 배달 최적화 캐시 정리 및 정책 레지스트리 점검으로 우회합니다.',
+    warningEn: 'Windows Home detected: falls back to Delivery Optimization cache cleanup when Clear-BCCache is unavailable.'
+  },
+  resetWinRM: {
+    fixKey: 'resetWinRM',
+    missingTool: 'winrm',
+    strategy: 'registry_bypass',
+    registryKeys: [
+      'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WSMAN\\Service'
+    ],
+    warningKo: 'Windows Home 감지: winrm quickconfig 제한/실패 시 WSMAN AllowAutoConfig=1 레지스트리 및 서비스 수동 모드로 우회합니다.',
+    warningEn: 'Windows Home detected: bypasses restricted winrm quickconfig using WSMAN AllowAutoConfig=1 registry fallback.'
+  },
+  fixHyperV: {
+    fixKey: 'fixHyperV',
+    missingTool: 'vmcompute',
+    strategy: 'unsupported_block',
+    registryKeys: [],
+    warningKo: 'Windows Home 에디션에서는 Hyper-V(vmcompute)가 기본 미지원되어 차단됩니다.',
+    warningEn: 'Hyper-V (vmcompute) is not included in Windows Home and is blocked.'
+  }
+};
+
+export const detectHomeToolFallback = (
+  fixKey: string,
+  ctx?: FixRuntimeContext | null
+): HomeToolFallbackSpec | null => {
+  if (!isHomeEditionContext(ctx)) return null;
+  return HOME_TOOL_FALLBACK_CATALOG[fixKey] || null;
+};
+
+const HOME_UNSUPPORTED_FIX_KEYS = new Set<string>(
+  Object.values(HOME_TOOL_FALLBACK_CATALOG)
+    .filter((item) => item.strategy === 'unsupported_block')
+    .map((item) => item.fixKey)
+);
+
+const HOME_ADAPTED_WARNINGS: Record<string, { ko: string; en: string }> = Object.fromEntries(
+  Object.values(HOME_TOOL_FALLBACK_CATALOG)
+    .filter((item) => item.strategy === 'registry_bypass')
+    .map((item) => [item.fixKey, { ko: item.warningKo, en: item.warningEn }])
+);
+
+export const evaluateFixPreflight = (
+  fixKey: string,
+  ctx?: FixRuntimeContext | null,
+  options?: { titleKo?: string; titleEn?: string }
+): FixPreflightResult => {
+  const contextualSpec = getContextualFixCommandSpec(fixKey, ctx);
+  if (!contextualSpec) {
+    return {
+      ok: false,
+      spec: null,
+      reasonCode: 'unknown_fix',
+      messageKo: `등록되지 않은 복구 명령입니다. (${fixKey})`,
+      messageEn: `Unknown fix command key: ${fixKey}`
+    };
+  }
+
+  const labelKo = options?.titleKo || fixKey;
+  const labelEn = options?.titleEn || fixKey;
+
+  if (ctx?.isLive && ctx?.isWinPE && fixKey === 'createRestorePoint') {
+    return {
+      ok: false,
+      spec: contextualSpec,
+      reasonCode: 'winpe_restore_point_unsupported',
+      messageKo:
+        'WinPE 오프라인 환경에서는 라이브 시스템 복원 지점을 생성할 수 없습니다. 대상 Windows로 부팅한 뒤 실행해 주세요.',
+      messageEn:
+        'Live System Restore checkpoints are not supported inside WinPE. Boot into the target Windows OS first.'
+    };
+  }
+
+  if (ctx?.isLive && ctx?.isOfflineTarget && !contextualSpec.offlineSupported) {
+    const driveLabel = ctx.targetDrive || 'Target';
+    return {
+      ok: false,
+      spec: contextualSpec,
+      reasonCode: 'offline_unsupported',
+      messageKo: `${driveLabel} 오프라인/WinPE 대상에서는 실행 중인 서비스·레지스트리·시스템 정책 변경('${labelKo}')이 제한됩니다. 해당 Windows(${driveLabel})로 부팅한 뒤 실행해 주세요.`,
+      messageEn: `'${labelEn}' requires a booted Windows OS and is blocked on offline target ${driveLabel} (WinPE/Multi-Boot) to protect the active host.`
+    };
+  }
+
+  const isHome = Boolean(ctx?.isLive && !ctx?.isOfflineTarget && isHomeEditionContext(ctx));
+  if (isHome && HOME_UNSUPPORTED_FIX_KEYS.has(fixKey)) {
+    const edLabel = ctx?.editionId || 'Home';
+    return {
+      ok: false,
+      spec: contextualSpec,
+      reasonCode: 'home_edition_unsupported',
+      messageKo: `Windows Home(${edLabel}) 에디션에서는 '${labelKo}' 기능(Hyper-V)을 기본 지원하지 않습니다. Pro/Enterprise 업그레이드 또는 WSL2·VirtualBox 등 대안을 사용해 주세요.`,
+      messageEn: `'${labelEn}' (Hyper-V) is not included in Windows Home (${edLabel}). Use Pro/Enterprise or alternatives such as WSL2/VirtualBox.`
+    };
+  }
+
+  const homeWarn = isHome ? HOME_ADAPTED_WARNINGS[fixKey] : undefined;
+  return {
+    ok: true,
+    spec: contextualSpec,
+    ...(homeWarn ? { warningKo: homeWarn.ko, warningEn: homeWarn.en } : {})
+  };
+};
+

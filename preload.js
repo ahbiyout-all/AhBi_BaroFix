@@ -3,6 +3,13 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('electron', {
   runPowerShell: (command) => ipcRenderer.invoke('run-powershell', command),
+  startLongPowerShell: (payload) => ipcRenderer.invoke('run-long-ps-start', payload),
+  cancelLongPowerShell: (jobId) => ipcRenderer.invoke('run-long-ps-cancel', jobId),
+  onLongPowerShellEvent: (callback) => {
+    const listener = (_event, data) => callback(data);
+    ipcRenderer.on('long-ps-event', listener);
+    return () => ipcRenderer.removeListener('long-ps-event', listener);
+  },
   saveFile: (data) => ipcRenderer.invoke('save-file', data), // 직접 파일 저장 API
   exportHtmlToPdf: (data) => ipcRenderer.invoke('export-html-to-pdf', data),
   getPath: (name) => ipcRenderer.invoke('get-path', name),

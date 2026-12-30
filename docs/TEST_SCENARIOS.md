@@ -420,3 +420,31 @@
 - **TS-73-2 (`CustomPrintTemplateModal` 실시간 고객/태그 파일명 반영 및 언마운트 가드)**: `mountedRef` 마운트·해제 생명주기 가드와 함께 PDF 저장 시 모달에서 편집 중인 `customerName`/`customerPhone`/`pcTag`가 `buildCustomPrintPdfFilename`에 즉시 반영되는지 검증한다.
 - **TS-73-3 (`DeliveryReportTab` 진단 불러오기 시 `boardSerial` 보존)**: `applyReport`가 최근 진단 사양을 적용할 때 추출 또는 입력된 `boardSerial || prev.boardSerial`을 유실 없이 유지하는지 검증한다.
 - **TS-73-4 (`ServerInboxTab` 이미지 폴백 정제 및 `main.js` 보고서 페이로드 객체 검증)**: `ServerInboxTab`이 원격 직인·서명 URL을 `sanitizeShopImageDataUrl`로 정제한 뒤 로컬 매장 이미지를 폴백으로 사용하는지와 `main.js` `ingestServerReport`가 비객체·배열·누락 `body.payload`를 HTTP `400`으로 거부하는지 검증한다.
+
+### TS-74. `v0.62.0` 대형 파일 모듈화 · 사전 점검 통일 · 공임/부품 단가 프리셋 및 자동 합계
+- **TS-74-1 (카탈로그 안전 가드 통합 · `evaluateFixPreflight` · `ExtraTab` 경량화)**: `fixSpotlight`/`msaClean`/`generateBatteryReport`/`takeOwnership`/`createRestorePoint` 카탈로그 하드닝, `evaluateFixPreflight`의 미등록 키·WinPE 복원 지점·오프라인 제한 판정, 그리고 `ExtraTab.tsx`(`< 1050`줄) 내 중복 인라인 `handle*` 제거 및 `FixCatalogPanel`/`FavoritesRecentPanel` 분리를 검증한다.
+- **TS-74-2 (단가 프리셋 CRUD · 자동 합계 · 부가세 토글 · 하위 호환 정규화)**: `DEFAULT_REPAIR_PRICE_PRESETS`(8종), `applyRepairPricePresetToItems`(신규 추가 및 동일 품목 수량 자동 합산), `createPricePresetFromRepairItem`(빈 이름 거부·음수 단가 클램핑), `summarizeRepairTotals`(품목 수·총 수량·공급가·부가세·합계), A4/80mm HTML 내 `includeVatBreakdown` 토글 및 레거시 JSON 정규화를 검증한다.
+- **TS-74-3 (분리 컴포넌트 존재 · 라인 한도 · 금지 API 미사용)**: 신설 5개 모듈(`FixCatalogPanel`, `FavoritesRecentPanel`, `DeliveryStorageSection`, `DeliveryChecklistSection`, `ReceiptPricingTab`) 존재, `DeliveryReportTab.tsx < 2400`줄, `AutoDiagnosticsPanel.tsx < 3250`줄 및 `window.(open|alert|confirm)`/`dangerouslySetInnerHTML`/`border-l-4` 미사용을 검증한다.
+
+### TS-75. `v0.63.0` Windows Home(`Core` 계열) 호환 대비책 · 폴백 복구 · 장치 암호화 안내
+- **TS-75-1 (에디션 ID/캡션 정확 판별)**: `isWindowsHomeEditionId`가 `Core`/`CoreN`/`CoreSingleLanguage`/`CoreCountrySpecific`/`Home`/`HomeN`/`HomeSingleLanguage`를 정확히 판별하고 `Professional`/`Enterprise`/`Education`/서버 에디션을 오탐하지 않으며, `isWindowsHomeFromCaption` 캡션 폴백도 검증한다.
+- **TS-75-2 (사전 점검 차단·경고 및 카탈로그 하드닝)**: Windows Home에서 `evaluateFixPreflight('fixHyperV')`가 `home_edition_unsupported`로 차단되고 `resetSecPol`/`resetGPO`/`gpedit`이 적응형 경고(`warningKo`)를 반환하는지, 그리고 `fixHyperV`/`resetGPO`/`resetSecPol`(`EnableLUA=1` 직접 복원)/`gpedit`(`.mum` 미존재 예외·DISM 종료코드) 스크립트 하드닝을 검증한다.
+- **TS-75-3 (장치 암호화 관계 분석 및 UI 안전 연동)**: `evaluateEnvironmentRelationships`의 `rel-windows-home-compat` 및 Device Encryption(`장치 암호화`) 안내, `DiagnosticPreFlightBar`의 `preflight-windows-home-notice`, `ExtraTab`의 `preflight.warningKo` 표시 및 `windowsAutoScanner` UAC 안내 문구를 검증한다.
+
+### TS-76. `v0.63.1` SFC & DISM 타임아웃 · `Sysnative` 경로 · UTF-16LE 디코딩 · 스크립트 하드닝
+- **TS-76-1 (온라인/오프라인 `sfc`·`dism`·`masterRepair`·`scrub_cache` 스크립트 하드닝)**: `buildHardenedSfcScript`·`buildHardenedDismScript`의 `Sysnative` 우선 탐색, `Start-Process` + `.Handle`/`.WaitForExit()` 기반 정확한 `ExitCode` 수집, UTF-16LE 자동 디코딩, `CBS.log` 안내, 진행률 필터링, 오프라인 `/OFFBOOTDIR`/`/OFFWINDIR`/`/ScratchDir:$scratch` 인자 정합성 및 `scrub_cache` 통합을 검증한다.
+- **TS-76-2 (30분/60분/90분 단계별 타임아웃 · `actionName` 전달 · Electron/Tauri 런타임 보강)**: `systemApi.ts`의 `LONG_RUNNING_PS_TIMEOUT_MS = 1_800_000`(30분: `sfc`/`chkdsk`/`wim`)·`DISM_PS_TIMEOUT_MS = 3_600_000`(60분: `dism`/`scrub_cache`)·`MASTER_REPAIR_PS_TIMEOUT_MS = 5_400_000`(90분: `master-repair`)·`formatTimeoutLabel`·대소문자 무관 감지·C++ 사이드카 우회·웹 모의 문구, `useSystem.ts` `actionName` 전달, `main.js` `Sysnative`·`stdin` 닫기·`run-cmd` 16MB 버퍼/UTF-16LE 디코딩, `src-tauri/src/lib.rs` `decode_windows_output`·`Sysnative`·`Stdio::null()`·`::ERROR::` 추출을 검증한다.
+- **TS-76-3 (한국어/영문 SFC·DISM 오류 판별 및 `0`/`3010` 정상 허용)**: `resolveFixExecutionResult`가 한국어 리소스 보호 실패·복구 불가·관리자 권한 요구·`Error: 11`을 차단하면서 종료 코드 `0` 및 재부팅 대기 `3010`은 정상 성공으로 판별하는지 검증한다.
+
+### TS-77. `v0.64.0` Windows Home 누락 도구 자동 감지 · 대체 레지스트리 우회 방어 로직
+- **TS-77-1 (폴백 카탈로그 및 사전 점검 경고 연동)**: `HOME_TOOL_FALLBACK_CATALOG`(6종)·`detectHomeToolFallback`이 Windows Home에서 5종 레지스트리 우회 도구(`resetSecPol`, `resetGPO`, `gpedit`, `clearBranchCache`, `resetWinRM`) 경고와 `[HOME_REG_FALLBACK]` 마커를 제공하고 `fixHyperV`를 차단하며, Pro 환경에서는 `null`을 반환하는지 검증한다.
+- **TS-77-2 (직접 레지스트리 우회 스크립트 및 `Sysnative` 탐색)**: `gpedit`(`Sysnative\gpedit.msc`·`dism.exe`·정책 루트), `resetGPO`(`NoAutoUpdate`/`DisableCMD`/`DisableTaskMgr`/`EnableLUA`), `resetSecPol`(`Sysnative\secedit.exe`·`LimitBlankPasswordUse`/`EveryoneIncludesAnonymous`), `clearBranchCache`(`DeliveryOptimization\Cache`), `resetWinRM`(`WSMAN\Service\AllowAutoConfig`) 구문을 검증한다.
+- **TS-77-3 (오분류 방지 및 UI 우회 배너)**: `diagnoseFixFailure`가 Home 누락 도구 오류 5종을 `command_defect`가 아닌 `environment_blocked`로 판별하고, `ExtraTab`이 `[HOME_REG_FALLBACK]` 우회 완료 안내 배너를 표시하는지 검증한다.
+
+### TS-78. `v0.65.0` 장기 복구 실시간 진행률·중단, 이력 통합 검색·재인쇄, 핵심 모듈 분할
+- **TS-78-1 (실시간 진행률 파싱 · 단계 마커 · 경과 시간 · 로그 병합 · 스트리밍 스크립트)**: `isLongStreamingFixKey`, `formatElapsedDuration`, `extractProgressPercent`(DISM 바 / SFC 영문·한국어 / 마스터 복구 가중 스케일), `detectStepMarker`, `appendLiveLogLines` 노이즈 병합 및 `buildStreamingSfcScript`/`buildStreamingDismScript`/`buildStreamingMasterRepairScript`의 `Sysnative`·`FileShare.ReadWrite`·`Flush()`·오프라인 인자 정합성을 검증한다.
+- **TS-78-2 (Electron/Preload/Tauri/UI 스트리밍 IPC 및 안전 중단)**: `main.js`·`preload.js`·`src-tauri/src/lib.rs`의 시작/중단/`long-ps-event`/`taskkill` 계약과 `ExtraTab`·`LongTaskProgressCard`의 2단계 인라인 중단 버튼 및 금지 API 미사용을 검증한다.
+- **TS-78-3 (고객명/정규화 전화번호/문서번호 검색 및 원클릭 재인쇄)**: `normalizeSearchDigits`, `filterDeliveryHistory`, `filterInboxReports` 매칭 정확도와 `DeliveryReportTab`(`delivery-history-search-input`, `delivery-history-reprint-btn`, `printHtmlViaHiddenIframe`) 및 `ServerInboxTab`(`inbox-search-clear-btn`) 연동을 검증한다.
+- **TS-78-4 (핵심 모듈 분할 및 재내보내기 호환성)**: `scanDurationEstimator.ts` 재내보내기 동일성, `DiagnosticStatusStrips.tsx` 분리 존재 및 `AutoDiagnosticsPanel.tsx < 3150`줄 유지를 검증한다.
+
+

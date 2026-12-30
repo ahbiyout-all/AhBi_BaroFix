@@ -332,7 +332,7 @@ export const useSystem = (lang: 'KO' | 'EN') => {
               Write-Output "::ERROR::$err";
             }
           `.trim();
-          result = await systemApi.runPowerShell(wrappedCmd);
+          result = await systemApi.runPowerShell(wrappedCmd, description || cmdToRun.slice(0, 80));
         } else {
           // CMD 모드: CMD 직접 실행 (Tauri/Electron backend should support this)
           if (systemApi.runCmd) {
@@ -351,7 +351,7 @@ export const useSystem = (lang: 'KO' | 'EN') => {
                 if (Test-Path $tmpBat) { Remove-Item -Path $tmpBat -Force -ErrorAction SilentlyContinue }
               }
             `.trim();
-            result = await systemApi.runPowerShell(cmdFallbackPs);
+            result = await systemApi.runPowerShell(cmdFallbackPs, description || cmdToRun.slice(0, 80));
           }
         }
         

@@ -1,3 +1,146 @@
+# 🛠 AhBi_BaroFix v0.65.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.65.0 (Real-Time SFC/DISM Streaming Progress & Cancel, History Search/Reprint & Core Split)
+- **배포일**: 2026년 12월 30일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 장기 복구(SFC·DISM·마스터 복구) 실시간 진행률·로그·중단 기능 (`longTaskProgressService.ts`, `LongTaskProgressCard.tsx`, Electron/Tauri IPC)
+- `sfc`, `dism`, `masterRepair` 실행 시 실시간 스트리밍 출력(`FileShare.ReadWrite` 폴링)으로 UTF-16LE `\r` 기반 진행률(`%`), 단계(`STEP 1/2`·`2/2`), 경과 시간(`mm:ss`/`hh:mm:ss`), 최대 대기 시간(30/60/90분), 자동 스크롤 로그 콘솔을 표시합니다.
+- 연속 진행률 노이즈 줄을 자동 병합해 로그 폭주를 방지하고, 네이티브 팝업 없는 2단계 인라인 `작업 중단` 확인 버튼으로 Electron(`main.js`)·Tauri(`src-tauri/src/lib.rs`) 모두에서 `taskkill /PID <pid> /T /F` 트리 종료를 수행합니다.
+
+### 2. 출고 검수서·수신함 고객명/연락처/문서번호 통합 검색 및 원클릭 재인쇄 (`deliveryHistorySearch.ts`, `DeliveryReportTab.tsx`, `ServerInboxTab.tsx`)
+- 하이픈 없는 전화번호(`01012345678` ↔ `010-1234-5678`), 고객명, 문서/주문번호, 모델/시리얼, PC 태그 통합 검색과 검색어 지우기(`X`) 버튼을 출고 검수서 발급 이력과 수신함에 적용했습니다.
+- 출고 검수서 이력 카드에 `재인쇄` 버튼을 추가해 불러오기 없이 숨김 `iframe`(`printHtmlViaHiddenIframe`)으로 즉시 출력할 수 있습니다.
+
+### 3. 대형 핵심 엔진 모듈 분할 (`DiagnosticStatusStrips.tsx`, `scanDurationEstimator.ts`)
+- `AutoDiagnosticsPanel.tsx`에서 `DiagnosticRebootGuidanceBanner`와 `DiagnosticResultsTabSwitcher`를 분리해 **3,208줄 → 3,114줄**로 경량화했습니다.
+- `windowsAutoScanner.ts`에서 소요 시간·고부하 점검 영향 추정 로직을 `scanDurationEstimator.ts`로 분리하고 기존 내보내기 호환성을 100% 유지했습니다(**8,926줄 → 8,838줄**).
+
+### 4. 회귀 단위 테스트 및 버전 동기화 (`tests/core.unit.test.ts`, `docs/*`)
+- 스트리밍 파서/스크립트/IPC 계약, 이력 검색·재인쇄, 모듈 분리 재내보내기/라인 한도를 검증하는 `TS-78`(총 78개 스위트 · 206종 테스트)을 추가하고 `v0.65.0` 버전을 전 파일에 동기화했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.64.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.64.0 (Windows Home Missing-Tool Auto-Detection & Direct Registry Bypass Fallbacks)
+- **배포일**: 2026년 12월 30일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. Windows Home 도구 누락 자동 감지 카탈로그 신설 (`src/services/fixCommandCatalog.ts`)
+- `HOME_TOOL_FALLBACK_CATALOG` 및 `detectHomeToolFallback` 헬퍼를 신설해 `gpedit`·`resetGPO`·`resetSecPol`·`clearBranchCache`·`resetWinRM`(레지스트리 우회)과 `fixHyperV`(미지원 차단) 6종을 단일 진실 공급원(SSoT)으로 통합했습니다.
+- `HOME_UNSUPPORTED_FIX_KEYS`와 `HOME_ADAPTED_WARNINGS`가 이 카탈로그에서 자동 파생되어 사전 점검 경고와 실제 스크립트 동작이 일치합니다.
+
+### 2. 대체 레지스트리 우회 스크립트 하드닝 (`fixCommandCatalog.ts`)
+- **`gpedit`**: `Sysnative` 우선으로 `gpedit.msc` 존재 여부와 `dism.exe`를 확인하고, Windows Home에서 `.mum` 패키지 누락 또는 DISM 설치 실패 시 정책 레지스트리 루트(`HKLM`/`HKCU\...\Policies\Microsoft\Windows`, `EnableLUA=1`)를 안전하게 구성하는 `[HOME_REG_FALLBACK]` 우회를 적용합니다.
+- **`resetGPO`**: `gpupdate.exe` 미존재/실패 시 `GroupPolicy` 폴더 정리와 함께 잔여 잠금 레지스트리(`NoAutoUpdate`, `AUOptions`, `DisableCMD`, `DisableTaskMgr`, `DisableRegistryTools`)를 직접 해제하고 `EnableLUA=1`을 복원합니다.
+- **`resetSecPol`**: `Sysnative\secedit.exe` 우선 탐색 및 Home 폴백 시 UAC·정책 잠금 해제와 함께 LSA 보안 정책 레지스트리(`LimitBlankPasswordUse=1`, `EveryoneIncludesAnonymous=0`)를 직접 복원합니다.
+- **`clearBranchCache` / `resetWinRM`**: `Clear-BCCache` 미지원 시 배달 최적화 캐시(`DeliveryOptimization\Cache`) 정리 및 정책 점검으로 우회하고, `winrm quickconfig` 제한/실패 시 `WSMAN\Service\AllowAutoConfig=1` 레지스트리 및 `WinRM` 수동 시작 모드로 우회합니다.
+
+### 3. 실패 원인 오분류 방지 및 UI 우회 안내 배너 (`fixFailureDiagnosisService.ts`, `ExtraTab.tsx`)
+- `diagnoseFixFailure`가 `gpedit.msc`·`gpupdate.exe`·`secedit.exe`·`Clear-BCCache`·`vmcompute` 누락 오류를 `command_defect`(명령어 오류)가 아닌 **`environment_blocked`(에디션 미지원)**로 정확히 분류하도록 개선했습니다.
+- `ExtraTab`이 실행 결과의 `[HOME_REG_FALLBACK]` 마커를 감지해 우회 적용 내용을 경고 배너로 명확히 표시합니다.
+
+### 4. 회귀 단위 테스트 및 문서/버전 동기화 (`tests/core.unit.test.ts`, `docs/*`)
+- Windows Home 폴백 카탈로그·레지스트리 우회 스크립트·오분류 방지·UI 배너를 검증하는 `TS-77`(총 77개 스위트 · 202종 테스트)을 추가하고 `v0.64.0` 버전을 전 파일에 동기화했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.63.2 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.63.2 (Tiered 30m / 60m / 90m Timeouts for SFC, DISM & Master Repair)
+- **배포일**: 2026년 12월 30일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. SFC·DISM·마스터 복구 단계별 장기 타임아웃 확대 (`src/services/systemApi.ts`)
+- 저사양/HDD PC나 느린 Windows Update 미러에서 DISM이 기본 30분 이상 소요되는 현장 상황을 반영해 단일 15분 제한을 **작업별 3단계 타임아웃**으로 상향했습니다.
+  - `sfc` · `chkdsk` · `wim` · `imaging-op`: **30분** (`1,800,000ms`)
+  - `dism` · `scrub_cache`: **60분** (`3,600,000ms`)
+  - `master-repair` (DISM + SFC 연속 실행): **90분** (`5,400,000ms`)
+- 타임아웃 초과 오류 메시지를 분/초 병기(`60m (3600s)`) 형식으로 개선하고, `TS-76-2` 회귀 검증을 갱신했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.63.1 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.63.1 (SFC & DISM Execution Hardening, 15-Min Timeout, Sysnative & UTF-16LE Fix)
+- **배포일**: 2026년 12월 30일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. SFC·DISM 조기 타임아웃 및 실행 경로 오류 수정 (`systemApi.ts`, `useSystem.ts`)
+- 기존 PowerShell 실행 타임아웃 판별에서 `sfc`가 완전히 누락되어 25초 만에 강제 중단되고, `dism.exe` 대소문자·확장자 민감 검사로 인해 일반 `dism` 명령이 조기 타임아웃(25초/3분)되던 결함을 수정했습니다.
+- `isLongRunningPowerShell` / `getPowerShellTimeoutMs` 헬퍼를 신설해 `sfc`·`dism`·`master-repair`·`chkdsk`·`scrub_cache`를 대소문자 구분 없이 감지하고 대기 시간을 **15분(900초)**으로 확대했습니다.
+- `useSystem.ts` `runOnSystem` 호출 시 `actionName`으로 작업 설명/명령 라벨을 전달해 장기 작업 타임아웃 감지가 항상 동작하도록 수정했고, `executeSystemAction`에서 C++ 사이드카가 `sfc`/`dism`/`master-repair`를 가로채지 않도록 제외했으며 웹 프리뷰 모의 응답도 명확화했습니다.
+
+### 2. 64비트 `Sysnative` 우선 탐색, UTF-16LE 디코딩 및 `stdin` 닫기 (`main.js`, `src-tauri/src/lib.rs`)
+- Electron(`main.js`)과 Tauri(`src-tauri/src/lib.rs`) 모두 32비트 호스트의 WOW64 리디렉션(Error 11 / `sfc.exe` 누락)을 방지하기 위해 `Sysnative` PowerShell/CMD 경로를 최우선으로 탐색하도록 수정했습니다.
+- `spawn` 및 `Command`에 `stdin` 닫기(`stdio: ['ignore', 'pipe', 'pipe']` / `Stdio::null()`)를 적용해 하위 도구의 입력 대기 정지를 방지했습니다.
+- Tauri `run_powershell`/`run_cmd`에 UTF-16LE 자동 감지 디코더(`decode_windows_output`)와 `::ERROR::` 마커 추출 로직을 추가하고, Electron `run-cmd`도 버퍼 확장(16MB)·UTF-16LE 디코딩·`exitCode` 반환을 지원하도록 개선했습니다.
+
+### 3. SFC·DISM 스크립트 하드닝 및 한국어/영문 결과 판별 보강 (`fixCommandCatalog.ts`, `powerShellCommands.ts`, `fixFailureDiagnosisService.ts`)
+- `buildHardenedSfcScript`·`buildHardenedDismScript` 공통 헬퍼를 신설해 온라인/오프라인 `sfc`, `dism`, `masterRepair`, `scrub_cache`를 모두 `Sysnative` 우선 탐색 + `Start-Process` 임시 파일 리디렉션(데드락 방지) + `.Handle`/`WaitForExit()` 기반 정확한 `ExitCode` 수집 + 원시 바이트 UTF-16LE/UTF-8 자동 디코딩 + 진행률 스팸 제거로 통일했습니다.
+- `sfc`가 일부 파일을 복구하지 못했거나 관리자 권한이 부족한 경우(한국어/영문 모두) `CBS.log` 확인 및 DISM 선행 안내를 포함해 명확한 실패 사유를 반환하도록 `resolveFixExecutionResult`와 함께 보강했습니다. (오프라인 DISM의 후행 역슬래시 따옴표 이스케이프 결함도 함께 수정했습니다.)
+
+### 4. 회귀 단위 테스트 및 문서/버전 동기화 (`tests/core.unit.test.ts`, `docs/*`)
+- `sfc`/`dism` 스크립트 하드닝·오프라인 인자·타임아웃·`Sysnative`·UTF-16LE 디코딩·한국어/영문 실패 판별을 검증하는 `TS-76`(총 76개 스위트 · 199종 테스트)을 추가하고 `v0.63.1` 버전을 전 파일에 동기화했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.63.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.63.0 (Windows Home Edition Compatibility Safeguards & Direct Fallbacks)
+- **배포일**: 2026년 12월 30일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. Windows Home(`Core` 계열) 자동 감지 및 사전 점검 분기 (`systemBootstrapper.ts`, `windowsAutoScanner.ts`, `fixCommandCatalog.ts`)
+- `isWindowsHomeEditionId` / `isWindowsHomeFromCaption` 헬퍼를 신설해 `Core`·`CoreN`·`CoreSingleLanguage`·`CoreCountrySpecific`·`Home` 계열을 정확히 식별하고 `RuntimeScanContext`·`FixRuntimeContext`에 전파했습니다.
+- `evaluateFixPreflight`에 `home_edition_unsupported` 차단 코드 및 적응형 경고(`warningKo`/`warningEn`)를 추가해 Windows Home에서 미지원인 `Hyper-V`(`fixHyperV`)를 사전 차단하고, `resetSecPol`·`resetGPO`·`gpedit` 실행 시 Home 안전 안내를 상태 배너에 즉시 표시합니다.
+
+### 2. Home 취약 복구 스크립트 하드닝 및 Device Encryption 안내 (`fixCommandCatalog.ts`, `environmentContextService.ts`, `DiagnosticPreFlightBar.tsx`)
+- `resetSecPol`은 Windows Home 또는 `secedit`/`defltbase.inf` 미존재·실패 시 `EnableLUA=1` 등 UAC 레지스트리를 직접 복원하도록 폴백을 내장했습니다.
+- `resetGPO`는 `gpupdate.exe` 존재 여부를 점검해 미지원 환경 오류를 방지하고, `gpedit`은 `.mum` 패키지 부재 시 허위 성공 대신 명확한 오류를 반환하며 DISM 종료 코드를 검증합니다. `fixHyperV`도 `vmcompute` 서비스 미존재 시 즉시 실패 안내합니다.
+- `environmentContextService`가 Windows Home의 **장치 암호화(Device Encryption)** 환경에 맞춘 Microsoft 계정 복구 키 안내와 `rel-windows-home-compat` 환경 관계를 자동 표시하며, 사전 점검 바(`DiagnosticPreFlightBar`)에 `Windows Home 호환 모드` 표시를 추가했습니다.
+
+### 3. 회귀 테스트 확장 및 문서/버전 동기화 (`tests/core.unit.test.ts`, `docs/*`)
+- Windows Home 감지·사전 점검·스크립트 하드닝·장치 암호화 안내·UI 연동을 검증하는 `TS-75`(총 75개 스위트 · 196종 테스트)를 추가하고 `v0.63.0` 버전을 전 파일에 동기화했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.62.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.62.0 (Modularization of Oversized Tabs, Unified Fix Preflight Checks & Repair Price Presets)
+- **배포일**: 2026년 12월 30일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 대형 탭·모달 모듈화 및 내부 구조 경량화 (`src/components/extra/*`, `src/components/delivery/*`)
+- `ExtraTab.tsx`(3,407줄 → 959줄, **72% 감량**)에서 카테고리 아코디언/검색/지식베이스 영역을 `FixCatalogPanel.tsx`로, 즐겨찾기·최근 실행 영역을 `FavoritesRecentPanel.tsx`로 분리했습니다.
+- `DeliveryReportTab.tsx`(3,105줄 → 2,330줄)에서 저장장치 구성 카드를 `DeliveryStorageSection.tsx`로, 12종 체크리스트·프리셋·제외 바를 `DeliveryChecklistSection.tsx`로 분리하고, `CustomPrintTemplateModal.tsx`(1,044줄 → 906줄)에서 영수증·단가 편집 탭을 `ReceiptPricingTab.tsx`로 분리해 유지보수성을 높였습니다.
+
+### 2. 부가 도구 수동 복구 사전 점검 및 카탈로그 스크립트 통일 (`fixCommandCatalog.ts`, `ExtraTab.tsx`)
+- `ExtraTab.tsx`에 중복 잔존하던 182개 인라인 `handle*` PowerShell 래퍼 함수를 전면 제거하고, `fixSpotlight`·`msaClean`·`generateBatteryReport`·`takeOwnership`·`createRestorePoint`에 남아 있던 환경/ACL/WinPE 안전 가드를 `FIX_COMMAND_CATALOG`로 통합했습니다.
+- `evaluateFixPreflight(fixKey, ctx, options)`를 신설해 미등록 명령(`unknown_fix`), WinPE 복원 지점 제한(`winpe_restore_point_unsupported`), 오프라인 대상 실행 제한(`offline_unsupported`)을 단일 경로로 사전 검증하고, 모든 수동 복구가 `runSystemAction` + `resolveFixExecutionResult`로 일관되게 판별되도록 통일했습니다.
+
+### 3. 수리 영수증 공임·부품 단가 프리셋, 부가세 내역 토글 및 자동 합계 (`printTemplateService.ts`, `ReceiptPricingTab.tsx`)
+- PC 매장 현장용 기본 공임·부품·패키지 단가 프리셋 8종(`DEFAULT_REPAIR_PRICE_PRESETS`)을 추가하고, 카테고리 필터(`전체`/`공임`/`부품`/`패키지`)·원클릭 항목 추가(동일 품목/단가 수량 자동 +1)·행 단위 `프리셋 저장`·커스텀 프리셋 추가/삭제/기본값 복원을 구현했습니다.
+- `summarizeRepairTotals`로 품목 수·총 수량·공급가·부가세(10%)·총 합계를 실시간 계산하고 `includeVatBreakdown` 토글을 A4/80mm 감열 영수증 양쪽 출력물에 반영했습니다(기존 저장 데이터와 100% 하위 호환).
+
+### 4. 회귀 단위 테스트 및 문서 동기화 (`tests/core.unit.test.ts`, `docs/*`)
+- 분리된 컴포넌트 구조에 맞게 기존 UI 검증 테스트(`TS-36-2`, `TS-37-2`, `TS-39-2`, `TS-45-3`, `TS-71-1`, `TS-73-1`)를 갱신하고, `TS-74` 회귀 테스트(총 74개 스위트 · 193종 테스트)를 추가했으며 `v0.62.0` 버전을 전 파일에 동기화했습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.61.2 (PATCH) 노트 (Patch Notes)
 
 ## 📅 패치 개요

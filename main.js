@@ -834,6 +834,153 @@ ipcMain.handle('run-powershell', async (event, command) => {
   return executePowerShell(command);
 });
 
+const activeLongPsJobs = new Map();
+
+function killProcessTree(pid) {
+  return new Promise((resolve) => {
+    if (!pid) return resolve(false);
+    if (process.platform === 'win32') {
+      const killer = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], {
+        windowsHide: true,
+        stdio: 'ignore'
+      });
+      killer.on('close', (code) => resolve(code === 0));
+      killer.on('error', () => resolve(false));
+      return;
+    }
+    try {
+      process.kill(pid, 'SIGTERM');
+      resolve(true);
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+ipcMain.handle('run-long-ps-start', async (event, { jobId, command }) => {
+  const safeJobId = String(jobId || `job_${Date.now()}`);
+  const fullScript = `
+[Console]::InputEncoding = [System.Text.Encoding]::UTF8;
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;
+$OutputEncoding = [System.Text.Encoding]::UTF8;
+$PSDefaultParameterValues['*:Encoding'] = 'utf8';
+${command}
+`.trim();
+
+  const tempDir = getTempPath();
+  const tmpFile = path.join(tempDir, `ahbiyout_stream_${Date.now()}_${Math.random().toString(36).substring(7)}.ps1`);
+  try {
+    fs.writeFileSync(tmpFile, '\uFEFF' + fullScript, 'utf8');
+  } catch (writeErr) {
+    return { success: false, error: `스크립트 임시 파일 생성 실패: ${writeErr.message}` };
+  }
+
+  let ps;
+  try {
+    const psPath = getPowerShellPath();
+    ps = spawn(psPath, [
+      '-NoProfile',
+      '-NoLogo',
+      '-ExecutionPolicy', 'Bypass',
+      '-NonInteractive',
+      '-File', tmpFile
+    ], {
+      cwd: fs.existsSync(appPath) ? appPath : process.cwd(),
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+  } catch (spawnErr) {
+    try { if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile); } catch {}
+    return { success: false, error: `Spawn failed: ${spawnErr.message}` };
+  }
+
+  const jobState = { ps, tmpFile, cancelled: false, stdoutChunks: [], stderrChunks: [] };
+  activeLongPsJobs.set(safeJobId, jobState);
+
+  const sendEvent = (payload) => {
+    try {
+      if (!event.sender.isDestroyed()) {
+        event.sender.send('long-ps-event', { jobId: safeJobId, ...payload });
+      }
+    } catch {}
+  };
+
+  const decodeChunk = (buf) => {
+    if (!buf || !buf.length) return '';
+    return buf.includes(0x00) ? buf.toString('utf16le') : buf.toString('utf8');
+  };
+
+  ps.stdout.on('data', (data) => {
+    jobState.stdoutChunks.push(data);
+    const chunk = decodeChunk(data);
+    if (chunk) sendEvent({ type: 'stdout', chunk });
+  });
+
+  ps.stderr.on('data', (data) => {
+    jobState.stderrChunks.push(data);
+    const chunk = decodeChunk(data);
+    if (chunk && !chunk.includes('#< CLIXML')) sendEvent({ type: 'stderr', chunk });
+  });
+
+  const cleanup = () => {
+    activeLongPsJobs.delete(safeJobId);
+    try { if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile); } catch {}
+  };
+
+  ps.on('close', (code) => {
+    const stdoutBuf = Buffer.concat(jobState.stdoutChunks);
+    const stderrBuf = Buffer.concat(jobState.stderrChunks);
+    const stdout = decodeChunk(stdoutBuf);
+    const stderr = decodeChunk(stderrBuf);
+    const cleanStderr = stderr.replace(/#< CLIXML[\s\S]*$/, '').trim();
+    const hasErrorMarker = stdout.includes('::ERROR::');
+    const markerLine = hasErrorMarker
+      ? (stdout.split(/\r?\n/).find((l) => l.includes('::ERROR::')) || '').replace(/^.*::ERROR::\s*/i, '').trim()
+      : '';
+    const wasCancelled = Boolean(jobState.cancelled);
+    const failedProcess = code !== 0;
+    const succeeded = !wasCancelled && !hasErrorMarker && !failedProcess;
+    const errorMsg = wasCancelled
+      ? 'Cancelled by user'
+      : cleanStderr || markerLine || (!succeeded ? `Process exited with code ${code ?? -1}` : '');
+    cleanup();
+    sendEvent({
+      type: 'done',
+      success: succeeded,
+      output: stdout.trim(),
+      error: errorMsg,
+      exitCode: typeof code === 'number' ? code : -1,
+      cancelled: wasCancelled
+    });
+  });
+
+  ps.on('error', (err) => {
+    const wasCancelled = Boolean(jobState.cancelled);
+    cleanup();
+    sendEvent({
+      type: 'done',
+      success: false,
+      error: wasCancelled ? 'Cancelled by user' : err.message,
+      exitCode: -1,
+      cancelled: wasCancelled
+    });
+  });
+
+  return { success: true, jobId: safeJobId, pid: ps.pid };
+});
+
+ipcMain.handle('run-long-ps-cancel', async (_event, jobId) => {
+  const safeJobId = String(jobId || '');
+  const job = activeLongPsJobs.get(safeJobId);
+  if (!job) return { success: false, error: 'No active job' };
+  job.cancelled = true;
+  const killed = await killProcessTree(job.ps && job.ps.pid);
+  if (!killed) {
+    try { job.ps.kill(); } catch {}
+  }
+  return { success: true, cancelled: true };
+});
+
 ipcMain.handle('run-cpp-sidecar', async (event, { action, payload }) => {
   const { spawn } = require('child_process');
   return new Promise((resolve) => {
@@ -908,19 +1055,33 @@ ipcMain.handle('run-cmd', async (event, command) => {
         .filter(Boolean)
         .join(' & ');
       if (!normalizedCmd) {
-        resolve({ success: true, output: '' });
+        resolve({ success: true, output: '', exitCode: 0 });
         return;
       }
       const cwd = fs.existsSync(appPath) ? appPath : process.cwd();
-      exec(normalizedCmd, { encoding: 'utf8', cwd }, (error, stdout, stderr) => {
+      exec(normalizedCmd, { encoding: 'buffer', maxBuffer: 16 * 1024 * 1024, cwd }, (error, stdout, stderr) => {
+        const decodeBuf = (buf) => {
+          if (!buf) return '';
+          if (Buffer.isBuffer(buf)) {
+            return buf.includes(0x00) ? buf.toString('utf16le') : buf.toString('utf8');
+          }
+          return String(buf);
+        };
+        const outStr = decodeBuf(stdout);
+        const errStr = decodeBuf(stderr);
         if (error) {
-          resolve({ success: false, error: error.message, output: stdout || stderr });
+          resolve({
+            success: false,
+            error: errStr.trim() || error.message,
+            output: outStr || errStr,
+            exitCode: typeof error.code === 'number' ? error.code : -1
+          });
         } else {
-          resolve({ success: true, output: stdout });
+          resolve({ success: true, output: outStr, exitCode: 0 });
         }
       });
     } catch (e) {
-      resolve({ success: false, error: e.message, output: "" });
+      resolve({ success: false, error: e.message, output: "", exitCode: -1 });
     }
   });
 });
@@ -3082,8 +3243,10 @@ ipcMain.handle('delete-server-report', (_event, id) => {
 
 function getPowerShellPath() {
   const paths = [
+    'X:\\Windows\\Sysnative\\WindowsPowerShell\\v1.0\\powershell.exe',
     'X:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
     'X:\\Windows\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe',
+    'C:\\Windows\\Sysnative\\WindowsPowerShell\\v1.0\\powershell.exe',
     'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
     'C:\\Windows\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe'
   ];
@@ -3123,7 +3286,10 @@ ${command}
         '-ExecutionPolicy', 'Bypass',
         '-NonInteractive',
         '-File', tmpFile
-      ], { cwd: fs.existsSync(appPath) ? appPath : process.cwd() });
+      ], {
+        cwd: fs.existsSync(appPath) ? appPath : process.cwd(),
+        stdio: ['ignore', 'pipe', 'pipe']
+      });
     } catch (spawnErr) {
       resolve({ success: false, error: `Spawn failed: ${spawnErr.message}` });
       return;

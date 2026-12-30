@@ -892,6 +892,45 @@ export const diagnoseFixFailure = (input: FixFailureDiagnosisInput): FixFailureD
     };
   }
 
+  // Case 1.5: Windows Home edition missing Pro/Enterprise tools (gpedit.msc, gpupdate, secedit, Clear-BCCache, vmcompute)
+  if (
+    /(?:gpedit\.msc|GroupPolicy-Client|gpupdate\.exe|secedit\.exe|Clear-BCCache|Hyper-V\s*\(vmcompute\)|not included in Windows Home|Windows Home\s*\((?:Core|Home))/i.test(
+      `${errorText} ${outputText}`
+    )
+  ) {
+    evidencePointsKo.unshift(
+      'Windows Home 에디션에서 기본 제외되는 고급 도구(gpedit.msc·gpupdate·secedit·BranchCache·Hyper-V) 누락이 감지되었습니다.'
+    );
+    evidencePointsEn.unshift(
+      'A Pro/Enterprise-only Windows tool (gpedit.msc, gpupdate, secedit, BranchCache, or Hyper-V) is missing on Windows Home.'
+    );
+    return {
+      fixKey: input.fixKey,
+      verdict: 'environment_blocked',
+      confidence: 'high',
+      commandFaultLikelihood: 'low',
+      alternativeRecommended: alternatives.length > 0,
+      matchedCode: extractedCode || 'HomeEditionToolMissing',
+      rawEvidenceSnippet,
+      headlineKo: 'Windows Home 에디션 도구 미지원 — 레지스트리 우회 또는 대체 방법 권장',
+      headlineEn: 'Tool unavailable on Windows Home — use registry bypass or alternative',
+      reasonKo:
+        '명령어 문법 오류가 아니라 Windows Home 에디션에 해당 관리 도구가 기본 포함되지 않아 발생한 예외입니다. 직접 레지스트리 정책 적용 또는 대체 도구를 사용하세요.',
+      reasonEn:
+        'This is not a command defect; the management utility is omitted from Windows Home. Use direct registry policy fallbacks or alternative tools.',
+      evidencePointsKo,
+      evidencePointsEn,
+      nextActionKo:
+        '복구 명령을 다시 실행하면 내장 레지스트리 우회 스크립트([HOME_REG_FALLBACK])가 적용되거나, 아래 대체 복구 방법을 사용할 수 있습니다.',
+      nextActionEn:
+        'Re-run to apply the built-in direct registry bypass ([HOME_REG_FALLBACK]), or pick an alternative fix below.',
+      alternativeFixKeys: alternatives,
+      recommendedNextFixKey: alternatives[0]?.fixKey || null,
+      elevationRecommended: false,
+      attemptCount
+    };
+  }
+
   // Case 2: Strong command defect signatures (syntax/unknown cmdlet/bad flag/missing mapping)
   for (const pat of COMMAND_DEFECT_PATTERNS) {
     if (pat.regex.test(`${errorText} ${outputText}`)) {
@@ -1535,7 +1574,7 @@ export const resolveFixExecutionResult = (
         .trim()
     : '';
   const hasFatalOutput =
-    /(?:Windows Resource Protection could not perform|DISM failed|Error:\s*(?:87|740|5|0x800[0-9a-f]{5})|Access is denied|액세스가 거부되었습니다|관리자 권한이 필요)/i.test(
+    /(?:Windows Resource Protection could not perform|Windows 리소스 보호에서 요청된 작업을 수행할 수 없습니다|Windows Resource Protection found corrupt files but was unable to fix|일부를 복구할 수 없습니다|must be an administrator running a console session|콘솔 세션을 실행하는 관리자|DISM failed|Error:\s*(?:87|740|5|11|0x800[0-9a-f]{5})|오류:\s*(?:87|740|5|11|0x800[0-9a-f]{5})|Access is denied|액세스가 거부되었습니다|관리자 권한이 필요)/i.test(
       output
     );
   const hasBadExitCode = exitCode !== null && exitCode !== 0 && exitCode !== 3010;

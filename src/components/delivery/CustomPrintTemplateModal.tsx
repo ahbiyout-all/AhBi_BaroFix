@@ -20,19 +20,20 @@ import { systemApi } from '@/services/systemApi';
 import {
   CUSTOM_PRINT_TEMPLATE_CHANGE_EVENT,
   buildCustomPrintPdfFilename,
-  calculateRepairTotal,
   createDefaultChecklistItems,
   createDefaultCustomPrintTemplate,
   formatCustomPrintHtml,
   loadCustomPrintTemplate,
   printHtmlViaHiddenIframe,
   saveCustomPrintTemplate,
+  summarizeRepairTotals,
   syncTemplateFromShopProfile,
   type CustomPrintOverrides,
   type CustomPrintTemplateConfig,
   type PrintDocumentType,
   type TemplateCheckStatus
 } from '@/services/printTemplateService';
+import { ReceiptPricingTab } from '@/components/delivery/ReceiptPricingTab';
 import {
   extractHardwarePartSerials,
   loadShopProfile
@@ -173,7 +174,7 @@ export const CustomPrintTemplateModal: React.FC<CustomPrintTemplateModalProps> =
 
   if (!isOpen) return null;
 
-  const totalRepairAmount = calculateRepairTotal(draft.repairItems);
+  const totalSummary = summarizeRepairTotals(draft.repairItems);
 
   const handleSave = () => {
     const saved = saveCustomPrintTemplate(draft);
@@ -818,158 +819,19 @@ export const CustomPrintTemplateModal: React.FC<CustomPrintTemplateModalProps> =
               )}
 
               {editorTab === 'receipt' && (
-                <div className="space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    <label className="space-y-1">
-                      <span className={`text-[11px] font-semibold ${subTextClass}`}>{isKo ? '고객명' : 'Customer'}</span>
-                      <input
-                        type="text"
-                        value={draft.customerName}
-                        onChange={(e) => setDraft((p) => ({ ...p, customerName: e.target.value }))}
-                        placeholder={isKo ? '홍길동' : 'Name'}
-                        className={inputClass}
-                      />
-                    </label>
-                    <label className="space-y-1">
-                      <span className={`text-[11px] font-semibold ${subTextClass}`}>{isKo ? '고객 연락처' : 'Phone'}</span>
-                      <input
-                        type="text"
-                        value={draft.customerPhone}
-                        onChange={(e) => setDraft((p) => ({ ...p, customerPhone: e.target.value }))}
-                        placeholder="010-0000-0000"
-                        className={inputClass}
-                      />
-                    </label>
-                    <label className="space-y-1">
-                      <span className={`text-[11px] font-semibold ${subTextClass}`}>{isKo ? 'PC / 자리번호' : 'PC / Seat Tag'}</span>
-                      <input
-                        type="text"
-                        value={draft.pcTag}
-                        onChange={(e) => setDraft((p) => ({ ...p, pcTag: e.target.value }))}
-                        placeholder={isKo ? '예: 12번 PC' : 'e.g. PC-12'}
-                        className={inputClass}
-                      />
-                    </label>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold">{isKo ? '수리 · 교체 항목 및 금액' : 'Repair Items & Pricing'}</span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setDraft((p) => ({
-                          ...p,
-                          repairItems: [
-                            ...p.repairItems,
-                            { id: makeRowId('rep'), name: '', qty: 1, unitPrice: 0, note: '' }
-                          ]
-                        }))
-                      }
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold bg-indigo-600 text-white cursor-pointer"
-                    >
-                      <Plus className="w-3 h-3" />
-                      {isKo ? '항목 추가' : 'Add Item'}
-                    </button>
-                  </div>
-
-                  <div className="space-y-2">
-                    {draft.repairItems.map((item, idx) => (
-                      <div key={item.id} className={`p-2.5 rounded-lg border space-y-2 ${borderClass}`}>
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="text"
-                            value={item.name}
-                            placeholder={isKo ? '품목 또는 작업 내역' : 'Service or part'}
-                            onChange={(e) =>
-                              setDraft((p) => ({
-                                ...p,
-                                repairItems: p.repairItems.map((row, i) =>
-                                  i === idx ? { ...row, name: e.target.value } : row
-                                )
-                              }))
-                            }
-                            className={inputClass}
-                          />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setDraft((p) => ({
-                                ...p,
-                                repairItems: p.repairItems.filter((_, i) => i !== idx)
-                              }))
-                            }
-                            aria-label={isKo ? '삭제' : 'Delete'}
-                            className={`p-1.5 rounded-lg cursor-pointer shrink-0 ${isLight ? 'text-slate-500 hover:text-rose-600' : 'text-slate-400 hover:text-rose-400'}`}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                        <div className="grid grid-cols-3 gap-2">
-                          <label className="space-y-0.5">
-                            <span className={`text-[10px] ${subTextClass}`}>{isKo ? '수량' : 'Qty'}</span>
-                            <input
-                              type="number"
-                              min={1}
-                              max={999}
-                              value={item.qty}
-                              onChange={(e) =>
-                                setDraft((p) => ({
-                                  ...p,
-                                  repairItems: p.repairItems.map((row, i) =>
-                                    i === idx ? { ...row, qty: Math.max(1, Number(e.target.value) || 1) } : row
-                                  )
-                                }))
-                              }
-                              className={`${inputClass} font-mono tabular-nums`}
-                            />
-                          </label>
-                          <label className="space-y-0.5">
-                            <span className={`text-[10px] ${subTextClass}`}>{isKo ? '단가 (원)' : 'Unit Price'}</span>
-                            <input
-                              type="number"
-                              min={0}
-                              step={1000}
-                              value={item.unitPrice}
-                              onChange={(e) =>
-                                setDraft((p) => ({
-                                  ...p,
-                                  repairItems: p.repairItems.map((row, i) =>
-                                    i === idx ? { ...row, unitPrice: Math.max(0, Number(e.target.value) || 0) } : row
-                                  )
-                                }))
-                              }
-                              className={`${inputClass} font-mono tabular-nums`}
-                            />
-                          </label>
-                          <label className="space-y-0.5">
-                            <span className={`text-[10px] ${subTextClass}`}>{isKo ? '비고' : 'Note'}</span>
-                            <input
-                              type="text"
-                              value={item.note}
-                              placeholder={isKo ? '예: 보증교체' : 'Note'}
-                              onChange={(e) =>
-                                setDraft((p) => ({
-                                  ...p,
-                                  repairItems: p.repairItems.map((row, i) =>
-                                    i === idx ? { ...row, note: e.target.value } : row
-                                  )
-                                }))
-                              }
-                              className={inputClass}
-                            />
-                          </label>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-
-                  <div className={`flex items-center justify-between px-3 py-2.5 rounded-xl border font-bold text-sm ${borderClass} ${isLight ? 'bg-slate-50' : 'bg-slate-950/60'}`}>
-                    <span>{isKo ? '합계 금액' : 'Total Amount'}</span>
-                    <span className="font-mono tabular-nums text-indigo-500">
-                      {totalRepairAmount.toLocaleString('ko-KR')}원
-                    </span>
-                  </div>
-                </div>
+                <ReceiptPricingTab
+                  draft={draft}
+                  setDraft={setDraft}
+                  totalSummary={totalSummary}
+                  isLight={isLight}
+                  isKo={isKo}
+                  inputClass={inputClass}
+                  subTextClass={subTextClass}
+                  borderClass={borderClass}
+                  subtleBtnClass={subtleBtnClass}
+                  makeRowId={makeRowId}
+                  onFlashNotice={flashNotice}
+                />
               )}
             </div>
           </div>

@@ -54,6 +54,20 @@ declare global {
   interface Window {
     electron?: {
       runPowerShell: (command: string) => Promise<{ success: boolean; output?: string; error?: string }>;
+      startLongPowerShell?: (payload: { jobId: string; command: string }) => Promise<{ success: boolean; jobId?: string; pid?: number; error?: string }>;
+      cancelLongPowerShell?: (jobId: string) => Promise<{ success: boolean; cancelled?: boolean; error?: string }>;
+      onLongPowerShellEvent?: (
+        callback: (event: {
+          jobId: string;
+          type: 'stdout' | 'stderr' | 'done';
+          chunk?: string;
+          success?: boolean;
+          output?: string;
+          error?: string;
+          exitCode?: number;
+          cancelled?: boolean;
+        }) => void
+      ) => () => void;
       saveFile: (data: { filename: string, content: string, folder?: string }) => Promise<{ success: boolean; path?: string; error?: string }>;
       exportHtmlToPdf?: (data: { filename: string; html: string }) => Promise<{ success: boolean; path?: string; canceled?: boolean; error?: string }>;
       getPath: (name: string) => Promise<string>;

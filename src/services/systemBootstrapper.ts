@@ -18,6 +18,7 @@ export interface SystemBootstrapData {
   targetDrive: string;
   bootDrive?: string;
   editionId: string;
+  isWindowsHome?: boolean;
   displayVersion: string;
   caption: string;
   user: string;
@@ -25,6 +26,20 @@ export interface SystemBootstrapData {
   basePath: string;
   winDrives?: WinpeDriveInfo[];
 }
+
+export const isWindowsHomeEditionId = (editionId?: string | null): boolean => {
+  const normalized = String(editionId || '').trim();
+  if (!normalized) return false;
+  return /^(?:Core|CoreN|CoreSingleLanguage|CoreCountrySpecific|CoreConnected|CoreConnectedN|CoreConnectedSingleLanguage|Home|HomeN|HomeSingleLanguage)$/i.test(
+    normalized
+  );
+};
+
+export const isWindowsHomeFromCaption = (caption?: string | null): boolean => {
+  const normalized = String(caption || '').trim();
+  if (!normalized) return false;
+  return /\bWindows\s+(?:10|11|8\.1|8|7)\s+Home\b/i.test(normalized);
+};
 
 const DETECT_WIN_DRIVES_PS_BLOCK = `
   $target = "C:"
@@ -692,6 +707,9 @@ export const bootstrapSystemEnv = async (): Promise<SystemBootstrapData> => {
         }
       } catch {}
     }
+
+    data.isWindowsHome =
+      isWindowsHomeEditionId(data.editionId) || isWindowsHomeFromCaption(data.caption);
 
     cachedBootstrap = data;
     return data;

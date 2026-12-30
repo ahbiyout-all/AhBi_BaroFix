@@ -51,6 +51,24 @@ export interface CustomTemplateRepairItem {
   note: string;
 }
 
+export type RepairPricePresetCategory = 'labor' | 'part' | 'bundle';
+
+export interface CustomRepairPricePreset {
+  id: string;
+  category: RepairPricePresetCategory;
+  name: string;
+  unitPrice: number;
+  note: string;
+}
+
+export interface RepairTotalsSummary {
+  itemCount: number;
+  totalQty: number;
+  grandTotal: number;
+  supplyValue: number;
+  vatAmount: number;
+}
+
 export interface CustomPrintTemplateConfig {
   shopName: string;
   businessRegNo: string;
@@ -64,6 +82,7 @@ export interface CustomPrintTemplateConfig {
   showChecklist: boolean;
   showRepairItems: boolean;
   showSignatureBox: boolean;
+  includeVatBreakdown?: boolean;
   warrantyNotice: string;
   footerNote: string;
   customerName: string;
@@ -72,6 +91,7 @@ export interface CustomPrintTemplateConfig {
   checklistItems: CustomTemplateCheckItem[];
   partSerials: CustomTemplatePartSerial[];
   repairItems: CustomTemplateRepairItem[];
+  pricePresets?: CustomRepairPricePreset[];
   updatedAt?: string;
 }
 
@@ -150,6 +170,20 @@ export const createDefaultRepairItems = (): CustomTemplateRepairItem[] => [
   { id: 'rep_diag', name: '정밀 점검 및 클리닝 공임', qty: 1, unitPrice: 30000, note: '' }
 ];
 
+export const DEFAULT_REPAIR_PRICE_PRESETS: ReadonlyArray<CustomRepairPricePreset> = [
+  { id: 'preset_diag_clean', category: 'labor', name: '정밀 점검 및 내부 클리닝', unitPrice: 30000, note: '기본공임' },
+  { id: 'preset_os_setup', category: 'labor', name: 'Windows OS 재설치 · 드라이버 세팅', unitPrice: 50000, note: '백업별도' },
+  { id: 'preset_thermal', category: 'labor', name: 'CPU/GPU 서멀구리스 재도포', unitPrice: 20000, note: '고성능서멀' },
+  { id: 'preset_data_backup', category: 'labor', name: '데이터 백업 및 이관 작업', unitPrice: 40000, note: '용량별상이' },
+  { id: 'preset_part_ssd1tb', category: 'part', name: 'NVMe M.2 SSD 1TB 교체', unitPrice: 130000, note: '부품+장착' },
+  { id: 'preset_part_ram16', category: 'part', name: 'DDR5/DDR4 메모리 16GB 증설', unitPrice: 65000, note: '호환확인' },
+  { id: 'preset_part_psu650', category: 'part', name: '파워서플라이 650W 교체', unitPrice: 85000, note: '정격출력' },
+  { id: 'preset_bundle_tune', category: 'bundle', name: '조립·OS·안정화 풀 패키지', unitPrice: 100000, note: '출고검수포함' }
+];
+
+export const createDefaultRepairPricePresets = (): CustomRepairPricePreset[] =>
+  DEFAULT_REPAIR_PRICE_PRESETS.map((p) => ({ ...p }));
+
 export const createDefaultCustomPrintTemplate = (
   shopProfile?: Partial<DeliveryShopProfile>
 ): CustomPrintTemplateConfig => {
@@ -173,6 +207,7 @@ export const createDefaultCustomPrintTemplate = (
     showChecklist: true,
     showRepairItems: true,
     showSignatureBox: true,
+    includeVatBreakdown: true,
     warrantyNotice:
       sanitizeMultilineText(shop?.warrantyTermsKo, MAX_LONG_TEXT) ||
       '출고일 기준 30일 이내 동일 증상 재발 시 무상 점검 지원 (소비자 과실·소프트웨어 바이러스 감염 제외). 부품별 제조사 보증 기간을 따릅니다.',
@@ -182,7 +217,8 @@ export const createDefaultCustomPrintTemplate = (
     pcTag: '',
     checklistItems: createDefaultChecklistItems(),
     partSerials: createDefaultPartSerials(),
-    repairItems: createDefaultRepairItems()
+    repairItems: createDefaultRepairItems(),
+    pricePresets: createDefaultRepairPricePresets()
   };
 };
 
@@ -243,6 +279,25 @@ export const normalizeCustomPrintTemplate = (
         .filter((it) => it.name.length > 0)
     : fallback.repairItems;
 
+  const pricePresets: CustomRepairPricePreset[] = Array.isArray(r.pricePresets)
+    ? r.pricePresets
+        .slice(0, MAX_LIST_ITEMS)
+        .map((item, idx) => {
+          const it = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+          const category: RepairPricePresetCategory =
+            it.category === 'part' || it.category === 'bundle' ? it.category : 'labor';
+          const priceRaw = Number(it.unitPrice);
+          return {
+            id: sanitizeId(it.id, `preset_${idx + 1}`),
+            category,
+            name: sanitizeText(it.name, MAX_SHORT_TEXT),
+            unitPrice: Number.isFinite(priceRaw) && priceRaw >= 0 ? Math.min(999_999_999, Math.round(priceRaw)) : 0,
+            note: sanitizeText(it.note, 80)
+          };
+        })
+        .filter((it) => it.name.length > 0)
+    : createDefaultRepairPricePresets();
+
   return {
     shopName: sanitizeText(r.shopName, MAX_SHORT_TEXT) || fallback.shopName,
     businessRegNo: sanitizeText(r.businessRegNo, 40),
@@ -256,6 +311,7 @@ export const normalizeCustomPrintTemplate = (
     showChecklist: typeof r.showChecklist === 'boolean' ? r.showChecklist : true,
     showRepairItems: typeof r.showRepairItems === 'boolean' ? r.showRepairItems : true,
     showSignatureBox: typeof r.showSignatureBox === 'boolean' ? r.showSignatureBox : true,
+    includeVatBreakdown: typeof r.includeVatBreakdown === 'boolean' ? r.includeVatBreakdown : true,
     warrantyNotice: sanitizeMultilineText(r.warrantyNotice, MAX_LONG_TEXT),
     footerNote: sanitizeMultilineText(r.footerNote, 240),
     customerName: sanitizeText(r.customerName, 60),
@@ -264,6 +320,7 @@ export const normalizeCustomPrintTemplate = (
     checklistItems,
     partSerials,
     repairItems,
+    pricePresets,
     updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt.slice(0, 40) : undefined
   };
 };
@@ -511,6 +568,75 @@ export const buildTemplateDraftFromReceivedReport = (
 
 export const calculateRepairTotal = (items: CustomTemplateRepairItem[]): number =>
   items.reduce((sum, item) => sum + Math.max(0, item.qty) * Math.max(0, item.unitPrice), 0);
+
+export const summarizeRepairTotals = (items: CustomTemplateRepairItem[]): RepairTotalsSummary => {
+  const validItems = items.filter((it) => it.name.trim().length > 0 || it.unitPrice > 0);
+  const totalQty = validItems.reduce((sum, it) => sum + Math.max(0, Math.round(it.qty)), 0);
+  const grandTotal = Math.round(Math.max(0, calculateRepairTotal(items)));
+  const supplyValue = Math.round(grandTotal / 1.1);
+  const vatAmount = Math.max(0, grandTotal - supplyValue);
+  return {
+    itemCount: validItems.length,
+    totalQty,
+    grandTotal,
+    supplyValue,
+    vatAmount
+  };
+};
+
+export const applyRepairPricePresetToItems = (
+  items: CustomTemplateRepairItem[],
+  preset: CustomRepairPricePreset,
+  makeId: (prefix: string) => string = (prefix) =>
+    `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
+): CustomTemplateRepairItem[] => {
+  const targetName = sanitizeText(preset.name, MAX_SHORT_TEXT);
+  if (!targetName) return items;
+  const targetPrice = Math.max(0, Math.round(Number(preset.unitPrice) || 0));
+  const targetNote = sanitizeText(preset.note, 80);
+
+  const existingIdx = items.findIndex(
+    (it) =>
+      it.name.trim().toLowerCase() === targetName.toLowerCase() &&
+      Math.round(it.unitPrice) === targetPrice
+  );
+  if (existingIdx >= 0) {
+    return items.map((it, idx) =>
+      idx === existingIdx
+        ? { ...it, qty: Math.min(999, Math.max(1, it.qty) + 1) }
+        : it
+    );
+  }
+  return [
+    ...items,
+    {
+      id: makeId('rep'),
+      name: targetName,
+      qty: 1,
+      unitPrice: targetPrice,
+      note: targetNote
+    }
+  ];
+};
+
+export const createPricePresetFromRepairItem = (
+  item: CustomTemplateRepairItem,
+  category: RepairPricePresetCategory = 'labor',
+  makeId: (prefix: string) => string = (prefix) =>
+    `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
+): CustomRepairPricePreset | null => {
+  const name = sanitizeText(item.name, MAX_SHORT_TEXT);
+  if (!name) return null;
+  const priceRaw = Number(item.unitPrice);
+  const unitPrice = Number.isFinite(priceRaw) && priceRaw >= 0 ? Math.min(999_999_999, Math.round(priceRaw)) : 0;
+  return {
+    id: makeId('preset'),
+    category,
+    name,
+    unitPrice,
+    note: sanitizeText(item.note, 80)
+  };
+};
 
 const formatKrw = (value: number): string =>
   `${Math.round(Math.max(0, value)).toLocaleString('ko-KR')}원`;
@@ -765,7 +891,8 @@ const renderRepairItemsSection = (
   isKo: boolean
 ): string => {
   if (!template.showRepairItems || template.repairItems.length === 0) return '';
-  const total = calculateRepairTotal(template.repairItems);
+  const summary = summarizeRepairTotals(template.repairItems);
+  const showVat = template.includeVatBreakdown !== false;
 
   if (template.paperFormat === 'receipt_80mm') {
     return `
@@ -782,7 +909,14 @@ const renderRepairItemsSection = (
               .join('')}
           </tbody>
         </table>
-        <div class="total-row"><span>${isKo ? '합계 금액' : 'TOTAL'}</span><span>${escapePrintHtml(formatKrw(total))}</span></div>
+        <div class="kv" style="margin-top:4px;"><span class="k">${isKo ? '품목 / 총 수량' : 'Items / Qty'}</span><span class="v">${summary.itemCount}${isKo ? '종' : ''} · ${summary.totalQty}${isKo ? '개' : ''}</span></div>
+        ${
+          showVat
+            ? `<div class="kv"><span class="k">${isKo ? '공급가액' : 'Supply'}</span><span class="v">${escapePrintHtml(formatKrw(summary.supplyValue))}</span></div>
+        <div class="kv"><span class="k">${isKo ? '부가세 (10%)' : 'VAT (10%)'}</span><span class="v">${escapePrintHtml(formatKrw(summary.vatAmount))}</span></div>`
+            : ''
+        }
+        <div class="total-row"><span>${isKo ? '합계 금액' : 'TOTAL'}</span><span>${escapePrintHtml(formatKrw(summary.grandTotal))}</span></div>
       </div>
     `;
   }
@@ -809,9 +943,18 @@ const renderRepairItemsSection = (
             .join('')}
         </tbody>
       </table>
+      ${
+        showVat
+          ? `<div style="display:flex;justify-content:flex-end;gap:16px;padding:6px 12px;border:1px solid #cbd5e1;border-top:none;font-size:11px;color:#334155;font-variant-numeric:tabular-nums;">
+        <span>${isKo ? `품목 ${summary.itemCount}종 · 총 ${summary.totalQty}개` : `${summary.itemCount} item(s) · Qty ${summary.totalQty}`}</span>
+        <span>${isKo ? '공급가' : 'Supply'}: <strong>${escapePrintHtml(formatKrw(summary.supplyValue))}</strong></span>
+        <span>${isKo ? '부가세(10%)' : 'VAT(10%)'}: <strong>${escapePrintHtml(formatKrw(summary.vatAmount))}</strong></span>
+      </div>`
+          : ''
+      }
       <div class="total-row">
-        <span>${isKo ? '합계 금액 (부가세 별도/협의)' : 'Total Amount'}</span>
-        <span>${escapePrintHtml(formatKrw(total))}</span>
+        <span>${showVat ? (isKo ? '합계 금액 (부가세 포함)' : 'Total Amount (incl. VAT)') : (isKo ? '합계 금액' : 'Total Amount')}</span>
+        <span>${escapePrintHtml(formatKrw(summary.grandTotal))}</span>
       </div>
     </div>
   `;

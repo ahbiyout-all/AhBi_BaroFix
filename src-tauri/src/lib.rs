@@ -1,6 +1,9 @@
-use std::process::Command;
+use std::collections::{HashMap, HashSet};
+use std::io::{BufRead, BufReader};
 use std::os::windows::process::CommandExt;
-use tauri::command;
+use std::process::{Command, Stdio};
+use std::sync::{Mutex, OnceLock};
+use tauri::{command, Emitter};
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
@@ -9,6 +12,22 @@ struct CommandResult {
     success: bool,
     output: Option<String>,
     error: Option<String>,
+}
+
+fn decode_windows_output(bytes: &[u8]) -> String {
+    if bytes.is_empty() {
+        return String::new();
+    }
+    if bytes.contains(&0) {
+        let mut units = Vec::with_capacity(bytes.len() / 2);
+        let mut chunks = bytes.chunks_exact(2);
+        for chunk in chunks.by_ref() {
+            units.push(u16::from_le_bytes([chunk[0], chunk[1]]));
+        }
+        let decoded = String::from_utf16_lossy(&units);
+        return decoded.trim_start_matches('\u{feff}').to_string();
+    }
+    String::from_utf8_lossy(bytes).to_string()
 }
 
 #[command]
@@ -31,16 +50,19 @@ async fn run_powershell(script: String) -> CommandResult {
 
     let output = tauri::async_runtime::spawn_blocking(move || {
         let ps_paths = [
-            "powershell.exe",
+            "X:\\Windows\\Sysnative\\WindowsPowerShell\\v1.0\\powershell.exe",
             "X:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
             "X:\\Windows\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe",
+            "C:\\Windows\\Sysnative\\WindowsPowerShell\\v1.0\\powershell.exe",
             "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
-            "C:\\Windows\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe"
+            "C:\\Windows\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe",
+            "powershell.exe"
         ];
 
         for path in ps_paths.iter() {
             if let Ok(out) = Command::new(path)
                 .creation_flags(CREATE_NO_WINDOW)
+                .stdin(std::process::Stdio::null())
                 .args(&["-NoProfile", "-ExecutionPolicy", "Bypass", "-NonInteractive", "-EncodedCommand", &encoded_command])
                 .output()
             {
@@ -54,8 +76,8 @@ async fn run_powershell(script: String) -> CommandResult {
 
     match output {
         Some(output) => {
-            let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-            let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+            let stdout = decode_windows_output(&output.stdout);
+            let stderr = decode_windows_output(&output.stderr);
             
             // Remove the CLIXML error prefix if present
             let clean_stderr = if let Some(idx) = stderr.find("#< CLIXML") {
@@ -65,10 +87,21 @@ async fn run_powershell(script: String) -> CommandResult {
             };
             
             let has_error_marker = stdout.contains("::ERROR::");
+            let marker_line = if has_error_marker {
+                stdout
+                    .lines()
+                    .find(|l| l.contains("::ERROR::"))
+                    .map(|l| l.split("::ERROR::").nth(1).unwrap_or("").trim().to_string())
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
             let failed_process = !output.status.success();
             let succeeded = !has_error_marker && !failed_process;
             let error_msg = if !clean_stderr.is_empty() {
                 Some(clean_stderr)
+            } else if !marker_line.is_empty() {
+                Some(marker_line)
             } else if !succeeded {
                 Some(format!("Process exited with code {}", output.status.code().unwrap_or(-1)))
             } else {
@@ -102,14 +135,17 @@ async fn run_cmd(command: String) -> CommandResult {
 
     let output = tauri::async_runtime::spawn_blocking(move || {
         let cmd_paths = [
-            "cmd.exe",
+            "X:\\Windows\\Sysnative\\cmd.exe",
             "X:\\Windows\\System32\\cmd.exe",
-            "C:\\Windows\\System32\\cmd.exe"
+            "C:\\Windows\\Sysnative\\cmd.exe",
+            "C:\\Windows\\System32\\cmd.exe",
+            "cmd.exe"
         ];
         let wrapped = format!("chcp 65001 >nul & {}", trimmed);
         for cmd_bin in cmd_paths.iter() {
             if let Ok(out) = Command::new(cmd_bin)
                 .creation_flags(CREATE_NO_WINDOW)
+                .stdin(std::process::Stdio::null())
                 .raw_arg("/d /s /c")
                 .raw_arg(&format!("\"{}\"", wrapped))
                 .output()
@@ -124,8 +160,8 @@ async fn run_cmd(command: String) -> CommandResult {
 
     match output {
         Some(out) => {
-            let stdout = String::from_utf8_lossy(&out.stdout).to_string();
-            let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+            let stdout = decode_windows_output(&out.stdout);
+            let stderr = decode_windows_output(&out.stderr);
             let clean_err = stderr.trim().to_string();
             CommandResult {
                 success: out.status.success(),
@@ -645,12 +681,225 @@ async fn open_external_url(url: String) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Clone, serde::Serialize)]
+struct LongPsEventPayload {
+    #[serde(rename = "jobId")]
+    job_id: String,
+    #[serde(rename = "type")]
+    event_type: String,
+    chunk: Option<String>,
+    success: Option<bool>,
+    output: Option<String>,
+    error: Option<String>,
+    #[serde(rename = "exitCode")]
+    exit_code: Option<i32>,
+    cancelled: Option<bool>,
+}
+
+fn active_long_ps_pids() -> &'static Mutex<HashMap<String, u32>> {
+    static MAP: OnceLock<Mutex<HashMap<String, u32>>> = OnceLock::new();
+    MAP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn cancelled_long_ps_jobs() -> &'static Mutex<HashSet<String>> {
+    static SET: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    SET.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+#[command]
+async fn run_long_ps_start(
+    app: tauri::AppHandle,
+    job_id: String,
+    script: String,
+) -> CommandResult {
+    let full_script = format!(
+        "$OutputEncoding = [System.Text.UTF8Encoding]::new($false);\n\
+         [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false);\n\
+         chcp 65001 >$null;\n\
+         {}",
+        script
+    );
+
+    use base64::{Engine as _, engine::general_purpose};
+    let utf16: Vec<u16> = full_script.encode_utf16().collect();
+    let mut utf16_bytes = Vec::with_capacity(utf16.len() * 2);
+    for &u in &utf16 {
+        utf16_bytes.extend_from_slice(&u.to_le_bytes());
+    }
+    let encoded_command = general_purpose::STANDARD.encode(&utf16_bytes);
+    let safe_job_id = job_id.clone();
+
+    let spawn_result = std::thread::spawn(move || {
+        let ps_paths = [
+            "X:\\Windows\\Sysnative\\WindowsPowerShell\\v1.0\\powershell.exe",
+            "X:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+            "X:\\Windows\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe",
+            "C:\\Windows\\Sysnative\\WindowsPowerShell\\v1.0\\powershell.exe",
+            "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+            "C:\\Windows\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe",
+            "powershell.exe",
+        ];
+        let mut child_opt = None;
+        for path in ps_paths.iter() {
+            if let Ok(child) = Command::new(path)
+                .creation_flags(CREATE_NO_WINDOW)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .args(&["-NoProfile", "-ExecutionPolicy", "Bypass", "-NonInteractive", "-EncodedCommand", &encoded_command])
+                .spawn()
+            {
+                child_opt = Some(child);
+                break;
+            }
+        }
+        let Some(mut child) = child_opt else {
+            let _ = app.emit("long-ps-event", LongPsEventPayload {
+                job_id: safe_job_id,
+                event_type: "done".into(),
+                chunk: None,
+                success: Some(false),
+                output: None,
+                error: Some("Failed to spawn PowerShell".into()),
+                exit_code: Some(-1),
+                cancelled: Some(false),
+            });
+            return;
+        };
+
+        let pid = child.id();
+        if let Ok(mut map) = active_long_ps_pids().lock() {
+            map.insert(safe_job_id.clone(), pid);
+        }
+
+        let app_out = app.clone();
+        let job_out = safe_job_id.clone();
+        let stdout_handle = child.stdout.take().map(|out| {
+            std::thread::spawn(move || {
+                let mut acc = Vec::<String>::new();
+                let reader = BufReader::new(out);
+                for line in reader.lines().map_while(Result::ok) {
+                    acc.push(line.clone());
+                    let _ = app_out.emit("long-ps-event", LongPsEventPayload {
+                        job_id: job_out.clone(),
+                        event_type: "stdout".into(),
+                        chunk: Some(format!("{}\n", line)),
+                        success: None,
+                        output: None,
+                        error: None,
+                        exit_code: None,
+                        cancelled: None,
+                    });
+                }
+                acc.join("\n")
+            })
+        });
+
+        let app_err = app.clone();
+        let job_err = safe_job_id.clone();
+        let stderr_handle = child.stderr.take().map(|err| {
+            std::thread::spawn(move || {
+                let mut acc = Vec::<String>::new();
+                let reader = BufReader::new(err);
+                for line in reader.lines().map_while(Result::ok) {
+                    if !line.contains("#< CLIXML") {
+                        acc.push(line.clone());
+                        let _ = app_err.emit("long-ps-event", LongPsEventPayload {
+                            job_id: job_err.clone(),
+                            event_type: "stderr".into(),
+                            chunk: Some(format!("{}\n", line)),
+                            success: None,
+                            output: None,
+                            error: None,
+                            exit_code: None,
+                            cancelled: None,
+                        });
+                    }
+                }
+                acc.join("\n")
+            })
+        });
+
+        let exit_code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
+        let stdout_all = stdout_handle.and_then(|h| h.join().ok()).unwrap_or_default();
+        let stderr_all = stderr_handle.and_then(|h| h.join().ok()).unwrap_or_default();
+
+        if let Ok(mut map) = active_long_ps_pids().lock() {
+            map.remove(&safe_job_id);
+        }
+        let was_cancelled = cancelled_long_ps_jobs()
+            .lock()
+            .map(|mut s| s.remove(&safe_job_id))
+            .unwrap_or(false);
+
+        let has_error_marker = stdout_all.contains("::ERROR::");
+        let succeeded = !was_cancelled && !has_error_marker && exit_code == 0;
+        let error_msg = if was_cancelled {
+            Some("Cancelled by user".into())
+        } else if !stderr_all.trim().is_empty() {
+            Some(stderr_all.trim().to_string())
+        } else if has_error_marker {
+            stdout_all
+                .lines()
+                .find(|l| l.contains("::ERROR::"))
+                .map(|l| l.split("::ERROR::").nth(1).unwrap_or("").trim().to_string())
+        } else if !succeeded {
+            Some(format!("Process exited with code {}", exit_code))
+        } else {
+            None
+        };
+
+        let _ = app.emit("long-ps-event", LongPsEventPayload {
+            job_id: safe_job_id,
+            event_type: "done".into(),
+            chunk: None,
+            success: Some(succeeded),
+            output: Some(stdout_all.trim().to_string()),
+            error: error_msg,
+            exit_code: Some(exit_code),
+            cancelled: Some(was_cancelled),
+        });
+    });
+    let _ = spawn_result;
+
+    CommandResult {
+        success: true,
+        output: Some(job_id),
+        error: None,
+    }
+}
+
+#[command]
+async fn run_long_ps_cancel(job_id: String) -> CommandResult {
+    if let Ok(mut set) = cancelled_long_ps_jobs().lock() {
+        set.insert(job_id.clone());
+    }
+    let pid_opt = active_long_ps_pids().lock().ok().and_then(|map| map.get(&job_id).copied());
+    if let Some(pid) = pid_opt {
+        let _ = Command::new("taskkill")
+            .creation_flags(CREATE_NO_WINDOW)
+            .args(&["/PID", &pid.to_string(), "/T", "/F"])
+            .status();
+        CommandResult {
+            success: true,
+            output: Some(format!("Cancelled PID {}", pid)),
+            error: None,
+        }
+    } else {
+        CommandResult {
+            success: false,
+            output: None,
+            error: Some("No active job".into()),
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_log::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![run_powershell, run_cmd, run_cpp_sidecar, get_path, save_file, check_is_admin, restart_as_admin, quit_app, open_external_url])
+        .invoke_handler(tauri::generate_handler![run_powershell, run_long_ps_start, run_long_ps_cancel, run_cmd, run_cpp_sidecar, get_path, save_file, check_is_admin, restart_as_admin, quit_app, open_external_url])
         .setup(|app| {
             let args: Vec<String> = std::env::args().collect();
             let mut tab = "extra";

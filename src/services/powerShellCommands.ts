@@ -425,7 +425,25 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
         case 'services':
           return 'Set-Service -Name AppXSvc -StartupType Manual -ErrorAction SilentlyContinue; Set-Service -Name ClipSVC -StartupType Manual -ErrorAction SilentlyContinue; Start-Service -Name AppXSvc -ErrorAction SilentlyContinue; Start-Service -Name ClipSVC -ErrorAction SilentlyContinue';
         case 'scrub_cache':
-          return 'dism /online /cleanup-image /restorehealth';
+          return `
+$dismExe = @((Join-Path $env:SystemRoot "Sysnative\\dism.exe"), (Join-Path $env:SystemRoot "System32\\dism.exe")) | Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $dismExe) { $dismExe = (Get-Command "dism.exe" -ErrorAction SilentlyContinue).Source }
+if (-not $dismExe) { throw "dism.exe was not found." }
+$dismOutFile = [System.IO.Path]::GetTempFileName()
+$dismErrFile = [System.IO.Path]::GetTempFileName()
+try {
+  $p = Start-Process -FilePath $dismExe -ArgumentList @("/online", "/cleanup-image", "/restorehealth") -NoNewWindow -PassThru -RedirectStandardOutput $dismOutFile -RedirectStandardError $dismErrFile
+  $null = $p.Handle
+  $p.WaitForExit()
+  $code = [int]$p.ExitCode
+  $outBytes = if (Test-Path $dismOutFile) { [System.IO.File]::ReadAllBytes($dismOutFile) } else { @() }
+  $outText = if ($outBytes -contains 0) { [System.Text.Encoding]::Unicode.GetString($outBytes) } elseif ($outBytes.Length -gt 0) { [System.Text.Encoding]::UTF8.GetString($outBytes) } else { "" }
+  $lines = @($outText -split "\\r?\\n|\\r" | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" -and $_ -notmatch "^\\[=+\\s*[0-9.]+%.*\\]$" })
+  if ($lines.Count -gt 0) { Write-Output (($lines | Select-Object -Last 10) -join "\`n") }
+  if ($code -ne 0 -and $code -ne 3010) { throw "DISM RestoreHealth failed with exit code $code." }
+} finally {
+  Remove-Item $dismOutFile, $dismErrFile -Force -ErrorAction SilentlyContinue
+}`.trim();
         case 'finish':
           return safePayload.isAborting ? 'Write-Output "Aborted"' : 'Write-Output "Completed"';
         default:

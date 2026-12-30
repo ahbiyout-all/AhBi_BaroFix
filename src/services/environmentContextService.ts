@@ -621,6 +621,8 @@ export interface EnvironmentRelationshipInput {
   issueDomains?: ScanDomainId[];
   issueCount?: number;
   policyLockedCount?: number;
+  editionId?: string;
+  isWindowsHome?: boolean;
 }
 
 export interface EnvironmentRelationshipResult {
@@ -712,15 +714,61 @@ export const evaluateEnvironmentRelationships = (
     });
   }
 
-  if (bitLockerOn && (input.isDomainOrMdmManaged || input.isWinPE || input.isOfflineTarget)) {
+  const isHomeEdition =
+    typeof input.isWindowsHome === 'boolean'
+      ? input.isWindowsHome
+      : /^(?:Core|CoreN|CoreSingleLanguage|CoreCountrySpecific|CoreConnected|CoreConnectedN|CoreConnectedSingleLanguage|Home|HomeN|HomeSingleLanguage)$/i.test(
+          String(input.editionId || '').trim()
+        );
+
+  if (isHomeEdition) {
+    const edLabel = input.editionId?.trim() || 'Home';
+    relationships.push({
+      id: 'rel-windows-home-compat',
+      relationType: 'policy_lock',
+      severity: 'advisory',
+      domains: ['security_shell', 'update_store'],
+      causeKo: `Windows Home 에디션 (${edLabel}) 호환 보호 활성`,
+      causeEn: `Windows Home (${edLabel}) compatibility mode`,
+      effectKo: 'Hyper-V·gpupdate·secedit·정식 BitLocker 관리 도구 미포함 환경에 맞춰 대체 복구 경로를 자동 적용',
+      effectEn: 'Adapts repairs for missing Hyper-V, gpupdate, secedit, and full BitLocker UI',
+      guidanceKo: 'UAC 복구는 레지스트리 직접 복원(EnableLUA=1)으로 처리되며, gpedit.msc는 .mum 패키지 존재 시에만 설치합니다.',
+      guidanceEn: 'UAC recovery uses direct registry fallback (EnableLUA=1); gpedit installs only when servicing packages exist.'
+    });
+    additionalNotes.push({
+      id: 'env-note-windows-home-compat',
+      domain: 'security_shell',
+      category: 'managed_policy',
+      titleKo: `Windows Home(${edLabel}) 호환 대비책 자동 적용`,
+      titleEn: `Windows Home (${edLabel}) safeguards active`,
+      detailKo: 'Hyper-V 재시작은 사전 차단되며, 그룹 정책/보안 정책 복구는 Home 안전 폴백으로 실행됩니다.',
+      detailEn: 'Hyper-V restart is blocked pre-flight and GPO/security policy repairs use Home-safe fallbacks.'
+    });
+  }
+
+  if (bitLockerOn && (input.isDomainOrMdmManaged || input.isWinPE || input.isOfflineTarget || isHomeEdition)) {
     const triggerKo =
       input.isWinPE || input.isOfflineTarget
-        ? 'WinPE/오프라인 복구 + BitLocker 암호화 활성'
+        ? isHomeEdition
+          ? 'WinPE/오프라인 복구 + 장치 암호화(BitLocker) 활성'
+          : 'WinPE/오프라인 복구 + BitLocker 암호화 활성'
+        : isHomeEdition
+        ? 'Windows Home 장치 암호화(Device Encryption) 활성'
         : `조직 관리(${orgLabel}) + BitLocker 암호화 활성`;
     const triggerEn =
       input.isWinPE || input.isOfflineTarget
-        ? 'WinPE/offline repair + BitLocker active'
+        ? isHomeEdition
+          ? 'WinPE/offline repair + Device Encryption (BitLocker) active'
+          : 'WinPE/offline repair + BitLocker active'
+        : isHomeEdition
+        ? 'Windows Home Device Encryption active'
         : `Managed PC (${orgLabel}) + BitLocker active`;
+    const guidanceKo = isHomeEdition
+      ? 'Windows Home은 정식 BitLocker 관리 화면 대신 Microsoft 계정 연동 장치 암호화를 사용합니다. BCD·BIOS 변경 전 Microsoft 계정에서 48자리 복구 키를 확인하세요.'
+      : '복구 또는 펌웨어 변경 전에 Microsoft/AD/Intune에 백업된 48자리 복구 키를 확인하세요.';
+    const guidanceEn = isHomeEdition
+      ? 'Windows Home uses Microsoft-account-linked Device Encryption rather than full BitLocker UI. Confirm your 48-digit recovery key online before BCD/BIOS edits.'
+      : 'Verify your 48-digit BitLocker recovery key in Microsoft/AD/Intune before BCD/BIOS edits.';
     relationships.push({
       id: 'rel-bitlocker-recovery',
       relationType: 'encryption_recovery',
@@ -728,10 +776,12 @@ export const evaluateEnvironmentRelationships = (
       domains: ['integrity_disk', 'bsod_driver'],
       causeKo: triggerKo,
       causeEn: triggerEn,
-      effectKo: '부팅(BCD)·TPM·BIOS 작업 시 BitLocker 복구 키 요구 가능',
-      effectEn: 'BCD, TPM, or BIOS changes may prompt for the BitLocker recovery key',
-      guidanceKo: '복구 또는 펌웨어 변경 전에 Microsoft/AD/Intune에 백업된 48자리 복구 키를 확인하세요.',
-      guidanceEn: 'Verify your 48-digit BitLocker recovery key in Microsoft/AD/Intune before BCD/BIOS edits.'
+      effectKo: isHomeEdition
+        ? '부팅(BCD)·TPM·BIOS 작업 시 장치 암호화 복구 키 요구 가능'
+        : '부팅(BCD)·TPM·BIOS 작업 시 BitLocker 복구 키 요구 가능',
+      effectEn: 'BCD, TPM, or BIOS changes may prompt for the recovery key',
+      guidanceKo,
+      guidanceEn
     });
   }
 

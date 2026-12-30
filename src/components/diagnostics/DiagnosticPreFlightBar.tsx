@@ -137,6 +137,24 @@ export const DiagnosticPreFlightBar: React.FC<DiagnosticPreFlightBarProps> = ({
               : 'PowerShell + DISM Ready'}
           </span>
         </span>
+
+        {runtimeCtx.isLive && !runtimeCtx.isOfflineTarget && runtimeCtx.isWindowsHome && (
+          <>
+            <span aria-hidden="true" className={mutedText}>·</span>
+            <span
+              data-testid="preflight-windows-home-notice"
+              className={`inline-flex items-center gap-1 font-semibold ${
+                isLight ? 'text-teal-700' : 'text-teal-400'
+              }`}
+            >
+              <span>
+                {isKo
+                  ? `Windows Home (${runtimeCtx.editionId || 'Core'}) 호환 모드`
+                  : `Windows Home (${runtimeCtx.editionId || 'Core'}) Compat`}
+              </span>
+            </span>
+          </>
+        )}
       </div>
 
       {/* Target OS Drive Selector + Re-detect + Startup Auto-Scan Opt-In */}
