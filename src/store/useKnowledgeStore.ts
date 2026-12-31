@@ -213,10 +213,8 @@ export const useKnowledgeStore = create<KnowledgeState>((set, get) => {
         });
       }
 
-      // Trigger non-blocking remote refresh if cache is absent or expired
-      if (!cacheFresh) {
-        void get().syncKnowledge(false, 'startup');
-      }
+      // Force remote sync check on every app launch to record collection/download activity
+      void get().syncKnowledge(true, 'startup');
     },
 
     retryPendingSync: async () => {
