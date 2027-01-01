@@ -1,5 +1,5 @@
 
-const { app, BrowserWindow, ipcMain, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, powerSaveBlocker } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { spawn, execSync } = require('child_process');
@@ -188,20 +188,49 @@ function createWindow() {
     }
   });
 
-  // 자식 창(독립형 포터블 모드 등)에도 preload와 IPC 권한 주입
+  // 자식 창(독립형 포터블 모드 등)에만 preload와 IPC 권한을 주입하고 외부 URL은 기본 브라우저로 위임
   win.webContents.setWindowOpenHandler((details) => {
-    return {
-      action: 'allow',
-      overrideBrowserWindowOptions: {
-        autoHideMenuBar: true,
-        webPreferences: {
-          preload: path.join(__dirname, 'preload.js'),
-          nodeIntegration: false,
-          contextIsolation: true,
-          devTools: isDev
+    const rawUrl = typeof details?.url === 'string' ? details.url.trim() : '';
+    let parsedUrl = null;
+    try {
+      parsedUrl = rawUrl ? new URL(rawUrl) : null;
+    } catch {
+      parsedUrl = null;
+    }
+
+    const devPort = parseInt(process.env.VITE_PORT || process.env.PORT || '28080', 10);
+    const isLocalFile = parsedUrl?.protocol === 'file:';
+    const isLocalDevServer =
+      isDev &&
+      parsedUrl &&
+      (parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:') &&
+      (parsedUrl.hostname === 'localhost' || parsedUrl.hostname === '127.0.0.1') &&
+      Number(parsedUrl.port || (parsedUrl.protocol === 'https:' ? 443 : 80)) === devPort;
+
+    if (isLocalFile || isLocalDevServer) {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          autoHideMenuBar: true,
+          webPreferences: {
+            preload: path.join(__dirname, 'preload.js'),
+            nodeIntegration: false,
+            contextIsolation: true,
+            devTools: isDev
+          }
         }
-      }
-    };
+      };
+    }
+
+    if (
+      parsedUrl &&
+      !/[\u0000-\u001f\u007f]/.test(rawUrl) &&
+      (parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:' || parsedUrl.protocol === 'mailto:')
+    ) {
+      const { shell } = require('electron');
+      shell.openExternal(parsedUrl.toString()).catch(() => {});
+    }
+    return { action: 'deny' };
   });
 
   if (screenWidth <= 1024) {
@@ -416,6 +445,38 @@ app.on('will-quit', () => {
   if (process.env.API_KEY) delete process.env.API_KEY;
   try {
     stopReportServerInstance();
+  } catch {}
+  try {
+    const { execFileSync } = require('child_process');
+    const killJobSync = (job) => {
+      if (!job) return;
+      const pid = job.ps && job.ps.pid;
+      if (pid) {
+        if (process.platform === 'win32') {
+          try {
+            execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore', timeout: 3000 });
+          } catch {}
+        } else {
+          try { process.kill(pid, 'SIGTERM'); } catch {}
+        }
+      }
+      if (job.tmpFile) {
+        try { if (fs.existsSync(job.tmpFile)) fs.unlinkSync(job.tmpFile); } catch {}
+      }
+    };
+    for (const [, job] of activeLongPsJobs.entries()) {
+      job.cancelled = true;
+      killJobSync(job);
+    }
+    activeLongPsJobs.clear();
+    for (const job of activeSyncPsJobs.values()) {
+      killJobSync(job);
+    }
+    activeSyncPsJobs.clear();
+    if (activePowerSaveBlockerId !== null && powerSaveBlocker && powerSaveBlocker.isStarted(activePowerSaveBlockerId)) {
+      powerSaveBlocker.stop(activePowerSaveBlockerId);
+      activePowerSaveBlockerId = null;
+    }
   } catch {}
 });
 
@@ -659,12 +720,77 @@ ipcMain.handle('get-native-disk-info', async () => {
       SizeRemaining: parseInt(v.FreeSpace) || 0
     }));
 
-    // Diskpart fallback if WMIC returns nothing
+    // PowerShell CIM fallback for Windows 11 24H2+ (where wmic is removed)
+    if (disks.length === 0) {
+      try {
+        const cimScript = `
+          $ErrorActionPreference = "SilentlyContinue"
+          $disks = @(Get-CimInstance Win32_DiskDrive | ForEach-Object {
+            [PSCustomObject]@{
+              Number = [int]$_.Index
+              FriendlyName = if ($_.Model) { [string]$_.Model } else { "Unknown Disk" }
+              OperationalStatus = if ($_.Status) { [string]$_.Status } else { "Unknown" }
+              Size = if ($_.Size) { [int64]$_.Size } else { 0 }
+              PartitionStyle = "Unknown"
+            }
+          })
+          $map = @{}
+          Get-CimInstance Win32_LogicalDiskToPartition | ForEach-Object {
+            $ant = if ($_.Antecedent.DeviceID) { [string]$_.Antecedent.DeviceID } else { [string]$_.Antecedent }
+            $dep = if ($_.Dependent.DeviceID) { [string]$_.Dependent.DeviceID } else { [string]$_.Dependent }
+            if ($ant -match "Disk #(\\d+), Partition #(\\d+)" -and $dep -match "([A-Z]):") {
+              $diskKey = "$($Matches[1]):$($Matches[2])"
+              if ($dep -match "([A-Z]):") { $map[$diskKey] = $Matches[1] }
+            }
+          }
+          $partitions = @(Get-CimInstance Win32_DiskPartition | ForEach-Object {
+            $k = "$($_.DiskIndex):$($_.Index)"
+            [PSCustomObject]@{
+              DiskNumber = [int]$_.DiskIndex
+              PartitionNumber = [int]$_.Index + 1
+              DriveLetter = if ($map.ContainsKey($k)) { $map[$k] } else { $null }
+              Size = if ($_.Size) { [int64]$_.Size } else { 0 }
+              Type = if ($_.Type) { [string]$_.Type } else { "Unknown" }
+              Offset = if ($_.StartingOffset) { [int64]$_.StartingOffset } else { 0 }
+            }
+          })
+          $volumes = @(Get-CimInstance Win32_LogicalDisk | ForEach-Object {
+            [PSCustomObject]@{
+              DriveLetter = if ($_.DeviceID) { [string]$_.DeviceID.Replace(":", "") } else { $null }
+              FileSystemLabel = if ($_.VolumeName) { [string]$_.VolumeName } else { "" }
+              FileSystem = if ($_.FileSystem) { [string]$_.FileSystem } else { "Unknown" }
+              Size = if ($_.Size) { [int64]$_.Size } else { 0 }
+              SizeRemaining = if ($_.FreeSpace) { [int64]$_.FreeSpace } else { 0 }
+            }
+          })
+          @{ disks = $disks; partitions = $partitions; volumes = $volumes } | ConvertTo-Json -Depth 4 -Compress
+        `.trim();
+        const cimRes = await executePowerShell(cimScript);
+        if (cimRes && cimRes.success && cimRes.output) {
+          const rawJson = String(cimRes.output).trim().replace(/^\uFEFF/, '');
+          const firstBrace = rawJson.indexOf('{');
+          const lastBrace = rawJson.lastIndexOf('}');
+          if (firstBrace >= 0 && lastBrace > firstBrace) {
+            const parsed = JSON.parse(rawJson.slice(firstBrace, lastBrace + 1));
+            if (parsed && Array.isArray(parsed.disks) && parsed.disks.length > 0) {
+              disks = parsed.disks;
+              if (Array.isArray(parsed.partitions)) partitions = parsed.partitions;
+              if (Array.isArray(parsed.volumes)) volumes = parsed.volumes;
+            }
+          }
+        }
+      } catch (e) {
+        console.error("CIM disk info fallback error:", e);
+      }
+    }
+
+    // Diskpart fallback if WMIC and PowerShell CIM return nothing (e.g., bare WinPE)
     if (disks.length === 0) {
       try {
         const dpCmds = 'list disk\nlist volume\n';
-        const cwd = fs.existsSync(appPath) ? appPath : process.cwd();
-        const tempPath = path.join(cwd, `dp_tmp_${Date.now()}.txt`);
+        const tempDir = getTempPath();
+        if (!fs.existsSync(tempDir)) fs.mkdirSync(tempDir, { recursive: true });
+        const tempPath = path.join(tempDir, `dp_tmp_${Date.now()}.txt`);
         fs.writeFileSync(tempPath, dpCmds, 'utf8');
         const dpRaw = await runCmd(`diskpart /s "${tempPath}"`);
         try { fs.unlinkSync(tempPath); } catch(e){}
@@ -672,26 +798,26 @@ ipcMain.handle('get-native-disk-info', async () => {
         let currentSection = '';
         const lines = dpRaw.split(/\r?\n/).map(l => l.trim());
         for (const line of lines) {
-          if (line.includes('Disk ###')) { currentSection = 'disk'; continue; }
-          if (line.includes('Volume ###')) { currentSection = 'volume'; continue; }
+          if (line.includes('Disk ###') || line.includes('디스크 ###')) { currentSection = 'disk'; continue; }
+          if (line.includes('Volume ###') || line.includes('볼륨 ###')) { currentSection = 'volume'; continue; }
           if (line.includes('---------')) continue;
           
           if (currentSection === 'disk') {
-            const m = line.match(/Disk (\d+)\s+([A-Za-z0-9 ]+?)\s+([\d.]+)\s+(GB|MB|TB|KB)/);
+            const m = line.match(/(?:Disk|디스크)\s+(\d+)\s+([A-Za-z0-9가-힣 ]+?)\s+([\d.]+)\s+(GB|MB|TB|KB)/i);
             if (m) {
               const sizeNum = parseFloat(m[3]);
-              const unit = m[4];
+              const unit = m[4].toUpperCase();
               const sizeBytes = sizeNum * (unit === 'GB' ? 1024**3 : unit === 'MB' ? 1024**2 : unit === 'TB' ? 1024**4 : 1024);
               disks.push({ Number: parseInt(m[1]), FriendlyName: m[2].trim() || 'Disk', OperationalStatus: 'Online', Size: sizeBytes, PartitionStyle: line.endsWith('*') ? 'GPT' : 'MBR' });
             }
           } else if (currentSection === 'volume') {
-            const m = line.match(/Volume (\d+)\s+([A-Z])?\s+([A-Za-z0-9 ]+?)?\s+(NTFS|FAT32|exFAT|CDFS|UDF)?\s+(Partition|Removable|DVD-ROM)?\s+([\d.]+)\s+(GB|MB|TB|KB)?/);
+            const m = line.match(/(?:Volume|볼륨)\s+(\d+)\s+([A-Z])?\s+([A-Za-z0-9가-힣 ]+?)?\s+(NTFS|FAT32|exFAT|CDFS|UDF)?\s+(Partition|Removable|DVD-ROM|파티션|이동식)?\s+([\d.]+)\s+(GB|MB|TB|KB)?/i);
             if (m) {
               const dl = m[2] || '';
               const label = (m[3] || '').trim();
               const fsSys = m[4] || '';
               const sizeNum = parseFloat(m[6]) || 0;
-              const unit = m[7] || 'MB';
+              const unit = (m[7] || 'MB').toUpperCase();
               const sizeBytes = sizeNum * (unit === 'GB' ? 1024**3 : unit === 'MB' ? 1024**2 : unit === 'TB' ? 1024**4 : 1024);
               volumes.push({ DriveLetter: dl, FileSystemLabel: label, FileSystem: fsSys, Size: sizeBytes, SizeRemaining: 0 });
             }
@@ -836,6 +962,28 @@ ipcMain.handle('run-powershell', async (event, command) => {
 });
 
 const activeLongPsJobs = new Map();
+const activeSyncPsJobs = new Set();
+let activePowerSaveBlockerId = null;
+
+ipcMain.handle('set-power-save-blocker', (_event, options = {}) => {
+  try {
+    const enabled = Boolean(options && typeof options === 'object' && options.enabled);
+    if (enabled) {
+      if (activePowerSaveBlockerId !== null && powerSaveBlocker.isStarted(activePowerSaveBlockerId)) {
+        return { success: true, active: true };
+      }
+      activePowerSaveBlockerId = powerSaveBlocker.start('prevent-app-suspension');
+      return { success: true, active: true };
+    }
+    if (activePowerSaveBlockerId !== null && powerSaveBlocker.isStarted(activePowerSaveBlockerId)) {
+      powerSaveBlocker.stop(activePowerSaveBlockerId);
+    }
+    activePowerSaveBlockerId = null;
+    return { success: true, active: false };
+  } catch (err) {
+    return { success: false, active: false, error: err && err.message ? err.message : String(err) };
+  }
+});
 
 function killProcessTree(pid) {
   return new Promise((resolve) => {
@@ -1170,8 +1318,8 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
         $policyPath = "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU";
         if (!(Test-Path $regPath)) { New-Item -Path $regPath -Force | Out-Null };
         Set-ItemProperty -Path $regPath -Name "PauseUpdatesExpiryTime" -Value "${targetDate}" -Type String;
-        Set-ItemProperty -Path $regPath -Name "PauseFeatureUpdatesExpiryTime" -Value "${targetDate}" -Type String;
-        Set-ItemProperty -Path $regPath -Name "PauseQualityUpdatesExpiryTime" -Value "${targetDate}" -Type String;
+        Set-ItemProperty -Path $regPath -Name "PauseFeatureUpdatesEndTime" -Value "${targetDate}" -Type String;
+        Set-ItemProperty -Path $regPath -Name "PauseQualityUpdatesEndTime" -Value "${targetDate}" -Type String;
         Set-ItemProperty -Path $regPath -Name "PauseUpdatesStartTime" -Value "${startDate}" -Type String;
         Set-ItemProperty -Path $regPath -Name "PauseFeatureUpdatesStartTime" -Value "${startDate}" -Type String;
         Set-ItemProperty -Path $regPath -Name "PauseQualityUpdatesStartTime" -Value "${startDate}" -Type String;
@@ -1185,7 +1333,7 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
       command = `
         $regPath = "HKLM:\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings";
         $policyPath = "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU";
-        if (Test-Path $regPath) { "PauseUpdatesExpiryTime", "PauseFeatureUpdatesExpiryTime", "PauseQualityUpdatesExpiryTime", "PauseUpdatesStartTime", "PauseFeatureUpdatesStartTime", "PauseQualityUpdatesStartTime" | ForEach-Object { if (Get-ItemProperty $regPath -Name $_ -ErrorAction SilentlyContinue) { Remove-ItemProperty -Path $regPath -Name $_ -Force -ErrorAction SilentlyContinue } } };
+        if (Test-Path $regPath) { "PauseUpdatesExpiryTime", "PauseFeatureUpdatesEndTime", "PauseQualityUpdatesEndTime", "PauseFeatureUpdatesExpiryTime", "PauseQualityUpdatesExpiryTime", "PauseUpdatesStartTime", "PauseFeatureUpdatesStartTime", "PauseQualityUpdatesStartTime" | ForEach-Object { if (Get-ItemProperty $regPath -Name $_ -ErrorAction SilentlyContinue) { Remove-ItemProperty -Path $regPath -Name $_ -Force -ErrorAction SilentlyContinue } } };
         if (Test-Path $policyPath) { Remove-ItemProperty -Path $policyPath -Name "NoAutoUpdate" -ErrorAction SilentlyContinue };
       `.trim();
       break;
@@ -1198,8 +1346,8 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
         $hib = (Get-ItemProperty "HKLM:\\System\\CurrentControlSet\\Control\\Power" -ErrorAction SilentlyContinue).HibernateEnabled;
         $plansRaw = powercfg /list;
         $ultimateOn = [bool](@($plansRaw | Where-Object { ($_ -match "e9a42b02-d5df-448d-aa00-03f14749eb61" -or $_ -match "Ultimate Performance|최고의 성능") -and $_ -match "\\*" }).Count -gt 0);
-        $usbQuery = powercfg /q SCHEME_CURRENT SUB_USB 48951235-aec4-463d-a412-f1784f354c57;
-        $hwOn = [bool]($usbQuery -match "0x00000000");
+        $usbQuery = powercfg /q SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4760-a579-a420f5b70477;
+        $hwOn = [bool]($usbQuery | Select-String "(?:Current AC Power Setting Index|현재 AC 전원 설정 인덱스):\\s*0x0+\\s*$");
         $nicCheck = @(Get-NetAdapter -ErrorAction SilentlyContinue | Get-NetAdapterPowerManagement -ErrorAction SilentlyContinue | Where-Object { $_.AllowComputerToTurnOffDevice -eq $true });
         $nicOn = ($nicCheck.Count -eq 0);
         $wolProp = @(Get-NetAdapter -ErrorAction SilentlyContinue | Get-NetAdapterAdvancedProperty -DisplayName "Wake on Magic Packet" -ErrorAction SilentlyContinue | Where-Object { $_.DisplayValue -eq "Enabled" });
@@ -1215,13 +1363,13 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
         }
         $monitor = 0; $sleep = 0;
         try {
-          $mLine = powercfg /q SCHEME_CURRENT SUB_VIDEO VIDEOIDLE 2>$null | Select-String "0x([0-9a-fA-F]+)" | Select-Object -First 1;
+          $mLine = powercfg /q SCHEME_CURRENT 7516b95f-f776-4464-8c53-06167f40cc99 3c0bc021-c8a8-4e07-a973-6b14cbcb2b7e 2>$null | Select-String "(?:Current AC Power Setting Index|현재 AC 전원 설정 인덱스):\\s*0x([0-9a-fA-F]+)" | Select-Object -First 1;
           if ($mLine -and $mLine.Line -match "0x([0-9a-fA-F]+)") {
             $monitor = [math]::Round([Convert]::ToInt32($Matches[1], 16) / 60);
           }
         } catch {}
         try {
-          $sLine = powercfg /q SCHEME_CURRENT SUB_SLEEP SLEEPIDLE 2>$null | Select-String "0x([0-9a-fA-F]+)" | Select-Object -First 1;
+          $sLine = powercfg /q SCHEME_CURRENT 238c9fa8-0aad-41ed-83f4-97be242c8f20 29f6c1db-86da-48c5-9fdb-f2b67b1f44da 2>$null | Select-String "(?:Current AC Power Setting Index|현재 AC 전원 설정 인덱스):\\s*0x([0-9a-fA-F]+)" | Select-Object -First 1;
           if ($sLine -and $sLine.Line -match "0x([0-9a-fA-F]+)") {
             $sleep = [math]::Round([Convert]::ToInt32($Matches[1], 16) / 60);
           }
@@ -1289,10 +1437,10 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
     case 'set-hw-power-optimize': {
       const hwVal = safePayload.isOn ? 0 : 1;
       command = `
-        powercfg /SETACVALUEINDEX SCHEME_CURRENT SUB_USB 48951235-aec4-463d-a412-f1784f354c57 ${hwVal};
-        powercfg /SETDCVALUEINDEX SCHEME_CURRENT SUB_USB 48951235-aec4-463d-a412-f1784f354c57 ${hwVal};
-        powercfg /SETACVALUEINDEX SCHEME_CURRENT SUB_PCIEXPRESS ee12f906-d277-404b-b6da-e5fa1a576df5 ${hwVal};
-        powercfg /SETDCVALUEINDEX SCHEME_CURRENT SUB_PCIEXPRESS ee12f906-d277-404b-b6da-e5fa1a576df5 ${hwVal};
+        powercfg /SETACVALUEINDEX SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4760-a579-a420f5b70477 ${hwVal};
+        powercfg /SETDCVALUEINDEX SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4760-a579-a420f5b70477 ${hwVal};
+        powercfg /SETACVALUEINDEX SCHEME_CURRENT 501a4d13-42af-4448-9c0e-43459f3f08b9 ee12f906-d277-404b-b6da-e5fa1a576df5 ${hwVal};
+        powercfg /SETDCVALUEINDEX SCHEME_CURRENT 501a4d13-42af-4448-9c0e-43459f3f08b9 ee12f906-d277-404b-b6da-e5fa1a576df5 ${hwVal};
         powercfg /setactive SCHEME_CURRENT;
       `.trim();
       break;
@@ -1300,10 +1448,13 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
 
     case 'set-nic-power-optimize': {
       const nicVal = safePayload.isOn ? 0 : 1;
+      const nicPmCmd = safePayload.isOn
+        ? 'Disable-NetAdapterPowerManagement -Name "$($_.Name)" -ErrorAction SilentlyContinue'
+        : 'Enable-NetAdapterPowerManagement -Name "$($_.Name)" -ErrorAction SilentlyContinue';
       command = `
-        powercfg /SETACVALUEINDEX SCHEME_CURRENT SUB_PCIEXPRESS ee3b2fe0-9e8c-45ae-996a-4648b71d8033 ${nicVal};
-        powercfg /SETDCVALUEINDEX SCHEME_CURRENT SUB_PCIEXPRESS ee3b2fe0-9e8c-45ae-996a-4648b71d8033 ${nicVal};
-        @(Get-NetAdapter) | ForEach-Object { try { Disable-NetAdapterPowerManagement -Name "$($_.Name)" -ErrorAction SilentlyContinue } catch {} };
+        powercfg /SETACVALUEINDEX SCHEME_CURRENT 501a4d13-42af-4448-9c0e-43459f3f08b9 ee12f906-d277-404b-b6da-e5fa1a576df5 ${nicVal};
+        powercfg /SETDCVALUEINDEX SCHEME_CURRENT 501a4d13-42af-4448-9c0e-43459f3f08b9 ee12f906-d277-404b-b6da-e5fa1a576df5 ${nicVal};
+        @(Get-NetAdapter) | ForEach-Object { try { ${nicPmCmd} } catch {} };
         powercfg /setactive SCHEME_CURRENT;
       `.trim();
       break;
@@ -1452,7 +1603,7 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
       command = `$dupOut = powercfg -duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61; $p = $null; if ($dupOut -match "([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})") { $p = $Matches[1] }; if (-not $p) { $m = powercfg /list | Select-String "([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}).*(Ultimate Performance|최고의 성능)" | Select-Object -First 1; if ($m) { $p = $m.Matches[0].Groups[1].Value } }; if ($p) { powercfg /setactive $p }; powercfg /SETACVALUEINDEX SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 100; powercfg /SETACVALUEINDEX SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMAX 100; powercfg /setactive SCHEME_CURRENT`;
       break;
     case 'gaming-mode-apply-hw':
-      command = `powercfg /SETACVALUEINDEX SCHEME_CURRENT SUB_USB 48951235-aec4-463d-a412-f1784f354c57 0; powercfg /SETACVALUEINDEX SCHEME_CURRENT SUB_PCIEXPRESS ee12f906-d277-404b-b6da-e5fa1a576df5 0; powercfg /setactive SCHEME_CURRENT`;
+      command = `powercfg /SETACVALUEINDEX SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4760-a579-a420f5b70477 0; powercfg /SETACVALUEINDEX SCHEME_CURRENT 501a4d13-42af-4448-9c0e-43459f3f08b9 ee12f906-d277-404b-b6da-e5fa1a576df5 0; powercfg /setactive SCHEME_CURRENT`;
       break;
     case 'gaming-mode-apply-services': {
       const svcArr = toPsArr(safePayload.services);
@@ -1466,7 +1617,7 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
       command = `reg add "HKCU\\Control Panel\\Desktop" /v MenuShowDelay /t REG_SZ /d 0 /f; reg add "HKCU\\Control Panel\\Desktop\\WindowMetrics" /v MinAnimate /t REG_SZ /d 0 /f; reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize" /v EnableTransparency /t REG_DWORD /d 0 /f; reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Search" /v SearchboxTaskbarMode /t REG_DWORD /d 0 /f`;
       break;
     case 'gaming-mode-restore-power':
-      command = `powercfg /setactive 381b4222-f694-41f0-9685-ff5bb260df2e; powercfg /SETACVALUEINDEX SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 5; powercfg /SETACVALUEINDEX SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMAX 100`;
+      command = `powercfg /setactive 381b4222-f694-41f0-9685-ff5bb260df2e; powercfg /SETACVALUEINDEX SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 5; powercfg /SETACVALUEINDEX SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMAX 100; powercfg /setactive SCHEME_CURRENT`;
       break;
     case 'gaming-mode-restore-services': {
       const targetServices = Array.isArray(safePayload.services) ? safePayload.services : [];
@@ -1547,6 +1698,8 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
             }
           }
         } finally {
+          [gc]::Collect()
+          [gc]::WaitForPendingFinalizers()
           & reg.exe unload HKLM\\OFFLINE_SAM 2>&1 | Out-Null
         }
       `.trim();
@@ -1625,10 +1778,12 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
               & reg.exe delete "HKLM\\OFFLINE_SOFTWARE\\Microsoft\\IdentityCRL" /f 2>&1 | Out-Null
             }
             if ($sysLoaded) {
-              & reg.exe delete "HKLM\\OFFLINE_SYSTEM\\ControlSet001\\Control\\Lsa\\LimitBlankPasswordUse" /f 2>&1 | Out-Null
+              & reg.exe delete "HKLM\\OFFLINE_SYSTEM\\ControlSet001\\Control\\Lsa" /v LimitBlankPasswordUse /f 2>&1 | Out-Null
             }
             Write-Output "Offline Identity Database Cleaned."
           } finally {
+            [gc]::Collect()
+            [gc]::WaitForPendingFinalizers()
             if ($swLoaded) { & reg.exe unload HKLM\\OFFLINE_SOFTWARE 2>&1 | Out-Null }
             if ($sysLoaded) { & reg.exe unload HKLM\\OFFLINE_SYSTEM 2>&1 | Out-Null }
           }
@@ -1636,7 +1791,7 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
       } else {
         command = `
           $registryPaths = @(
-            "HKU:\\.DEFAULT\\Software\\Microsoft\\IdentityCRL", 
+            "Registry::HKEY_USERS\\.DEFAULT\\Software\\Microsoft\\IdentityCRL",
             "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Authentication\\OnlineID",
             "HKLM:\\SOFTWARE\\IdentityCRL"
           );
@@ -1661,6 +1816,8 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
             & reg.exe add "HKLM\\OFFLINE_SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Authentication\\LogonUI\\UserTile" /v EnumerateLocalUsers /t REG_DWORD /d 1 /f | Out-Null
             Write-Output "Offline logon tile policy repaired."
           } finally {
+            [gc]::Collect()
+            [gc]::WaitForPendingFinalizers()
             & reg.exe unload HKLM\\OFFLINE_SOFTWARE 2>&1 | Out-Null
           }
         `.trim();
@@ -1690,6 +1847,8 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
           }
           Write-Output "Account repair completed."
         } finally {
+          [gc]::Collect()
+          [gc]::WaitForPendingFinalizers()
           & reg.exe unload HKLM\\OFFLINE_SAM 2>&1 | Out-Null
         }
       `.trim();
@@ -1708,11 +1867,13 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
         Write-Host "PHASE 1: Forcefully terminating all ghost network sessions..." -ForegroundColor Cyan;
         net use * /delete /y 2>$null;
         Write-Host "PHASE 2: Purging Windows Credential Manager (Network Server Cache)..." -ForegroundColor Cyan;
-        $creds = cmdkey /list | Select-String "Target: ";
-        foreach($c in $creds) {
-            $target = $c.ToString().Split(":")[1].Trim();
-            if ($target) { cmdkey /delete:$target | Out-Null };
-        }
+        cmdkey /list | ForEach-Object {
+            if ($_ -match "(?i)(?:Target|대상):\\s*(.+)$") {
+                $target = $matches[1].Trim();
+                if ($target -match "(?i)^(?:[^\\s:]+:)?target=(.+)$") { $target = $matches[1].Trim() };
+                if ($target) { & cmdkey.exe "/delete:$target" | Out-Null };
+            }
+        };
         Write-Host "PHASE 3: Enforcing Standard NTLMv2 Authentication Compatibility..." -ForegroundColor Cyan;
         reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa" /v LmCompatibilityLevel /t REG_DWORD /d 3 /f;
         Write-Host "PHASE 4: Re-initializing Workstation session engine..." -ForegroundColor Cyan;
@@ -1753,7 +1914,7 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
       break;
     case 'sharing-firewall-deep-fix':
       command = `
-        netsh advfirewall firewall set rule group="File and Printer Sharing" new enable=Yes;
+        netsh advfirewall firewall set rule group="@FirewallAPI.dll,-28502" new enable=Yes;
         netsh advfirewall firewall add rule name="AHBIYOUT_SMB_445_IN" dir=in action=allow protocol=TCP localport=445;
         netsh advfirewall firewall add rule name="AHBIYOUT_NetBIOS_137_IN" dir=in action=allow protocol=UDP localport=137;
         netsh advfirewall firewall add rule name="AHBIYOUT_NetBIOS_138_IN" dir=in action=allow protocol=UDP localport=138;
@@ -1762,7 +1923,7 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
       `.trim();
       break;
     case 'sharing-change-workgroup':
-      command = `Rename-Computer -Workgroup "${escPs(safePayload.safeName)}"`;
+      command = `Invoke-CimMethod -InputObject (Get-CimInstance Win32_ComputerSystem) -MethodName JoinDomainOrWorkgroup -Arguments @{ Name = "${escPs(safePayload.safeName)}" }`;
       break;
     case 'sharing-set-static-ip': {
       const ipData = safePayload.data && typeof safePayload.data === 'object' ? safePayload.data : {};
@@ -1798,7 +1959,7 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
       break;
     case 'sharing-virtual-adapter-fix':
       command = `
-        $physical = Get-NetAdapter | Where-Object { $_.PhysicalMediaType -ne "Native 802.11" -and $_.PhysicalMediaType -ne "802.3" -and $_.Status -eq "Up" };
+        $physical = Get-NetAdapter | Where-Object { ($_.PhysicalMediaType -eq "Native 802.11" -or $_.PhysicalMediaType -eq "802.3") -and -not $_.Virtual -and $_.Status -eq "Up" };
         foreach($a in $physical) { Set-NetIPInterface -InterfaceAlias $a.Name -InterfaceMetric 10 -ErrorAction SilentlyContinue; }
         $virtual = Get-NetAdapter | Where-Object { $_.InterfaceDescription -match "VPN|VMware|Virtual|Hyper-V" };
         foreach($v in $virtual) { Set-NetIPInterface -InterfaceAlias $v.Name -InterfaceMetric 100 -ErrorAction SilentlyContinue; }
@@ -1820,7 +1981,7 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
           command = `reg add "HKLM\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Parameters" /v NoPathDisclosure /t REG_DWORD /d ${safePayload.newState ? 1 : 0} /f`;
           break;
         case 'passwordSharing':
-          command = `reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa" /v everyoneincludesanonymous /t REG_DWORD /d ${safePayload.newState ? 1 : 0} /f`;
+          command = `reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa" /v everyoneincludesanonymous /t REG_DWORD /d ${safePayload.newState ? 0 : 1} /f`;
           break;
         case 'smb1':
           command = safePayload.newState ? `Enable-WindowsOptionalFeature -Online -FeatureName "SMB1Protocol" -NoRestart` : `Disable-WindowsOptionalFeature -Online -FeatureName "SMB1Protocol" -NoRestart`;
@@ -1898,16 +2059,16 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
       const deepRepairCommands = [
         'netsh winsock reset; netsh int ip reset; Write-Output "Network Stack Reset Complete"',
         'ipconfig /flushdns; arp -d *; Write-Output "DNS & ARP Cache Purged"',
-        'cmdkey /list | Select-String "Target: " | ForEach-Object { $t = ($_.ToString() -replace "Target: ","").Trim(); if ($t) { cmdkey /delete:$t } }; Write-Output "Network Credentials Cleared"',
+        'cmdkey /list | ForEach-Object { if ($_ -match "(?i)(?:Target|대상):\\s*(.+)$") { $t = $matches[1].Trim(); if ($t -match "(?i)^(?:[^\\s:]+:)?target=(.+)$") { $t = $matches[1].Trim() }; if ($t) { & cmdkey.exe "/delete:$t" } } }; Write-Output "Network Credentials Cleared"',
         'Get-Service fdPHost, FDResPub, SSDPSrv, upnphost | ForEach-Object { Set-Service -Name $_.Name -StartupType Automatic; Start-Service -Name $_.Name -ErrorAction SilentlyContinue }; Write-Output "Discovery Services Re-registered"',
-        'netsh advfirewall firewall set rule group="File and Printer Sharing" new enable=Yes; netsh advfirewall firewall add rule name="AHBIYOUT_SMB_445" dir=in action=allow protocol=TCP localport=445; Write-Output "Sharing Ports Force Opened"'
+        'netsh advfirewall firewall set rule group="@FirewallAPI.dll,-28502" new enable=Yes; netsh advfirewall firewall add rule name="AHBIYOUT_SMB_445" dir=in action=allow protocol=TCP localport=445; Write-Output "Sharing Ports Force Opened"'
       ];
 
       const hardeningCommands = [
         'Get-SmbShare | Where-Object { $_.Type -eq 0 } | Remove-SmbShare -Force; Write-Output "All User Shares Removed"',
         'net user guest /active:no; reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa" /v everyoneincludesanonymous /t REG_DWORD /d 0 /f; Write-Output "Guest & Anonymous Access Blocked"',
         'Disable-WindowsOptionalFeature -Online -FeatureName "SMB1Protocol" -NoRestart; Write-Output "SMB 1.0 Removed"',
-        'netsh advfirewall firewall set rule group="File and Printer Sharing" new enable=No; Write-Output "Sharing Firewall Rules Closed"',
+        'netsh advfirewall firewall set rule group="@FirewallAPI.dll,-28502" new enable=No; Write-Output "Sharing Firewall Rules Closed"',
         'Stop-Service -Name LanmanServer, fdPHost, FDResPub -Force -ErrorAction SilentlyContinue; Set-Service -Name LanmanServer, fdPHost, FDResPub -StartupType Disabled; Write-Output "Sharing Services Disabled"'
       ];
 
@@ -2034,7 +2195,7 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
 
         # 4. PowerShell Set-ItemProperty
         try {
-          Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion" -Name "InstallDate" -Value [int]$unix -Type DWord -Force -ErrorAction SilentlyContinue
+          Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion" -Name "InstallDate" -Value ([int]$unix) -Type DWord -Force -ErrorAction SilentlyContinue
           Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion" -Name "InstallTime" -Value $fileTime -Type QWord -Force -ErrorAction SilentlyContinue
         } catch {}
 
@@ -3345,13 +3506,17 @@ ${command}
         '-File', tmpFile
       ], {
         cwd: fs.existsSync(appPath) ? appPath : process.cwd(),
+        windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe']
       });
     } catch (spawnErr) {
+      try { if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile); } catch {}
       resolve({ success: false, error: `Spawn failed: ${spawnErr.message}` });
       return;
     }
 
+    const syncJob = { ps, tmpFile };
+    activeSyncPsJobs.add(syncJob);
     const stdoutChunks = [];
     const stderrChunks = [];
 
@@ -3359,6 +3524,7 @@ ${command}
     ps.stderr.on('data', (data) => { stderrChunks.push(data); });
 
     const cleanup = () => {
+      activeSyncPsJobs.delete(syncJob);
       try {
         if (fs.existsSync(tmpFile)) {
           fs.unlinkSync(tmpFile);

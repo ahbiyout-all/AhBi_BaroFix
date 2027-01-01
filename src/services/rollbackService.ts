@@ -51,7 +51,7 @@ export interface RollbackExecutionResult {
 
 const VALID_REG_PATH_REGEX = /^[A-Za-z]:\\[^<>|"?*\r\n]+\.reg$/i;
 const VALID_REG_KEY_REGEX = /^HK(?:LM|CU|CR|U|CC)\\[^<>|"?*\r\n]+$/i;
-const VALID_SERVICE_NAME_REGEX = /^[A-Za-z0-9_.\-]{1,80}$/;
+const VALID_SERVICE_NAME_REGEX = /^[A-Za-z0-9][A-Za-z0-9_.\-]{0,79}$/;
 
 const FIX_SERVICE_MAP: Record<string, string[]> = {
   fixWindowsUpdate: ['wuauserv', 'bits', 'cryptsvc', 'msiserver'],

@@ -3,10 +3,14 @@ import {
   WizardIssueRecord,
   WizardFeedMeta,
   WizardSyncDelta,
+  WizardSyncHistoryEntry,
   KnowledgeSyncStatus,
   KnowledgeSourceMode,
   BUILTIN_WIZARD_SEED_ISSUES,
   loadCachedWizardKnowledge,
+  loadWizardSyncHistory,
+  appendWizardSyncHistory,
+  clearWizardSyncHistory,
   isKnowledgeCacheFresh,
   isBrowserOnline,
   isLikelyConnectivityError,
@@ -30,9 +34,12 @@ interface KnowledgeState {
   nextRetryAt: string | null;
   lastSyncDelta: WizardSyncDelta | null;
   lastSyncOrigin: KnowledgeSyncOrigin | null;
+  lastSyncAttemptId: string | null;
+  syncHistory: WizardSyncHistoryEntry[];
   initializeKnowledge: () => Promise<void>;
   syncKnowledge: (force?: boolean, origin?: KnowledgeSyncOrigin) => Promise<boolean>;
   retryPendingSync: (reason?: string) => Promise<boolean>;
+  clearSyncHistory: () => void;
 }
 
 const DEFERRED_RETRY_DELAYS_MS = [
@@ -170,6 +177,12 @@ export const useKnowledgeStore = create<KnowledgeState>((set, get) => {
     nextRetryAt: null,
     lastSyncDelta: null,
     lastSyncOrigin: null,
+    lastSyncAttemptId: null,
+    syncHistory: [],
+
+    clearSyncHistory: () => {
+      set({ syncHistory: clearWizardSyncHistory() });
+    },
 
     initializeKnowledge: async () => {
       attachNetworkRecoveryListeners();
@@ -189,6 +202,7 @@ export const useKnowledgeStore = create<KnowledgeState>((set, get) => {
       }
 
       const cached = loadCachedWizardKnowledge();
+      const persistedHistory = loadWizardSyncHistory();
       const cacheFresh = Boolean(cached && isKnowledgeCacheFresh(cached.lastSyncedAt));
 
       if (cached && cached.issues.length > 0) {
@@ -200,6 +214,7 @@ export const useKnowledgeStore = create<KnowledgeState>((set, get) => {
           status: cacheFresh ? 'synced' : 'offline_cache',
           pendingDeferredSync: !cacheFresh,
           deferredReason: !cacheFresh && !isBrowserOnline() ? 'offline' : null,
+          syncHistory: persistedHistory,
           hasInitialized: true
         });
       } else {
@@ -209,6 +224,7 @@ export const useKnowledgeStore = create<KnowledgeState>((set, get) => {
           status: 'offline_cache',
           pendingDeferredSync: true,
           deferredReason: !isBrowserOnline() ? 'offline' : null,
+          syncHistory: persistedHistory,
           hasInitialized: true
         });
       }
@@ -252,6 +268,18 @@ export const useKnowledgeStore = create<KnowledgeState>((set, get) => {
         try {
           const previousIssues = get().issues;
           const result = await fetchRemoteWizardKnowledge(previousIssues);
+          const attemptId = `wsync-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+          const nextHistory = appendWizardSyncHistory({
+            id: attemptId,
+            syncedAt: result.syncedAt,
+            origin: effectiveOrigin,
+            status: 'success',
+            mirrorUsed: result.delta.mirrorUsed,
+            totalIssues: result.issues.length,
+            addedCount: result.delta.added,
+            updatedCount: result.delta.updated,
+            feedCollectedAt: result.feedMeta?.lastCollectedAt
+          });
           set({
             issues: result.issues,
             feedMeta: result.feedMeta,
@@ -265,7 +293,9 @@ export const useKnowledgeStore = create<KnowledgeState>((set, get) => {
             retryCount: 0,
             nextRetryAt: null,
             lastSyncDelta: result.delta,
-            lastSyncOrigin: effectiveOrigin
+            lastSyncOrigin: effectiveOrigin,
+            lastSyncAttemptId: attemptId,
+            syncHistory: nextHistory
           });
           return true;
         } catch (err) {
@@ -275,6 +305,18 @@ export const useKnowledgeStore = create<KnowledgeState>((set, get) => {
           const deferredReason: Exclude<KnowledgeDeferredReason, null> = offlineNow ? 'offline' : 'network';
           const nextRetryCount = Math.min(get().retryCount + 1, DEFERRED_RETRY_DELAYS_MS.length);
           const cached = loadCachedWizardKnowledge();
+          const attemptId = `wsync-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+          const nextHistory = appendWizardSyncHistory({
+            id: attemptId,
+            syncedAt: new Date().toISOString(),
+            origin: effectiveOrigin,
+            status: 'error',
+            mirrorUsed: null,
+            totalIssues: cached?.issues.length ?? BUILTIN_WIZARD_SEED_ISSUES.length,
+            addedCount: 0,
+            updatedCount: 0,
+            errorMessage: msg
+          });
 
           if (cached && cached.issues.length > 0) {
             set({
@@ -287,7 +329,10 @@ export const useKnowledgeStore = create<KnowledgeState>((set, get) => {
               hasInitialized: true,
               pendingDeferredSync: true,
               deferredReason,
-              retryCount: nextRetryCount
+              retryCount: nextRetryCount,
+              lastSyncOrigin: effectiveOrigin,
+              lastSyncAttemptId: attemptId,
+              syncHistory: nextHistory
             });
           } else {
             set({
@@ -298,7 +343,10 @@ export const useKnowledgeStore = create<KnowledgeState>((set, get) => {
               hasInitialized: true,
               pendingDeferredSync: true,
               deferredReason,
-              retryCount: nextRetryCount
+              retryCount: nextRetryCount,
+              lastSyncOrigin: effectiveOrigin,
+              lastSyncAttemptId: attemptId,
+              syncHistory: nextHistory
             });
           }
 

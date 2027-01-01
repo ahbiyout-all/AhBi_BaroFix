@@ -771,6 +771,16 @@ async fn run_long_ps_start(
         if let Ok(mut map) = active_long_ps_pids().lock() {
             map.insert(safe_job_id.clone(), pid);
         }
+        let cancelled_early = cancelled_long_ps_jobs()
+            .lock()
+            .map(|set| set.contains(&safe_job_id))
+            .unwrap_or(false);
+        if cancelled_early {
+            let _ = Command::new("taskkill")
+                .creation_flags(CREATE_NO_WINDOW)
+                .args(&["/PID", &pid.to_string(), "/T", "/F"])
+                .status();
+        }
 
         fn stream_child_pipe<R: std::io::Read>(
             mut reader: R,
@@ -955,12 +965,36 @@ async fn run_long_ps_cancel(job_id: String) -> CommandResult {
     }
 }
 
+#[command]
+fn set_power_save_blocker(enabled: bool) -> bool {
+    #[cfg(windows)]
+    {
+        extern "system" {
+            fn SetThreadExecutionState(es_flags: u32) -> u32;
+        }
+        const ES_CONTINUOUS: u32 = 0x8000_0000;
+        const ES_SYSTEM_REQUIRED: u32 = 0x0000_0001;
+        let flags = if enabled {
+            ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+        } else {
+            ES_CONTINUOUS
+        };
+        let prev = unsafe { SetThreadExecutionState(flags) };
+        return enabled && prev != 0;
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = enabled;
+        false
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_log::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![run_powershell, run_long_ps_start, run_long_ps_cancel, run_cmd, run_cpp_sidecar, get_path, save_file, check_is_admin, restart_as_admin, quit_app, open_external_url])
+        .invoke_handler(tauri::generate_handler![run_powershell, run_long_ps_start, run_long_ps_cancel, run_cmd, run_cpp_sidecar, get_path, save_file, check_is_admin, restart_as_admin, quit_app, open_external_url, set_power_save_blocker])
         .setup(|app| {
             let args: Vec<String> = std::env::args().collect();
             let mut tab = "extra";
@@ -1043,6 +1077,21 @@ pub fn run() {
             let _window = win_builder.build()?;
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_app_handle, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                let pids: Vec<u32> = active_long_ps_pids()
+                    .lock()
+                    .map(|mut map| map.drain().map(|(_, pid)| pid).collect())
+                    .unwrap_or_default();
+                for pid in pids {
+                    let _ = Command::new("taskkill")
+                        .creation_flags(CREATE_NO_WINDOW)
+                        .args(&["/PID", &pid.to_string(), "/T", "/F"])
+                        .status();
+                }
+                let _ = set_power_save_blocker(false);
+            }
+        });
 }

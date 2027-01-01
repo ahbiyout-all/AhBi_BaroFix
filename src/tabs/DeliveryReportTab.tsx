@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from 'react';
+import { BUILTIN_CUSTOMER_REMARK_PRESETS } from '@/services/repairComparisonSummary';
+import { copyTextWithFallback } from '@/utils/clipboard';
 import {
   CheckCircle2,
   ClipboardCheck,
@@ -1053,57 +1055,31 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
 
   const handleCopySummary = async () => {
     const txt = formatDeliverySummaryText(buildCurrentPayload(), isKo);
-    try {
-      await navigator.clipboard.writeText(txt);
+    const ok = await copyTextWithFallback(txt);
+    if (ok) {
       flashNotice('ok', isKo ? '고객 전달용 요약을 클립보드에 복사했습니다.' : 'Summary copied.');
-    } catch {
+    } else {
       flashNotice('err', isKo ? '클립보드 복사에 실패했습니다.' : 'Clipboard copy failed.');
     }
   };
 
   const handlePrintCertificate = () => {
     const html = formatDeliveryCertificateHtml(buildCurrentPayload(), isKo);
-    if (typeof document === 'undefined') {
+    const printed = printHtmlViaHiddenIframe(html);
+    if (!printed) {
       handleExportHtml();
       return;
     }
-    try {
-      const iframe = document.createElement('iframe');
-      iframe.setAttribute('aria-hidden', 'true');
-      iframe.style.position = 'fixed';
-      iframe.style.right = '0';
-      iframe.style.bottom = '0';
-      iframe.style.width = '0';
-      iframe.style.height = '0';
-      iframe.style.border = '0';
-      iframe.srcdoc = html;
-      const cleanup = () => {
-        window.setTimeout(() => iframe.remove(), 1200);
-      };
-      iframe.onload = () => {
-        try {
-          iframe.contentWindow?.focus();
-          iframe.contentWindow?.print();
-          cleanup();
-        } catch {
-          cleanup();
-          handleExportHtml();
-        }
-      };
-      document.body.appendChild(iframe);
-      // Automatically keep an audit copy in local history when printing
-      saveDeliveryRecord({
-        shop,
-        order,
-        specs,
-        storageDevices: sortedStorageDevices,
-        checklist,
-        linkedScan
-      });
-      setHistory(listDeliveryHistory());
-    } catch {
-      handleExportHtml();
-    }
+    // Automatically keep an audit copy in local history when printing
+    saveDeliveryRecord({
+      shop,
+      order,
+      specs,
+      storageDevices: sortedStorageDevices,
+      checklist,
+      linkedScan
+    });
+    setHistory(listDeliveryHistory());
   };
 
   const handleOpenPreview = () => {
@@ -1986,6 +1962,32 @@ const DeliveryReportTab: React.FC<DeliveryReportTabProps> = ({
               }
               onChange={(e) => setOrder({ ...order, remarks: e.target.value })}
             />
+
+            <div className="flex flex-wrap items-center gap-1.5" data-testid="delivery-customer-remark-presets">
+              <span className={`text-[10.5px] font-semibold ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+                {isKo ? '추천 안내:' : 'Presets:'}
+              </span>
+              {BUILTIN_CUSTOMER_REMARK_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  data-testid={`delivery-remark-preset-${preset.id}`}
+                  onClick={() => {
+                    const snippet = isKo ? preset.textKo : preset.textEn;
+                    const current = (order.remarks || '').trim();
+                    if (current.includes(snippet)) return;
+                    setOrder({ ...order, remarks: current ? `${current}\n${snippet}` : snippet });
+                  }}
+                  className={`px-2 py-0.5 rounded-md border text-[10.5px] font-semibold cursor-pointer transition-colors ${
+                    isLight
+                      ? 'bg-emerald-50/70 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                      : 'bg-emerald-950/35 border-emerald-500/30 text-emerald-200 hover:bg-emerald-900/45'
+                  }`}
+                >
+                  + {isKo ? preset.labelKo : preset.labelEn}
+                </button>
+              ))}
+            </div>
 
             {textTemplates.some((t) => t.kind === 'remarks') && (
               <div className="flex flex-wrap items-center gap-1">

@@ -9,6 +9,7 @@ import {
   getRuntimeScanContext
 } from '@/services/windowsAutoScanner';
 import type { ScanProfile } from '@/services/scanIntelligence';
+import { useAppStore } from '@/store/useAppStore';
 
 interface DiagnosticScopeConfigSectionProps {
   isLight: boolean;
@@ -65,7 +66,8 @@ export const DiagnosticScopeConfigSection: React.FC<DiagnosticScopeConfigSection
   onToggleScopeDomainDetails,
   onToggleAllScopeProbes
 }) => {
-  const runtimeCtx = getRuntimeScanContext();
+  const targetDrive = useAppStore((state) => state.targetDrive);
+  const runtimeCtx = getRuntimeScanContext(targetDrive);
   const heavyImpact = estimateHeavyCheckTimeImpact(
     selectedDomains,
     runtimeCtx.isLive,

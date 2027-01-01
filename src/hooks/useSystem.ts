@@ -74,9 +74,9 @@ export const useSystem = (lang: 'KO' | 'EN') => {
       const logPath = escapePsString(PathManager.getConfig().logs);
       const safeFilename = escapePsString(filename);
       const cmd = `
-        $path = '${logPath}'
+        $path = "${logPath}"
         if (!(Test-Path $path)) { New-Item -ItemType Directory -Path $path -Force | Out-Null }
-        $filePath = Join-Path $path '${safeFilename}'
+        $filePath = Join-Path $path "${safeFilename}"
         if (Test-Path $filePath) {
           [System.IO.File]::ReadAllText($filePath, [System.Text.Encoding]::UTF8)
         }
@@ -113,7 +113,7 @@ export const useSystem = (lang: 'KO' | 'EN') => {
     try {
       const logPath = escapePsString(PathManager.getConfig().logs);
       const cmd = `
-        $path = '${logPath}'
+        $path = "${logPath}"
         if (Test-Path $path) {
           Get-ChildItem -Path $path -Filter "AhBiYout_Log_*.txt" | Sort-Object LastWriteTime -Descending | ForEach-Object { $_.Name }
         }
@@ -137,7 +137,7 @@ export const useSystem = (lang: 'KO' | 'EN') => {
       const logPath = escapePsString(PathManager.getConfig().logs);
       const safeFilename = escapePsString(filename);
       const cmd = `
-        $filePath = Join-Path '${logPath}' '${safeFilename}'
+        $filePath = Join-Path "${logPath}" "${safeFilename}"
         if (Test-Path $filePath) {
           [System.IO.File]::ReadAllText($filePath, [System.Text.Encoding]::UTF8)
         }
@@ -188,8 +188,14 @@ export const useSystem = (lang: 'KO' | 'EN') => {
     }
 
     // 2. If initial creation failed (e.g. disabled or VSS locked), run deep reset & auto-enable
+    const rawBootDrive = useAppStore.getState().bootDrive || 'C';
+    const bootLetter = String(rawBootDrive).replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 1) || 'C';
+    const bootDriveRoot = `${bootLetter}:\\`;
     if (!silent) addLog(lang === 'KO' ? "[시스템 보호] 보호 활성화 및 VSS 섀도 스토리지 재구성 중..." : "[SYSTEM] Auto-enabling protection and reallocating VSS storage...", 'info');
-    await systemApi.nativeSysRestore.resetAndEnableProtection('C:\\');
+    const resetRes = await systemApi.nativeSysRestore.resetAndEnableProtection(bootDriveRoot);
+    if (!resetRes || !resetRes.success) {
+      await systemApi.executeSystemAction('repair-reset-system-restore', { drive: bootDriveRoot });
+    }
 
     // 3. Second attempt with secondary fallback
     const retryRes = await systemApi.executeSystemAction('repair-create-custom-restore-point', { description: autoDesc });
@@ -201,12 +207,26 @@ export const useSystem = (lang: 'KO' | 'EN') => {
     }
 
     if (!silent) {
-      const errorMsg = retryRes?.error || nativeRes?.error || '';
+      let parsedRetryErr = '';
+      if (retryRes?.output) {
+        try {
+          const jMatch = retryRes.output.match(/\{[\s\S]*"error"\s*:\s*"[^"]+"[\s\S]*\}/);
+          if (jMatch) {
+            const parsedJson = JSON.parse(jMatch[0]);
+            if (typeof parsedJson?.error === 'string' && parsedJson.error.trim()) {
+              parsedRetryErr = parsedJson.error.trim();
+            }
+          }
+        } catch {
+          // ignore non-JSON output
+        }
+      }
+      const errorMsg = parsedRetryErr || retryRes?.error || nativeRes?.error || '';
       let userFriendlyError = '';
       if (errorMsg.includes('disabled') || errorMsg.includes('비활성화')) {
         userFriendlyError = lang === 'KO' 
-          ? "시스템 복원이 비활성화되어 있습니다. C: 드라이브의 '시스템 보호'를 활성화해 주세요." 
-          : "System Restore is disabled. Please enable 'System Protection' for drive C:.";
+          ? `시스템 복원이 비활성화되어 있습니다. ${bootLetter}: 드라이브의 '시스템 보호'를 활성화해 주세요.` 
+          : `System Restore is disabled. Please enable 'System Protection' for drive ${bootLetter}:.`;
       } else if (errorMsg.includes('Group Policy') || errorMsg.includes('그룹 정책')) {
         userFriendlyError = lang === 'KO'
           ? "그룹 정책(Group Policy)에 의해 시스템 복원이 제한되어 있습니다."
@@ -230,8 +250,8 @@ export const useSystem = (lang: 'KO' | 'EN') => {
     const safeBackupDir = escapePsString(backupDir);
     
     const cmd = `
-      $backupRoot = '${safeBackupDir}'
-      $configRoot = '${configPath}'
+      $backupRoot = "${safeBackupDir}"
+      $configRoot = "${configPath}"
       if (!(Test-Path $backupRoot)) { New-Item -ItemType Directory -Path $backupRoot -Force | Out-Null }
       $hives = @("SAM", "SYSTEM", "SOFTWARE", "SECURITY", "DEFAULT")
       foreach ($hive in $hives) {

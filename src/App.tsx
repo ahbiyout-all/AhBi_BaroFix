@@ -459,31 +459,57 @@ const App: React.FC = () => {
       .then(({ useKnowledgeStore }) => {
         if (!active) return;
         const evaluateState = (state: ReturnType<typeof useKnowledgeStore.getState>) => {
-          if (state.pendingDeferredSync && state.status !== 'syncing' && !loggedKbOfflineRef.current) {
+          if (state.lastSyncAttemptId && state.lastSyncAttemptId !== lastLoggedKbSyncAtRef.current) {
+            lastLoggedKbSyncAtRef.current = state.lastSyncAttemptId;
+            const latestEntry = state.syncHistory.find((entry) => entry.id === state.lastSyncAttemptId);
+            const originKo =
+              state.lastSyncOrigin === 'manual'
+                ? '수동'
+                : state.lastSyncOrigin === 'deferred'
+                ? '자동 재시도'
+                : '앱 실행';
+            const originEn =
+              state.lastSyncOrigin === 'manual'
+                ? 'manual'
+                : state.lastSyncOrigin === 'deferred'
+                ? 'auto-retry'
+                : 'startup';
+
+            if (latestEntry?.status === 'success') {
+              loggedKbOfflineRef.current = false;
+              const mirrorKo = latestEntry.mirrorUsed === 'pages_mirror' ? 'Pages 미러' : 'GitHub 원본';
+              const mirrorEn = latestEntry.mirrorUsed === 'pages_mirror' ? 'Pages mirror' : 'GitHub raw';
+              const feedSuffixKo = latestEntry.feedCollectedAt ? ` · 원본 갱신 ${latestEntry.feedCollectedAt}` : '';
+              const feedSuffixEn = latestEntry.feedCollectedAt ? ` · feed ${latestEntry.feedCollectedAt}` : '';
+              addLog(
+                langRef.current === 'KO'
+                  ? `[지식베이스·${originKo}] Windows Fix Wizard ${latestEntry.totalIssues}건 수집 완료 (${mirrorKo} · 신규 +${latestEntry.addedCount} · 갱신 ${latestEntry.updatedCount}${feedSuffixKo})`
+                  : `[KNOWLEDGE BASE·${originEn}] Synced ${latestEntry.totalIssues} Windows Fix Wizard guide(s) (${mirrorEn} · +${latestEntry.addedCount} new · ${latestEntry.updatedCount} updated${feedSuffixEn}).`,
+                'success'
+              );
+            } else if (latestEntry?.status === 'error' && latestEntry.origin !== 'deferred') {
+              if (latestEntry.origin === 'startup') {
+                loggedKbOfflineRef.current = true;
+              }
+              addLog(
+                langRef.current === 'KO'
+                  ? `[지식베이스·${originKo}] Windows Fix Wizard 수집 실패: ${latestEntry.errorMessage || '네트워크 오류'} (로컬 ${latestEntry.totalIssues}건 유지 · 연결 복구 시 자동 재시도)`
+                  : `[KNOWLEDGE BASE·${originEn}] Sync failed: ${latestEntry.errorMessage || 'network error'} (using ${latestEntry.totalIssues} local guide(s) · auto-retry queued).`,
+                'error'
+              );
+            }
+          } else if (
+            state.pendingDeferredSync &&
+            state.status !== 'syncing' &&
+            !state.lastSyncAttemptId &&
+            !loggedKbOfflineRef.current
+          ) {
             loggedKbOfflineRef.current = true;
             addLog(
               langRef.current === 'KO'
                 ? `[지식베이스] 초기 인터넷 미연결/지연으로 로컬 가이드(${state.issues.length}건)를 우선 로드했으며, 연결 복구 시 자동 재동기화합니다.`
                 : `[KNOWLEDGE BASE] Initial sync deferred while offline; loaded ${state.issues.length} local guide(s) and queued auto-sync on recovery.`,
               'info'
-            );
-          }
-
-          if (
-            state.status === 'synced' &&
-            state.sourceMode === 'remote' &&
-            state.lastSyncOrigin === 'deferred' &&
-            state.lastSyncedAt &&
-            state.lastSyncedAt !== lastLoggedKbSyncAtRef.current
-          ) {
-            lastLoggedKbSyncAtRef.current = state.lastSyncedAt;
-            loggedKbOfflineRef.current = false;
-            const addedCount = state.lastSyncDelta?.added ?? 0;
-            addLog(
-              langRef.current === 'KO'
-                ? `[지식베이스] 네트워크 연결 복구 후 Windows Fix Wizard 해결 가이드 ${state.issues.length}건을 자동 동기화했습니다${addedCount > 0 ? ` (+${addedCount} 신규)` : ''}.`
-                : `[KNOWLEDGE BASE] Auto-synced ${state.issues.length} Windows Fix Wizard guide(s) after network recovery${addedCount > 0 ? ` (+${addedCount} new)` : ''}.`,
-              'success'
             );
           }
         };

@@ -44,7 +44,8 @@ export type EnvironmentSuppressedNoteCategory =
   | 'security_stack'
   | 'hybrid_gpu'
   | 'legacy_os'
-  | 'telemetry_fallback';
+  | 'telemetry_fallback'
+  | 'corroboration_guard';
 
 export interface EnvironmentSuppressedNote {
   id: string;

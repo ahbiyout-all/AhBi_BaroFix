@@ -641,13 +641,7 @@ export const bootstrapSystemEnv = async (): Promise<SystemBootstrapData> => {
           if (t.startsWith('EDITION=')) data.editionId = t.split('=')[1] || 'Professional';
           if (t.startsWith('VERSION=')) data.displayVersion = t.split('=')[1] || 'Unknown';
           if (t.startsWith('CAPTION=')) {
-            let cap = t.split('=')[1] || 'Windows 10/11';
-            if (data.displayVersion?.includes('24H') || data.displayVersion?.includes('23H') || data.displayVersion?.includes('22H') || data.displayVersion?.includes('21H')) {
-              if (cap.includes('Windows 10')) {
-                cap = cap.replace(/Windows 10/g, 'Windows 11');
-              }
-            }
-            data.caption = cap;
+            data.caption = t.split('=').slice(1).join('=').trim() || 'Windows 10/11';
           }
           if (t.startsWith('USER=')) data.user = t.split('=')[1] || 'User';
           if (t.startsWith('IS_ADMIN=')) data.isAdmin = t.split('=')[1] === 'YES';

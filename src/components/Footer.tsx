@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ThemeConfig } from '@/types';
 import { useAppStore } from '@/store/useAppStore';
 import { systemApi } from '@/services/systemApi';
@@ -13,6 +13,17 @@ const Footer: React.FC<FooterProps> = ({ theme }) => {
   const { lang, isAdmin, isRamAccelerated, isWinPE: storeIsWinPE } = useAppStore();
   const [isRamCopying, setIsRamCopying] = useState(false);
   const [countdown, setCountdown] = useState<number | null>(null);
+  const countdownTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (countdownTimerRef.current !== null) {
+        clearInterval(countdownTimerRef.current);
+        countdownTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const isNative = typeof window !== 'undefined' && (!!(window as any).electron || !!(window as any).__TAURI_INTERNALS__);
   const isWinPE = Boolean(storeIsWinPE) || (typeof window !== 'undefined' && ((window as any).__IS_WINPE__ === true || (window as any).isWinPE === true));
 
@@ -124,12 +135,18 @@ try {
        let remaining = 5;
        setCountdown(remaining);
        
-       const timer = setInterval(async () => {
+       if (countdownTimerRef.current !== null) {
+         clearInterval(countdownTimerRef.current);
+       }
+       countdownTimerRef.current = setInterval(async () => {
          remaining -= 1;
          if (remaining > 0) {
            setCountdown(remaining);
          } else {
-           clearInterval(timer);
+           if (countdownTimerRef.current !== null) {
+             clearInterval(countdownTimerRef.current);
+             countdownTimerRef.current = null;
+           }
            setCountdown(0);
            // Terminate the original application process cleanly and safely via multi-tier quit
            try {
@@ -158,7 +175,7 @@ try {
       {/* Left: Version and Title */}
       <div className="flex gap-3 items-center shrink-0">
         <span className={`${theme.isLight ? 'text-slate-800' : 'text-white'} font-black italic tracking-tighter text-xs`}>
-          AhBi_BaroFix v0.66.1
+          AhBi_BaroFix v0.72.11
         </span>
         <span className="hidden xl:inline text-slate-500 text-[10px]">
           © AhBiYout · <span className={theme.isLight ? 'text-indigo-600' : 'text-indigo-400'}>(주)청운정보시스템</span>

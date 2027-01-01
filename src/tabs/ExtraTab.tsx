@@ -7,6 +7,11 @@ import {
   FixCatalogPanel,
   type CatalogSourceFilter
 } from '@/components/extra/FixCatalogPanel';
+import {
+  filterAndRankCatalogEntries,
+  getCatalogPresetCounts,
+  type CatalogSafetyPresetId
+} from '@/services/fixCatalogIntelligence';
 import { FavoritesRecentPanel } from '@/components/extra/FavoritesRecentPanel';
 import { RunSystemAction } from '@/types';
 import { useAppStore } from '@/store/useAppStore';
@@ -20,20 +25,12 @@ import {
 } from '@/services/fixCommandCatalog';
 import { getRuntimeScanContext, type FullScanReport } from '@/services/windowsAutoScanner';
 import {
-  Star,
-  Globe,
-  HelpCircle,
-  Contrast,
-  ScanSearch,
-  Compass,
-  Wrench,
-  RotateCcw,
-  CheckCircle2,
-  Loader2,
-  X,
-  ClipboardCheck,
-  Server
-} from 'lucide-react';
+  ExtraFeatureTabsBar,
+  CATALOG_CATEGORIES,
+  NETWORK_RESTORE_KEYS,
+  type ExtraFeatureTab
+} from '@/components/extra/ExtraFeatureTabsBar';
+import { PostRebootResumeBanner } from '@/components/extra/PostRebootResumeBanner';
 import DeliveryReportTab from '@/tabs/DeliveryReportTab';
 import ServerInboxTab from '@/tabs/ServerInboxTab';
 import { systemApi } from '@/services/systemApi';
@@ -62,33 +59,6 @@ import {
   recordFixExecutionFailure,
   resolveFixExecutionResult
 } from '@/services/fixFailureDiagnosisService';
-
-type ExtraFeatureTab = 'auto_scan' | 'wizard' | 'catalog' | 'favorites' | 'delivery' | 'server_inbox';
-
-const CATALOG_CATEGORIES = [
-  'REPAIR',
-  'NETWORK',
-  'POWER',
-  'CLEAN',
-  'SYSTEM',
-  'THEMES',
-  'UPDATES',
-  'SHARING',
-  'ACCOUNTS',
-  'DISK'
-];
-
-const NETWORK_RESTORE_KEYS = new Set([
-  'flushDNS',
-  'resetNetwork',
-  'restartNetAdapters',
-  'resetWinHTTPProxy',
-  'resetNetworkProfiles',
-  'fixNetworkIcon',
-  'fixAutoTuning',
-  'setNetworkPrivate',
-  'clearARP'
-]);
 
 export interface ExecuteFixOptions {
   skipAutoRebootPrompt?: boolean;
@@ -147,8 +117,10 @@ const ExtraTab: React.FC<MiscTabProps> = ({
     deferredReason,
     nextRetryAt,
     lastSyncDelta,
+    syncHistory,
     initializeKnowledge,
-    syncKnowledge
+    syncKnowledge,
+    clearSyncHistory
   } = useKnowledgeStore();
   const openModal = useModalStore((s) => s.openModal);
   const isLight = Boolean(THEMES[themeId]?.isLight);
@@ -252,11 +224,16 @@ const ExtraTab: React.FC<MiscTabProps> = ({
 
   const [searchQuery, setSearchQuery] = React.useState('');
   const [selectedCategory, setSelectedCategory] = React.useState<string>('ALL');
+  const [safetyPreset, setSafetyPreset] = React.useState<CatalogSafetyPresetId>('all');
   const [catalogSourceFilter, setCatalogSourceFilter] = React.useState<CatalogSourceFilter>('all');
   const [wizardCategoryFilter, setWizardCategoryFilter] = React.useState<string>('ALL');
   const [showAllWizardResults, setShowAllWizardResults] = React.useState<boolean>(false);
   const searchInputRef = React.useRef<HTMLInputElement>(null);
-  const { longTaskState, runLongTask, cancelLongTask, dismissLongTask } = useLongTaskRunner(lang);
+  const { longTaskState, autoRescanAfterComplete, setAutoRescanAfterComplete, lastCompletedRescanToken, runLongTask, cancelLongTask, dismissLongTask } = useLongTaskRunner(lang);
+  const [externalRescanToken, setExternalRescanToken] = React.useState<number>(0);
+  React.useEffect(() => {
+    if (lastCompletedRescanToken > 0) { setFeatureTab('auto_scan'); setExternalRescanToken(lastCompletedRescanToken); }
+  }, [lastCompletedRescanToken]);
   const [cardColumns, setCardColumns] = React.useState<2 | 3>(() => {
     const saved = safeStorage.getItem('ahbiyout_misc_card_columns');
     return saved === '3' ? 3 : 2;
@@ -368,7 +345,9 @@ const ExtraTab: React.FC<MiscTabProps> = ({
           fixKey: key,
           actionId: spec.actionId,
           title: itemTitle,
-          script: streamingScript
+          script: streamingScript,
+          isOfflineTarget: runtimeCtx.isOfflineTarget,
+          targetDrive: runtimeCtx.targetDrive
         });
         if (res?.cancelled) {
           const endTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -606,21 +585,20 @@ const ExtraTab: React.FC<MiscTabProps> = ({
     safeStorage.setItem('ahbiyout_misc_card_columns', String(cols));
   };
 
-  const allHelpEntries = (Object.entries(currentHelpData) as [string, any][]).filter(
-    ([key]) => Boolean(FIX_COMMAND_CATALOG[key])
+  const allHelpEntries = React.useMemo(
+    () => (Object.entries(currentHelpData) as [string, any][]).filter(([key]) => Boolean(FIX_COMMAND_CATALOG[key])),
+    [currentHelpData]
+  );
+  const catalogRuntimeCtx = getRuntimeScanContext(targetDrive);
+  const presetCounts = React.useMemo(
+    () => getCatalogPresetCounts(allHelpEntries),
+    [allHelpEntries]
   );
 
-  const filteredEntries = allHelpEntries.filter(([key, item]) => {
-    if (selectedCategory !== 'ALL' && item.category !== selectedCategory) return false;
-    if (!searchQuery.trim()) return true;
-    const q = searchQuery.toLowerCase().trim();
-    return (
-      (item.title || '').toLowerCase().includes(q) ||
-      (item.description || '').toLowerCase().includes(q) ||
-      (item.technicalDetail || '').toLowerCase().includes(q) ||
-      (item.category || '').toLowerCase().includes(q) ||
-      key.toLowerCase().includes(q)
-    );
+  const filteredEntries = filterAndRankCatalogEntries(allHelpEntries, {
+    query: searchQuery,
+    selectedCategory,
+    preset: safetyPreset
   });
 
   const wizardCategories = React.useMemo(() => {
@@ -646,225 +624,37 @@ const ExtraTab: React.FC<MiscTabProps> = ({
   );
   const quickAccessCount = validFavoriteKeys.length + validRecentKeys.length;
 
-  const featureTabs: {
-    id: ExtraFeatureTab;
-    labelKo: string;
-    labelEn: string;
-    icon: React.ReactNode;
-    count?: number;
-  }[] = [
-    { id: 'auto_scan', labelKo: '자동 오류 스캔', labelEn: 'Auto-Scan', icon: <ScanSearch className="w-4 h-4 shrink-0" /> },
-    { id: 'wizard', labelKo: '증상별 마법사', labelEn: 'Symptom Wizard', icon: <Compass className="w-4 h-4 shrink-0" /> },
-    {
-      id: 'catalog',
-      labelKo: '전체 오류 해결',
-      labelEn: 'All Fixes',
-      icon: <Wrench className="w-4 h-4 shrink-0" />,
-      count: allHelpEntries.length + wizardIssues.length
-    },
-    {
-      id: 'favorites',
-      labelKo: '즐겨찾기 · 최근',
-      labelEn: 'Favorites & Recent',
-      icon: <Star className="w-4 h-4 shrink-0" />,
-      count: quickAccessCount > 0 ? quickAccessCount : undefined
-    },
-    { id: 'delivery', labelKo: '출고 검수서', labelEn: 'Delivery Report', icon: <ClipboardCheck className="w-4 h-4 shrink-0" /> },
-    { id: 'server_inbox', labelKo: '수신함 · 인쇄', labelEn: 'Inbox & Print', icon: <Server className="w-4 h-4 shrink-0" /> }
-  ];
-
   return (
     <div className="space-y-5">
       {/* Feature Tabs Navigation + Persistent Quick Accessibility Controls */}
-      <div
-        className={`p-2.5 rounded-2xl border flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 ${
-          isLight ? 'bg-white border-slate-200' : 'bg-slate-900/80 border-white/10'
-        }`}
-      >
-        <div
-          role="tablist"
-          aria-label={lang === 'KO' ? '기능별 작업 탭' : 'Feature Tabs'}
-          className="flex flex-wrap items-center gap-1.5 min-w-0 flex-1"
-        >
-          {featureTabs.map((tab) => {
-            const isSelected = featureTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                id={`feature-tab-${tab.id}`}
-                aria-selected={isSelected}
-                aria-controls={`feature-panel-${tab.id}`}
-                onClick={() => handleSelectFeatureTab(tab.id)}
-                className={`inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  isSelected
-                    ? 'bg-indigo-600 text-white'
-                    : isLight
-                    ? 'text-slate-700 hover:bg-slate-100'
-                    : 'text-slate-300 hover:bg-white/5 hover:text-white'
-                }`}
-              >
-                {tab.icon}
-                <span>{lang === 'KO' ? tab.labelKo : tab.labelEn}</span>
-                {tab.count !== undefined && (
-                  <span
-                    className={`text-[11px] font-mono tabular-nums ${
-                      isSelected ? 'text-indigo-100' : isLight ? 'text-slate-500' : 'text-slate-400'
-                    }`}
-                  >
-                    · {tab.count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="flex items-center gap-1.5 flex-wrap justify-end">
-          <button
-            type="button"
-            onClick={() => setLang(lang === 'KO' ? 'EN' : 'KO')}
-            aria-label={lang === 'KO' ? '언어 전환' : 'Switch language'}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-xl border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-              isLight
-                ? 'bg-slate-50 border-slate-300 text-slate-800 hover:bg-slate-100'
-                : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
-            }`}
-          >
-            <Globe className="w-3.5 h-3.5 text-indigo-400" />
-            <span>{lang === 'KO' ? '한국어 / EN' : 'EN / 한국어'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setIsHelpMode((prev) => !prev)}
-            aria-pressed={isHelpMode}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-xl border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-              isHelpMode
-                ? 'bg-emerald-600 border-emerald-500 text-white'
-                : isLight
-                ? 'bg-slate-50 border-slate-300 text-slate-800 hover:bg-slate-100'
-                : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
-            }`}
-          >
-            <HelpCircle className="w-3.5 h-3.5" />
-            <span>{lang === 'KO' ? '도움말 모드' : 'Guide Mode'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setHighContrast(!highContrast)}
-            aria-pressed={highContrast}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-xl border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-              highContrast
-                ? 'bg-amber-500 border-amber-400 text-slate-950'
-                : isLight
-                ? 'bg-slate-50 border-slate-300 text-slate-800 hover:bg-slate-100'
-                : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
-            }`}
-          >
-            <Contrast className="w-3.5 h-3.5" />
-            <span>{lang === 'KO' ? '고대비' : 'Contrast'}</span>
-          </button>
-        </div>
-      </div>
+      <ExtraFeatureTabsBar
+        lang={lang}
+        isLight={isLight}
+        featureTab={featureTab}
+        allFixesCount={allHelpEntries.length + wizardIssues.length}
+        quickAccessCount={quickAccessCount}
+        isHelpMode={isHelpMode}
+        highContrast={highContrast}
+        onSelectFeatureTab={handleSelectFeatureTab}
+        onToggleLang={() => setLang(lang === 'KO' ? 'EN' : 'KO')}
+        onToggleHelpMode={() => setIsHelpMode((prev) => !prev)}
+        onToggleHighContrast={() => setHighContrast(!highContrast)}
+      />
 
       {/* Post-Reboot Continuation Status Card */}
       {activeResumeSession && (activeResumeSession.status === 'resumed' || activeResumeSession.status === 'completed') && (
-        <div
-          role="status"
-          aria-live="polite"
-          className={`px-4 py-3.5 rounded-2xl border flex flex-wrap items-center justify-between gap-3 ${
-            activeResumeSession.status === 'resumed'
-              ? isLight
-                ? 'bg-indigo-50 border-indigo-300 text-indigo-950'
-                : 'bg-indigo-950/35 border-indigo-500/35 text-indigo-100'
-              : isLight
-              ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
-              : 'bg-emerald-950/35 border-emerald-500/35 text-emerald-100'
-          }`}
-        >
-          <div className="flex items-start gap-3 min-w-0 flex-1">
-            {activeResumeSession.status === 'resumed' ? (
-              <Loader2 className="w-4 h-4 animate-spin text-indigo-500 shrink-0 mt-0.5" />
-            ) : (
-              <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
-            )}
-            <div className="min-w-0 space-y-0.5">
-              <div className="flex flex-wrap items-center gap-x-2 text-xs font-bold">
-                <span className="inline-flex items-center gap-1.5">
-                  <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                  <span>
-                    {activeResumeSession.status === 'resumed'
-                      ? lang === 'KO'
-                        ? '재부팅 후 자동 복귀 · 이어서 작업 진행 중'
-                        : 'Resumed After Reboot · Continuing Workflow'
-                      : lang === 'KO'
-                      ? '재부팅 후 이어서 작업 및 검증 완료'
-                      : 'Post-Reboot Continuation Complete'}
-                  </span>
-                </span>
-                <span className={`font-mono tabular-nums font-normal ${isLight ? 'text-slate-600' : 'text-slate-300'}`}>
-                  ·{' '}
-                  {lang === 'KO'
-                    ? `사전 적용 ${activeResumeSession.appliedBeforeRebootCount}건${
-                        (activeResumeSession.resumedAppliedCount || 0) > 0
-                          ? ` + 후속 적용 ${activeResumeSession.resumedAppliedCount}건`
-                          : ''
-                      }`
-                    : `Pre-reboot ${activeResumeSession.appliedBeforeRebootCount}${
-                        (activeResumeSession.resumedAppliedCount || 0) > 0
-                          ? ` + Resumed ${activeResumeSession.resumedAppliedCount}`
-                          : ''
-                      }`}
-                </span>
-              </div>
-              {activeResumeSession.completedFixes.length > 0 && (
-                <p className={`text-[11px] truncate ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
-                  {lang === 'KO' ? '재부팅 전 반영 항목: ' : 'Finalized fixes: '}
-                  {activeResumeSession.completedFixes
-                    .map((f) => (lang === 'KO' ? f.titleKo : f.titleEn))
-                    .join(', ')}
-                </p>
-              )}
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            {postRebootCollection?.active && (
-              <button
-                type="button"
-                onClick={() => openModal('POST_REBOOT_COLLECTION')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1 min-h-[30px] rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
-                  isLight
-                    ? 'bg-white border-indigo-300 text-indigo-800 hover:bg-indigo-50'
-                    : 'bg-indigo-500/15 border-indigo-400/40 text-indigo-200 hover:bg-indigo-500/25'
-                }`}
-              >
-                <ScanSearch className="w-3.5 h-3.5" />
-                <span>{lang === 'KO' ? '오류 수집 현황 창 보기' : 'Show Collection Window'}</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setActiveResumeSession(null);
-                setPostRebootCollection(null);
-                void clearDiskResumeSession();
-              }}
-              aria-label={lang === 'KO' ? '안내 닫기' : 'Dismiss'}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 min-h-[30px] rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
-                isLight
-                  ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
-                  : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
-              }`}
-            >
-              <X className="w-3.5 h-3.5" />
-              <span>{lang === 'KO' ? '닫기' : 'Dismiss'}</span>
-            </button>
-          </div>
-        </div>
+        <PostRebootResumeBanner
+          lang={lang}
+          isLight={isLight}
+          session={activeResumeSession}
+          hasActiveCollection={Boolean(postRebootCollection?.active)}
+          onShowCollection={() => openModal('POST_REBOOT_COLLECTION')}
+          onDismiss={() => {
+            setActiveResumeSession(null);
+            setPostRebootCollection(null);
+            void clearDiskResumeSession();
+          }}
+        />
       )}
 
       {/* Real-time Streaming Progress Card for SFC / DISM / Master Repair */}
@@ -873,8 +663,17 @@ const ExtraTab: React.FC<MiscTabProps> = ({
           task={longTaskState}
           lang={lang}
           isLight={isLight}
+          isBusy={Boolean(isExecuting || activeActionKey)}
           onCancel={cancelLongTask}
           onDismiss={dismissLongTask}
+          autoRescanAfterComplete={autoRescanAfterComplete}
+          onToggleAutoRescan={setAutoRescanAfterComplete}
+          onRequestRescan={() => {
+            setFeatureTab('auto_scan');
+            setExternalRescanToken(Date.now());
+          }}
+          onRetryTask={(fk) => void executeHandler(fk)}
+          onRunSuggestedFix={(fk) => void executeHandler(fk)}
         />
       )}
 
@@ -894,6 +693,7 @@ const ExtraTab: React.FC<MiscTabProps> = ({
           onRebootRequired={onRebootRequired}
           onShowHelp={onShowHelp}
           onReportChange={setLatestScanReport}
+          externalRescanToken={externalRescanToken}
         />
       </div>
 
@@ -951,6 +751,7 @@ const ExtraTab: React.FC<MiscTabProps> = ({
           totalVisibleCatalogCount={totalVisibleCatalogCount}
           showAllWizardResults={showAllWizardResults}
           onToggleShowAllWizardResults={() => setShowAllWizardResults((prev) => !prev)}
+          onResetShowAllWizardResults={() => setShowAllWizardResults(false)}
           knowledgeStatus={knowledgeStatus}
           knowledgeSourceMode={knowledgeSourceMode}
           knowledgeLastSyncedAt={knowledgeLastSyncedAt}
@@ -958,6 +759,8 @@ const ExtraTab: React.FC<MiscTabProps> = ({
           deferredReason={deferredReason}
           nextRetryAt={nextRetryAt}
           lastSyncDelta={lastSyncDelta}
+          syncHistory={syncHistory}
+          onClearSyncHistory={clearSyncHistory}
           onSyncKnowledge={(force, reason) => void syncKnowledge(force, reason)}
           favoriteFixIds={favoriteFixIds}
           onToggleFavorite={toggleFavoriteFix}
@@ -971,6 +774,12 @@ const ExtraTab: React.FC<MiscTabProps> = ({
               onExecuteBuiltinFix: executeHandler
             })
           }
+          safetyPreset={safetyPreset}
+          onSelectSafetyPreset={setSafetyPreset}
+          presetCounts={presetCounts}
+          latestScanReport={latestScanReport}
+          isOfflineTarget={catalogRuntimeCtx.isOfflineTarget}
+          isWinPE={catalogRuntimeCtx.isWinPE}
         />
       )}
 

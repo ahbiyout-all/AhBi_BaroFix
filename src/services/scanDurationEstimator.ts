@@ -64,7 +64,7 @@ export const estimateScanDurationRange = (
     sumMax += dMax * modeFactor;
   }
 
-  const concurrency = Math.max(1, Math.min(2, domains.length));
+  const concurrency = Math.max(1, Math.min(isOfflineTarget ? 2 : 3, domains.length));
   const minSec = Math.max(1, Math.round(sumMin / concurrency + 0.6));
   const maxSec = Math.max(minSec + 1, Math.ceil(sumMax / concurrency + 1.2));
   return { minSec, maxSec, probeCount };

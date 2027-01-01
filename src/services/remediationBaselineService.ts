@@ -63,6 +63,18 @@ export interface StateCacheTargetSpec {
   allowFingerprintOnly?: boolean;
 }
 
+export interface PostRebootRecurrenceEntry {
+  issueId: string;
+  fixKey: string;
+  domain: ScanDomainId;
+  titleKo?: string;
+  titleEn?: string;
+  count: number;
+  firstOccurredAt: string;
+  lastOccurredAt: string;
+  triedFixKeys: string[];
+}
+
 export interface RemediationBaselineState {
   version: 1;
   lastRemediationAt?: string;
@@ -71,6 +83,7 @@ export interface RemediationBaselineState {
   fixCutoffs: Record<string, string>;
   recentFixes: AppliedBaselineEntry[];
   issueStateCache?: Record<string, RemediationStateCacheEntry>;
+  postRebootRecurrences?: Record<string, PostRebootRecurrenceEntry>;
 }
 
 export interface DomainEventCutoff {
@@ -340,7 +353,8 @@ const createEmptyBaseline = (): RemediationBaselineState => ({
   domainCutoffs: {},
   fixCutoffs: {},
   recentFixes: [],
-  issueStateCache: {}
+  issueStateCache: {},
+  postRebootRecurrences: {}
 });
 
 const isDesktopWindowsBridge = (): boolean => {
@@ -375,6 +389,10 @@ export const readRemediationBaseline = (): RemediationBaselineState => {
       issueStateCache:
         parsed.issueStateCache && typeof parsed.issueStateCache === 'object'
           ? parsed.issueStateCache
+          : {},
+      postRebootRecurrences:
+        parsed.postRebootRecurrences && typeof parsed.postRebootRecurrences === 'object'
+          ? parsed.postRebootRecurrences
           : {}
     };
   } catch {
@@ -456,6 +474,30 @@ export const hydrateRemediationBaselineFromDisk = async (): Promise<RemediationB
           .sort((a, b) => Date.parse(b[1].capturedAt || '') - Date.parse(a[1].capturedAt || ''))
           .slice(0, MAX_STATE_CACHE_ENTRIES)
       );
+      const mergedRecurrences: Record<string, PostRebootRecurrenceEntry> = {};
+      const recKeys = new Set([
+        ...Object.keys(disk.postRebootRecurrences || {}),
+        ...Object.keys(local.postRebootRecurrences || {})
+      ]);
+      for (const rk of recKeys) {
+        const dRec = disk.postRebootRecurrences?.[rk];
+        const lRec = local.postRebootRecurrences?.[rk];
+        if (dRec && !lRec) {
+          mergedRecurrences[rk] = dRec;
+        } else if (lRec && !dRec) {
+          mergedRecurrences[rk] = lRec;
+        } else if (dRec && lRec) {
+          const mergedTried = Array.from(new Set([...(dRec.triedFixKeys || []), ...(lRec.triedFixKeys || [])]));
+          const latest = maxIso(dRec.lastOccurredAt, lRec.lastOccurredAt) === lRec.lastOccurredAt ? lRec : dRec;
+          const earliest = maxIso(dRec.firstOccurredAt, lRec.firstOccurredAt) === lRec.firstOccurredAt ? dRec : lRec;
+          mergedRecurrences[rk] = {
+            ...latest,
+            count: Math.max(dRec.count || 0, lRec.count || 0),
+            firstOccurredAt: earliest.firstOccurredAt,
+            triedFixKeys: mergedTried
+          };
+        }
+      }
       const merged: RemediationBaselineState = {
         version: 1,
         lastRemediationAt: maxIso(disk.lastRemediationAt, local.lastRemediationAt) || undefined,
@@ -466,7 +508,8 @@ export const hydrateRemediationBaselineFromDisk = async (): Promise<RemediationB
           ? local.recentFixes
           : disk.recentFixes || []
         ).slice(0, 40),
-        issueStateCache: trimmedStateCache
+        issueStateCache: trimmedStateCache,
+        postRebootRecurrences: mergedRecurrences
       };
       safeStorage.setItem(REMEDIATION_BASELINE_STORAGE_KEY, JSON.stringify(merged));
       return merged;
@@ -511,7 +554,8 @@ const computeFixAppliedBaseline = (
     domainCutoffs: nextDomainCutoffs,
     fixCutoffs: nextFixCutoffs,
     recentFixes: nextRecentFixes,
-    issueStateCache: current.issueStateCache || {}
+    issueStateCache: current.issueStateCache || {},
+    postRebootRecurrences: current.postRebootRecurrences || {}
   };
 };
 
@@ -563,7 +607,8 @@ const computePostRebootBaselineCutoff = (
     domainCutoffs: nextDomainCutoffs,
     fixCutoffs: nextFixCutoffs,
     recentFixes: current.recentFixes,
-    issueStateCache: current.issueStateCache || {}
+    issueStateCache: current.issueStateCache || {},
+    postRebootRecurrences: current.postRebootRecurrences || {}
   };
 };
 
@@ -751,13 +796,20 @@ export interface VerificationAuditEntry {
   historicalExcludedCount: number;
   detailKo: string;
   detailEn: string;
+  persistedAfterReboot?: boolean;
+  recurrenceCount?: number;
+  triedFixKeys?: string[];
 }
 
 export const buildVerificationAudit = (
   targets: VerificationAuditTarget[],
   completedFixes: VerificationCompletedFixLike[],
   verifiedReport: VerificationReportLike,
-  opts?: { isPostReboot?: boolean; isRebootFix?: (fixKey: string) => boolean }
+  opts?: {
+    isPostReboot?: boolean;
+    isRebootFix?: (fixKey: string) => boolean;
+    baselineState?: RemediationBaselineState;
+  }
 ): VerificationAuditEntry[] => {
   const seen = new Set<string>();
   const fixSucceededMap = new Map<string, boolean>();
@@ -875,6 +927,12 @@ export const buildVerificationAudit = (
       continue;
     }
 
+    const prevRec = opts?.baselineState?.postRebootRecurrences?.[target.id];
+    const recurrenceCount = isPostReboot ? (prevRec?.count || 0) + 1 : prevRec?.count;
+    const triedFixKeys = isPostReboot
+      ? Array.from(new Set([...(prevRec?.triedFixKeys || []), target.recommendedFixKey]))
+      : prevRec?.triedFixKeys;
+
     items.push({
       id: target.id,
       fixKey: target.recommendedFixKey,
@@ -883,11 +941,344 @@ export const buildVerificationAudit = (
       domain: target.domain,
       outcome: 'still_detected',
       historicalExcludedCount: histExcluded,
-      detailKo: `재검증에서도 동일 증상이 감지됨 (${stillMatched.titleKo})`,
-      detailEn: `Symptom still detected after verification (${stillMatched.titleEn})`
+      persistedAfterReboot: isPostReboot || undefined,
+      recurrenceCount,
+      triedFixKeys,
+      detailKo: isPostReboot
+        ? `재부팅 반영 후에도 동일 오류가 다시 감지됨 (${recurrenceCount}회차) · 자동 반복 대신 대안 복구를 권장합니다 (${stillMatched.titleKo})`
+        : `재검증에서도 동일 증상이 감지됨 (${stillMatched.titleKo})`,
+      detailEn: isPostReboot
+        ? `Same error recurred after reboot (attempt #${recurrenceCount}) · Try an alternative fix instead of repeating (${stillMatched.titleEn})`
+        : `Symptom still detected after verification (${stillMatched.titleEn})`
     });
   }
   return items;
+};
+
+/**
+ * Pure helper to prevent infinite repair->reboot->repair loops:
+ * excludes issues that persisted after reboot (by ID or same domain+fixKey).
+ */
+export const filterAutoSelectableIssuesAfterReboot = <
+  TIssue extends { id: string; domain: ScanDomainId; recommendedFixKey: string; safeToBatch: boolean; policyLocked?: boolean }
+>(
+  issues: TIssue[],
+  audits: Array<{ id: string; domain: ScanDomainId; fixKey: string; outcome: VerificationAuditOutcome }>
+): string[] => {
+  const recurringIds = new Set<string>();
+  const recurringDomainFixKeys = new Set<string>();
+  for (const a of audits) {
+    if (a.outcome === 'still_detected') {
+      recurringIds.add(a.id);
+      recurringDomainFixKeys.add(`${a.domain}::${a.fixKey}`);
+    }
+  }
+  return issues
+    .filter(
+      (i) =>
+        i.safeToBatch &&
+        !i.policyLocked &&
+        !recurringIds.has(i.id) &&
+        !recurringDomainFixKeys.has(`${i.domain}::${i.recommendedFixKey}`)
+    )
+    .map((i) => i.id);
+};
+
+/**
+ * Picks the first alternative fixKey that has not already been tried across previous reboot cycles.
+ */
+export const pickNextUntriedAlternativeFixKey = (
+  preferredFixKey: string | null | undefined,
+  candidateFixKeys: string[],
+  triedFixKeys?: string[]
+): string | null => {
+  const tried = new Set(triedFixKeys || []);
+  if (preferredFixKey && !tried.has(preferredFixKey)) return preferredFixKey;
+  return candidateFixKeys.find((k) => !tried.has(k)) || null;
+};
+
+export const applyPostRebootAuditToBaseline = (
+  current: RemediationBaselineState,
+  audits: VerificationAuditEntry[],
+  targetDrive?: string,
+  occurredAtIso: string = new Date().toISOString()
+): RemediationBaselineState => {
+  const driveLetter = normalizeTargetDriveKey(targetDrive);
+  const nextCache = { ...(current.issueStateCache || {}) };
+  const nextRecurrences = { ...(current.postRebootRecurrences || {}) };
+  let changed = false;
+
+  for (const audit of audits) {
+    if (audit.outcome === 'still_detected') {
+      const prev = nextRecurrences[audit.id];
+      const triedFixKeys = Array.from(new Set([...(prev?.triedFixKeys || []), audit.fixKey]));
+      nextRecurrences[audit.id] = {
+        issueId: audit.id,
+        fixKey: audit.fixKey,
+        domain: audit.domain,
+        titleKo: audit.titleKo || prev?.titleKo,
+        titleEn: audit.titleEn || prev?.titleEn,
+        count: (prev?.count || 0) + 1,
+        firstOccurredAt: prev?.firstOccurredAt || occurredAtIso,
+        lastOccurredAt: occurredAtIso,
+        triedFixKeys
+      };
+      // Invalidate stale state cache so future scans never mask this recurring issue
+      const cacheKey = buildStateCacheKey(audit.id, driveLetter);
+      if (cacheKey in nextCache) {
+        delete nextCache[cacheKey];
+      }
+      changed = true;
+    } else if (audit.outcome === 'resolved' && nextRecurrences[audit.id]) {
+      delete nextRecurrences[audit.id];
+      changed = true;
+    }
+  }
+
+  if (!changed) return current;
+  return {
+    ...current,
+    issueStateCache: nextCache,
+    postRebootRecurrences: nextRecurrences
+  };
+};
+
+export const recordPostRebootAuditResultAndPersist = async (
+  audits: VerificationAuditEntry[],
+  targetDrive?: string,
+  occurredAtIso: string = new Date().toISOString()
+): Promise<RemediationBaselineState> => {
+  const current = readRemediationBaseline();
+  const next = applyPostRebootAuditToBaseline(current, audits, targetDrive, occurredAtIso);
+  if (next !== current) {
+    await persistBaselineToDisk(next);
+  }
+  return next;
+};
+
+/**
+ * Returns post-reboot recurrence entries ordered from most recent to oldest.
+ */
+export const listPostRebootRecurrences = (
+  baselineState?: RemediationBaselineState
+): PostRebootRecurrenceEntry[] => {
+  const state = baselineState || readRemediationBaseline();
+  const entries = Object.values(state.postRebootRecurrences || {});
+  return entries.sort((a, b) => {
+    const bMs = Date.parse(b.lastOccurredAt) || 0;
+    const aMs = Date.parse(a.lastOccurredAt) || 0;
+    if (bMs !== aMs) return bMs - aMs;
+    return (b.count || 0) - (a.count || 0);
+  });
+};
+
+/**
+ * Pure helper removing an individual post-reboot recurrence lock entry and any
+ * stale issueStateCache snapshots for that issueId so re-remediation can proceed.
+ */
+export const removePostRebootRecurrenceFromBaseline = (
+  current: RemediationBaselineState,
+  issueId: string
+): RemediationBaselineState => {
+  const recurrences = current.postRebootRecurrences || {};
+  const cache = current.issueStateCache || {};
+  const hasRecurrence = Boolean(recurrences[issueId]);
+  const matchingCacheKeys = Object.keys(cache).filter(
+    (k) => cache[k]?.issueId === issueId || k.startsWith(`${issueId}::`)
+  );
+  if (!hasRecurrence && matchingCacheKeys.length === 0) {
+    return current;
+  }
+
+  const nextRecurrences = { ...recurrences };
+  delete nextRecurrences[issueId];
+
+  const nextCache = { ...cache };
+  for (const cacheKey of matchingCacheKeys) {
+    delete nextCache[cacheKey];
+  }
+
+  return {
+    ...current,
+    issueStateCache: nextCache,
+    postRebootRecurrences: nextRecurrences
+  };
+};
+
+/**
+ * Pure helper clearing all post-reboot recurrence lock entries and associated cache keys.
+ */
+export const clearAllPostRebootRecurrencesFromBaseline = (
+  current: RemediationBaselineState
+): RemediationBaselineState => {
+  const recurrences = current.postRebootRecurrences || {};
+  const lockedIds = Object.keys(recurrences);
+  if (lockedIds.length === 0) {
+    return current;
+  }
+  const lockedSet = new Set(lockedIds);
+  const cache = current.issueStateCache || {};
+  const nextCache = { ...cache };
+  for (const [k, v] of Object.entries(nextCache)) {
+    if (lockedSet.has(v.issueId) || lockedIds.some((id) => k.startsWith(`${id}::`))) {
+      delete nextCache[k];
+    }
+  }
+  return {
+    ...current,
+    issueStateCache: nextCache,
+    postRebootRecurrences: {}
+  };
+};
+
+export const clearPostRebootRecurrenceEntryAndPersist = async (
+  issueId: string
+): Promise<RemediationBaselineState> => {
+  const current = readRemediationBaseline();
+  const next = removePostRebootRecurrenceFromBaseline(current, issueId);
+  if (next !== current) {
+    await persistBaselineToDisk(next);
+  }
+  return next;
+};
+
+export const clearAllPostRebootRecurrencesAndPersist = async (): Promise<RemediationBaselineState> => {
+  const current = readRemediationBaseline();
+  const next = clearAllPostRebootRecurrencesFromBaseline(current);
+  if (next !== current) {
+    await persistBaselineToDisk(next);
+  }
+  return next;
+};
+
+/**
+ * Pure helper appending an executed alternative fixKey onto an existing
+ * post-reboot recurrence entry so subsequent UI recommendations advance to
+ * remaining untried alternatives rather than repeating the same suggestion.
+ */
+export const appendTriedFixKeyToRecurrence = (
+  current: RemediationBaselineState,
+  issueId: string,
+  fixKey: string
+): RemediationBaselineState => {
+  if (!issueId || !fixKey) return current;
+  const recurrences = current.postRebootRecurrences || {};
+  const existing = recurrences[issueId];
+  if (!existing) return current;
+  if (existing.triedFixKeys.includes(fixKey)) return current;
+  return {
+    ...current,
+    postRebootRecurrences: {
+      ...recurrences,
+      [issueId]: {
+        ...existing,
+        triedFixKeys: [...existing.triedFixKeys, fixKey]
+      }
+    }
+  };
+};
+
+export const recordAlternativeAttemptOnRecurrenceAndPersist = async (
+  issueId: string,
+  fixKey: string
+): Promise<RemediationBaselineState> => {
+  const current = readRemediationBaseline();
+  const next = appendTriedFixKeyToRecurrence(current, issueId, fixKey);
+  if (next !== current) {
+    await persistBaselineToDisk(next);
+  }
+  return next;
+};
+
+export interface PostRebootEscalationPlan {
+  shouldEscalateToAdvanced: boolean;
+  shouldBlockAutoRebootLoop: boolean;
+  recommendedUiMode: 'expert' | null;
+  recommendedScanDepth: 'deep' | null;
+  recommendedViewTab: 'details' | null;
+  auditAbnormalOnly: boolean;
+  openBsodLookup: boolean;
+  recurringCount: number;
+  maxRecurrenceCount: number;
+  recurringIssueIds: string[];
+  expandDomains: ScanDomainId[];
+}
+
+/**
+ * Pure decision helper invoked after a post-reboot verification scan.
+ * When any fix still fails after reboot, stops automatic repetition and
+ * produces a plan to switch the UI into advanced diagnostic analysis mode.
+ */
+export const evaluatePostRebootEscalation = (
+  audits: VerificationAuditEntry[],
+  baselineState?: RemediationBaselineState
+): PostRebootEscalationPlan => {
+  const recurring = audits.filter((a) => a.outcome === 'still_detected');
+  if (recurring.length === 0) {
+    return {
+      shouldEscalateToAdvanced: false,
+      shouldBlockAutoRebootLoop: false,
+      recommendedUiMode: null,
+      recommendedScanDepth: null,
+      recommendedViewTab: null,
+      auditAbnormalOnly: false,
+      openBsodLookup: false,
+      recurringCount: 0,
+      maxRecurrenceCount: 0,
+      recurringIssueIds: [],
+      expandDomains: []
+    };
+  }
+  const maxRecurrenceCount = recurring.reduce((max, a) => {
+    const persisted = baselineState?.postRebootRecurrences?.[a.id]?.count || 0;
+    return Math.max(max, a.recurrenceCount || 1, persisted);
+  }, 1);
+  return {
+    shouldEscalateToAdvanced: true,
+    shouldBlockAutoRebootLoop: true,
+    recommendedUiMode: 'expert',
+    recommendedScanDepth: 'deep',
+    recommendedViewTab: 'details',
+    auditAbnormalOnly: true,
+    openBsodLookup: recurring.some((a) => a.domain === 'bsod_driver'),
+    recurringCount: recurring.length,
+    maxRecurrenceCount,
+    recurringIssueIds: Array.from(new Set(recurring.map((a) => a.id))),
+    expandDomains: Array.from(new Set(recurring.map((a) => a.domain)))
+  };
+};
+
+/**
+ * Splits issues into runnable items vs items blocked to break repair->reboot->same-error loops.
+ * Blocks an issue only when the exact same recommendedFixKey already failed across a prior reboot.
+ */
+export const partitionBatchIssuesForLoopGuard = <
+  TIssue extends { id: string; domain: ScanDomainId; recommendedFixKey: string }
+>(
+  issues: TIssue[],
+  baselineState?: RemediationBaselineState
+): { runnableIssues: TIssue[]; blockedLoopIssues: TIssue[] } => {
+  const recurrences = baselineState?.postRebootRecurrences;
+  if (!recurrences || Object.keys(recurrences).length === 0) {
+    return { runnableIssues: [...issues], blockedLoopIssues: [] };
+  }
+  const runnableIssues: TIssue[] = [];
+  const blockedLoopIssues: TIssue[] = [];
+  for (const issue of issues) {
+    const rec = recurrences[issue.id];
+    const matchedDomainFix = Object.values(recurrences).find(
+      (r) => r.domain === issue.domain && r.triedFixKeys.includes(issue.recommendedFixKey)
+    );
+    const isSameFixAlreadyTried =
+      Boolean(rec && rec.triedFixKeys.includes(issue.recommendedFixKey)) ||
+      Boolean(matchedDomainFix);
+    if (isSameFixAlreadyTried) {
+      blockedLoopIssues.push(issue);
+    } else {
+      runnableIssues.push(issue);
+    }
+  }
+  return { runnableIssues, blockedLoopIssues };
 };
 
 export const STATE_CACHE_TARGETS: Record<string, StateCacheTargetSpec> = {
@@ -1488,6 +1879,7 @@ export const reconcileDomainResultWithBaselineCache = <
     baselineState?: RemediationBaselineState;
     targetDrive?: string;
     nowMs?: number;
+    isPostReboot?: boolean;
     liveArtifactsByIssue?: Record<string, StateArtifactSnapshot[]>;
     computeHealthPercent?: (checks: ReconcileCheckLike[]) => number;
   }
@@ -1524,12 +1916,24 @@ export const reconcileDomainResultWithBaselineCache = <
       continue;
     }
 
+    // Never suppress an issue that already persisted across a completed reboot
+    if (baseline.postRebootRecurrences?.[issue.id]) {
+      keptIssues.push(issue);
+      continue;
+    }
+
     const capturedAtMs = Date.parse(cached.capturedAt);
     const ttlHours = cached.ttlHours ?? spec.defaultTtlHours ?? 24;
     if (Number.isNaN(capturedAtMs) || nowMs - capturedAtMs > ttlHours * 3600 * 1000) {
       keptIssues.push(issue);
       continue;
     }
+
+    // If a reboot has already completed after this cache entry was captured,
+    // NEVER mask the issue as "reboot_pending_cached" — it genuinely persisted!
+    const lastRebootMs = baseline.lastRebootResumedAt ? Date.parse(baseline.lastRebootResumedAt) : NaN;
+    const rebootCompletedAfterCapture =
+      Boolean(opts?.isPostReboot) || (!Number.isNaN(lastRebootMs) && lastRebootMs > capturedAtMs);
 
     let reason: BaselineReconcileReason | null = null;
     const liveArtifacts = opts?.liveArtifactsByIssue?.[issue.id];
@@ -1539,21 +1943,24 @@ export const reconcileDomainResultWithBaselineCache = <
       if (unchanged) {
         const isPendingReboot = Boolean(cached.needsReboot || issue.needsReboot);
         const allCleared = liveArtifacts.every((a) => !a.exists);
-        if (isPendingReboot) {
+        if (isPendingReboot && !rebootCompletedAfterCapture) {
           reason = 'reboot_pending_cached';
-        } else if (spec.kind === 'filesystem' || allCleared) {
+        } else if (!isPendingReboot && (spec.kind === 'filesystem' || allCleared)) {
+          reason = 'artifact_unchanged';
+        } else if (isPendingReboot && rebootCompletedAfterCapture && allCleared) {
           reason = 'artifact_unchanged';
         }
         // For non-reboot live registry/mixed targets still detected as bad with unchanged valueHash,
-        // DO NOT mask a potentially failed fix.
+        // or reboot-required targets still present after reboot, DO NOT mask the failed fix.
       }
       // If live artifacts changed/regressed, DO NOT fall back to fingerprint suppression!
     } else {
       const currentFp = buildIssueEvidenceFingerprint(issue, driveLetter);
       if (currentFp === cached.evidenceFingerprint) {
-        if (cached.needsReboot || issue.needsReboot) {
+        const isPendingReboot = Boolean(cached.needsReboot || issue.needsReboot);
+        if (isPendingReboot && !rebootCompletedAfterCapture) {
           reason = 'reboot_pending_cached';
-        } else if (spec.allowFingerprintOnly) {
+        } else if (!isPendingReboot && spec.allowFingerprintOnly) {
           reason = 'evidence_fingerprint_match';
         }
       }

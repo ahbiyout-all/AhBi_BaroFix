@@ -48,5 +48,6 @@ contextBridge.exposeInMainWorld('electron', {
   listServerReports: (filter) => ipcRenderer.invoke('list-server-reports', filter),
   getServerReportDetail: (id) => ipcRenderer.invoke('get-server-report-detail', id),
   deleteServerReport: (id) => ipcRenderer.invoke('delete-server-report', id),
+  setPowerSaveBlocker: (enabled, reason) => ipcRenderer.invoke('set-power-save-blocker', { enabled: Boolean(enabled), reason }),
   platform: process.platform
 });

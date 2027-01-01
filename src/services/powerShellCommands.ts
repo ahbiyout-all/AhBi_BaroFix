@@ -104,7 +104,7 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
       }
       return safePayload.cmd ?? null;
     case 'repair-check-wifi':
-      return `if (!(netsh wlan show profiles | Select-String "All User Profile")) { throw "No profiles" }`;
+      return `if (!(netsh wlan show profiles | Select-String -Pattern "All User Profile|모든 사용자 프로필")) { throw "No profiles" }`;
     case 'repair-fetch-restore-points':
       return `
         $ErrorActionPreference = "SilentlyContinue"
@@ -196,12 +196,12 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
         } catch {
           $regPath = "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SystemRestore"
           if (!(Test-Path $regPath)) { New-Item -Path $regPath -Force -ErrorAction SilentlyContinue | Out-Null }
-          Set-ItemProperty -Path $regPath -Name "DisableSR" -Value 0 -PropertyType DWORD -Force -ErrorAction SilentlyContinue
-          Set-ItemProperty -Path $regPath -Name "SystemRestorePointCreationFrequency" -Value 0 -PropertyType DWORD -Force -ErrorAction SilentlyContinue
+          Set-ItemProperty -Path $regPath -Name "DisableSR" -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue
+          Set-ItemProperty -Path $regPath -Name "SystemRestorePointCreationFrequency" -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue
           $policyPath = "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows NT\\SystemRestore"
           if (Test-Path $policyPath) {
-            Set-ItemProperty -Path $policyPath -Name "DisableSR" -Value 0 -PropertyType DWORD -Force -ErrorAction SilentlyContinue
-            Set-ItemProperty -Path $policyPath -Name "DisableConfig" -Value 0 -PropertyType DWORD -Force -ErrorAction SilentlyContinue
+            Set-ItemProperty -Path $policyPath -Name "DisableSR" -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue
+            Set-ItemProperty -Path $policyPath -Name "DisableConfig" -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue
           }
         }
 
@@ -285,8 +285,8 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
         } catch {
           $regPath = "HKLM:\\Software\\Microsoft\\Windows NT\\CurrentVersion\\SystemRestore"
           if (!(Test-Path $regPath)) { New-Item -Path $regPath -Force -ErrorAction SilentlyContinue | Out-Null }
-          Set-ItemProperty -Path $regPath -Name "SystemRestorePointCreationFrequency" -Value 0 -PropertyType DWORD -Force -ErrorAction SilentlyContinue
-          Set-ItemProperty -Path $regPath -Name "DisableSR" -Value 0 -PropertyType DWORD -Force -ErrorAction SilentlyContinue
+          Set-ItemProperty -Path $regPath -Name "SystemRestorePointCreationFrequency" -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue
+          Set-ItemProperty -Path $regPath -Name "DisableSR" -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue
         }
         $sysDrv = if ($env:SystemDrive) { $env:SystemDrive.Substring(0, 2) } else { "C:" }
         try { Enable-ComputerRestore -Drive "$sysDrv\\" -ErrorAction SilentlyContinue } catch {}
@@ -303,6 +303,7 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
           $rpError = $_.Exception.Message
         }
         if ($rpError) {
+          Write-Output ("::ERROR::" + $rpError)
           [PSCustomObject]@{
             success = $false
             error = $rpError
@@ -331,11 +332,17 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
     case 'repair-restart-explorer':
       return 'taskkill /f /im explorer.exe; start explorer.exe';
     case 'system-reboot': {
-      const rawDelay = typeof safePayload.delaySec === 'number' ? Math.floor(safePayload.delaySec) : 0;
+      const rawDelay = typeof safePayload.delaySec === 'number' ? Math.floor(safePayload.delaySec) : 3;
       const delay = Math.max(0, Math.min(300, rawDelay));
       return `
         $sdOut = & shutdown.exe /r /t ${delay} /f 2>&1
         $sdCode = $LASTEXITCODE
+        if ($sdCode -eq 1190) {
+          & shutdown.exe /a 2>&1 | Out-Null
+          Start-Sleep -Milliseconds 300
+          $sdOut = & shutdown.exe /r /t ${delay} /f 2>&1
+          $sdCode = $LASTEXITCODE
+        }
         if ($sdCode -ne 0 -and $sdCode -ne 1190) {
           Write-Output ("::ERROR::shutdown exit code $sdCode - " + ($sdOut -join ' '))
           exit $sdCode
@@ -455,10 +462,24 @@ try {
       return safePayload.cmd ?? null;
     case 'sharing-switch-private':
       return `Set-NetConnectionProfile -InterfaceAlias "${escapePsString(safePayload.alias || '')}" -NetworkCategory Private`;
-    case 'sharing-fix-ntfs':
-      return `icacls "${escapePsString(safePayload.safePaths || '')}" /grant "*S-1-1-0:(OI)(CI)F" /T /C /Q`;
+    case 'sharing-fix-ntfs': {
+      const paths = Array.isArray(safePayload.safePaths)
+        ? safePayload.safePaths.filter((p: unknown): p is string => typeof p === 'string' && p.trim().length > 0)
+        : typeof safePayload.safePaths === 'string' && safePayload.safePaths.trim().length > 0
+        ? [safePayload.safePaths.trim()]
+        : [];
+      const permCode = safePayload.mode === 'WRITE' ? '(M)' : safePayload.mode === 'READ' ? '(R)' : '(OI)(CI)F';
+      return paths.length > 0
+        ? paths
+            .map(
+              (p) =>
+                `icacls "${escapePsString(p)}" /grant "*S-1-1-0:${permCode}" /T /C /Q; icacls "${escapePsString(p)}" /grant "Guest:${permCode}" /T /C /Q`
+            )
+            .join('; ')
+        : 'Write-Output "No target paths"';
+    }
     case 'sharing-auth-deep-fix':
-      return 'cmdkey /list | ForEach-Object{if($_ -match "target="){$t=($_ -split ": ", 2)[1].Trim(); cmdkey /del:$t}}; net use * /delete /y; Get-Service -Name "LanmanWorkstation" | Restart-Service -Force -PassThru';
+      return 'cmdkey /list | ForEach-Object { if ($_ -match "(?i)(?:Target|대상):\\s*(.+)$") { $t = $matches[1].Trim(); if ($t -match "(?i)^(?:[^\\s:]+:)?target=(.+)$") { $t = $matches[1].Trim() }; if ($t) { & cmdkey.exe "/delete:$t" } } }; net use * /delete /y; Get-Service -Name "LanmanWorkstation" | Restart-Service -Force -PassThru';
     case 'sharing-logon-fix':
       return 'net use * /delete /y; Get-Service -Name "LanmanWorkstation" | Restart-Service -Force -PassThru';
     case 'sharing-net-stack-reset':
@@ -466,7 +487,7 @@ try {
     case 'sharing-firewall-deep-fix':
       return 'netsh advfirewall reset';
     case 'sharing-change-workgroup':
-      return `(Get-CimInstance Win32_ComputerSystem).JoinDomainOrWorkgroup("${escapePsString(payload?.safeName || '')}")`;
+      return `Invoke-CimMethod -InputObject (Get-CimInstance Win32_ComputerSystem) -MethodName JoinDomainOrWorkgroup -Arguments @{ Name = "${escapePsString(payload?.safeName || '')}" }`;
     case 'sharing-set-static-ip':
       return `New-NetIPAddress -InterfaceAlias "${escapePsString(payload?.data?.Adapter || '')}" -IPAddress "${escapePsString(payload?.data?.IP || '')}" -PrefixLength ${Number(payload?.data?.Prefix) || 24} -DefaultGateway "${escapePsString(payload?.data?.Gateway || '')}"; Set-DnsClientServerAddress -InterfaceAlias "${escapePsString(payload?.data?.Adapter || '')}" -ServerAddresses ("${escapePsString(payload?.data?.DNS || '')}".Split(","))`;
     case 'sharing-guest-enable':
@@ -474,9 +495,9 @@ try {
     case 'sharing-smb-direct-enable':
       return 'Enable-WindowsOptionalFeature -Online -FeatureName "SMBDirect" -NoRestart';
     case 'sharing-browsing-engine-switch':
-      return 'Set-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Parameters" -Name "SMB1" -Value 0 -PassThru';
+      return 'Set-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Parameters" -Name "SMB1" -Value 0 -Type DWord -Force -PassThru';
     case 'sharing-idle-timeout-fix':
-      return 'Set-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Parameters" -Name "autodisconnect" -Value -1 -PassThru';
+      return 'Set-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Parameters" -Name "autodisconnect" -Value ([int]-1) -Type DWord -Force -PassThru';
     case 'sharing-set-jumbo-packet':
       return 'Get-NetAdapterAdvancedProperty -Name "*" -DisplayName "Jumbo Packet" | Set-NetAdapterAdvancedProperty -RegistryValue "9014" -PassThru';
     case 'sharing-virtual-adapter-fix':
@@ -650,7 +671,7 @@ try {
       if (safePayload.stepIndex === -1) return 'Write-Output "Wizard Init"';
       switch (safePayload.mode) {
         case 'host':
-          if (safePayload.stepIndex === 0) return 'netsh advfirewall firewall set rule group="File and Printer Sharing" new enable=Yes';
+          if (safePayload.stepIndex === 0) return 'netsh advfirewall firewall set rule group="@FirewallAPI.dll,-28502" new enable=Yes';
           if (safePayload.stepIndex === 1) return 'Set-Service -Name "LanmanServer" -StartupType Automatic; Start-Service -Name "LanmanServer" -ErrorAction SilentlyContinue';
           if (safePayload.stepIndex === 2) return 'reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa" /v everyoneincludesanonymous /t REG_DWORD /d 1 /f; reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa" /v restrictanonymous /t REG_DWORD /d 0 /f';
           if (safePayload.stepIndex === 3) return 'Set-SmbServerConfiguration -RequireSecuritySignature $false -Force';
@@ -670,7 +691,7 @@ try {
         case 'deep_repair':
           if (safePayload.stepIndex === 0) return 'netsh winsock reset; netsh int ip reset';
           if (safePayload.stepIndex === 1) return 'ipconfig /flushdns; arp -d *';
-          if (safePayload.stepIndex === 2) return 'cmdkey /list | Select-String -Pattern "Target: " | ForEach-Object { cmdkey /delete:($_.ToString() -replace "Target: ","").Trim() }';
+          if (safePayload.stepIndex === 2) return 'cmdkey /list | ForEach-Object { if ($_ -match "(?i)(?:Target|대상):\\s*(.+)$") { $t = $matches[1].Trim(); if ($t -match "(?i)^(?:[^\\s:]+:)?target=(.+)$") { $t = $matches[1].Trim() }; if ($t) { & cmdkey.exe "/delete:$t" } } }';
           if (safePayload.stepIndex === 3) return 'Restart-Service -Name "fdPHost", "FDResPub" -Force -ErrorAction SilentlyContinue';
           if (safePayload.stepIndex === 4) return 'netsh advfirewall firewall add rule name="SMB-In" dir=in action=allow protocol=TCP localport=445; netsh advfirewall firewall add rule name="NetBIOS-In" dir=in action=allow protocol=TCP localport=139';
           break;
@@ -678,12 +699,12 @@ try {
           if (safePayload.stepIndex === 0) return 'try { Get-SmbShare -ErrorAction Stop | Where-Object { $_.Name -notmatch "^.*\\$$" -and $_.Name -ne "IPC$" -and $_.Name -ne "ADMIN$" -and $_.Name -ne "C$" } | Remove-SmbShare -Force -ErrorAction SilentlyContinue } catch { }; Write-Output "Shares removed"';
           if (safePayload.stepIndex === 1) return 'reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa" /v restrictanonymous /t REG_DWORD /d 1 /f; Write-Output "Guest access blocked"';
           if (safePayload.stepIndex === 2) return 'Disable-WindowsOptionalFeature -Online -FeatureName "SMB1Protocol" -NoRestart -ErrorAction SilentlyContinue; Write-Output "SMB 1.0 removed"';
-          if (safePayload.stepIndex === 3) return 'netsh advfirewall firewall set rule group="File and Printer Sharing" new enable=No; Write-Output "Firewall rules closed"';
+          if (safePayload.stepIndex === 3) return 'netsh advfirewall firewall set rule group="@FirewallAPI.dll,-28502" new enable=No; Write-Output "Firewall rules closed"';
           if (safePayload.stepIndex === 4) return '$svcs = "LanmanServer", "fdPHost", "FDResPub", "SSDPSrv", "upnphost"; foreach($s in $svcs) { Stop-Service -Name $s -Force -ErrorAction SilentlyContinue; Set-Service -Name $s -StartupType Disabled -ErrorAction SilentlyContinue }; Write-Output "Services disabled"';
           break;
         case 'stop_host':
           if (safePayload.stepIndex === 0) return 'try { Get-SmbShare -ErrorAction Stop | Where-Object { $_.Name -notmatch "^.*\\$$" -and $_.Name -ne "IPC$" -and $_.Name -ne "ADMIN$" -and $_.Name -ne "C$" } | Remove-SmbShare -Force -ErrorAction SilentlyContinue } catch { }; Write-Output "Shares removed"';
-          if (safePayload.stepIndex === 1) return 'netsh advfirewall firewall set rule group="File and Printer Sharing" new enable=No; Write-Output "Firewall rules closed"';
+          if (safePayload.stepIndex === 1) return 'netsh advfirewall firewall set rule group="@FirewallAPI.dll,-28502" new enable=No; Write-Output "Firewall rules closed"';
           if (safePayload.stepIndex === 2) return '$svcs = "LanmanServer", "fdPHost", "FDResPub", "SSDPSrv", "upnphost"; foreach($s in $svcs) { Stop-Service -Name $s -Force -ErrorAction SilentlyContinue; Set-Service -Name $s -StartupType Disabled -ErrorAction SilentlyContinue }; Write-Output "Services disabled"';
           if (safePayload.stepIndex === 3) return 'reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa" /v everyoneincludesanonymous /t REG_DWORD /d 0 /f; Write-Output "Anonymous access blocked"';
           if (safePayload.stepIndex === 4) return 'Set-SmbServerConfiguration -RequireSecuritySignature $true -Force; Write-Output "Security signature required"';
@@ -692,7 +713,7 @@ try {
           if (safePayload.stepIndex === 0) return 'Set-SmbClientConfiguration -RequireSecuritySignature $true -Force';
           if (safePayload.stepIndex === 1) return 'reg add "HKLM\\SYSTEM\\CurrentControlSet\\Services\\LanmanWorkstation\\Parameters" /v AllowInsecureGuestAuth /t REG_DWORD /d 0 /f';
           if (safePayload.stepIndex === 2) return 'Disable-WindowsOptionalFeature -Online -FeatureName "SMB1Protocol-Client" -NoRestart -ErrorAction SilentlyContinue';
-          if (safePayload.stepIndex === 3) return 'netsh advfirewall firewall set rule group="Network Discovery" new enable=No';
+          if (safePayload.stepIndex === 3) return 'netsh advfirewall firewall set rule group="@FirewallAPI.dll,-32752" new enable=No';
           if (safePayload.stepIndex === 4) return '$path = "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\NetBT\\Parameters\\Interfaces"; Get-ChildItem $path | ForEach-Object { Set-ItemProperty -Path $_.PSPath -Name "NetbiosOptions" -Value 0 -Force -ErrorAction SilentlyContinue }';
           break;
       }
@@ -788,26 +809,59 @@ try {
         $executed = $false;
         try {
           if ($action -eq 'unlock') {
-            Enable-LocalUser -Name "$username" -ErrorAction SilentlyContinue;
-            Set-LocalUser -Name "$username" -AccountNeverExpires:$true -ErrorAction SilentlyContinue;
-            net user "$username" /active:yes;
-            $executed = $true;
-            Write-Output "Successfully unlocked account $username";
-          } elseif ($action -eq 'password') {
-            if ($newPass) {
-              Set-LocalUser -Name "$username" -Password (ConvertTo-SecureString "$newPass" -AsPlainText -Force) -ErrorAction SilentlyContinue;
-              net user "$username" "$newPass";
-            } else {
-              Set-LocalUser -Name "$username" -PasswordRequired $false -ErrorAction SilentlyContinue;
-              net user "$username" "";
+            $ok = $false;
+            try {
+              Enable-LocalUser -Name "$username" -ErrorAction Stop;
+              Set-LocalUser -Name "$username" -AccountNeverExpires:$true -ErrorAction SilentlyContinue;
+              $ok = $true;
+            } catch {}
+            if (-not $ok) {
+              $null = & net.exe user "$username" /active:yes 2>&1;
+              if ($LASTEXITCODE -eq 0) { $ok = $true }
             }
-            $executed = $true;
-            Write-Output "Successfully reset password for $username";
+            if ($ok) {
+              $executed = $true;
+              Write-Output "Successfully unlocked account $username";
+            }
+          } elseif ($action -eq 'password') {
+            $ok = $false;
+            if ($newPass) {
+              try {
+                Set-LocalUser -Name "$username" -Password (ConvertTo-SecureString "$newPass" -AsPlainText -Force) -ErrorAction Stop;
+                $ok = $true;
+              } catch {}
+              if (-not $ok) {
+                $null = & net.exe user "$username" "$newPass" 2>&1;
+                if ($LASTEXITCODE -eq 0) { $ok = $true }
+              }
+            } else {
+              try {
+                Set-LocalUser -Name "$username" -PasswordRequired $false -ErrorAction Stop;
+                $ok = $true;
+              } catch {}
+              if (-not $ok) {
+                $null = & net.exe user "$username" "" 2>&1;
+                if ($LASTEXITCODE -eq 0) { $ok = $true }
+              }
+            }
+            if ($ok) {
+              $executed = $true;
+              Write-Output "Successfully reset password for $username";
+            }
           } elseif ($action -eq 'admin') {
-            Add-LocalGroupMember -Group "Administrators" -Member "$username" -ErrorAction SilentlyContinue;
-            net localgroup Administrators "$username" /add;
-            $executed = $true;
-            Write-Output "Successfully granted Administrator privileges to $username";
+            $ok = $false;
+            try {
+              Add-LocalGroupMember -Group "Administrators" -Member "$username" -ErrorAction Stop;
+              $ok = $true;
+            } catch {}
+            if (-not $ok) {
+              $null = & net.exe localgroup Administrators "$username" /add 2>&1;
+              if ($LASTEXITCODE -eq 0) { $ok = $true }
+            }
+            if ($ok) {
+              $executed = $true;
+              Write-Output "Successfully granted Administrator privileges to $username";
+            }
           }
         } catch {}
 
@@ -816,26 +870,30 @@ try {
           $loadRes = & reg.exe load HKLM\\OFFLINE_SAM "$samPath" 2>&1
           if ($LASTEXITCODE -eq 0) {
             try {
-              $nameKey = "HKLM:\\OFFLINE_SAM\\SAM\\Domains\\Account\\Users\\Names\\$username";
-              if (Test-Path $nameKey) {
-                $val = (Get-ItemProperty $nameKey -ErrorAction SilentlyContinue).'(default)';
-                if ($val -and $null -ne $val.Type) {
-                  $ridHex = "{0:X8}" -f $val.Type;
-                  $userKey = "HKLM:\\OFFLINE_SAM\\SAM\\Domains\\Account\\Users\\$ridHex";
-                  if (Test-Path $userKey) {
-                    $fVal = (Get-ItemProperty $userKey -ErrorAction SilentlyContinue).F;
-                    if ($action -eq 'unlock' -and $fVal -and $fVal.Length -ge 57) {
-                      $fVal[56] = $fVal[56] -band 0xFE;
-                      Set-ItemProperty $userKey -Name F -Value $fVal -ErrorAction SilentlyContinue;
-                      Write-Output "Successfully unlocked offline account $username via SAM registry hive";
-                    }
+              $regOut = (& reg.exe query "HKLM\\OFFLINE_SAM\\SAM\\Domains\\Account\\Users\\Names\\$username" /ve 2>&1 | Out-String);
+              if ($regOut -match '(?m)^\\s+\\S.*?\\s+0x([0-9a-fA-F]+)\\s*\\r?$') {
+                $ridInt = [Convert]::ToInt32($Matches[1], 16);
+                $ridHex = "{0:X8}" -f $ridInt;
+                $userKey = "HKLM:\\OFFLINE_SAM\\SAM\\Domains\\Account\\Users\\$ridHex";
+                if (Test-Path $userKey) {
+                  $fVal = (Get-ItemProperty -Path $userKey -Name F -ErrorAction SilentlyContinue).F;
+                  if ($action -eq 'unlock' -and $fVal -and $fVal.Length -ge 57) {
+                    $fVal[56] = $fVal[56] -band 0xFE;
+                    Set-ItemProperty -Path $userKey -Name F -Value $fVal -ErrorAction SilentlyContinue;
+                    $executed = $true;
+                    Write-Output "Successfully unlocked offline account $username via SAM registry hive (RID $ridHex)";
                   }
                 }
               }
             } finally {
+              [gc]::Collect();
+              [gc]::WaitForPendingFinalizers();
               & reg.exe unload HKLM\\OFFLINE_SAM 2>&1 | Out-Null;
             }
           }
+        }
+        if (-not $executed) {
+          throw "Failed to apply account action '$action' for '$username' (online and offline SAM fallback failed)."
         }
       `.trim();
     }
@@ -861,6 +919,8 @@ try {
             }
             Write-Output "Loaded SAM hive successfully from $samPath";
           } finally {
+            [gc]::Collect();
+            [gc]::WaitForPendingFinalizers();
             & reg.exe unload HKLM\\OFFLINE_SAM 2>&1 | Out-Null;
           }
         } else {
@@ -924,7 +984,11 @@ try {
         
         function Get-StartupApprovedState($regPath, $valName) {
             try {
-                $appPath = $regPath -replace 'CurrentVersion\\\\Run', 'Explorer\\StartupApproved\\Run'
+                $appPath = if ($regPath -match 'WOW6432Node') {
+                    $regPath -replace 'WOW6432Node\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Run', 'Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run32'
+                } else {
+                    $regPath -replace 'CurrentVersion\\\\Run', 'CurrentVersion\\Explorer\\StartupApproved\\Run'
+                }
                 if (Test-Path $appPath) {
                     $prop = (Get-ItemProperty -Path $appPath -Name $valName -ErrorAction SilentlyContinue).$valName
                     if ($null -ne $prop -and $prop.Length -ge 1) {
@@ -1059,7 +1123,11 @@ try {
               $sub = $p -replace '^(HKLM|HKCU):?\\\\', ''
               reg delete "$regRoot\\$sub" /v "$vName" /f 2>$null
               Remove-ItemProperty -LiteralPath $p -Name "$vName" -Force -ErrorAction SilentlyContinue
-              $appr = $p -replace 'CurrentVersion\\\\Run', 'Explorer\\StartupApproved\\Run'
+              $appr = if ($p -match 'WOW6432Node') {
+                $p -replace 'WOW6432Node\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Run', 'Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run32'
+              } else {
+                $p -replace 'CurrentVersion\\\\Run', 'CurrentVersion\\Explorer\\StartupApproved\\Run'
+              }
               Remove-ItemProperty -LiteralPath $appr -Name "$vName" -Force -ErrorAction SilentlyContinue
             }
           `.trim();
@@ -1116,7 +1184,7 @@ try {
             $hwOpt = ($regHw -eq 1)
         } else {
             if ($activeGuid) {
-                $usbVal = (powercfg /q $activeGuid 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4760-a579-a420f5b70477 | Select-String "(0x00000000|0x0)")
+                $usbVal = (powercfg /q $activeGuid 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4760-a579-a420f5b70477 | Select-String "(?:Current AC Power Setting Index|현재 AC 전원 설정 인덱스):\\s*0x0+\\s*$")
                 if ($usbVal) { $hwOpt = $true }
             }
         }
@@ -1127,13 +1195,13 @@ try {
             $nicOpt = ($regNic -eq 1)
         } else {
             if ($activeGuid) {
-                $nicOptVal = (powercfg /q $activeGuid 501a4d13-42af-4448-9c0e-43459f3f08b9 ee12f906-d277-404b-b6da-e5fa1a576df5 | Select-String "(0x00000000|0x0)")
+                $nicOptVal = (powercfg /q $activeGuid 501a4d13-42af-4448-9c0e-43459f3f08b9 ee12f906-d277-404b-b6da-e5fa1a576df5 | Select-String "(?:Current AC Power Setting Index|현재 AC 전원 설정 인덱스):\\s*0x0+\\s*$")
                 if ($nicOptVal) { $nicOpt = $true }
             }
         }
 
         if ($activeGuid) {
-            $wolOptVal = (powercfg /q $activeGuid 238C9FA8-0AAD-41ED-83F4-97BE242C8F20 25DFA149-5DD1-4736-B5AB-E8A37B5B8187 | Select-String "(0x00000001|0x1)")
+            $wolOptVal = (powercfg /q $activeGuid 238C9FA8-0AAD-41ED-83F4-97BE242C8F20 25DFA149-5DD1-4736-B5AB-E8A37B5B8187 | Select-String "(?:Current AC Power Setting Index|현재 AC 전원 설정 인덱스):\\s*0x0*1\\s*$")
             if ($wolOptVal) { $wolOpt = $true }
         }
 
@@ -1141,11 +1209,12 @@ try {
 
         $scheduleActive = $false
         $scheduleTime = ""
-        $task = Get-ScheduledTask -TaskName "AhBiYoutShutdownTimer" -ErrorAction SilentlyContinue
+        $task = Get-ScheduledTask -TaskName "AhBiYoutDailyShutdown" -ErrorAction SilentlyContinue
         if ($task) {
             $scheduleActive = $true
             if ($task.Triggers -and $task.Triggers.Count -gt 0 -and $task.Triggers[0].StartBoundary) {
-                $scheduleTime = [string]$task.Triggers[0].StartBoundary
+                $sb = [string]$task.Triggers[0].StartBoundary
+                if ($sb -match "T(\\d{2}:\\d{2})") { $scheduleTime = $matches[1] } else { $scheduleTime = $sb }
             }
         }
 
@@ -1168,11 +1237,11 @@ try {
         $sleep = 0
         if ($activeGuid) {
             try {
-                $monitorLine = powercfg /q $activeGuid 7516b95f-f776-4464-8c53-06167f40cc99 3c0bc021-c8a8-4e07-a973-6b14cbcb2b7e 2>$null | Select-String "0x([0-9a-fA-F]+)" | Select-Object -First 1
+                $monitorLine = powercfg /q $activeGuid 7516b95f-f776-4464-8c53-06167f40cc99 3c0bc021-c8a8-4e07-a973-6b14cbcb2b7e 2>$null | Select-String "(?:Current AC Power Setting Index|현재 AC 전원 설정 인덱스):\\s*0x([0-9a-fA-F]+)" | Select-Object -First 1
                 if ($monitorLine -and $monitorLine.Line -match "0x([0-9a-fA-F]+)") { $monitor = [math]::Round([Convert]::ToInt32($matches[1], 16) / 60) }
             } catch {}
             try {
-                $sleepLine = powercfg /q $activeGuid 238c9fa8-0aad-41ed-83f4-97be242c8f20 29f6c1db-86da-48c5-9fdb-f2b67b1f44da 2>$null | Select-String "0x([0-9a-fA-F]+)" | Select-Object -First 1
+                $sleepLine = powercfg /q $activeGuid 238c9fa8-0aad-41ed-83f4-97be242c8f20 29f6c1db-86da-48c5-9fdb-f2b67b1f44da 2>$null | Select-String "(?:Current AC Power Setting Index|현재 AC 전원 설정 인덱스):\\s*0x([0-9a-fA-F]+)" | Select-Object -First 1
                 if ($sleepLine -and $sleepLine.Line -match "0x([0-9a-fA-F]+)") { $sleep = [math]::Round([Convert]::ToInt32($matches[1], 16) / 60) }
             } catch {}
         }
@@ -1357,15 +1426,20 @@ try {
       `.trim();
     case 'get-battery-diagnostic':
       return `
-        $reportPath = "$env:TEMP\\battery_report.html"
-        powercfg /batteryreport /output $reportPath | Out-Null
-        if (Test-Path $reportPath) {
-          Invoke-Item $reportPath
-          Write-Output '{"Health": 100, "DesignCapacity": 50000, "FullChargeCapacity": 45000, "CycleCount": 150}'
-        } else {
+        $ErrorActionPreference = "SilentlyContinue";
+        try {
+          $battery = Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($battery) {
+            $design = if ($battery.DesignCapacity) { [double]$battery.DesignCapacity } else { 0 }
+            $full = if ($battery.FullChargeCapacity) { [double]$battery.FullChargeCapacity } else { 0 }
+            $health = if ($design -gt 0 -and $full -gt 0) { [math]::Round(($full / $design) * 100, 1) } else { 0 }
+            $cycles = if ($battery.PSObject.Properties.Name -contains "CycleCount") { $battery.CycleCount } else { 0 }
+            @{ Health = $health; DesignCapacity = $design; FullChargeCapacity = $full; CycleCount = $cycles } | ConvertTo-Json -Compress
+          } else { Write-Output "null" }
+        } catch {
           Write-Output "null"
         }
-      `;
+      `.trim();
     case 'set-active-power-plan': {
       const guid = String(safePayload.guid || '').trim();
       if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(guid)) return null;
@@ -1429,16 +1503,16 @@ try {
         Set-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power" -Name "HiberbootEnabled" -Value 0 -Type DWord -ErrorAction SilentlyContinue
 
         Write-Host "--- [2/6] USB 선택적 절전 모드 해제 (USB Selective Suspend Off) ---" -ForegroundColor Cyan
-        powercfg /SETACVALUEINDEX SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bea1222653 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0
-        powercfg /SETDCVALUEINDEX SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bea1222653 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0
+        powercfg /SETACVALUEINDEX SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4760-a579-a420f5b70477 0
+        powercfg /SETDCVALUEINDEX SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4760-a579-a420f5b70477 0
 
         Write-Host "--- [3/6] PCI Express 링크 상태 전원 관리(ASPM) 해제 (블랙스크린 방지) ---" -ForegroundColor Cyan
-        powercfg /SETACVALUEINDEX SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 0
-        powercfg /SETDCVALUEINDEX SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 0
+        powercfg /SETACVALUEINDEX SCHEME_CURRENT 501a4d13-42af-4448-9c0e-43459f3f08b9 ee12f906-d277-404b-b6da-e5fa1a576df5 0
+        powercfg /SETDCVALUEINDEX SCHEME_CURRENT 501a4d13-42af-4448-9c0e-43459f3f08b9 ee12f906-d277-404b-b6da-e5fa1a576df5 0
 
         Write-Host "--- [4/6] 하이브리드 절전 해제 & 절전 모드 해제 타이머 허용 ---" -ForegroundColor Cyan
-        powercfg /SETACVALUEINDEX SCHEME_CURRENT 238c9fa8-0aad-41ed-83f4-97be242c8f20 94acb274-0d22-4730-b4a8-47e9e3949029 0
-        powercfg /SETDCVALUEINDEX SCHEME_CURRENT 238c9fa8-0aad-41ed-83f4-97be242c8f20 94acb274-0d22-4730-b4a8-47e9e3949029 0
+        powercfg /SETACVALUEINDEX SCHEME_CURRENT 238c9fa8-0aad-41ed-83f4-97be242c8f20 94ac6d29-73ce-41a6-809f-6363ba21b47e 0
+        powercfg /SETDCVALUEINDEX SCHEME_CURRENT 238c9fa8-0aad-41ed-83f4-97be242c8f20 94ac6d29-73ce-41a6-809f-6363ba21b47e 0
         powercfg /SETACVALUEINDEX SCHEME_CURRENT 238c9fa8-0aad-41ed-83f4-97be242c8f20 bd3b718a-0680-4d9d-8ab2-e1d2b4ac806d 1
         powercfg /SETDCVALUEINDEX SCHEME_CURRENT 238c9fa8-0aad-41ed-83f4-97be242c8f20 bd3b718a-0680-4d9d-8ab2-e1d2b4ac806d 1
         powercfg /SETACTIVE SCHEME_CURRENT
@@ -1492,8 +1566,8 @@ try {
       `;
     case 'fix-usb-wake-allow':
       return `
-        powercfg /SETACVALUEINDEX SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bea1222653 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0
-        powercfg /SETDCVALUEINDEX SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bea1222653 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0
+        powercfg /SETACVALUEINDEX SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4760-a579-a420f5b70477 0
+        powercfg /SETDCVALUEINDEX SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4760-a579-a420f5b70477 0
         powercfg /SETACTIVE SCHEME_CURRENT
         $wakeable = powercfg -devicequery wake_from_any
         foreach ($dev in $wakeable) {
@@ -1505,15 +1579,15 @@ try {
       `;
     case 'fix-pcie-aspm-sleep':
       return `
-        powercfg /SETACVALUEINDEX SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 0
-        powercfg /SETDCVALUEINDEX SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 0
+        powercfg /SETACVALUEINDEX SCHEME_CURRENT 501a4d13-42af-4448-9c0e-43459f3f08b9 ee12f906-d277-404b-b6da-e5fa1a576df5 0
+        powercfg /SETDCVALUEINDEX SCHEME_CURRENT 501a4d13-42af-4448-9c0e-43459f3f08b9 ee12f906-d277-404b-b6da-e5fa1a576df5 0
         powercfg /SETACTIVE SCHEME_CURRENT
         Write-Host "PCIe 링크 상태 전원 관리(ASPM) 해제 완료 (블랙스크린 방지)" -ForegroundColor Green
       `;
     case 'fix-hybrid-sleep':
       return `
-        powercfg /SETACVALUEINDEX SCHEME_CURRENT 238c9fa8-0aad-41ed-83f4-97be242c8f20 94acb274-0d22-4730-b4a8-47e9e3949029 0
-        powercfg /SETDCVALUEINDEX SCHEME_CURRENT 238c9fa8-0aad-41ed-83f4-97be242c8f20 94acb274-0d22-4730-b4a8-47e9e3949029 0
+        powercfg /SETACVALUEINDEX SCHEME_CURRENT 238c9fa8-0aad-41ed-83f4-97be242c8f20 94ac6d29-73ce-41a6-809f-6363ba21b47e 0
+        powercfg /SETDCVALUEINDEX SCHEME_CURRENT 238c9fa8-0aad-41ed-83f4-97be242c8f20 94ac6d29-73ce-41a6-809f-6363ba21b47e 0
         powercfg /SETACVALUEINDEX SCHEME_CURRENT 238c9fa8-0aad-41ed-83f4-97be242c8f20 bd3b718a-0680-4d9d-8ab2-e1d2b4ac806d 1
         powercfg /SETDCVALUEINDEX SCHEME_CURRENT 238c9fa8-0aad-41ed-83f4-97be242c8f20 bd3b718a-0680-4d9d-8ab2-e1d2b4ac806d 1
         powercfg /SETACTIVE SCHEME_CURRENT
@@ -1620,7 +1694,7 @@ try {
 
         # 4. PowerShell Set-ItemProperty
         try {
-          Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion" -Name "InstallDate" -Value [int]$unix -Type DWord -Force -ErrorAction SilentlyContinue
+          Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion" -Name "InstallDate" -Value ([int]$unix) -Type DWord -Force -ErrorAction SilentlyContinue
           Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion" -Name "InstallTime" -Value $fileTime -Type QWord -Force -ErrorAction SilentlyContinue
         } catch {}
 

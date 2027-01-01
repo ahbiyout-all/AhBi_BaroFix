@@ -4,6 +4,7 @@ import { HELP_DATA, HELP_DATA_EN, HelpItem } from '@/constants/helpData';
 import { THEMES } from '@/constants';
 import { useAppStore } from '@/store/useAppStore';
 import { Language } from '@/types';
+import { copyTextWithFallback } from '@/utils/clipboard';
 import {
   BookOpen,
   Check,
@@ -75,12 +76,10 @@ const WizardGuideModal: React.FC<WizardGuideModalProps> = ({
 
   const handleCopyScript = async () => {
     if (!activeIssue.script) return;
-    try {
-      await navigator.clipboard.writeText(activeIssue.script);
+    const ok = await copyTextWithFallback(activeIssue.script);
+    if (ok) {
       setCopiedScript(true);
       setTimeout(() => setCopiedScript(false), 1800);
-    } catch {
-      // Fallback ignored if clipboard unavailable
     }
   };
 

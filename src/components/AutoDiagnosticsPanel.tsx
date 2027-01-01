@@ -19,8 +19,6 @@ import {
   getIgnoredIssueIds,
   toggleIgnoreIssueId,
   clearIgnoredIssueIds,
-  formatDiagnosticReportMarkdown,
-  formatDiagnosticReportHtml,
   formatDiagnosticReportCsv,
   getProbeCountSummary,
   estimateScanDurationRange,
@@ -35,17 +33,7 @@ import {
   refreshDetectedWindowsDrives,
   probeManualWindowsDrive
 } from '@/services/systemBootstrapper';
-import {
-  OfflineHiveAuditReport,
-  HiveFinding,
-  runOfflineHiveMountDiagnostics,
-  buildOfflineHiveRepairSpec,
-  backupOfflineHives
-} from '@/services/offlineHiveDiagnostics';
-import {
-  OfflineHiveAuditDrawer,
-  HiveRepairRuntimeState
-} from '@/components/diagnostics/OfflineHiveAuditDrawer';
+import { OfflineHiveAuditDrawer } from '@/components/diagnostics/OfflineHiveAuditDrawer';
 import { ScanHistoryDrawer } from '@/components/diagnostics/ScanHistoryDrawer';
 import { BsodLookupDrawer } from '@/components/diagnostics/BsodLookupDrawer';
 import { DiagnosticResultsSummaryView } from '@/components/diagnostics/DiagnosticResultsSummaryView';
@@ -59,13 +47,10 @@ import { DiagnosticPolicyOverrideDrawer } from '@/components/diagnostics/Diagnos
 import { DiagnosticScanProgressPanel } from '@/components/diagnostics/DiagnosticScanProgressPanel';
 import { DiagnosticHeaderToolbar } from '@/components/diagnostics/DiagnosticHeaderToolbar';
 import { DiagnosticStabilizeCard } from '@/components/diagnostics/DiagnosticStabilizeCard';
-import { formatDiagnosticSummaryText } from '@/services/diagnosticReportFormatter';
+import { PostRebootRecurrencePanel } from '@/components/diagnostics/PostRebootRecurrencePanel';
+import { useOfflineHiveOperations } from '@/hooks/useOfflineHiveOperations';
+import { useDiagnosticReportActions } from '@/hooks/useDiagnosticReportActions';
 import { ServerSyncModal } from '@/components/ServerSyncModal';
-import {
-  buildDiagnosticServerPayload,
-  loadServerEndpoint,
-  submitReportToConfiguredServer
-} from '@/services/reportServerService';
 import {
   DiagnosticVerificationSummary,
   type DiagnosticVerifySummaryData
@@ -88,12 +73,11 @@ import {
   listRollbackSnapshots
 } from '@/services/rollbackService';
 import { extractBsodSuspectKeywords } from '@/services/winpeBootRecoveryService';
+import { copyTextWithFallback } from '@/utils/clipboard';
 import {
-  buildPortableReportBundle,
   parsePortableReportBundle,
   reportToBaselineEntry
 } from '@/services/reportBundleService';
-import { CURRENT_APP_VERSION } from '@/services/gitHubUpdaterService';
 import {
   getContextualFixCommandSpec,
   extractRegistryKeysFromCommand,
@@ -118,23 +102,34 @@ import {
   SerializedResumeIssue,
   createRebootResumeSession,
   doesFixRequireReboot,
-  isLockClearingPreRebootKey,
-  isServicingFixKey,
+  getFixDisplayTitles,
   persistResumeSessionToDisk,
   probePostRebootStabilizationNeed,
   serializeScanIssue
 } from '@/services/rebootResumeService';
 import {
+  orderBatchIssuesForRemediation,
+  shouldCheckpointBeforeServicing
+} from '@/services/batchRemediationOrder';
+import {
   REMEDIATION_BASELINE_RESET_EVENT,
   RemediationBaselineResetDetail,
   RemediationBaselineState,
   buildVerificationAudit,
+  clearAllPostRebootRecurrencesAndPersist,
+  clearPostRebootRecurrenceEntryAndPersist,
   clearRemediationBaseline,
   emitRemediationBaselineReset,
+  evaluatePostRebootEscalation,
+  filterAutoSelectableIssuesAfterReboot,
   getAffectedDomainsForFix,
+  listPostRebootRecurrences,
+  partitionBatchIssuesForLoopGuard,
   readRemediationBaseline,
+  recordAlternativeAttemptOnRecurrenceAndPersist,
   recordFixAppliedBaselineAndPersist,
   recordIssueStateAfterFixAndPersist,
+  recordPostRebootAuditResultAndPersist,
   recordPostRebootBaselineCutoffAndPersist
 } from '@/services/remediationBaselineService';
 import { Language } from '@/types';
@@ -164,7 +159,6 @@ import {
   Clock,
   Cpu,
   ShieldAlert,
-  Database,
   ListChecks,
   Wrench
 } from 'lucide-react';
@@ -185,6 +179,7 @@ interface AutoDiagnosticsPanelProps {
   onRebootRequired?: () => void;
   onShowHelp?: (key: string, title?: string, desc?: string) => void;
   onReportChange?: (report: FullScanReport | null) => void;
+  externalRescanToken?: number;
 }
 
 type PanelPhase = 'idle' | 'scanning' | 'diagnosed' | 'applying' | 'verifying' | 'verified';
@@ -217,11 +212,11 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
   onCreateRestorePoint,
   onRebootRequired,
   onShowHelp,
-  onReportChange
+  onReportChange,
+  externalRescanToken = 0
 }) => {
   const isKo = lang === 'KO';
   const [showServerModal, setShowServerModal] = useState(false);
-  const [isSendingServer, setIsSendingServer] = useState(false);
   const [isInstalledEdition, setIsInstalledEdition] = useState(false);
   useEffect(() => {
     void systemApi.getAppEdition().then((ed) => setIsInstalledEdition(Boolean(ed?.isInstalledEdition)));
@@ -283,13 +278,6 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
   const [showHistory, setShowHistory] = useState<boolean>(false);
   const [showBsodLookup, setShowBsodLookup] = useState<boolean>(false);
   const [bsodLookupQuery, setBsodLookupQuery] = useState<string>('');
-  const [showHiveAudit, setShowHiveAudit] = useState<boolean>(false);
-  const [isAuditingHive, setIsAuditingHive] = useState<boolean>(false);
-  const [isBackingUpHives, setIsBackingUpHives] = useState<boolean>(false);
-  const [isRepairingAllHives, setIsRepairingAllHives] = useState<boolean>(false);
-  const [hiveBackupFeedback, setHiveBackupFeedback] = useState<{ ok: boolean; text: string } | null>(null);
-  const [hiveAuditReport, setHiveAuditReport] = useState<OfflineHiveAuditReport | null>(null);
-  const [hiveRepairStates, setHiveRepairStates] = useState<Record<string, HiveRepairRuntimeState>>({});
 
   const [scanProfiles, setScanProfiles] = useState<ScanProfile[]>(() => getScanProfiles());
   const [activeProfileId, setActiveProfileId] = useState<string>('preset-full-deep');
@@ -338,7 +326,6 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     totalCount: number;
     currentTitle: string;
   } | null>(null);
-  const [copiedSummary, setCopiedSummary] = useState<boolean>(false);
   const [failedReasons, setFailedReasons] = useState<Record<string, string>>({});
   const [copiedCmdKey, setCopiedCmdKey] = useState<string | null>(null);
   const [previewCommandModal, setPreviewCommandModal] = useState<PreviewCommandModalState | null>(null);
@@ -409,13 +396,38 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     hasRemainingFixes: boolean;
   } | null>(null);
 
-  const isBusy =
+  const isCoreBusy =
     stabilizeWait !== null ||
     phase === 'scanning' ||
     phase === 'applying' ||
     phase === 'verifying' ||
-    rescanningDomainId !== null ||
-    isAuditingHive;
+    rescanningDomainId !== null;
+
+  const {
+    showHiveAudit,
+    setShowHiveAudit,
+    isAuditingHive,
+    isBackingUpHives,
+    isRepairingAllHives,
+    hiveBackupFeedback,
+    clearHiveBackupFeedback,
+    hiveAuditReport,
+    hiveRepairStates,
+    handleRunHiveAudit,
+    handleBackupHives,
+    handleRunHiveRepair,
+    handleRepairAllFindings
+  } = useOfflineHiveOperations({
+    isKo,
+    isBusy: isCoreBusy,
+    isExecuting,
+    targetDrive,
+    runtimeCtx,
+    setStatusBanner,
+    setActiveTaskLock
+  });
+
+  const isBusy = isCoreBusy || isAuditingHive;
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -673,67 +685,6 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     }
   };
 
-  const handleRunHiveAudit = async (driveOverride?: string) => {
-    if (isBusy || isExecuting || isAuditingHive || isBackingUpHives || isRepairingAllHives) return;
-    const effectiveDrive = (driveOverride || targetDrive || 'C').replace(/[^A-Za-z]/g, '').toUpperCase() || 'C';
-    setShowHiveAudit(true);
-    setIsAuditingHive(true);
-    setHiveBackupFeedback(null);
-    setActiveTaskLock({
-      source: 'diagnostics',
-      labelKo: `${effectiveDrive}: 레지스트리 하이브 마운트 진단 중`,
-      labelEn: `Auditing ${effectiveDrive}: Registry Hives`,
-      detailKo: `${effectiveDrive}:\\Windows\\System32\\config\\{SYSTEM,SOFTWARE,SAM} 임시 마운트 및 검증`,
-      detailEn: `Inspecting ${effectiveDrive}:\\Windows\\System32\\config hives`,
-      progress: null
-    });
-    try {
-      const auditRes = await runOfflineHiveMountDiagnostics(effectiveDrive);
-      setHiveAuditReport(auditRes);
-      setHiveRepairStates({});
-      setStatusBanner({
-        id: `hive-audit-${Date.now()}`,
-        title: isKo
-          ? `${auditRes.targetDrive} 하이브 마운트 진단 완료`
-          : `${auditRes.targetDrive} Registry Hive Audit Complete`,
-        message: isKo
-          ? `감지된 하이브 이상 ${auditRes.findings.length}건 · ${auditRes.osInfo.productName} (${auditRes.osInfo.activeControlSet})`
-          : `${auditRes.findings.length} finding(s) · ${auditRes.osInfo.productName} (${auditRes.osInfo.activeControlSet})`,
-        type: auditRes.findings.some((f) => f.severity === 'critical') ? 'error' : 'success',
-        timestamp: auditRes.timestamp
-      });
-    } finally {
-      setIsAuditingHive(false);
-      setActiveTaskLock(null);
-    }
-  };
-
-  const handleBackupHives = async () => {
-    if (isBusy || isExecuting || isAuditingHive || isBackingUpHives || isRepairingAllHives) return;
-    const effectiveDrive = (hiveAuditReport?.targetDrive || targetDrive || 'C').replace(/[^A-Za-z]/g, '').toUpperCase() || 'C';
-    const isOffline = hiveAuditReport ? hiveAuditReport.mode === 'offline_mount' : runtimeCtx.isOfflineTarget;
-    setIsBackingUpHives(true);
-    setHiveBackupFeedback(null);
-    setActiveTaskLock({
-      source: 'diagnostics',
-      labelKo: `${effectiveDrive}: 레지스트리 하이브 안전 백업 중`,
-      labelEn: `Backing up ${effectiveDrive}: Registry Hives`,
-      detailKo: `${effectiveDrive}:\\Windows\\System32\\config\\{SYSTEM,SOFTWARE,SAM} 스냅샷 복사 중...`,
-      detailEn: `Creating hive snapshot on ${effectiveDrive}:...`,
-      progress: null
-    });
-    try {
-      const res = await backupOfflineHives(effectiveDrive, isOffline, isLiveWindowsRuntime());
-      setHiveBackupFeedback({
-        ok: res.ok,
-        text: isKo ? res.messageKo : res.messageEn
-      });
-    } finally {
-      setIsBackingUpHives(false);
-      setActiveTaskLock(null);
-    }
-  };
-
   const handleProbeManualDrive = async (driveLetter: string): Promise<{ ok: boolean; message: string }> => {
     const res = await probeManualWindowsDrive(driveLetter);
     if (!res.found || !res.driveInfo) {
@@ -756,150 +707,6 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
         ? `${info.drive}: 볼륨 연결됨 (${info.name}${info.hiveReady ? ' · 하이브 준비됨' : ' · 하이브 없음'})`
         : `Attached ${info.drive}: (${info.name})`
     };
-  };
-
-  const handleRunHiveRepair = async (finding: HiveFinding) => {
-    if (isBusy || isExecuting || isRepairingAllHives || isBackingUpHives || !hiveAuditReport) return;
-    const isOffline = hiveAuditReport.mode === 'offline_mount' || runtimeCtx.isOfflineTarget;
-    const spec = buildOfflineHiveRepairSpec(finding.repairActionId, hiveAuditReport.targetDrive, isOffline);
-    setHiveRepairStates((prev) => ({
-      ...prev,
-      [finding.id]: { status: 'running' }
-    }));
-    setActiveTaskLock({
-      source: 'diagnostics',
-      labelKo: isKo ? spec.titleKo : spec.titleEn,
-      labelEn: spec.titleEn,
-      detailKo: isKo ? `${hiveAuditReport.targetDrive} 레지스트리 하이브 안전 수정 및 언로드 중...` : `Updating offline hive on ${hiveAuditReport.targetDrive}...`,
-      detailEn: `Updating offline hive on ${hiveAuditReport.targetDrive}...`,
-      progress: null
-    });
-    try {
-      if (!isLiveWindowsRuntime()) {
-        await new Promise((r) => setTimeout(r, 350));
-        setHiveRepairStates((prev) => ({
-          ...prev,
-          [finding.id]: {
-            status: 'done',
-            message: isKo ? '미리보기: 오프라인 하이브 복구가 시뮬레이션되었습니다.' : 'Preview: Offline hive repair simulated.'
-          }
-        }));
-      } else {
-        const res = await systemApi.runPowerShell(spec.cmd, `OfflineHiveRepair:${finding.repairActionId}`);
-        if (res.success) {
-          setHiveRepairStates((prev) => ({
-            ...prev,
-            [finding.id]: {
-              status: 'done',
-              message: isKo ? `${hiveAuditReport.targetDrive} 하이브 수정 및 언로드 완료` : `Repaired & unloaded hive on ${hiveAuditReport.targetDrive}`
-            }
-          }));
-          const refreshed = await runOfflineHiveMountDiagnostics(hiveAuditReport.targetDrive);
-          setHiveAuditReport(refreshed);
-        } else {
-          setHiveRepairStates((prev) => ({
-            ...prev,
-            [finding.id]: {
-              status: 'error',
-              message: res.error || (isKo ? '하이브 복구 실행 실패 (관리자 권한 확인)' : 'Hive repair failed (check Admin elevation)')
-            }
-          }));
-        }
-      }
-    } finally {
-      setActiveTaskLock(null);
-    }
-  };
-
-  const handleRepairAllFindings = async () => {
-    if (isBusy || isExecuting || isAuditingHive || isBackingUpHives || isRepairingAllHives || !hiveAuditReport) return;
-    const targets = hiveAuditReport.findings.filter((f) => f.offlineRepairable);
-    if (targets.length === 0) return;
-    const isOffline = hiveAuditReport.mode === 'offline_mount' || runtimeCtx.isOfflineTarget;
-    const liveRuntime = isLiveWindowsRuntime();
-
-    setIsRepairingAllHives(true);
-    setActiveTaskLock({
-      source: 'diagnostics',
-      labelKo: `${hiveAuditReport.targetDrive} 손상 레지스트리 키 일괄 복구 중`,
-      labelEn: `Repairing Registry Keys on ${hiveAuditReport.targetDrive}`,
-      detailKo: isKo ? '수정 전 하이브 안전 백업 생성 및 순차 복구 진행 중...' : 'Creating backup & repairing keys...',
-      detailEn: 'Creating backup & repairing keys...',
-      progress: 5
-    });
-
-    try {
-      const bakRes = await backupOfflineHives(hiveAuditReport.targetDrive, isOffline, liveRuntime);
-      setHiveBackupFeedback({
-        ok: bakRes.ok,
-        text: isKo ? bakRes.messageKo : bakRes.messageEn
-      });
-
-      let successCount = 0;
-      for (let idx = 0; idx < targets.length; idx++) {
-        const finding = targets[idx];
-        const spec = buildOfflineHiveRepairSpec(finding.repairActionId, hiveAuditReport.targetDrive, isOffline);
-        setHiveRepairStates((prev) => ({ ...prev, [finding.id]: { status: 'running' } }));
-        setActiveTaskLock({
-          source: 'diagnostics',
-          labelKo: `${hiveAuditReport.targetDrive} 일괄 복구 (${idx + 1}/${targets.length})`,
-          labelEn: `Bulk Repair (${idx + 1}/${targets.length})`,
-          detailKo: isKo ? spec.titleKo : spec.titleEn,
-          detailEn: spec.titleEn,
-          progress: Math.round(((idx + 1) / (targets.length + 1)) * 100)
-        });
-
-        if (!liveRuntime) {
-          await new Promise((r) => setTimeout(r, 220));
-          successCount++;
-          setHiveRepairStates((prev) => ({
-            ...prev,
-            [finding.id]: {
-              status: 'done',
-              message: isKo ? '미리보기: 일괄 복구 시뮬레이션 완료' : 'Preview: Simulated'
-            }
-          }));
-        } else {
-          const res = await systemApi.runPowerShell(spec.cmd, `OfflineHiveBulkRepair:${finding.repairActionId}`);
-          if (res.success) {
-            successCount++;
-            setHiveRepairStates((prev) => ({
-              ...prev,
-              [finding.id]: {
-                status: 'done',
-                message: isKo ? `${hiveAuditReport.targetDrive} 키 복구 및 안전 언로드 완료` : `Repaired & unloaded`
-              }
-            }));
-          } else {
-            setHiveRepairStates((prev) => ({
-              ...prev,
-              [finding.id]: {
-                status: 'error',
-                message: res.error || (isKo ? '복구 실패' : 'Failed')
-              }
-            }));
-          }
-        }
-      }
-
-      if (liveRuntime) {
-        const refreshed = await runOfflineHiveMountDiagnostics(hiveAuditReport.targetDrive);
-        setHiveAuditReport(refreshed);
-      }
-
-      setStatusBanner({
-        id: `hive-bulk-repair-${Date.now()}`,
-        title: isKo ? `${hiveAuditReport.targetDrive} 레지스트리 하이브 일괄 복구 완료` : `${hiveAuditReport.targetDrive} Hive Bulk Repair Complete`,
-        message: isKo
-          ? `총 ${targets.length}건 중 ${successCount}건 복구 완료${bakRes.backupPath ? ` (백업: ${bakRes.backupPath})` : ''}`
-          : `Repaired ${successCount}/${targets.length} finding(s)`,
-        type: successCount === targets.length ? 'success' : 'error',
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-      });
-    } finally {
-      setIsRepairingAllHives(false);
-      setActiveTaskLock(null);
-    }
   };
 
   const handleStartScan = async (override?: LaunchScanOverride) => {
@@ -991,8 +798,9 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     const defaultBaseline = nextHistory.find((h) => h.id !== result.id) || null;
     setComparisonBaselineId(defaultBaseline ? defaultBaseline.id : null);
     setShowResolvedDiff(false);
-    const defaultSelected = activeIssues.filter((i) => i.safeToBatch && !i.policyLocked).map((i) => i.id);
-    const selectableFallback = activeIssues.filter((i) => !i.policyLocked).map((i) => i.id);
+    const safeNonLoopIssues = partitionBatchIssuesForLoopGuard(activeIssues, readRemediationBaseline()).runnableIssues;
+    const defaultSelected = safeNonLoopIssues.filter((i) => i.safeToBatch && !i.policyLocked).map((i) => i.id);
+    const selectableFallback = safeNonLoopIssues.filter((i) => !i.policyLocked).map((i) => i.id);
     setImportedBundleState(null);
     setSavedLiveReport(result);
     setSelectedIssueIds(defaultSelected.length > 0 ? defaultSelected : selectableFallback);
@@ -1039,6 +847,18 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
 
   const handleStartScanRef = useRef(handleStartScan);
   handleStartScanRef.current = handleStartScan;
+  const lastExternalRescanTokenRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (!externalRescanToken || externalRescanToken === lastExternalRescanTokenRef.current) return;
+    if (isBusy || isExecuting) return;
+    lastExternalRescanTokenRef.current = externalRescanToken;
+    void handleStartScanRef.current({
+      depth: 'quick',
+      domains: [...ALL_SCAN_DOMAIN_IDS],
+      profileId: 'preset-quick-triage'
+    });
+  }, [externalRescanToken, isBusy, isExecuting]);
 
   useEffect(() => {
     if (!initialAutoScanArmedRef.current || !autoScanOnLaunch || hasAutoScannedThisSession) return;
@@ -1331,17 +1151,22 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
               : [...session.remainingIssues, ...fallbackTargets];
           const itemAudits = buildVerificationAudit(auditTargets, allCompletedFixes, verifiedReport, {
             isPostReboot: true,
-            isRebootFix: doesFixRequireReboot
+            isRebootFix: doesFixRequireReboot,
+            baselineState: readRemediationBaseline()
           });
+          itemAudits.filter((a) => a.outcome === 'still_detected').forEach((a) => resolvedPreviewKeysRef.current.delete(a.fixKey));
+          const updatedBaseline = await recordPostRebootAuditResultAndPersist(itemAudits, effectiveDrive);
+          setBaselineState(updatedBaseline);
+          const escalation = evaluatePostRebootEscalation(itemAudits, updatedBaseline);
+          if (escalation.shouldEscalateToAdvanced) {
+            setUiMode('expert'); setScanDepth('deep'); setResultsViewTab('details'); setAuditAbnormalOnly(true);
+            setExpandedAuditDomains((prev) => ({ ...prev, ...Object.fromEntries(escalation.expandDomains.map((d) => [d, true])) }));
+            setExpandedTechIds((prev) => ({ ...prev, ...Object.fromEntries(escalation.recurringIssueIds.map((id) => [id, true])) }));
+            if (escalation.openBsodLookup) setShowBsodLookup(true);
+          }
 
-          const effectiveBeforeCount =
-            session.source === 'auto_scan'
-              ? session.beforeCount
-              : Math.max(session.beforeCount, itemAudits.length);
-          const resolvedCount =
-            session.source === 'auto_scan'
-              ? Math.max(0, effectiveBeforeCount - afterCount)
-              : itemAudits.filter((a) => a.outcome === 'resolved').length;
+          const effectiveBeforeCount = session.source === 'auto_scan' ? session.beforeCount : Math.max(session.beforeCount, itemAudits.length);
+          const resolvedCount = session.source === 'auto_scan' ? Math.max(0, effectiveBeforeCount - afterCount) : itemAudits.filter((a) => a.outcome === 'resolved').length;
           const historicalExcludedCount = verifiedReport.historicalExcludedCount || 0;
           const baselineReconciledCount = verifiedReport.baselineReconciledCount || 0;
 
@@ -1349,10 +1174,8 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
           setReport(verifiedReport);
           setScanHistory(nextHistory);
           const prevBaseline = nextHistory.find((h) => h.id !== verifiedReport.id) || null;
-          if (prevBaseline) {
-            setComparisonBaselineId(prevBaseline.id);
-          }
-          setSelectedIssueIds(afterActiveIssues.filter((i) => i.safeToBatch && !i.policyLocked).map((i) => i.id));
+          if (prevBaseline) setComparisonBaselineId(prevBaseline.id);
+          setSelectedIssueIds(filterAutoSelectableIssuesAfterReboot(afterActiveIssues, itemAudits));
           setVerifySummary({
             beforeCount: effectiveBeforeCount,
             afterCount,
@@ -1365,6 +1188,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
             baselineReconciledCount,
             baselineCutoffIso: verifiedReport.baselineCutoffIso,
             isPostReboot: true,
+            escalatedToAdvanced: escalation.shouldEscalateToAdvanced,
             itemAudits
           });
           setPhase('verified');
@@ -1404,10 +1228,16 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
                 }
               : {
                   id: `autoscan-resume-done-${Date.now()}`,
-                  title: isKo ? '재부팅 후 작업 결과 및 해결 여부 확인 완료' : 'Post-Reboot Verification Complete',
-                  message: isKo
-                    ? `해결 확인 ${itemAudits.filter((a) => a.outcome === 'resolved').length}/${itemAudits.length}건 · 잔여 오류 ${afterCount}건${historicalExcludedCount > 0 ? ` (이전 이벤트 ${historicalExcludedCount}건 제외)` : ''} · 건강도 ${session.beforeScore}→${verifiedReport.overallHealthScore}`
-                    : `Confirmed resolved ${itemAudits.filter((a) => a.outcome === 'resolved').length}/${itemAudits.length} · Remaining: ${afterCount}${historicalExcludedCount > 0 ? ` (${historicalExcludedCount} historical excluded)` : ''} · Score ${session.beforeScore}→${verifiedReport.overallHealthScore}`,
+                  title: escalation.shouldEscalateToAdvanced
+                    ? (isKo ? '재부팅 후 재발 감지 · 고급 진단 분석 모드 전환됨' : 'Post-Reboot Recurrence · Switched to Advanced Analysis')
+                    : (isKo ? '재부팅 후 작업 결과 및 해결 여부 확인 완료' : 'Post-Reboot Verification Complete'),
+                  message: escalation.shouldEscalateToAdvanced
+                    ? (isKo
+                        ? `동일 오류 ${escalation.recurringCount}건 재발로 무한 루프를 차단하고 전문가·정밀 스캔·상세 근거 화면으로 전환했습니다. 해결 ${itemAudits.filter((a) => a.outcome === 'resolved').length}/${itemAudits.length}건 · 잔여 ${afterCount}건`
+                        : `Blocked loop on ${escalation.recurringCount} recurring issue(s) and switched to Expert/Deep/Details mode. Resolved ${itemAudits.filter((a) => a.outcome === 'resolved').length}/${itemAudits.length} · Remaining: ${afterCount}`)
+                    : (isKo
+                        ? `해결 확인 ${itemAudits.filter((a) => a.outcome === 'resolved').length}/${itemAudits.length}건 · 잔여 오류 ${afterCount}건${historicalExcludedCount > 0 ? ` (이전 이벤트 ${historicalExcludedCount}건 제외)` : ''} · 건강도 ${session.beforeScore}→${verifiedReport.overallHealthScore}`
+                        : `Confirmed resolved ${itemAudits.filter((a) => a.outcome === 'resolved').length}/${itemAudits.length} · Remaining: ${afterCount}${historicalExcludedCount > 0 ? ` (${historicalExcludedCount} historical excluded)` : ''} · Score ${session.beforeScore}→${verifiedReport.overallHealthScore}`),
                   type:
                     !verifyProbeSummary.anyProbeFailed &&
                     afterCount === 0 &&
@@ -1493,9 +1323,10 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
       const oldDomainIssueIds = new Set(
         (report.domainSummaries.find((d) => d.domain === domainId)?.issues || []).map((i) => i.id)
       );
+      const syncedUpdatedDom = nextReport.domainSummaries.find((d) => d.domain === domainId) || updatedDom;
       const nextValidIds = new Set(nextReport.issues.map((i) => i.id));
-      const nextNewDomainSafeIds = updatedDom.issues
-        .filter((i) => i.safeToBatch && !ignoredIssueIds.includes(i.id) && !oldDomainIssueIds.has(i.id))
+      const nextNewDomainSafeIds = syncedUpdatedDom.issues
+        .filter((i) => i.safeToBatch && !i.policyLocked && !ignoredIssueIds.includes(i.id) && !oldDomainIssueIds.has(i.id))
         .map((i) => i.id);
 
       setSelectedIssueIds((prev) => {
@@ -1553,57 +1384,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
     cancelRequestedRef.current = true;
   };
 
-  const triggerDownload = (content: string, filename: string, mimeType: string) => {
-    const blob = new Blob([content], { type: mimeType });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-  };
-
-  const handleExportMarkdown = () => {
-    if (!report) return;
-    const dateStamp = new Date().toISOString().slice(0, 10);
-    triggerDownload(
-      formatDiagnosticReportMarkdown(report, isKo, activeComparisonDiff, activePolicyOverrides),
-      `AhBi_BaroFix_Diagnostic_Report_${dateStamp}.md`,
-      'text/markdown;charset=utf-8'
-    );
-    setStatusBanner({
-      id: `autoscan-export-md-${Date.now()}`,
-      title: isKo ? 'Markdown 리포트 저장됨' : 'Markdown Report Exported',
-      message: isKo
-        ? `상세 점검 내역(${report.totalChecks}개 항목)을 .md 파일로 다운로드했습니다.`
-        : `Downloaded Markdown diagnostic report covering ${report.totalChecks} checks.`,
-      type: 'success',
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-    });
-  };
-
   const importInputRef = useRef<HTMLInputElement>(null);
-
-  const handleExportJson = () => {
-    if (!report) return;
-    const dateStamp = new Date().toISOString().slice(0, 10);
-    triggerDownload(
-      buildPortableReportBundle(report, CURRENT_APP_VERSION, activeComparisonDiff, activePolicyOverrides),
-      `AhBi_BaroFix_Diagnostic_Data_${dateStamp}.json`,
-      'application/json;charset=utf-8'
-    );
-    setStatusBanner({
-      id: `autoscan-export-json-${Date.now()}`,
-      title: isKo ? 'JSON 진단 번들 저장됨' : 'JSON Report Bundle Exported',
-      message: isKo
-        ? `구조화된 진단 결과(${report.totalChecks}개 항목)를 이동식 .json 파일로 다운로드했습니다.`
-        : `Downloaded portable JSON diagnostic bundle (${report.totalChecks} checks).`,
-      type: 'success',
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-    });
-  };
 
   const handleImportJsonFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -1693,172 +1474,6 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
         type: 'error',
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
       });
-    }
-  };
-
-  const handleExportHtml = () => {
-    if (!report) return;
-    const dateStamp = new Date().toISOString().slice(0, 10);
-    const remediationSummary = activeReportIssues
-      .filter((iss) => issueStates[iss.id])
-      .map((iss) => ({
-        title: isKo ? iss.titleKo : iss.titleEn,
-        fixKey: iss.recommendedFixKey,
-        state: issueStates[iss.id]
-      }));
-    triggerDownload(
-      formatDiagnosticReportHtml(report, isKo, activeComparisonDiff, remediationSummary, activePolicyOverrides),
-      `AhBi_BaroFix_Diagnostic_Report_${dateStamp}.html`,
-      'text/html;charset=utf-8'
-    );
-    setStatusBanner({
-      id: `autoscan-export-html-${Date.now()}`,
-      title: isKo ? 'HTML 인쇄용 리포트 저장됨' : 'HTML Report Exported',
-      message: isKo
-        ? `브라우저 인쇄/PDF 변환이 가능한 HTML 진단 리포트(${report.totalChecks}개 항목)를 다운로드했습니다.`
-        : `Downloaded standalone printable HTML report covering ${report.totalChecks} checks.`,
-      type: 'success',
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-    });
-  };
-
-  const handleExportCsv = () => {
-    if (!report) return;
-    const dateStamp = new Date().toISOString().slice(0, 10);
-    triggerDownload(
-      formatDiagnosticReportCsv(report, isKo, activePolicyOverrides),
-      `AhBi_BaroFix_Diagnostic_Report_${dateStamp}.csv`,
-      'text/csv;charset=utf-8'
-    );
-    setStatusBanner({
-      id: `autoscan-export-csv-${Date.now()}`,
-      title: isKo ? 'CSV 진단 리포트 저장됨' : 'CSV Report Exported',
-      message: isKo
-        ? `엑셀·스프레드시트 호환 CSV 리포트(${report.issues.length}건 이슈 · ${report.totalChecks}개 항목)를 다운로드했습니다.`
-        : `Downloaded Excel-compatible CSV report (${report.issues.length} issues, ${report.totalChecks} checks).`,
-      type: 'success',
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-    });
-  };
-
-  const handleSaveEasySummary = () => {
-    if (!report) return;
-    const dateStamp = new Date().toISOString().slice(0, 10);
-    triggerDownload(
-      '\uFEFF' + formatDiagnosticSummaryText(report, isKo, activeComparisonDiff, activePolicyOverrides),
-      `AhBi_BaroFix_Easy_Summary_${dateStamp}.txt`,
-      'text/plain;charset=utf-8'
-    );
-    setStatusBanner({
-      id: `autoscan-export-summary-txt-${Date.now()}`,
-      title: isKo ? '쉬운 요약 보고서 저장됨' : 'Easy Summary Saved',
-      message: isKo
-        ? `누구나 읽기 쉬운 텍스트 요약 보고서(${report.issues.length}건)를 저장했습니다.`
-        : `Saved plain-language text summary (${report.issues.length} issues).`,
-      type: 'success',
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-    });
-  };
-
-  const handleSendReportToServer = async () => {
-    if (!report || isSendingServer) return;
-    const cfg = loadServerEndpoint();
-    const ts = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    if (!cfg.host.trim()) {
-      setShowServerModal(true);
-      setStatusBanner({ id: `autoscan-srv-cfg-${Date.now()}`, title: isKo ? '서버 IP 설정 필요' : 'Server IP Required', message: isKo ? '전송할 서버 IP 주소를 먼저 입력하고 저장해 주세요.' : 'Enter and save a server IP address first.', type: 'warning', timestamp: ts() });
-      return;
-    }
-    setIsSendingServer(true);
-    try {
-      const res = await submitReportToConfiguredServer(buildDiagnosticServerPayload(report, isKo, cfg.senderLabel), cfg);
-      const message = res.success
-        ? res.status === 'duplicate'
-          ? (isKo ? '동일 진단 보고서가 이미 서버에 보관되어 있습니다.' : 'Identical diagnostic report already stored on server.')
-          : (isKo ? `서버(${cfg.host})로 자동 진단 보고서를 전송했습니다.` : `Sent diagnostic report to ${cfg.host}.`)
-        : res.queued ? (isKo ? `대기열에 보관했습니다. (${res.error})` : `Queued for retry. (${res.error})`) : res.error || '';
-      setStatusBanner({ id: `autoscan-srv-${Date.now()}`, title: res.success ? (isKo ? '서버 전송 완료' : 'Sent to Server') : (isKo ? '서버 전송 실패' : 'Server Send Failed'), message, type: res.success ? 'success' : 'warning', timestamp: ts() });
-    } finally {
-      setIsSendingServer(false);
-    }
-  };
-
-  const handlePrintReport = () => {
-    if (!report) return;
-    const remediationSummary = activeReportIssues
-      .filter((iss) => issueStates[iss.id])
-      .map((iss) => ({
-        title: isKo ? iss.titleKo : iss.titleEn,
-        fixKey: iss.recommendedFixKey,
-        state: issueStates[iss.id]
-      }));
-    const html = formatDiagnosticReportHtml(
-      report,
-      isKo,
-      activeComparisonDiff,
-      remediationSummary,
-      activePolicyOverrides
-    );
-    if (typeof document === 'undefined') {
-      handleExportHtml();
-      return;
-    }
-    try {
-      const iframe = document.createElement('iframe');
-      iframe.setAttribute('aria-hidden', 'true');
-      iframe.style.position = 'fixed';
-      iframe.style.right = '0';
-      iframe.style.bottom = '0';
-      iframe.style.width = '0';
-      iframe.style.height = '0';
-      iframe.style.border = '0';
-      iframe.srcdoc = html;
-      const cleanup = () => {
-        window.setTimeout(() => iframe.remove(), 1200);
-      };
-      iframe.onload = () => {
-        try {
-          iframe.contentWindow?.focus();
-          iframe.contentWindow?.print();
-          setStatusBanner({
-            id: `autoscan-print-${Date.now()}`,
-            title: isKo ? '인쇄 창 열림' : 'Print Dialog Opened',
-            message: isKo
-              ? '진단 결과 리포트의 인쇄 또는 PDF 저장을 진행할 수 있습니다.'
-              : 'Ready to print or save the diagnostic report as PDF.',
-            type: 'info',
-            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-          });
-        } catch {
-          handleExportHtml();
-        } finally {
-          cleanup();
-        }
-      };
-      document.body.appendChild(iframe);
-    } catch {
-      handleExportHtml();
-    }
-  };
-
-  const handleCopySummary = async () => {
-    if (!report) return;
-    const md = formatDiagnosticReportMarkdown(report, isKo, activeComparisonDiff, activePolicyOverrides);
-    try {
-      await navigator.clipboard.writeText(md);
-      setCopiedSummary(true);
-      setTimeout(() => setCopiedSummary(false), 2000);
-      setStatusBanner({
-        id: `autoscan-copy-${Date.now()}`,
-        title: isKo ? '진단 요약 복사됨' : 'Report Copied to Clipboard',
-        message: isKo
-          ? '전체 진단 리포트 요약을 클립보드에 복사했습니다.'
-          : 'Copied full diagnostic summary to clipboard.',
-        type: 'success',
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-      });
-    } catch {
-      handleExportMarkdown();
     }
   };
 
@@ -1983,12 +1598,10 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
 
   const handleCopyCommand = async (keyId: string, cmdText: string) => {
     if (!cmdText) return;
-    try {
-      await navigator.clipboard.writeText(cmdText);
+    const ok = await copyTextWithFallback(cmdText);
+    if (ok) {
       setCopiedCmdKey(keyId);
       setTimeout(() => setCopiedCmdKey((curr) => (curr === keyId ? null : curr)), 2000);
-    } catch {
-      // ignore clipboard errors
     }
   };
 
@@ -2130,15 +1743,15 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
       return;
     }
 
-    // Order fixes safely: non-reboot first; within reboot fixes, pre-reboot lock clearers before DISM/SFC
-    const orderedIssues = [...issuesToApply].sort((a, b) => {
-      const aReboot = a.needsReboot || doesFixRequireReboot(a.recommendedFixKey) ? 1 : 0;
-      const bReboot = b.needsReboot || doesFixRequireReboot(b.recommendedFixKey) ? 1 : 0;
-      if (aReboot !== bReboot) return aReboot - bReboot;
-      const aLock = isLockClearingPreRebootKey(a.recommendedFixKey) ? 0 : isServicingFixKey(a.recommendedFixKey) ? 2 : 1;
-      const bLock = isLockClearingPreRebootKey(b.recommendedFixKey) ? 0 : isServicingFixKey(b.recommendedFixKey) ? 2 : 1;
-      return aLock - bLock;
-    });
+    const { runnableIssues, blockedLoopIssues } = partitionBatchIssuesForLoopGuard(issuesToApply, readRemediationBaseline());
+    if (blockedLoopIssues.length > 0) {
+      setUiMode('expert'); setScanDepth('deep'); setResultsViewTab('details'); setAuditAbnormalOnly(true);
+      setStatusBanner({ id: `autoscan-loop-guard-${Date.now()}`, title: isKo ? '무한 루프 방지 · 고급 진단 분석 모드 전환' : 'Loop Guard · Switched to Advanced Analysis', message: isKo ? `재부팅 후 재발한 동일 복구 ${blockedLoopIssues.length}건을 차단했습니다. 미시도 대안 복구 또는 상세 로그를 확인하세요.` : `Blocked ${blockedLoopIssues.length} repeated post-reboot fix(es). Inspect logs or run an untried alternative.`, type: 'warning', timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) });
+      if (runnableIssues.length === 0) return;
+    }
+    // Order fixes deterministically: non-reboot -> reboot regular -> lock-clearing -> DISM -> SFC -> masterRepair
+    const blockedLoopSet = new Set(blockedLoopIssues.map((i) => `${i.id}::${i.recommendedFixKey}`));
+    const orderedIssues = orderBatchIssuesForRemediation(issuesToApply).filter((i) => !blockedLoopSet.has(`${i.id}::${i.recommendedFixKey}`));
 
     const beforeCount = activeReportIssues.length;
     const beforeScore = report.overallHealthScore;
@@ -2224,10 +1837,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
         // If a pending-lock clearer just finished and DISM/SFC remains queued,
         // checkpoint here so Windows clears boot locks cleanly before continuing after reboot.
         const remainingTail = orderedIssues.slice(idx + 1);
-        if (
-          isLockClearingPreRebootKey(issue.recommendedFixKey) &&
-          remainingTail.some((rem) => isServicingFixKey(rem.recommendedFixKey))
-        ) {
+        if (shouldCheckpointBeforeServicing(issue.recommendedFixKey, remainingTail)) {
           pausedRemainingIssues = remainingTail;
           break;
         }
@@ -2263,7 +1873,8 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
         completedFixes,
         beforeIssues: orderedIssues.map(serializeScanIssue),
         remainingIssues: pausedRemainingIssues.map(serializeScanIssue),
-        shouldVerifyRescan: true
+        shouldVerifyRescan: true,
+        rebootCycleCount: Object.keys(readRemediationBaseline().postRebootRecurrences || {}).length > 0 ? 2 : 1
       });
       await persistResumeSessionToDisk(session);
       setPendingRebootNotice(session);
@@ -2484,6 +2095,143 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
 
   const totalEstimatedSec = selectedIssues.reduce((acc, i) => acc + (i.estimatedSec || 5), 0);
 
+  const {
+    copiedSummary,
+    isSendingServer,
+    exportMarkdown: handleExportMarkdown,
+    exportJson: handleExportJson,
+    exportHtml: handleExportHtml,
+    exportCsv,
+    saveEasySummary: handleSaveEasySummary,
+    sendReportToServer: handleSendReportToServer,
+    printReport: handlePrintReport,
+    copySummary: handleCopySummary
+  } = useDiagnosticReportActions({
+    report,
+    isKo,
+    activeReportIssues,
+    issueStates,
+    activeComparisonDiff,
+    activePolicyOverrides,
+    setStatusBanner,
+    setShowServerModal
+  });
+  const handleExportCsv = () => exportCsv(formatDiagnosticReportCsv);
+
+  const recurrenceEntries = useMemo(() => listPostRebootRecurrences(baselineState), [baselineState]);
+  const currentOsSummary = report
+    ? [report.telemetry.osCaption, report.telemetry.osBuild ? `Build ${report.telemetry.osBuild}` : '']
+        .filter(Boolean)
+        .join(' · ')
+    : undefined;
+
+  const handleUnlockRecurrenceEntry = async (issueId: string) => {
+    const updated = await clearPostRebootRecurrenceEntryAndPersist(issueId);
+    setBaselineState(updated);
+    const matched = activeReportIssues.find((i) => i.id === issueId);
+    if (matched && (!matched.policyLocked || unlockedPolicyIssueIds.includes(issueId))) {
+      setSelectedIssueIds((prev) => (prev.includes(issueId) ? prev : [...prev, issueId]));
+    }
+    setStatusBanner({
+      id: `autoscan-recurrence-unlock-${Date.now()}`,
+      title: isKo ? '재부팅 루프 차단 해제됨' : 'Recurrence Loop Guard Unlocked',
+      message: isKo
+        ? `${matched ? matched.titleKo : issueId} 항목의 재실행 잠금을 해제했습니다.`
+        : `Cleared post-reboot loop guard for ${matched ? matched.titleEn : issueId}.`,
+      type: 'info',
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    });
+  };
+
+  const handleClearAllRecurrences = async () => {
+    const updated = await clearAllPostRebootRecurrencesAndPersist();
+    setBaselineState(updated);
+    setStatusBanner({
+      id: `autoscan-recurrence-unlock-all-${Date.now()}`,
+      title: isKo ? '전체 재발 루프 차단 해제됨' : 'All Recurrence Guards Unlocked',
+      message: isKo
+        ? '모든 재부팅 후 재발 차단 이력을 초기화했습니다.'
+        : 'Cleared all post-reboot recurrence loop guard locks.',
+      type: 'info',
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    });
+  };
+
+  const handleApplyAlternativeForRecurrence = async (altFixKey: string, issueId?: string) => {
+    if (isBusy || isExecuting) return;
+    const effectiveDrive = report?.targetDrive || targetDrive;
+    const ok = await onExecuteFixRef.current(altFixKey, {
+      skipAutoRebootPrompt: Boolean(issueId),
+      sourceOverride: 'auto_scan'
+    });
+    if (issueId) {
+      const updated = await recordAlternativeAttemptOnRecurrenceAndPersist(issueId, altFixKey);
+      setBaselineState(updated);
+      setVerifySummary((prev) =>
+        prev
+          ? {
+              ...prev,
+              itemAudits: prev.itemAudits.map((item) =>
+                item.id === issueId
+                  ? {
+                      ...item,
+                      triedFixKeys: Array.from(new Set([...(item.triedFixKeys || [item.fixKey]), altFixKey]))
+                    }
+                  : item
+              )
+            }
+          : prev
+      );
+    }
+    if (!ok) return;
+    resolvedPreviewKeysRef.current.add(altFixKey);
+    const matchedIssue = issueId ? activeReportIssues.find((i) => i.id === issueId) : undefined;
+    const recEntry = issueId ? recurrenceEntries.find((r) => r.issueId === issueId) : undefined;
+    const domains = matchedIssue ? [matchedIssue.domain] : recEntry ? [recEntry.domain] : undefined;
+    await recordFixAppliedBaselineAndPersist(altFixKey, domains);
+    if (matchedIssue) {
+      await recordIssueStateAfterFixAndPersist(
+        { ...matchedIssue, recommendedFixKey: altFixKey },
+        { targetDrive: effectiveDrive, isOfflineTarget: Boolean(activeSpecCtx.isOfflineTarget) }
+      );
+    }
+    setBaselineState(readRemediationBaseline());
+    if (issueId && doesFixRequireReboot(altFixKey)) {
+      const titles = getFixDisplayTitles(altFixKey);
+      const beforeItem = matchedIssue
+        ? serializeScanIssue({ ...matchedIssue, recommendedFixKey: altFixKey, needsReboot: true })
+        : {
+            id: issueId,
+            domain: recEntry?.domain || getAffectedDomainsForFix(altFixKey)[0] || 'integrity_disk',
+            severity: 'critical' as ScanSeverity,
+            titleKo: recEntry?.titleKo || titles.titleKo,
+            titleEn: recEntry?.titleEn || titles.titleEn,
+            recommendedFixKey: altFixKey,
+            needsReboot: true,
+            safeToBatch: false,
+            estimatedSec: 15
+          };
+      const session = createRebootResumeSession({
+        source: 'auto_scan',
+        featureTab: 'auto_scan',
+        targetDrive: effectiveDrive,
+        scanDepth: report?.scanDepth || scanDepth,
+        selectedDomains: report?.selectedDomains || selectedDomains,
+        beforeCount: activeReportIssues.length || 1,
+        beforeScore: report?.overallHealthScore ?? 85,
+        completedFixes: [{ fixKey: altFixKey, ...titles, succeeded: true, needsReboot: true, finishedAt: new Date().toISOString() }],
+        beforeIssues: [beforeItem],
+        remainingIssues: [],
+        shouldVerifyRescan: true,
+        autoLaunchEnabled: true
+      });
+      await persistResumeSessionToDisk(session);
+      setPendingRebootNotice(session);
+      onRebootRequiredRef.current?.();
+      openModal('REBOOT_GUIDANCE', { session });
+    }
+  };
+
   return (
     <section
       aria-label={isKo ? '윈도우 자동 오류 스캔 및 해결' : 'Windows Auto-Scan and Fix'}
@@ -2636,7 +2384,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
             onRefreshDrives={handleRefreshDrives}
             onSelectDrive={(drv) => {
               setTargetDrive(drv);
-              setHiveBackupFeedback(null);
+              clearHiveBackupFeedback();
             }}
             onProbeManualDrive={handleProbeManualDrive}
             hiveReport={hiveAuditReport}
@@ -2817,12 +2565,37 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
           />
         )}
 
+        {/* Cumulative Post-Reboot Recurrence Lock History & Copy Panel */}
+        {recurrenceEntries.length > 0 && (
+          <PostRebootRecurrencePanel
+            isLight={isLight}
+            isKo={isKo}
+            recurrences={recurrenceEntries}
+            audits={verifySummary?.itemAudits}
+            targetDrive={report?.targetDrive || targetDrive}
+            osSummary={currentOsSummary}
+            isBusy={isBusy}
+            onUnlockEntry={handleUnlockRecurrenceEntry}
+            onUnlockAll={handleClearAllRecurrences}
+            onApplyAlternative={(altFixKey, issueId) =>
+              void handleApplyAlternativeForRecurrence(altFixKey, issueId)
+            }
+          />
+        )}
+
         {/* Post-Apply Verification Result Summary */}
         {phase === 'verified' && verifySummary && (
           <DiagnosticVerificationSummary
             isLight={isLight}
             isKo={isKo}
             verifySummary={verifySummary}
+            recurrences={recurrenceEntries}
+            targetDrive={report?.targetDrive || targetDrive}
+            osSummary={currentOsSummary}
+            onApplyAlternative={(altFixKey) => void handleApplyAlternativeForRecurrence(altFixKey)}
+            onApplyAlternativeForAudit={(altFixKey, issueId) => void handleApplyAlternativeForRecurrence(altFixKey, issueId)}
+            onUnlockRecurrence={(issueId) => void handleUnlockRecurrenceEntry(issueId)}
+            onOpenAdvancedAnalysis={() => { setUiMode('expert'); setScanDepth('deep'); setResultsViewTab('details'); setAuditAbnormalOnly(true); }}
           />
         )}
 
@@ -2941,6 +2714,7 @@ export const AutoDiagnosticsPanel: React.FC<AutoDiagnosticsPanelProps> = ({
                 showResolvedDiff={showResolvedDiff}
                 reportProbeSummary={reportProbeSummary}
                 rollbackCount={rollbackSnapshots.length}
+                recurringCount={recurrenceEntries.length}
                 onSelectBaseline={setComparisonBaselineId}
                 onToggleResolvedDiff={() => setShowResolvedDiff((prev) => !prev)}
                 onApplyAndVerify={handleApplyAndVerify}

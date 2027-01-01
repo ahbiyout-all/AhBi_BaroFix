@@ -16,6 +16,7 @@ import {
   getFixFailureVerdictMeta
 } from '@/services/fixFailureDiagnosisService';
 import { systemApi } from '@/services/systemApi';
+import { copyTextWithFallback } from '@/utils/clipboard';
 
 interface FixFailureDiagnosisCardProps {
   diagnosis: FixFailureDiagnosis;
@@ -140,12 +141,10 @@ export const FixFailureDiagnosisCard: React.FC<FixFailureDiagnosisCardProps> = (
     ]
       .filter(Boolean)
       .join('\n');
-    try {
-      await navigator.clipboard.writeText(lines);
+    const ok = await copyTextWithFallback(lines);
+    if (ok) {
       setCopiedEvidence(true);
       window.setTimeout(() => setCopiedEvidence(false), 2000);
-    } catch {
-      // ignore clipboard errors
     }
   };
 

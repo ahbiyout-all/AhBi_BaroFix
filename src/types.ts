@@ -75,6 +75,7 @@ declare global {
       showSaveDialog: (options: any) => Promise<{ canceled: boolean; filePath?: string }>;
       quitApp: () => void;
       cleanupAndQuit: (baseDir: string) => Promise<void>;
+      setPowerSaveBlocker?: (enabled: boolean, reason?: string) => Promise<{ success: boolean; active?: boolean; error?: string }>;
       executeSystemAction: (action: string, payload?: any) => Promise<{ success: boolean; output?: string; error?: string; commandUsed?: string }>;
       runCppSidecar: (action: string, payload?: any) => Promise<{ success: boolean; output?: string; error?: string }>;
       checkIsAdmin?: () => Promise<boolean>;

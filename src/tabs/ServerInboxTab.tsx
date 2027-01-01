@@ -20,6 +20,7 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { systemApi } from '@/services/systemApi';
+import { copyTextWithFallback } from '@/utils/clipboard';
 import {
   SERVER_DEFAULT_PORT,
   type ServerIndexEntry,
@@ -446,10 +447,10 @@ const ServerInboxTab: React.FC<ServerInboxTabProps> = ({ lang, isLight, isInstal
   };
 
   const handleCopyAddress = async (addr: string) => {
-    try {
-      await navigator.clipboard.writeText(addr);
+    const ok = await copyTextWithFallback(addr);
+    if (ok) {
       flashNotice('ok', isKo ? `주소를 복사했습니다: ${addr}` : `Copied: ${addr}`);
-    } catch {
+    } else {
       flashNotice('err', isKo ? '주소 복사에 실패했습니다.' : 'Failed to copy address.');
     }
   };
@@ -1035,7 +1036,12 @@ const ServerInboxTab: React.FC<ServerInboxTabProps> = ({ lang, isLight, isInstal
                 <button
                   type="button"
                   onClick={() => {
-                    printHtmlViaHiddenIframe(previewDoc.html);
+                    const started = printHtmlViaHiddenIframe(previewDoc.html);
+                    if (started) {
+                      flashNotice('ok', isKo ? `'${previewDoc.title}' 인쇄 창을 열었습니다.` : `Opened print dialog for '${previewDoc.title}'.`);
+                    } else {
+                      flashNotice('err', isKo ? '인쇄 창을 열지 못했습니다. PDF 저장을 이용해 주세요.' : 'Could not open print dialog. Try saving as PDF.');
+                    }
                   }}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer"
                 >

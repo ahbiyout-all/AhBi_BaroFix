@@ -31,232 +31,30 @@ import { safeStorage } from '@/utils/safeStorage';
 import { mockDataStore } from './mockDataStore';
 import { detectBrowserGpu } from '@/utils/gpuDetector';
 
-const getMockStartupApps = (): any[] => mockDataStore.getStartupApps();
-const saveMockStartupApps = (apps: any[]) => mockDataStore.saveStartupApps(apps);
-
-const getMockTasks = (): any[] => {
-  if (typeof window === 'undefined') return [];
-  const stored = safeStorage.getItem('mock_scheduled_tasks');
-  if (stored) {
-    try {
-      return JSON.parse(stored);
-    } catch (e) {
-      // fallback
-    }
-  }
-  const defaultTasks = [
-    {
-      "TaskName": "GoogleUpdateTaskMachineUA",
-      "TaskPath": "\\Google\\Update",
-      "State": "Ready",
-      "Author": "Google LLC",
-      "Description": "Keeps your Google software up to date."
-    },
-    {
-      "TaskName": "AdobeGCInvoker-1.0",
-      "TaskPath": "\\Adobe",
-      "State": "Ready",
-      "Author": "Adobe Systems Incorporated",
-      "Description": "Invokes the Adobe GC Client Process."
-    },
-    {
-      "TaskName": "MicrosoftEdgeUpdateTaskMachineCore",
-      "TaskPath": "\\Microsoft\\EdgeUpdate",
-      "State": "Ready",
-      "Author": "Microsoft Corporation",
-      "Description": "Keeps Microsoft Edge browser updated."
-    },
-    {
-      "TaskName": "OneDrive Reporting Task-S-1-5-21",
-      "TaskPath": "\\Microsoft\\OneDrive",
-      "State": "Ready",
-      "Author": "Microsoft Corporation",
-      "Description": "Reports telemetry for OneDrive installation."
-    },
-    {
-      "TaskName": "AhBiYout_Weekly_Optimization",
-      "TaskPath": "\\AhBiYoutHelper",
-      "State": "Ready",
-      "Author": "AhBiYout",
-      "Description": "Runs AhBiYout disk scanner and optimizes junk and registry links."
-    }
-  ];
-  safeStorage.setItem('mock_scheduled_tasks', JSON.stringify(defaultTasks));
-  return defaultTasks;
-};
-
-const saveMockTasks = (tasks: any[]) => {
-  if (typeof window !== 'undefined') {
-    safeStorage.setItem('mock_scheduled_tasks', JSON.stringify(tasks));
-  }
-};
-
-const getMockBrowserBackups = (): any[] => {
-  if (typeof window === 'undefined') return [];
-  const stored = safeStorage.getItem('mock_browser_backups');
-  if (stored) {
-    try {
-      return JSON.parse(stored);
-    } catch (e) {
-      // fallback
-    }
-  }
-  const defaultBackups = [
-    {
-      "Name": "chrome_AhBiYout_User_Default_1719112223000.bak",
-      "Path": "C:\\Users\\AhBiYout_User\\Documents\\AhBiYout_Logs\\Browser_Backups\\chrome_AhBiYout_User_Default_1719112223000.bak",
-      "Browser": "chrome",
-      "Date": "2026-06-22 14:05:12"
-    },
-    {
-      "Name": "edge_AhBiYout_User_Default_1719113334000.bak",
-      "Path": "C:\\Users\\AhBiYout_User\\Documents\\AhBiYout_Logs\\Browser_Backups\\edge_AhBiYout_User_Default_1719113334000.bak",
-      "Browser": "edge",
-      "Date": "2026-06-22 17:33:04"
-    }
-  ];
-  safeStorage.setItem('mock_browser_backups', JSON.stringify(defaultBackups));
-  return defaultBackups;
-};
-
-const saveMockBrowserBackups = (backups: any[]) => {
-  if (typeof window !== 'undefined') {
-    safeStorage.setItem('mock_browser_backups', JSON.stringify(backups));
-  }
-};
-
-const getMockSharingPolicies = (): any => {
-  if (typeof window === 'undefined') return {};
-  const stored = safeStorage.getItem('mock_sharing_policies');
-  if (stored) {
-    try {
-      return JSON.parse(stored);
-    } catch (e) {
-      // fallback
-    }
-  }
-  const defaultPolicies = {
-    "services": {
-      "LanmanServer": "Running",
-      "LanmanWorkstation": "Running",
-      "NlaSvc": "Running",
-      "fdPHost": "Running",
-      "FDResPub": "Running",
-      "SSDPSrv": "Stopped",
-      "upnphost": "Stopped",
-      "Dhcp": "Running",
-      "Dnscache": "Running",
-      "nsi": "Running",
-      "lmhosts": "Running",
-      "WebClient": "Stopped"
-    },
-    "policies": {
-      "advancedSharing": true,
-      "passwordSharing": false,
-      "pathProtection": true,
-      "smb1": false,
-      "smbSigning": true,
-      "netDiscovery": false,
-      "netbios": true
-    },
-    "shares": [
-      {"Name": "PublicShare", "Path": "C:\\Shared\\Public", "Description": "Open Public Group Share", "SharePerms": "Everyone:Full", "NtfsOwner": "Administrators"},
-      {"Name": "BackupStorage", "Path": "D:\\NetworkBackups", "Description": "Secondary client backup store", "SharePerms": "AhBiYout_User:Full", "NtfsOwner": "AhBiYout_User"}
-    ],
-    "profiles": [
-      {"Name": "LAN Connection", "Interface": "Ethernet0", "Category": "Private", "IP": "192.168.1.144"}
-    ]
-  };
-  safeStorage.setItem('mock_sharing_policies', JSON.stringify(defaultPolicies));
-  return defaultPolicies;
-};
-
-const saveMockSharingPolicies = (policies: any) => {
-  if (typeof window !== 'undefined') {
-    safeStorage.setItem('mock_sharing_policies', JSON.stringify(policies));
-  }
-};
-
-const getMockNetstatSessions = (): any[] => {
-  if (typeof window === 'undefined') return [];
-  const stored = safeStorage.getItem('mock_netstat_sessions');
-  if (stored) {
-    try {
-      return JSON.parse(stored);
-    } catch (e) {}
-  }
-  const defaultSessions = [
-    { "Protocol": "TCP", "LocalAddress": "127.0.0.1:445", "ForeignAddress": "0.0.0.0:0", "State": "LISTENING", "PID": "4", "ProcessName": "System" },
-    { "Protocol": "TCP", "LocalAddress": "192.168.1.100:139", "ForeignAddress": "192.168.1.105:51234", "State": "ESTABLISHED", "PID": "4", "ProcessName": "System" },
-    { "Protocol": "TCP", "LocalAddress": "192.168.1.100:3389", "ForeignAddress": "192.168.1.200:60123", "State": "ESTABLISHED", "PID": "1240", "ProcessName": "svchost.exe" },
-    { "Protocol": "TCP", "LocalAddress": "127.0.0.1:135", "ForeignAddress": "0.0.0.0:0", "State": "LISTENING", "PID": "980", "ProcessName": "rpcss.exe" },
-    { "Protocol": "TCP", "LocalAddress": "192.168.1.100:54321", "ForeignAddress": "142.250.190.46:443", "State": "ESTABLISHED", "PID": "4512", "ProcessName": "chrome.exe" }
-  ];
-  safeStorage.setItem('mock_netstat_sessions', JSON.stringify(defaultSessions));
-  return defaultSessions;
-};
-
-const saveMockNetstatSessions = (sessions: any[]) => {
-  if (typeof window !== 'undefined') {
-    safeStorage.setItem('mock_netstat_sessions', JSON.stringify(sessions));
-  }
-};
-
-const getMockBlockedPorts = (): number[] => {
-  if (typeof window === 'undefined') return [];
-  const stored = safeStorage.getItem('mock_blocked_ports');
-  if (stored) {
-    try {
-      return JSON.parse(stored);
-    } catch (e) {}
-  }
-  const defaultBlocked = [135, 137, 138, 139];
-  safeStorage.setItem('mock_blocked_ports', JSON.stringify(defaultBlocked));
-  return defaultBlocked;
-};
-
-const saveMockBlockedPorts = (ports: number[]) => {
-  if (typeof window !== 'undefined') {
-    safeStorage.setItem('mock_blocked_ports', JSON.stringify(ports));
-  }
-};
-
-const getMockDefenderExclusions = (): { paths: string[]; extensions: string[]; processes: string[] } => {
-  if (typeof window === 'undefined') return { paths: [], extensions: [], processes: [] };
-  const stored = safeStorage.getItem('mock_defender_exclusions');
-  if (stored) {
-    try {
-      return JSON.parse(stored);
-    } catch (e) {
-      // fallback
-    }
-  }
-  const defaultExclusions = {
-    paths: ["C:\\Program Files\\AHBIYOUT", "D:\\Games\\CustomApp\\app.exe"],
-    extensions: [".pdb", ".tmp_exclusion"],
-    processes: ["ahbiyout_daemon.exe"]
-  };
-  safeStorage.setItem('mock_defender_exclusions', JSON.stringify(defaultExclusions));
-  return defaultExclusions;
-};
-
-const saveMockDefenderExclusions = (data: { paths: string[]; extensions: string[]; processes: string[] }) => {
-  if (typeof window !== 'undefined') {
-    safeStorage.setItem('mock_defender_exclusions', JSON.stringify(data));
-  }
-};
-
-const getMockUsers = (): any[] => mockDataStore.getUsers();
-const saveMockUsers = (users: any[]) => mockDataStore.saveUsers(users);
-
-const getMockThemeStates = (): Record<string, boolean> => mockDataStore.getThemeStates();
-const saveMockThemeStates = (states: Record<string, boolean>) => mockDataStore.saveThemeStates(states);
-
-const getMockPowerSettings = (): any => mockDataStore.getPowerSettings();
-const saveMockPowerSettings = (data: any) => mockDataStore.savePowerSettings(data);
-
-const getMockServices = (): any[] => mockDataStore.getServices();
-const saveMockServices = (svcs: any[]) => mockDataStore.saveServices(svcs);
+import {
+  getMockStartupApps,
+  saveMockStartupApps,
+  getMockTasks,
+  saveMockTasks,
+  getMockBrowserBackups,
+  saveMockBrowserBackups,
+  getMockSharingPolicies,
+  saveMockSharingPolicies,
+  getMockNetstatSessions,
+  saveMockNetstatSessions,
+  getMockBlockedPorts,
+  saveMockBlockedPorts,
+  getMockDefenderExclusions,
+  saveMockDefenderExclusions,
+  getMockUsers,
+  saveMockUsers,
+  getMockThemeStates,
+  saveMockThemeStates,
+  getMockPowerSettings,
+  saveMockPowerSettings,
+  getMockServices,
+  saveMockServices
+} from './systemApiMockHelpers';
 
 function getMockTopProcesses() {
   const base = [
@@ -948,11 +746,14 @@ const APPX_REPAIR_PS_PATTERN = /\b(?:re-register-apps|app-repair)\b/i;
 
 export const DEFAULT_PS_TIMEOUT_MS = 25_000;
 export const APPX_REPAIR_PS_TIMEOUT_MS = 600_000; // 10m: re-register-apps, app-repair
-export const LONG_RUNNING_PS_TIMEOUT_MS = 1_800_000; // 30m: sfc, chkdsk, wim, imaging-op
-export const DISM_PS_TIMEOUT_MS = 3_600_000; // 60m: dism, scrub_cache
-export const MASTER_REPAIR_PS_TIMEOUT_MS = 5_400_000; // 90m: master-repair (dism + sfc)
+export const LONG_RUNNING_PS_TIMEOUT_MS = 7_200_000; // 2h: sfc, chkdsk, wim, imaging-op
+export const DISM_PS_TIMEOUT_MS = 10_800_000; // 3h: dism, scrub_cache
+export const MASTER_REPAIR_PS_TIMEOUT_MS = 14_400_000; // 4h: master-repair (dism + sfc)
 
 const formatTimeoutLabel = (timeoutMs: number): string => {
+  if (timeoutMs >= 3_600_000 && timeoutMs % 3_600_000 === 0) {
+    return `${timeoutMs / 3_600_000}h (${timeoutMs / 60_000}m)`;
+  }
   if (timeoutMs >= 60_000) {
     return `${Math.round(timeoutMs / 60_000)}m (${timeoutMs / 1000}s)`;
   }
@@ -1110,24 +911,34 @@ export const systemApi = {
     };
 
     if (isTauri()) {
-      const { listen } = await import('@tauri-apps/api/event');
-      const stopListen = await listen<any>('long-ps-event', (ev) => {
-        const payload = ev.payload;
-        if (!payload || payload.jobId !== jobId) return;
-        if (payload.type === 'done') {
-          finishOnce({
-            type: 'done',
-            success: Boolean(payload.success),
-            output: payload.output,
-            error: payload.error,
-            exitCode: typeof payload.exitCode === 'number' ? payload.exitCode : undefined,
-            cancelled: Boolean(payload.cancelled)
-          });
-        } else {
-          onEvent({ jobId, type: payload.type, chunk: payload.chunk });
-        }
-      });
-      unlisten = stopListen;
+      try {
+        const { listen } = await import('@tauri-apps/api/event');
+        const stopListen = await listen<any>('long-ps-event', (ev) => {
+          const payload = ev.payload;
+          if (!payload || payload.jobId !== jobId) return;
+          if (payload.type === 'done') {
+            finishOnce({
+              type: 'done',
+              success: Boolean(payload.success),
+              output: payload.output,
+              error: payload.error,
+              exitCode: typeof payload.exitCode === 'number' ? payload.exitCode : undefined,
+              cancelled: Boolean(payload.cancelled)
+            });
+          } else {
+            onEvent({ jobId, type: payload.type, chunk: payload.chunk });
+          }
+        });
+        unlisten = stopListen;
+      } catch (err: any) {
+        finishOnce({
+          type: 'done',
+          success: false,
+          error: err?.toString() || 'Failed to register Tauri streaming listener',
+          exitCode: -1
+        });
+        return { cancel: async () => {} };
+      }
 
       const cancel = async () => {
         try {
@@ -2206,10 +2017,6 @@ export const systemApi = {
 
     if (!isTauri() && window.electron && window.electron.executeSystemAction) {
       try {
-        if (action === 'repair-create-custom-restore-point' || action === 'repair-create-restore-point') {
-          const desc = payload?.description || `AhBiYout_Manual_${Date.now()}`;
-          mockDataStore.addRestorePoint(desc, payload?.restorePointType || 12);
-        }
         const fallbackCmd = getPowerShellCommandForAction(action, payload);
         const enrichedPayload = payload ? { ...payload } : {};
         if (fallbackCmd && !enrichedPayload.cmd) {
@@ -2218,6 +2025,10 @@ export const systemApi = {
         const result = await window.electron.executeSystemAction(action, enrichedPayload);
         if (result && result.commandUsed) {
            logService.cmd(`[Electron Action] ${action}`, result.commandUsed);
+        }
+        if (result && result.success && (action === 'repair-create-custom-restore-point' || action === 'repair-create-restore-point')) {
+          const desc = payload?.description || `AhBiYout_Manual_${Date.now()}`;
+          mockDataStore.addRestorePoint(desc, payload?.restorePointType || 12);
         }
         if (action === 'repair-fetch-restore-points') {
           try {
@@ -2325,6 +2136,58 @@ export const systemApi = {
     if (window.electron && window.electron.getNativeDiskInfo) {
       return await window.electron.getNativeDiskInfo();
     }
+    if (isTauri()) {
+      const psScript = `
+$ErrorActionPreference = 'SilentlyContinue'
+$disks = @()
+$partitions = @()
+$volumes = @()
+try {
+  $disks = @(Get-Disk | Select-Object Number, FriendlyName, Size, PartitionStyle, OperationalStatus, BusType, IsBoot, IsSystem, HealthStatus, SerialNumber)
+  $partitions = @(Get-Partition | Select-Object DiskNumber, PartitionNumber, Size, Offset, @{Name='DriveLetter';Expression={if ($_.DriveLetter) { [string]$_.DriveLetter } else { $null }}}, Type, IsBoot, IsSystem)
+  $volumes = @(Get-Volume | Where-Object { $_.DriveLetter } | Select-Object @{Name='DriveLetter';Expression={[string]$_.DriveLetter}}, FileSystem, Size, SizeRemaining, HealthStatus, OperationalStatus)
+} catch {}
+if ($disks.Count -eq 0) {
+  $disks = @(Get-CimInstance Win32_DiskDrive | ForEach-Object {
+    [PSCustomObject]@{
+      Number = [int]$_.Index
+      FriendlyName = [string]$_.Model
+      Size = [double]$_.Size
+      PartitionStyle = 'Unknown'
+      OperationalStatus = [string]$_.Status
+      BusType = [string]$_.InterfaceType
+      SerialNumber = [string]$_.SerialNumber
+    }
+  })
+}
+if ($volumes.Count -eq 0) {
+  $volumes = @(Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" | ForEach-Object {
+    [PSCustomObject]@{
+      DriveLetter = ([string]$_.DeviceID).TrimEnd(':')
+      FileSystem = [string]$_.FileSystem
+      Size = [double]$_.Size
+      SizeRemaining = [double]$_.FreeSpace
+      HealthStatus = 'Healthy'
+      OperationalStatus = 'OK'
+    }
+  })
+}
+@{ disks = $disks; partitions = $partitions; volumes = $volumes } | ConvertTo-Json -Depth 4 -Compress
+      `.trim();
+      try {
+        const res = await systemApi.runPowerShell(psScript, 'NativeDiskInfo:Tauri');
+        const raw = String(res?.output || '').trim();
+        const start = raw.indexOf('{');
+        const end = raw.lastIndexOf('}');
+        if (res.success && start >= 0 && end >= start) {
+          const parsed = JSON.parse(raw.slice(start, end + 1));
+          return { success: true, data: parsed };
+        }
+        return { success: false, error: res?.error || 'Failed to read native disk info' };
+      } catch (err: any) {
+        return { success: false, error: err?.message || String(err) };
+      }
+    }
     // Web Fallback Mock data matching actual DiskDetails specification
     return {
       success: true,
@@ -2409,8 +2272,12 @@ export const systemApi = {
   saveFile: async (data: { filename: string, content: string, folder?: string }): Promise<{ success: boolean; path?: string; error?: string }> => {
     if (isTauri()) {
       try {
-        const result = await invoke<{ success: boolean; path?: string; error?: string }>('save_file', data);
-        return result;
+        const result = await invoke<{ success: boolean; output?: string; path?: string; error?: string }>('save_file', data);
+        return {
+          success: result.success,
+          path: result.path ?? result.output,
+          error: result.error
+        };
       } catch (error: any) {
         return { success: false, error: error.toString() };
       }
@@ -2584,6 +2451,57 @@ export const systemApi = {
       window.electron.cleanupAndQuit(baseDir);
     } else {
       console.log('[Mock] App cleanup and quit', baseDir);
+    }
+  },
+
+  setPowerSaveBlocker: async (enabled: boolean, reason = 'long-running-repair'): Promise<boolean> => {
+    const g = globalThis as any;
+    const seq = (Number(g.__ahbiPowerSaveSeq) || 0) + 1;
+    g.__ahbiPowerSaveSeq = seq;
+    try {
+      if (isTauri()) {
+        const active = await invoke<boolean>('set_power_save_blocker', { enabled });
+        if (seq !== g.__ahbiPowerSaveSeq && enabled) {
+          void invoke('set_power_save_blocker', { enabled: false }).catch(() => {});
+          return false;
+        }
+        return Boolean(active);
+      }
+      if (window.electron?.setPowerSaveBlocker) {
+        const res = await window.electron.setPowerSaveBlocker(enabled, reason);
+        if (seq !== g.__ahbiPowerSaveSeq && enabled) {
+          void window.electron.setPowerSaveBlocker(false, 'stale-release').catch(() => {});
+          return false;
+        }
+        return Boolean(res?.active ?? (res?.success && enabled));
+      }
+      if (typeof navigator !== 'undefined' && 'wakeLock' in navigator) {
+        const wl = (navigator as any).wakeLock;
+        if (enabled) {
+          if (!g.__ahbiWakeLockSentinel && typeof wl?.request === 'function') {
+            const sentinel = await wl.request('screen');
+            if (seq !== g.__ahbiPowerSaveSeq) {
+              await sentinel?.release?.();
+              return false;
+            }
+            g.__ahbiWakeLockSentinel = sentinel;
+            sentinel?.addEventListener?.('release', () => {
+              if (g.__ahbiWakeLockSentinel === sentinel) {
+                g.__ahbiWakeLockSentinel = null;
+              }
+            });
+          }
+          return Boolean(g.__ahbiWakeLockSentinel);
+        }
+        if (g.__ahbiWakeLockSentinel) {
+          const prev = g.__ahbiWakeLockSentinel;
+          g.__ahbiWakeLockSentinel = null;
+          await prev.release();
+        }
+      }
+      return false;
+    } catch {
+      return false;
     }
   },
 
@@ -3327,7 +3245,10 @@ try {
   [System.IO.File]::WriteAllBytes($destPath, $bytes)
 
   $parentPid = 0
-  try { $parentPid = (Get-CimInstance Win32_Process -Filter "ProcessId = $PID" -ErrorAction SilentlyContinue).ParentProcessId } catch {}
+  try {
+    $rawParentPid = (Get-CimInstance Win32_Process -Filter "ProcessId = $PID" -ErrorAction SilentlyContinue).ParentProcessId
+    if ($null -ne $rawParentPid) { $parentPid = [int]$rawParentPid }
+  } catch { $parentPid = 0 }
 
   $launchTarget = $destPath
   $copyTarget = ''

@@ -1,3 +1,6 @@
+import { safeStorage } from '@/utils/safeStorage';
+import { isFixSupportedOffline } from '@/services/fixCommandCatalog';
+
 export type LongTaskPhase = 'idle' | 'running' | 'completed' | 'cancelled' | 'error';
 
 export interface LongTaskProgressState {
@@ -11,9 +14,31 @@ export interface LongTaskProgressState {
   elapsedMs: number;
   timeoutMs: number;
   logs: string[];
+  lastOutputAt?: number;
+  isOfflineTarget?: boolean;
+  targetDrive?: string;
   exitCode?: number | null;
   errorMessage?: string;
+  sleepGuardActive?: boolean;
 }
+
+export const AUTO_RESCAN_AFTER_LONG_TASK_KEY = 'ahbi_barofix_auto_rescan_after_long_task_v1';
+
+export const loadAutoRescanPreference = (): boolean => {
+  try {
+    return safeStorage.getItem(AUTO_RESCAN_AFTER_LONG_TASK_KEY) === '1';
+  } catch {
+    return false;
+  }
+};
+
+export const saveAutoRescanPreference = (enabled: boolean): void => {
+  try {
+    safeStorage.setItem(AUTO_RESCAN_AFTER_LONG_TASK_KEY, enabled ? '1' : '0');
+  } catch {
+    // Ignore storage errors silently
+  }
+};
 
 export interface LongPsStreamEvent {
   jobId: string;
@@ -172,12 +197,13 @@ const buildPollingRunnerPs = (params: {
   const { exeVar, argsExpr, prefix, failPrefix, extraCheckPs = '' } = params;
   return `$${prefix}Out = [System.IO.Path]::GetTempFileName()
 $${prefix}Err = [System.IO.Path]::GetTempFileName()
-$${prefix}LastPos = 0
+$${prefix}BytePos = 0L
+$${prefix}IsUtf16 = $null
 $${prefix}Seen = ""
 try {
   $${prefix}Proc = Start-Process -FilePath $${exeVar} -ArgumentList ${argsExpr} -NoNewWindow -PassThru -RedirectStandardOutput $${prefix}Out -RedirectStandardError $${prefix}Err
   $null = $${prefix}Proc.Handle
-  function Read-SharedChunk($filePath) {
+  function Read-FullShared($filePath) {
     if (-not (Test-Path $filePath)) { return "" }
     try {
       $fs = [System.IO.File]::Open($filePath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
@@ -201,12 +227,42 @@ try {
       } finally { $fs.Dispose() }
     } catch { return "" }
   }
+  function Read-IncrementalChunk($filePath, [ref]$offsetRef, [ref]$utf16Ref) {
+    if (-not (Test-Path $filePath)) { return "" }
+    try {
+      $fs = [System.IO.File]::Open($filePath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+      try {
+        $len = $fs.Length
+        if ($len -le $offsetRef.Value) { return "" }
+        $toRead = [int]($len - $offsetRef.Value)
+        if ($toRead -le 0) { return "" }
+        $null = $fs.Seek($offsetRef.Value, [System.IO.SeekOrigin]::Begin)
+        $buf = New-Object byte[] $toRead
+        $read = $fs.Read($buf, 0, $toRead)
+        if ($read -le 0) { return "" }
+        if ($null -eq $utf16Ref.Value) {
+          $utf16Ref.Value = ($buf -contains 0)
+        }
+        if ($utf16Ref.Value) {
+          $evenLen = $read -band (-bnot 1)
+          if ($evenLen -le 0) { return "" }
+          $offsetRef.Value += $evenLen
+          return [System.Text.Encoding]::Unicode.GetString($buf, 0, $evenLen)
+        }
+        $offsetRef.Value += $read
+        try {
+          $strictUtf8 = New-Object System.Text.UTF8Encoding($false, $true)
+          return $strictUtf8.GetString($buf, 0, $read)
+        } catch {
+          return [System.Text.Encoding]::Default.GetString($buf, 0, $read)
+        }
+      } finally { $fs.Dispose() }
+    } catch { return "" }
+  }
   while (-not $${prefix}Proc.HasExited) {
     Start-Sleep -Milliseconds 450
-    $curText = (Read-SharedChunk $${prefix}Out).Replace("\`0", "")
-    if ($curText.Length -gt $${prefix}LastPos) {
-      $delta = $curText.Substring($${prefix}LastPos)
-      $${prefix}LastPos = $curText.Length
+    $delta = (Read-IncrementalChunk $${prefix}Out ([ref]$${prefix}BytePos) ([ref]$${prefix}IsUtf16)).Replace("\`0", "")
+    if ($delta.Length -gt 0) {
       $dLines = @($delta -split "\\r?\\n|\\r" | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" })
       foreach ($dl in $dLines) {
         if ($dl -ne $${prefix}Seen) {
@@ -219,10 +275,8 @@ try {
   }
   $${prefix}Proc.WaitForExit()
   $${prefix}Code = [int]$${prefix}Proc.ExitCode
-  $${prefix}OutText = (Read-SharedChunk $${prefix}Out).Replace("\`0", "")
-  $${prefix}ErrText = (Read-SharedChunk $${prefix}Err).Replace("\`0", "")
-  if ($${prefix}OutText.Length -gt $${prefix}LastPos) {
-    $tailDelta = $${prefix}OutText.Substring($${prefix}LastPos)
+  $tailDelta = (Read-IncrementalChunk $${prefix}Out ([ref]$${prefix}BytePos) ([ref]$${prefix}IsUtf16)).Replace("\`0", "")
+  if ($tailDelta.Length -gt 0) {
     $tLines = @($tailDelta -split "\\r?\\n|\\r" | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" })
     foreach ($tl in $tLines) {
       if ($tl -ne $${prefix}Seen) {
@@ -231,6 +285,8 @@ try {
       }
     }
   }
+  $${prefix}OutText = (Read-FullShared $${prefix}Out).Replace("\`0", "")
+  $${prefix}ErrText = (Read-FullShared $${prefix}Err).Replace("\`0", "")
 } finally {
   Remove-Item $${prefix}Out, $${prefix}Err -Force -ErrorAction SilentlyContinue
 }
@@ -320,3 +376,240 @@ export const buildStreamingScriptForFix = (
       return null;
   }
 };
+
+export type LongTaskFailureCategory =
+  | 'timeout'
+  | 'offline_target_missing'
+  | 'offline_source_missing'
+  | 'pending_reboot_lock'
+  | 'permission_denied'
+  | 'sfc_unrepaired_run_dism'
+  | 'cancelled_midway'
+  | 'generic_error';
+
+export interface LongTaskFailureGuidance {
+  category: LongTaskFailureCategory;
+  categoryLabelKo: string;
+  categoryLabelEn: string;
+  headlineKo: string;
+  headlineEn: string;
+  guidanceKo: string;
+  guidanceEn: string;
+  suggestedFixKey: string | null;
+  suggestedLabelKo: string | null;
+  suggestedLabelEn: string | null;
+  retryRecommended: boolean;
+  cbsLogPathHint: string;
+}
+
+export const analyzeLongTaskFailure = (input: {
+  fixKey: string;
+  phase: LongTaskPhase;
+  errorMessage?: string;
+  logs?: string[];
+  exitCode?: number | null;
+  isOfflineTarget?: boolean;
+  targetDrive?: string;
+  elapsedMs?: number;
+  timeoutMs?: number;
+}): LongTaskFailureGuidance => {
+  const drive = (input.targetDrive || 'C').replace(/[^A-Za-z]/g, '').toUpperCase() || 'C';
+  const isOffline = Boolean(input.isOfflineTarget);
+  const cbsLogPathHint = isOffline ? `${drive}:\\Windows\\Logs\\CBS\\CBS.log` : '%SystemRoot%\\Logs\\CBS\\CBS.log';
+  const combined = `${input.errorMessage || ''}\n${(input.logs || []).slice(-40).join('\n')}`;
+
+  const pickSafeSuggestion = (candidates: Array<{ key: string; ko: string; en: string }>) => {
+    for (const c of candidates) {
+      if (isOffline && !isFixSupportedOffline(c.key)) continue;
+      return c;
+    }
+    return null;
+  };
+
+  if (input.phase === 'cancelled') {
+    return {
+      category: 'cancelled_midway',
+      categoryLabelKo: '사용자 작업 중단',
+      categoryLabelEn: 'Stopped by User',
+      headlineKo: '장기 복구 작업이 중간에 안전 중단되었습니다.',
+      headlineEn: 'Long-running repair was safely interrupted before completion.',
+      guidanceKo: isOffline
+        ? `${drive}: 오프라인 대상 시스템 파일에 미완료 변경이 남았을 수 있습니다. 필요 시 동일 작업을 다시 실행해 검증을 완료하세요.`
+        : '프로세스 및 절전 방지 잠금이 안전하게 해제되었습니다. 시스템이 안정 상태일 때 언제든 다시 실행할 수 있습니다.',
+      guidanceEn: isOffline
+        ? `Process and sleep guard were released cleanly. Re-run against offline target ${drive}: when ready.`
+        : 'Process and sleep lock were released cleanly. You can retry the repair whenever ready.',
+      suggestedFixKey: null,
+      suggestedLabelKo: null,
+      suggestedLabelEn: null,
+      retryRecommended: true,
+      cbsLogPathHint
+    };
+  }
+
+  if (
+    /timed out|timeout|시간 초과/i.test(combined) ||
+    (typeof input.elapsedMs === 'number' && typeof input.timeoutMs === 'number' && input.timeoutMs > 0 && input.elapsedMs >= input.timeoutMs)
+  ) {
+    const sug = pickSafeSuggestion([
+      { key: 'deletePendingXml', ko: 'pending.xml 보류 잠금 해제', en: 'Clear pending.xml Lock' },
+      { key: 'clearWUDataStore', ko: '업데이트 저장소 초기화', en: 'Reset WU DataStore' }
+    ]);
+    return {
+      category: 'timeout',
+      categoryLabelKo: '제한 시간 초과',
+      categoryLabelEn: 'Execution Timeout',
+      headlineKo: '저장소 응답 지연 또는 잠금으로 제한 시간을 초과했습니다.',
+      headlineEn: 'Timed out waiting for component store or disk verification.',
+      guidanceKo: isOffline
+        ? `${drive}: 오프라인 볼륨의 ScratchDir(${drive}:\\Windows\\Temp) 여유 공간과 디스크 상태를 확인한 뒤 DISM 단독 실행 또는 pending.xml 정리를 시도하세요.`
+        : '백그라운드 Windows Update 잠금이나 디스크 과부하로 응답이 지연되었습니다. 보류 잠금/업데이트 캐시 정리 후 재시도를 권장합니다.',
+      guidanceEn: isOffline
+        ? `Verify free space on ${drive}:\\Windows\\Temp (ScratchDir) and disk health, then clear pending.xml or retry DISM separately.`
+        : 'Background Windows Update locks or disk I/O contention delayed completion. Clear update locks/cache and retry.',
+      suggestedFixKey: sug?.key || null,
+      suggestedLabelKo: sug?.ko || null,
+      suggestedLabelEn: sug?.en || null,
+      retryRecommended: true,
+      cbsLogPathHint
+    };
+  }
+
+  if (
+    isOffline &&
+    /offline windows folder not found|지정된 경로를 찾을 수 없|cannot find the path|\b(?:error|오류):\s*(?:2|3)\b/i.test(combined)
+  ) {
+    return {
+      category: 'offline_target_missing',
+      categoryLabelKo: '오프라인 대상 경로 오류',
+      categoryLabelEn: 'Offline Target Missing',
+      headlineKo: `${drive}: 드라이브에서 오프라인 Windows 폴더(${drive}:\\Windows)에 접근하지 못했습니다.`,
+      headlineEn: `Offline Windows folder not reachable on drive ${drive}:.`,
+      guidanceKo: `현재 선택한 대상 드라이브(${drive}:)가 WinPE 볼륨 문자와 일치하는지 '드라이브 새로고침'으로 확인하고, BitLocker 잠금 해제 여부를 점검해 주세요.`,
+      guidanceEn: `Refresh detected drives to confirm the WinPE letter for ${drive}:\\Windows and verify BitLocker unlock status.`,
+      suggestedFixKey: null,
+      suggestedLabelKo: null,
+      suggestedLabelEn: null,
+      retryRecommended: true,
+      cbsLogPathHint
+    };
+  }
+
+  if (/0x800f081f|0x800f0906|0x800f0907|0x800f0900|source files could not be found|원본 파일을 찾을 수 없/i.test(combined)) {
+    const sug = pickSafeSuggestion(
+      isOffline
+        ? [{ key: 'sfc', ko: 'SFC 오프라인 시스템 파일 검증 실행', en: 'Run Offline SFC Verification' }]
+        : [
+            { key: 'clearWUDataStore', ko: '업데이트 저장소 초기화', en: 'Reset WU DataStore' },
+            { key: 'fixWindowsUpdate', ko: 'Windows Update 서비스 복구', en: 'Repair Windows Update Services' },
+            { key: 'sfc', ko: 'SFC 로컬 파일 검증 실행', en: 'Run SFC Verification' }
+          ]
+    );
+    return {
+      category: 'offline_source_missing',
+      categoryLabelKo: '원본 이미지 소스 누락 (0x800f081f)',
+      categoryLabelEn: 'Missing Repair Source (0x800f081f)',
+      headlineKo: '복구용 정상 시스템 파일(WinSxS/Windows Update) 원본에 접근하지 못했습니다.',
+      headlineEn: 'DISM could not locate repair source files (0x800f081f).',
+      guidanceKo: isOffline
+        ? `WinPE 오프라인 환경에서는 인터넷 업데이트 서버에 연결할 수 없습니다. 정상 Windows 설치 USB의 install.wim / install.esd를 /Source로 지정하거나 SFC로 전환하세요.`
+        : 'Windows Update 연결 또는 로컬 WinSxS 저장소 손상이 원인입니다. 업데이트 저장소 초기화 후 재시도하거나 로컬 ISO install.wim 소스를 지정하세요.',
+      guidanceEn: isOffline
+        ? `Offline WinPE cannot reach Windows Update servers. Specify install.wim/esd via /Source or run SFC verification.`
+        : 'Windows Update source unreachable or damaged. Reset WU DataStore first or supply a local install.wim source.',
+      suggestedFixKey: sug?.key || null,
+      suggestedLabelKo: sug?.ko || null,
+      suggestedLabelEn: sug?.en || null,
+      retryRecommended: false,
+      cbsLogPathHint
+    };
+  }
+
+  if (/0x800f0922|pending\.xml|pending reboot|reboot required|다시 시작해야/i.test(combined)) {
+    const sug = pickSafeSuggestion([
+      { key: 'deletePendingXml', ko: 'pending.xml 보류 잠금 삭제', en: 'Delete pending.xml Lock' }
+    ]);
+    return {
+      category: 'pending_reboot_lock',
+      categoryLabelKo: '업데이트 보류 잠금 충돌',
+      categoryLabelEn: 'Pending Reboot / Servicing Lock',
+      headlineKo: '보류 중인 업데이트 트랜잭션(pending.xml)이 복구를 차단하고 있습니다.',
+      headlineEn: 'A pending update transaction (pending.xml) blocked servicing.',
+      guidanceKo: '재부팅 대기 상태이거나 손상된 pending.xml이 WinSxS 잠금을 점유 중입니다. 잠금 해제 후 재실행하면 즉시 복구를 진행할 수 있습니다.',
+      guidanceEn: 'Pending reboot or corrupted pending.xml holds the servicing lock. Clear pending.xml or reboot and retry.',
+      suggestedFixKey: sug?.key || null,
+      suggestedLabelKo: sug?.ko || null,
+      suggestedLabelEn: sug?.en || null,
+      retryRecommended: true,
+      cbsLogPathHint
+    };
+  }
+
+  if (/access is denied|액세스가 거부|must be an administrator|관리자 권한|콘솔 세션을 실행하는 관리자|\b(?:error|오류):\s*740\b/i.test(combined)) {
+    return {
+      category: 'permission_denied',
+      categoryLabelKo: '관리자 · 시스템 권한 차단',
+      categoryLabelEn: 'Elevation / Permission Blocked',
+      headlineKo: '관리자 권한 부족 또는 TrustedInstaller 잠금으로 실행이 거부되었습니다.',
+      headlineEn: 'Blocked by missing Administrator elevation or TrustedInstaller lock.',
+      guidanceKo: isOffline
+        ? `WinPE 환경에서 대상 드라이브(${drive}:) 파일이 읽기 전용이거나 하이브가 잠겨 있는지 확인하세요.`
+        : '앱을 관리자 권한으로 다시 실행하거나, 보안 솔루션의 시스템 파일 쓰기 차단을 일시 중지한 뒤 다시 시도하세요.',
+      guidanceEn: isOffline
+        ? `Verify target volume ${drive}: is not read-only or locked in WinPE.`
+        : 'Restart the app as Administrator or temporarily pause endpoint tamper protection.',
+      suggestedFixKey: null,
+      suggestedLabelKo: null,
+      suggestedLabelEn: null,
+      retryRecommended: true,
+      cbsLogPathHint
+    };
+  }
+
+  if (
+    input.fixKey === 'sfc' &&
+    /unable to fix some of them|일부를 복구할 수 없|run dism restorehealth first/i.test(combined)
+  ) {
+    const sug = pickSafeSuggestion([
+      { key: 'dism', ko: 'DISM 저장소 복구 선행 실행', en: 'Run DISM RestoreHealth First' }
+    ]);
+    return {
+      category: 'sfc_unrepaired_run_dism',
+      categoryLabelKo: 'SFC 단독 복구 한계 (DISM 선행 필요)',
+      categoryLabelEn: 'SFC Requires DISM Component Repair',
+      headlineKo: '로컬 구성 요소 저장소(WinSxS) 손상으로 SFC가 일부 파일을 고치지 못했습니다.',
+      headlineEn: 'SFC found corrupted files that require DISM RestoreHealth first.',
+      guidanceKo: '먼저 DISM 구성 요소 저장소 복구로 원본 캐시를 복원한 뒤 SFC를 다시 실행해야 손상 파일이 정상 복구됩니다.',
+      guidanceEn: 'Repair the local WinSxS component store with DISM first, then re-run SFC verification.',
+      suggestedFixKey: sug?.key || null,
+      suggestedLabelKo: sug?.ko || null,
+      suggestedLabelEn: sug?.en || null,
+      retryRecommended: false,
+      cbsLogPathHint
+    };
+  }
+
+  const fallbackSug = pickSafeSuggestion(
+    input.fixKey === 'sfc'
+      ? [{ key: 'dism', ko: 'DISM 저장소 복구 실행', en: 'Run DISM Repair' }]
+      : input.fixKey === 'dism'
+      ? [{ key: 'deletePendingXml', ko: '보류 잠금(pending.xml) 정리', en: 'Clear pending.xml Lock' }]
+      : [{ key: 'fixWinRE', ko: 'WinRE 복구 환경 점검', en: 'Repair WinRE Environment' }]
+  );
+
+  return {
+    category: 'generic_error',
+    categoryLabelKo: '복구 실행 오류',
+    categoryLabelEn: 'Repair Execution Error',
+    headlineKo: `${isOffline ? `${drive}: 오프라인 ` : ''}복구 명령이 종료 코드 ${input.exitCode ?? '오류'}로 중단되었습니다.`,
+    headlineEn: `${isOffline ? `Offline (${drive}:) ` : ''}repair exited with code ${input.exitCode ?? 'error'}.`,
+    guidanceKo: `자세한 원인은 아래 실시간 로그 및 ${cbsLogPathHint} 기록을 확인하고, 권장 대안 복구를 실행하거나 다시 시도하세요.`,
+    guidanceEn: `Inspect the captured log output and ${cbsLogPathHint}, then run the recommended alternative or retry.`,
+    suggestedFixKey: fallbackSug?.key || null,
+    suggestedLabelKo: fallbackSug?.ko || null,
+    suggestedLabelEn: fallbackSug?.en || null,
+    retryRecommended: true,
+    cbsLogPathHint
+  };
+};
+

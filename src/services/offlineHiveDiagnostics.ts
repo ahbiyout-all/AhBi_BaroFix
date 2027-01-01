@@ -572,24 +572,36 @@ export const runOfflineHiveMountDiagnostics = async (
         $mdmEnrolled = $false
         $mdmLabel = ""
         try {
-          $enrPath = "$swSubRoot\\Microsoft\\Enrollments"
-          if (Test-Path $enrPath) {
-            foreach ($ek in @(Get-ChildItem -Path $enrPath -ErrorAction SilentlyContinue)) {
-              $pv = Get-RegValueSafe $ek.PSPath "ProviderID"
-              $upn = Get-RegValueSafe $ek.PSPath "UPN"
-              $disc = Get-RegValueSafe $ek.PSPath "DiscoveryServiceFullURL"
-              if ($pv -or $disc) {
-                $mdmEnrolled = $true
-                if ($upn -and "$upn" -match '@(.+)$') {
-                  $mdmLabel = $Matches[1]
-                } elseif ($pv -and "$pv" -notmatch '^MS DM Server$') {
-                  $mdmLabel = [string]$pv
-                } else {
-                  $mdmLabel = "Intune/MDM"
+          $enrRoot = $null
+          try {
+            $enrRoot = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("$swSubRoot\\Microsoft\\Enrollments", $false)
+            if ($null -ne $enrRoot) {
+              foreach ($enrName in @($enrRoot.GetSubKeyNames())) {
+                $ek = $null
+                try {
+                  $ek = $enrRoot.OpenSubKey($enrName, $false)
+                  if ($null -eq $ek) { continue }
+                  $pv = $ek.GetValue("ProviderID", $null)
+                  $upn = $ek.GetValue("UPN", $null)
+                  $disc = $ek.GetValue("DiscoveryServiceFullURL", $null)
+                  if ($pv -or $disc) {
+                    $mdmEnrolled = $true
+                    if ($upn -and "$upn" -match '@(.+)$') {
+                      $mdmLabel = $Matches[1]
+                    } elseif ($pv -and "$pv" -notmatch '^MS DM Server$') {
+                      $mdmLabel = [string]$pv
+                    } else {
+                      $mdmLabel = "Intune/MDM"
+                    }
+                    break
+                  }
+                } finally {
+                  if ($null -ne $ek) { $ek.Dispose() }
                 }
-                break
               }
             }
+          } finally {
+            if ($null -ne $enrRoot) { $enrRoot.Dispose() }
           }
         } catch {}
         $enableLua = Get-RegValueSafe "$swSubRoot\\Microsoft\\Windows\\CurrentVersion\\Policies\\System" "EnableLUA"
@@ -618,7 +630,7 @@ export const runOfflineHiveMountDiagnostics = async (
 
       $pendingXml = Test-Path "$drv\\Windows\\WinSxS\\pending.xml"
 
-      @{
+      $reportObj = @{
         sysMounted = [bool]$sysMounted
         swMounted = [bool]$swMounted
         samProbed = [bool]$samProbed
@@ -666,7 +678,7 @@ export const runOfflineHiveMountDiagnostics = async (
         loadAppInit = $loadAppInit
         appInitDlls = $appInitDlls
         unloadVerified = [bool]$unloadVerified
-      } | ConvertTo-Json -Depth 4 -Compress
+      }
     } finally {
       if ($isOffline) {
         if ($sysMounted) {
@@ -676,9 +688,13 @@ export const runOfflineHiveMountDiagnostics = async (
           if (-not (Invoke-VerifiedHiveUnload $swMountKey)) { $unloadVerified = $false }
         }
         if (Test-RegPathSafe $samMountKey) {
-          [void](Invoke-VerifiedHiveUnload $samMountKey)
+          if (-not (Invoke-VerifiedHiveUnload $samMountKey)) { $unloadVerified = $false }
         }
       }
+    }
+    if ($null -ne $reportObj) {
+      $reportObj['unloadVerified'] = [bool]$unloadVerified
+      $reportObj | ConvertTo-Json -Depth 4 -Compress
     }
   `.trim();
 
@@ -1712,7 +1728,7 @@ Write-Output "Restored $restored hive(s) from RegBack (corrupted originals saved
       titleEn: `Restore Defender Policy on ${drv}`,
       cmd: isOfflineDrive
         ? wrapOfflineHiveMountPS('SOFTWARE', drv, 'mKey', inner)
-        : `Remove-ItemProperty -Path "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows Defender" -Name "DisableAntiSpyware" -Force -ErrorAction SilentlyContinue\nSet-MpPreference -DisableRealtimeMonitoring $false -ErrorAction SilentlyContinue`
+        : `Remove-ItemProperty -Path "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows Defender" -Name "DisableAntiSpyware" -Force -ErrorAction SilentlyContinue\nRemove-ItemProperty -Path "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows Defender\\Real-Time Protection" -Name "DisableRealtimeMonitoring" -Force -ErrorAction SilentlyContinue\nSet-MpPreference -DisableRealtimeMonitoring $false -ErrorAction SilentlyContinue`
     };
   }
 

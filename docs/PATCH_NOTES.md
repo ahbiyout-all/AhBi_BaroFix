@@ -1,3 +1,440 @@
+# 🛠 AhBi_BaroFix v0.72.11 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.72.11 (Tauri/Electron Reboot 1190 Parity, Restore Point Fallback & Error Clarity, Offline SAM GC & Storage CIM Fallbacks)
+- **배포일**: 2027년 1월 1일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. Tauri/Electron 재부팅 예약(`1190`) 패리티 및 복원 지점 폴백/오류 진단 복구 (`powerShellCommands.ts`, `useSystem.ts`, `systemApi.ts`)
+- `powerShellCommands.ts`의 `system-reboot` 기본 지연 시간을 Electron(`main.js`)과 동일한 `3초`로 통일하고, 기존 Windows Update 재부팅 예약과 충돌하는 종료 코드 `1190` 반환 시 `shutdown.exe /a` 후 재예약하도록 수정했습니다.
+- `repair-create-custom-restore-point` 실패 시 JSON만 출력하고 `exit 1`로 종료되어 호출 측에 실제 원인이 가려지던 문제를 `::ERROR::$rpError` 출력 추가로 해결하고, `useSystem.createRestorePoint()`가 네이티브 사이드카 복구(`resetAndEnableProtection`) 실패 시 PowerShell `repair-reset-system-restore` 폴백을 자동 실행하며 JSON 오류 원인을 파싱하도록 보강했습니다.
+- Electron 라이브 모드에서 `repair-create-custom-restore-point` 실패 시에도 로컬 fallback 목록에 허위 복원 지점이 사전 추가되던 `systemApi.ts` 순서를 실제 성공 응답(`result && result.success`) 이후로 교정했습니다.
+
+### 2. 오프라인 `SAM` 하이브 GC 언로드 및 경량/WinPE Storage CIM 폴백 보강 (`main.js`, `fixCommandCatalog.ts`, `winpeOfflineScanner.ts`)
+- `main.js`의 `accounts-toggle-offline` `finally` 블록에서 `reg.exe unload HKLM\OFFLINE_SAM` 호출 전 `[gc]::Collect()`와 `[gc]::WaitForPendingFinalizers()`를 실행해 핸들 잠금으로 인한 언로드 실패를 예방했습니다.
+- `fixCommandCatalog.ts`(`captureWim`, `applyWim`, `formatPartition`) 및 `winpeOfflineScanner.ts` 오프라인 디스크 SMART 점검에서 `Get-Volume`/`Get-Disk`/`Get-Partition`/`Get-PhysicalDisk` 미지원 또는 빈 결과 시 `Get-CimInstance Win32_*` 폴백으로 동작하도록 보강하고, 회귀 테스트 `TS-102` 및 `docs/` 전체 문서를 최신 버전과 동기화했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.72.10 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.72.10 (PowerShell Quoting Safety, NIC Power Toggle Off, Cmdkey Target Parsing & Sharing NTFS Array)
+- **배포일**: 2027년 1월 1일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 로그·오프라인 레지스트리 백업 PowerShell 따옴표 이스케이프 불일치 수정 (`useSystem.ts`)
+- `escapePsString()`이 큰따옴표(`"..."`) 문맥용으로 이스케이프한 경로(`$`, `` ` ``, `"`)를 PowerShell 작은따옴표(`'...'`) 내부에 삽입해 경로에 `$`나 `'`가 포함될 경우 리터럴 백틱 오동작 또는 구문 오류가 발생하던 문제를 `loadTodayLogs`, `getLogFilesList`, `readLogFileContent`, `backupOfflineRegistry`에서 `"..."` 큰따옴표로 수정했습니다.
+
+### 2. NIC 전원 관리 OFF 토글 복원 및 공유 폴더 NTFS 권한 배열 처리 보완 (`main.js`, `powerShellCommands.ts`)
+- Electron `set-nic-power-optimize` 핸들러가 `isOn: false`일 때도 무조건 `Disable-NetAdapterPowerManagement`만 실행해 끄기(복원) 전환이 동작하지 않던 결함을 `Enable-NetAdapterPowerManagement` 분기로 수정했습니다.
+- `sharing-fix-ntfs` 명령 빌더가 문자열 배열 `safePaths` 전달 시 빈 경로(`icacls ""`)가 생성되던 문제를 배열·단일 문자열·권한 모드(`WRITE`/`READ`) 모두 안전하게 생성하도록 보완했습니다.
+
+### 3. Windows 자격 증명 삭제(`cmdkey /list`) 대상 이름 파싱 수정 (`main.js`, `powerShellCommands.ts`)
+- `cmdkey /list` 출력의 `Target: LegacyGeneric:target=...` / `대상: Domain:target=...` 형식에서 `<유형>:target=` 접두사를 그대로 `cmdkey /delete:`에 넘겨 `요소를 찾을 수 없습니다`로 실패하던 문제를 순수 대상 이름만 추출하도록 개선했으며 회귀 테스트 `TS-101`을 추가했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.72.9 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.72.9 (Offline Hive MDM & Unload Accuracy, WinPE CMD DISM Exit, BCD Backup/GPT Guard & Tauri Disk Query)
+- **배포일**: 2027년 1월 1일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 오프라인 하이브 MDM 등록 감지 및 언로드 검증 정확도 수정 (`offlineHiveDiagnostics.ts`)
+- `HKLM:\` 접두사 누락과 `$ek.PSPath` 오전달로 항상 비어 있던 `Microsoft\Enrollments` MDM/Intune 감지 로직을 `.NET RegistryKey.OpenSubKey` 직접 순회 및 `Dispose` 정리 방식으로 복구했습니다.
+- JSON 직렬화가 `finally` 블록의 `Invoke-VerifiedHiveUnload` 실행 전에 수행되어 언로드 실패 시에도 `unloadVerified: true`로 보고되던 문제를 `finally` 이후 `$reportObj` 직렬화로 수정했습니다.
+
+### 2. WinPE CMD DISM 종료 코드 파싱 및 EFI/BCD 복구 안전성 보강 (`winpeOfflineScanner.ts`, `winpeBootRecoveryService.ts`)
+- 괄호 블록 내 `%ERRORLEVEL%` 조기 확장으로 항상 `DISM_EXIT=0`(정상)으로 오인하던 WinPE CMD `CheckHealth` 점검을 `&& echo DISM_EXIT=0 || echo DISM_EXIT=FAIL` 방식으로 교체하고 파서가 `FAIL` 상태를 경고로 표시하도록 수정했습니다.
+- `bcdedit.exe` 백업 호출을 표준 인자 순서(`/store` 선행 후 `/export`)로 정렬하고 실제 백업 성공 및 파일 생성 여부를 검증하도록 개선했으며, `ALL` 모드 복구 시 GPT 디스크에 불필요한 `bootsect /mbr`를 실행하지 않도록 보호했습니다.
+
+### 3. Tauri 환경 디스크 정보 조회 실측 연결 (`systemApi.ts`)
+- `systemApi.getNativeDiskInfo()`가 Tauri 런타임에서 하드코딩된 모의 디스크 데이터(Samsung SSD 980 PRO 1TB)로 폴백되던 결함을 수정해 `Get-Disk`/`Get-Partition`/`Get-Volume` 및 `Get-CimInstance` 기반 실측 조회를 수행하고 실패 시 모의 데이터 대신 오류를 반환하도록 보완했으며 회귀 테스트 `TS-100`을 추가했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.72.8 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.72.8 (Tauri Cancel Race, saveFile Mapping, HKCR/HKU PSDrive Fixes & Korean CLI Parsing)
+- **배포일**: 2027년 1월 1일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. Tauri 백엔드 장기 작업 취소 경합·파일 저장 경로 매핑·업데이트 핸드오프 수정 (`lib.rs`, `systemApi.ts`)
+- `run_long_ps_start` 직후 PID가 등록되기 전에 취소 요청이 도착하면 프로세스가 종료되지 않고 계속 실행되던 경합 조건을 PID 등록 직후 `cancelled_long_ps_jobs` 재확인 및 즉시 `taskkill`로 해결했습니다.
+- Tauri의 `save_file` 응답(`output`)을 `systemApi.saveFile`의 `path` 필드로 매핑해 호출 측이 저장 경로를 정상 수신하도록 수정하고, Tauri 자동 업데이트 핸드오프 스크립트에서 `Get-CimInstance`가 `null`을 반환할 때 발생하던 문법 오류를 방어했습니다.
+
+### 2. 미마운트 레지스트리 드라이브(`HKCR:`/`HKU:`)·오프라인 언로드·업데이트 일시 중지 키 보완 (`fixCommandCatalog.ts`, `main.js`)
+- PowerShell 기본 환경에 없는 `HKCR:`(`takeOwnership`/`removeTakeOwnership`)를 `HKLM:\SOFTWARE\Classes\...`로, `main.js` `accounts-msa-clean`의 `HKU:`를 `Registry::HKEY_USERS\...`로 교체해 무음 실패를 제거하고, `accounts-msa-clean`/`accounts-fix-logon` 오프라인 하이브 언로드 전 GC 정리를 추가했습니다.
+- `pauseUpdate`가 Windows 11 UI에서 인식하는 `PauseFeatureUpdatesEndTime`/`PauseQualityUpdatesEndTime`을 함께 기록하도록 통일하고, 오프라인 `fixWinRE`가 `recoveryenabled=Yes` 설정 실패 시 거짓 성공 대신 `{current}` 재시도 후 정확한 실패를 보고하도록 개선했습니다.
+
+### 3. 한국어 Windows CLI 출력 파싱 보강 (`fixCommandCatalog.ts`, `windowsAutoScanner.ts`)
+- `resetNetwork`(`netsh int ip reset` → `재설정`), `pingIpScan`(`arp -a` → `동적|정적`), `w32tm`(`원본`, `로컬 CMOS 시계`, `단계/위상 오프셋`), `netsh winhttp`(`프록시 서버 없음`), `winmgmt`(`일관되지`), `reagentc`(`사용 안 함|비활성`)의 한국어 출력을 영문과 함께 매칭하도록 보강하고 회귀 테스트 `TS-99`를 추가했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.72.7 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.72.7 (Windows 11 24H2 CIM Disk Fallback, Korean diskpart & Korean BitLocker Detection)
+- **배포일**: 2027년 1월 1일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. Windows 11 24H2 디스크 정보 조회 실패 방지 및 한글 `diskpart` 지원 (`main.js`)
+- `get-native-disk-info`가 `wmic.exe`가 제거된 Windows 11 24H2+에서 빈 목록을 반환하지 않도록 `Get-CimInstance`(`Win32_DiskDrive`/`Win32_DiskPartition`/`Win32_LogicalDisk`/`Win32_LogicalDiskToPartition`) 폴백을 추가했습니다.
+- 읽기 전용 실행 경로(USB/ISO)에서 실패할 수 있던 `diskpart` 임시 스크립트 경로를 쓰기 가능한 임시 폴더(`getTempPath()`)로 이동하고, `diskpart` 폴백 파서가 한글 출력(`디스크 ###`, `볼륨 ###`, `파티션`, `이동식`)도 인식하도록 보완했습니다.
+
+### 2. 한국어 Windows `manage-bde` BitLocker 잠금·보호 상태 감지 수정 (`windowsAutoScanner.ts`, `winpeOfflineScanner.ts`)
+- 실시간·오프라인(WinPE) 진단이 영문 BitLocker 출력만 검색해 한국어 Windows에서 잠금(`잠금 상태: 잠김`)·보호(`보호 상태: 보호 켜짐`)·해독(`완전히 암호 해독됨`) 상태를 놓치던 문제를 영문·한글 동시 매칭으로 수정하고 회귀 테스트 `TS-98`을 추가했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.72.6 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.72.6 (Offline SAM RID Regex Fix & main.js Accounts/Sharing/Power/InstallDate Handler Parity)
+- **배포일**: 2027년 1월 1일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 오프라인 SAM 계정 RID 파싱 정규식 복구 (`powerShellCommands.ts`)
+- `accounts-offline-modify`의 `reg.exe query` RID 추출 정규식이 템플릿 문자열 내 단일 역슬래시로 깨져 실제로 매칭되지 않던 문제를 이중 이스케이프 및 `\r?$` 지원으로 수정해 WinPE 오프라인 계정 잠금 해제가 정상 동작하도록 복구했습니다.
+
+### 2. Electron 메인 프로세스(`main.js`) 계정·공유·전원·설치일 핸들러 결함 일괄 수정
+- `sharing-toggle`의 `passwordSharing`이 `everyoneincludesanonymous` 값을 반대로 설정하던 문제(`newState ? 0 : 1`로 통일), `sharing-virtual-adapter-fix`가 물리 Wi-Fi/유선 어댑터를 제외하고 가상 어댑터에 최고 우선순위를 주던 조건 반전 버그를 수정했습니다.
+- `sharing-change-workgroup`의 존재하지 않는 `Rename-Computer -Workgroup` 파라미터를 `Invoke-CimMethod` 호출로 교체하고, `sharing-auth-deep-fix`·`sharing-firewall-deep-fix`·`sharing-wizard-step`의 `cmdkey`(`대상:`) 및 방화벽 그룹(`@FirewallAPI.dll,-28502`)을 한국어 Windows 호환 방식으로 통일했습니다.
+- `accounts-msa-clean`의 `LimitBlankPasswordUse` 삭제 시 `/v` 플래그 누락, `accounts-offline-repair`의 언로드 전 GC 정리 누락, `gaming-mode-restore-power`의 `powercfg /setactive SCHEME_CURRENT` 누락, `update-os-install-date`의 `([int]$unix)` 괄호 누락을 함께 수정하고 회귀 테스트 `TS-97`을 추가했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.72.5 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.72.5 (PowerCfg GUID Accuracy, StartupApproved Path Fix, Real Battery Diagnostics & Update Pause Registry Keys)
+- **배포일**: 2027년 1월 1일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 잘못된 전원 설정(`powercfg`) GUID·별칭 교체 및 설정 값 오탐 방지 (`powerShellCommands.ts`, `fixCommandCatalog.ts`, `windowsAutoScanner.ts`, `main.js`)
+- USB 선택적 절전, PCI Express 링크 상태 전원 관리(ASPM), 하이브리드 절전 및 `main.js` NIC·하드웨어 전원 최적화에서 무음 실패하던 비표준 GUID와 존재하지 않는 `SLEEPIDLE` 별칭을 공식 Windows `powercfg` GUID로 교체했습니다.
+- `powercfg /q` 파싱 시 `Possible Setting Index`나 부분 문자열(`0x0`이 `0x00000001`에 매칭)에 의한 오탐을 막기 위해 `Current AC Power Setting Index` / `현재 AC 전원 설정 인덱스` 줄만 정확히 검사하도록 수정했습니다.
+
+### 2. 시작 프로그램 승인 경로·오프라인 SAM 언로드·배터리 실측·예약 종료·업데이트 일시중지 키 보정 (`powerShellCommands.ts`, `main.js`)
+- `get-startup-apps`·`startup-control`이 `CurrentVersion\`을 누락해 존재하지 않는 경로를 조회·삭제하던 문제를 바로잡고, 32비트(`WOW6432Node`) 항목은 `StartupApproved\Run32`를 참조하도록 수정했습니다.
+- `accounts-offline-repair`의 오프라인 SAM 언로드 전 GC 정리를 추가하고, `get-power-settings` 예약 종료 작업명을 `AhBiYoutDailyShutdown`으로 통일했으며, `get-battery-diagnostic`의 고정 더미 JSON을 `Win32_Battery` 실측 조회로 교체했습니다.
+- `main.js` 업데이트 일시중지·재개 시 Windows가 인식하는 `PauseFeatureUpdatesEndTime`·`PauseQualityUpdatesEndTime` 레지스트리 값 이름을 사용하도록 수정하고 회귀 테스트 `TS-96`을 추가했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.72.4 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.72.4 (Korean Windows CLI/BCD Compatibility, CIM Workgroup Fix, Firewall Resource IDs & BIOS bcdboot Target)
+- **배포일**: 2027년 1월 1일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 한국어 Windows 명령 출력 파싱 및 방화벽·CIM 호출 오류 수정 (`powerShellCommands.ts`, `windowsAutoScanner.ts`, `winpeOfflineScanner.ts`)
+- `repair-check-wifi`의 Wi-Fi 프로필 확인이 영문(`All User Profile`)만 검색해 한국어 Windows에서 항상 실패하던 문제를 `모든 사용자 프로필` 동시 매칭으로 수정했습니다.
+- `sharing-change-workgroup`에서 CIM 객체에 존재하지 않는 `.JoinDomainOrWorkgroup()`을 직접 호출해 실패하던 오류를 `Invoke-CimMethod` 호출로 교체했습니다.
+- `sharing-wizard-step`의 방화벽 규칙 그룹(`File and Printer Sharing`, `Network Discovery`)을 로캘 독립 리소스 ID(`@FirewallAPI.dll,-28502`, `@FirewallAPI.dll,-32752`)로 교체하고, `cmdkey /list` 자격 증명 정리도 영문·한글(`Target|대상`) 모두 인식하도록 보완했습니다.
+- `sharing-idle-timeout-fix`·`sharing-browsing-engine-switch`에 `-Type DWord -Force` 및 `([int]-1)` 형변환을 명시해 레지스트리 쓰기 오류를 예방하고, 실시간·오프라인 자동 스캔의 `bcdedit` 플래그 감지(`testsigning`, `nointegritychecks`, `recoveryenabled`)도 한글 출력(`예`/`아니요`)을 함께 인식하도록 보강했습니다.
+
+### 2. WinPE 부트 복구 BIOS 대상 지정·BCD 백업 경로 정리·카운트다운 타이머 누수 방지 (`winpeBootRecoveryService.ts`, `Footer.tsx`)
+- `buildEfiBcdAuditScript`가 한국어 Windows에서 `식별자` 항목을 세지 못해 부팅 항목 수가 0으로 표시되던 문제를 수정하고, BIOS/MBR `bcdboot.exe` 복구 시 `/s "$($drv):"` 대상 드라이브를 명시해 오프라인 부트 파일 복사가 정확히 동작하도록 개선했습니다.
+- BCD 백업 기본 저장 위치를 `Logs`에서 `Backups\Boot`로 바로잡고, `Footer`의 RAM 실행 카운트다운 `setInterval`이 컴포넌트 해제 시 정리되도록 보완했습니다. 회귀 테스트 `TS-95`를 추가했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.72.3 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.72.3 (Win10 Detection Fix, WinPE Offline SAM Unlock, PowerShell Parameter Fixes & Live Defender Policy Cleanup)
+- **배포일**: 2027년 1월 1일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. Windows 10 버전 오판 및 PowerShell 실행 오류 수정 (`systemBootstrapper.ts`, `powerShellCommands.ts`)
+- `systemBootstrapper`에서 `DisplayVersion`에 `21H`/`22H`가 포함되면 Windows 10을 Windows 11로 잘못 표기하던 문자열 치환을 제거하고 빌드 번호(`>= 22000`) 기준 판별만 사용하도록 바로잡았습니다.
+- `repair-enable-system-restore`·`repair-create-custom-restore-point` 폴백 경로의 잘못된 `Set-ItemProperty -PropertyType DWORD` 인자를 `-Type DWord`로 수정하고, `update-os-install-date`의 `-Value [int]$unix`가 문자열로 해석되지 않도록 `([int]$unix)`로 보정했습니다.
+- `accounts-offline-modify`가 WinPE에서 온라인 명령 실패 시에도 성공 처리하던 문제를 수정하고, 오프라인 SAM 하이브 RID 조회를 `reg.exe query` 파싱 방식과 GC 후 언로드로 교체해 오프라인 계정 잠금 해제가 실제로 동작하도록 개선했습니다.
+
+### 2. 실시간 Defender 정책 정리·서비스 검증 강화·동적 부팅 드라이브 적용 (`offlineHiveDiagnostics.ts`, `rollbackService.ts`, `useSystem.ts`)
+- 실시간 `fixDefender` 복구 시 `Real-Time Protection\DisableRealtimeMonitoring` 그룹 정책 키도 함께 제거해 실시간 보호 활성화가 정책에 의해 막히지 않도록 보완했습니다.
+- `sanitizeServiceName`이 하이픈(`-`)이나 점(`.`)으로 시작하는 토큰을 서비스명으로 허용하지 않도록 검증 규칙을 강화하고, `createRestorePoint`의 보호 활성화 대상이 고정 `C:\` 대신 현재 `bootDrive`를 따르도록 수정했습니다. 회귀 테스트 `TS-94`를 추가했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.72.2 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.72.2 (External Popup Isolation, Offline ETA/CMD Log Fix, Clipboard Fallback & Recurrence Summary Sync)
+- **배포일**: 2027년 1월 1일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 외부 팝업 보안 격리 및 WinPE CMD 오류 코드 누락 수정 (`main.js`, `windowsLogDiagnosticsService.ts`)
+- Electron `setWindowOpenHandler`가 모든 새 창에 `preload.js` 권한을 부여하던 문제를 수정해 로컬 앱 창에만 허용하고, 외부 `http:`/`https:`/`mailto:` URL은 기본 브라우저(`shell.openExternal`)로 열리도록 격리했습니다.
+- WinPE CMD 폴백의 `findstr` 제외 필터가 `0x0`으로 시작하는 실제 비영(non-zero) 오류 코드(`0x0000001e`, `0x00000005` 등)까지 누락시키던 부분을 단어 경계 정규식(`0x00*\>`)으로 바로잡았습니다.
+
+### 2. 멀티 부팅 ETA·실행 엔진 복원·재발 안내·클립보드 폴백 보강 (`DiagnosticScopeConfigSection.tsx`, `useAppStore.ts`, `DiagnosticResultsSummaryView.tsx`, `clipboard.ts`)
+- `DiagnosticScopeConfigSection`이 선택된 `targetDrive`를 `getRuntimeScanContext(targetDrive)`에 전달하도록 수정해 멀티 부팅 오프라인 드라이브의 예상 소요 시간 계산이 실제 대상과 일치하도록 맞췄습니다.
+- 저장된 `executionEngine` 설정이 앱 재시작 시 복원되지 않던 누락을 수정하고, 고객용 요약 카드에 재부팅 후 반복 재발 건수(`recurringCount`)가 반영되도록 연결했습니다.
+- WinPE·비HTTPS WebView 환경에서 클립보드 복사가 실패하던 화면들(상세 리포트, 실패 근거, 배너 명령어, 가이드 스크립트, 출고 요약, 수신함 주소)에 공용 `copyTextWithFallback`을 적용하고 회귀 테스트 `TS-93`을 추가했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.72.1 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.72.1 (Domain Summary FP Sync, Timeout Promise Safety, Catalog & Long-Task UI Fixes)
+- **배포일**: 2026년 12월 31일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 교차 오탐 억제 후 영역별 건강 점수·체크 상태 불일치 수정 (`windowsAutoScanner.ts`, `AutoDiagnosticsPanel.tsx`)
+- `buildFullScanReport`에서 교차 검증(`applyCrossDomainFalsePositiveGuards`)이 오탐 이슈를 제외한 뒤에도 `domainSummaries` 내부의 `issues`, `checks`, `healthyCount`, `healthPercent` 및 `overallHealthScore`에 감점이 남아 있던 문제를 수정했습니다.
+- 도메인 타임아웃(`Promise.race`) 경합 후 백그라운드 프로브가 뒤늦게 실패할 때 미처리 Promise 거부가 발생하지 않도록 `scanPromise.catch` 안전 가드를 추가했습니다.
+- 단일 영역 재스캔(`handleRescanSingleDomain`) 후 자동 선택 대상에 정책 잠금/오탐 억제 항목이 포함되지 않도록 동기화된 `nextReport.domainSummaries`를 기준으로 선택하도록 수정했습니다.
+
+### 2. 원클릭 카탈로그·장기 복구 카드 UI 및 렌더링 안정성 개선 (`ExtraTab.tsx`, `FixCatalogPanel.tsx`, `LongTaskProgressCard.tsx`)
+- `ExtraTab`에서 `allHelpEntries`를 메모이제이션해 타이머 갱신마다 전체 프리셋 개수가 불필요하게 재계산되지 않도록 최적화하고, `LongTaskProgressCard`에 `isBusy`를 전달해 실행 중 대안/재시도 버튼 중복 클릭을 방지했습니다.
+- 추천 스트립 카드에 완료 상태(`완료됨` / `다시 실행`) 표시를 추가하고, 검색어가 비어 있을 때 프리셋·카테고리 필터 결과 0건 안내에 빈 따옴표(`""`)가 출력되던 문구 오류를 수정했습니다. 회귀 테스트 `TS-92`를 추가했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.72.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.72.0 (Scan Speed & Accuracy, Catalog Intelligence & Safety Presets, Long-Task & Offline Recovery Guidance)
+- **배포일**: 2026년 12월 31일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 자동 스캔 속도 최적화·타임아웃 가드·교차 오탐 억제 규칙 강화 (`windowsAutoScanner.ts`, `scanDurationEstimator.ts`, `homeOfficeExclusionService.ts`, `environmentContextService.ts`)
+- Live Windows 스캔 워커 동시 실행 수(`computeScanWorkerConcurrency`: 온라인 3, 오프라인 WinPE 2)와 LPT 스케줄링(`orderScanDomainsForThroughput`)을 적용하고, 도메인별 타임아웃 가드(`DOMAIN_SCAN_TIMEOUT_MS`: 빠른 45초 / 심층 120초 + `createDomainTimeoutResult`)로 일부 WMI/디스크 지연이 전체 스캔을 멈추지 않도록 보강했습니다.
+- 중복 감지 이슈를 최고 심각도로 병합하는 `deduplicateScanIssues`와 교차 근거 검증 기반 오탐 필터(`applyCrossDomainFalsePositiveGuards`: `drv_ntbtlog_not_loaded`, `net_netsetup_log_errors`, 타사 백신 활성 시 `RealTime=false` 없는 `sec_defender_stale`, 여유 드라이브의 단순 셰이더/프리페치 안내)를 추가했습니다.
+- `PROTECTED_CRITICAL_ISSUE_IDS`에 `bsod_whea_hw`, `drv_codeintegrity_blocks`, `int_efi_low_space`, `int_winre_disabled`, `sec_smb1_enabled`, `sec_taskmgr_locked`, `sec_driver_testsig`를 추가해 치명적 장애가 예외 처리로 가려지지 않도록 강화했습니다.
+
+### 2. 원클릭 복구 카탈로그 검색·맞춤 추천·안전 프리셋 개선 (`fixCatalogIntelligence.ts`, `FixCatalogPanel.tsx`, `ExtraTab.tsx`)
+- 5종 실행/안전 프리셋(`전체 도구`, `안전 우선 (LOW)`, `무재부팅 즉시 적용`, `WinPE · 오프라인 지원`, `안전모드 호환`)과 프리셋별 실시간 개수를 제공합니다.
+- 다중 토큰 AND 매칭 및 한/영 증상·오류코드 동의어 부스팅 기반 랭킹(`scoreCatalogEntryMatch` · `filterAndRankCatalogEntries`)을 적용해 원하는 복구 도구를 정확하게 상단에 노출합니다.
+- 직전 실패 대안 · 최신 자동 스캔 감지 항목 · WinPE 오프라인 필수 도구 · 안전 기본 도구를 상황별로 우선 추천하는 상단 추천 스트립(`getRecommendedCatalogFixes`)을 신설했습니다.
+
+### 3. 장시간 복구·오프라인 환경 예외 처리 및 복구 안내 강화 (`longTaskProgressService.ts`, `fixFailureDiagnosisService.ts`, `useLongTaskRunner.ts`, `LongTaskProgressCard.tsx`)
+- 장기 실행(`sfc`, `dism`, `masterRepair`) 중 45초 이상 출력이 멈출 때 WinSxS/CBS 검증 진행 대기 배지(`long-task-silence-badge`)를 표시해 정상 진행 여부를 명확히 안내합니다.
+- 중단/오류 발생 시 8개 실패 유형(`offline_target_missing`, `offline_source_missing`, `pending_reboot_lock`, `sfc_unrepaired_run_dism`, `permission_denied`, `timeout`, `cancelled_midway`, `generic_error`)별 원인과 CBS 로그 경로, 원클릭 대안 복구·재시도·진단 로그 복사 버튼(`long-task-recovery-guide`)을 제공합니다.
+- 오프라인 대상(`isOfflineTarget: true`)에서 실행한 경우 대안 추천 시 온라인 전용 복구(`clearWUDataStore` 등)를 자동 제외하고 WinPE 오프라인 호환 도구만 안내하도록 `analyzeLongTaskFailure`와 `diagnoseFixFailure`를 보강했습니다. 회귀 테스트 `TS-91`을 추가했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.71.1 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.71.1 (Hive Drive Feedback Reset, Live Unlock Status & Alternative Attempt Tracking Fixes)
+- **배포일**: 2026년 12월 31일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 오프라인 하이브 드라이브 변경 시 이전 백업 피드백 초기화 (`useOfflineHiveOperations.ts`, `AutoDiagnosticsPanel.tsx`)
+- `OfflineHiveAuditDrawer`에서 대상 드라이브(`C:`, `D:` 등)를 전환할 때 이전 드라이브의 하이브 백업 완료/실패 배너(`hiveBackupFeedback`)가 잔존하지 않도록 `clearHiveBackupFeedback()`을 연동했습니다.
+
+### 2. 검증 요약 카드 인라인 해제 배지 전환 및 실시간 시도 이력 반영 (`DiagnosticVerificationSummary.tsx`)
+- 검증 결과 카드에서 `루프 차단 해제`를 실행한 뒤에도 버튼이 그대로 활성 상태로 남던 문제를 수정하여, live `recurrences` 상태에 따라 즉시 **`루프 차단 해제됨`** 배지로 전환되도록 개선했습니다.
+- `audit.triedFixKeys` 스냅샷과 실시간 `recurrences.triedFixKeys`를 병합해 대안 실행 후 재스캔 전에도 다음 미시도 대안이 즉시 갱신되도록 보강했습니다.
+
+### 3. 대안 복구 실행 시 시도 이력 영속화 및 재부팅 세션 `issueId` 보존 (`remediationBaselineService.ts`, `PostRebootRecurrencePanel.tsx`, `AutoDiagnosticsPanel.tsx`)
+- `appendTriedFixKeyToRecurrence`·`recordAlternativeAttemptOnRecurrenceAndPersist` 및 `handleApplyAlternativeForRecurrence`를 추가해 재발 카드/검증 카드에서 대안 복구를 실행하면 `triedFixKeys`·기준선 상태가 즉시 저장됩니다.
+- 재부팅이 필요한 대안 복구 실행 시 실제 `issueId`를 `RebootResumeSession.beforeIssues`에 보존해 재부팅 후 동일 오류 해결/재발 판정 및 루프 가드가 정확히 이어지도록 수정했습니다. 회귀 테스트 `TS-90`을 추가했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.71.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.71.0 (Post-Reboot Recurrence Unlock UI, Customer/Engineer Recurrence Reports & Diagnostics Modularization)
+- **배포일**: 2026년 12월 31일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 재부팅 루프 차단 해제 UI 및 누적 재발 이력 패널 (`PostRebootRecurrencePanel.tsx`, `remediationBaselineService.ts`, `DiagnosticVerificationSummary.tsx`)
+- `remediationBaselineService`에 `listPostRebootRecurrences`·`removePostRebootRecurrenceFromBaseline`·`clearPostRebootRecurrenceEntryAndPersist`·`clearAllPostRebootRecurrencesAndPersist`를 추가해 항목별 개별 차단 해제와 스테일 상태 캐시(`issueStateCache`) 동시 정리를 지원합니다.
+- `PostRebootRecurrencePanel` 누적 이력 패널에서 재발 횟수·최초/최근 발생 시각·시도한 `fixKey` 이력·진단 판정·미시도 대안 실행 버튼을 한눈에 확인하고 **항목별 `루프 차단 해제`** 및 **`전체 차단 해제`**를 즉시 수행할 수 있습니다.
+- `DiagnosticVerificationSummary`의 각 재발 항목 카드 안에도 인라인 **`루프 차단 해제`** 버튼을 함께 배치했습니다.
+
+### 2. 재발 원인·시도 이력을 포함한 고객용·엔지니어용 요약 복사 (`repairComparisonSummary.ts`, `PostRebootRecurrencePanel.tsx`, `DiagnosticVerificationSummary.tsx`)
+- `buildPostRebootRecurrenceReportText`를 추가해 **고객용 요약**(쉬운 원인 안내·시도한 복구 조치·재부팅 주의사항)과 **엔지니어용 분석 리포트**(`issueId`·도메인·발생 시각·시도 `fixKey` 이력·진단 판정 코드·남은 대안·최근 실행 오류)를 생성합니다.
+- `PostRebootRecurrencePanel`과 검증 요약 카드 상단 배너 양쪽에서 원클릭 복사(`execCommand('copy')` 폴백·실패 안내·언마운트 타이머 정리 포함)를 지원합니다.
+
+### 3. 대형 UI 모듈 선제 분할 (`ExtraTab.tsx`, `AutoDiagnosticsPanel.tsx`)
+- `ExtraTab.tsx`에서 `ExtraFeatureTabsBar`와 `PostRebootResumeBanner`를 분리해 1,046줄에서 **822줄**로 경량화했습니다.
+- `AutoDiagnosticsPanel.tsx`에서 `useOfflineHiveOperations`와 `useDiagnosticReportActions`(`printHtmlViaHiddenIframe` 공용 헬퍼 통합 포함)를 분리해 3,146줄에서 **~2,808줄** 수준으로 축소했습니다. 회귀 테스트 `TS-89`를 추가했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.70.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.70.0 (Post-Reboot Infinite Loop Guard & Automatic Advanced Diagnostic Analysis Mode)
+- **배포일**: 2026년 12월 31일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 재부팅 후 동일 오류 재검출 시 고급 진단 분석 모드 자동 전환 (`remediationBaselineService.ts`, `AutoDiagnosticsPanel.tsx`)
+- `evaluatePostRebootEscalation` 순수 의사결정 헬퍼를 추가해 재부팅 후에도 미해결(`still_detected`) 오류가 남으면 **전문가 모드(`expert`) · 정밀 스캔(`deep`) · 상세 근거 탭(`details`) · 이상 항목만 보기**로 자동 전환합니다.
+- 재발한 영역과 해당 항목의 기술 상세(`expandedTechIds`)를 자동 펼침 처리하고, `bsod_driver` 재발 시 BSOD 분석 조회 창을 함께 열어 즉시 원인 분석에 진입할 수 있도록 보강했습니다.
+
+### 2. 신규 스캔·일괄 실행 전 구간 무한 재부팅 루프 차단 (`remediationBaselineService.ts`, `AutoDiagnosticsPanel.tsx`, `rebootResumeService.ts`)
+- `partitionBatchIssuesForLoopGuard`를 추가해 `handleStartScan`의 자동 선택과 `executeBatchAndVerify` 일괄 적용 모두에서 **이전 재부팅에서 이미 실패한 동일 복구 명령**의 반복 실행을 차단합니다(미시도 대안 복구는 허용).
+- `RebootResumeSession`에 `rebootCycleCount` 추적을 추가해 재부팅 반복 주기를 세션 수준에서 기록하도록 보강했습니다.
+
+### 3. 검증 요약 카드 고급 진단 전환 안내 및 바로가기 (`DiagnosticVerificationSummary.tsx`)
+- **`고급 진단 분석 모드 전환됨`** 배지와 **`상세 근거 분석 보기`** 버튼을 추가하고 상단 상태 배너에도 루프 차단·고급 모드 전환 사유를 명확히 표시했습니다. 회귀 테스트 `TS-88`을 추가했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.69.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.69.0 (Post-Reboot Recurring Error Handling, Loop Prevention & Untried Alternative Escalation)
+- **배포일**: 2026년 12월 31일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 재부팅 완료 후 동일 오류 숨김(`reboot_pending_cached`) 결함 수정 (`remediationBaselineService.ts`)
+- `reconcileDomainResultWithBaselineCache`가 재부팅 완료 시각(`lastRebootResumedAt`) 이후에도 `needsReboot` 캐시로 동일 오류를 `reboot_pending_cached` 처리해 숨기던 문제를 수정했습니다.
+- 재부팅 이후 재발이 기록된 항목(`postRebootRecurrences`)은 해소 확인 전까지 스테일 기준선 캐시로 가려지지 않도록 보호하며, 해당 캐시 엔트리를 즉시 무효화합니다.
+
+### 2. 재부팅 간 재발 횟수·시도 이력 영속화 및 무한 재부팅 루프 방지 (`remediationBaselineService.ts`, `AutoDiagnosticsPanel.tsx`)
+- `RemediationBaselineState`에 `postRebootRecurrences`를 추가해 디스크(`remediation_baseline.json`)에 영속 저장·병합하며, 항목이 최종 해소되면 자동 삭제합니다.
+- 재부팅 후 `still_detected`로 판정된 항목은 `resolvedPreviewKeysRef`에서 제거하고 `filterAutoSelectableIssuesAfterReboot`를 통해 다음 자동 일괄 선택에서 제외해 **동일 명령 반복 → 재부팅 루프**를 방지합니다.
+
+### 3. 검증 리포트 재발 배지 및 미시도 대안 복구 바로 실행 연동 (`DiagnosticVerificationSummary.tsx`, `AutoDiagnosticsPanel.tsx`)
+- `AutoDiagnosticsPanel`에서 누락되어 있던 `<DiagnosticVerificationSummary onApplyAlternative>`를 연결해 검증 카드에서 대안 복구를 즉시 실행할 수 있도록 수정했습니다.
+- 메모리 초기화(재부팅) 이후에도 재발 횟수(`attemptCount`)를 `diagnoseFixFailure`에 반영하고, `pickNextUntriedAlternativeFixKey`로 이미 시도한 명령을 건너뛴 다음 대안을 추천하며, 모든 대안을 시도한 경우 수동/WinRE 점검 안내를 표시합니다. 회귀 테스트 `TS-87`을 추가했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.68.2 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.68.2 (Tauri Exit Process Cleanup, Safe Print Iframe Lifecycle, Inbox Print Feedback & Filter/Modal State Resets)
+- **배포일**: 2026년 12월 31일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. Tauri 종료 시 장기 실행 PowerShell 프로세스 강제 정리 (`src-tauri/src/lib.rs`)
+- `tauri::RunEvent::Exit`에서 `active_long_ps_pids()`에 남아 있는 실행 중인 PID를 모두 수거해 Windows `taskkill /PID <pid> /T /F`(`CREATE_NO_WINDOW`)로 종료한 뒤 절전 방지를 해제하도록 보강했습니다.
+
+### 2. 숨김 인쇄 Iframe 조기 제거 방지 및 공용 인쇄 경로 통합 (`printTemplateService.ts`, `DeliveryReportTab.tsx`, `ServerInboxTab.tsx`)
+- `printHtmlViaHiddenIframe`이 고정 `1.5초` 타이머 대신 `afterprint` 이벤트(`{ once: true }`)와 `60초` 안전 폴백 타이머로 Iframe을 안전하게 1회만 정리하도록 개선했습니다.
+- `DeliveryReportTab.handlePrintCertificate`의 중복 인라인 Iframe 코드를 제거하고 `printHtmlViaHiddenIframe`을 재사용하도록 통합했습니다.
+- `ServerInboxTab` 미리보기 모달의 **인쇄** 버튼에서도 반환값을 검사해 성공/실패 알림을 표시하도록 수정했습니다.
+
+### 3. 모달 복사 상태 및 필터 펼치기 상태 자동 초기화 (`WizardSyncHistoryModal.tsx`, `FixCatalogPanel.tsx`, `ExtraTab.tsx`)
+- `WizardSyncHistoryModal`이 닫힐 때 `copyState`와 지연 타이머를 즉시 초기화해 재오픈 시 이전 복사 배지가 남지 않도록 수정했습니다.
+- `FixCatalogPanel`에서 검색어·카테고리·출처·`원클릭 연동만` 필터가 바뀔 때 `showAllWizardResults`를 자동으로 접어 목록 상태를 일관되게 유지하도록 개선했으며, 회귀 테스트 `TS-86`을 추가했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.68.1 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.68.1 (Sleep Guard Race & Tauri Support, Filtered Sync Copy Counts, Customer Summary Accuracy & KB Search Strip)
+- **배포일**: 2026년 12월 31일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 장기 복구 절전 방지 해제 레이스 수정 및 Tauri 네이티브 절전 차단 추가 (`systemApi.ts`, `useLongTaskRunner.ts`, `src-tauri/src/lib.rs`)
+- `systemApi.setPowerSaveBlocker`에 순차 번호(`__ahbiPowerSaveSeq`) 가드를 추가하고, `useLongTaskRunner`에서 작업 종료 후 늦게 도착한 활성화 응답을 즉시 해제하도록 보강했습니다.
+- Tauri Windows 런타임에 `kernel32::SetThreadExecutionState` 기반 `set_power_save_blocker` 네이티브 명령과 종료(`RunEvent::Exit`) 해제 훅을 추가했습니다.
+- 자동 재검사 설정 저장소를 `safeStorage`로 통일했습니다(`longTaskProgressService.ts`).
+
+### 2. 수집 이력 복사 수치·오류 피드백·타이머 정리 및 고객 요약 정확도 개선 (`WizardSyncHistoryModal.tsx`, `repairComparisonSummary.ts`, `DiagnosticResultsSummaryView.tsx`)
+- 필터 적용 상태에서 **요약 복사** 시 `filteredHistory` 기준의 성공/실패 건수를 정확히 계산하도록 수정하고, `execCommand` 폴백·복사 실패 안내(`복사 실패`)·언마운트 타이머 정리를 추가했습니다.
+- `buildCustomerRepairSummary`가 `remainingCountOverride`(`displayedIssueCount`)를 받아 무시 처리·제외된 항목을 `남은 항목`에 중복 포함하지 않도록 개선했습니다.
+
+### 3. 원클릭 연동 가이드 카운트 정합성 정렬 및 검색 연관 가이드 연결 (`FixCatalogPanel.tsx`)
+- **`원클릭 연동만 (N)`** 버튼 개수를 실제 `FIX_COMMAND_CATALOG` 존재 여부 필터(`linkedVisibleEntries.length`)와 일치시켰습니다.
+- 미사용이던 `matchWizardIssuesForFixKey`를 `FixCatalogPanel` 검색 결과 영역(`연관 지식베이스 가이드`)에 연결했으며, 회귀 테스트 `TS-85`를 추가했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.68.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.68.0 (Wizard KB Utilization, Long-Task Sleep Guard & Auto-Rescan, Scanner Modularization & Customer Repair Summary)
+- **배포일**: 2026년 12월 31일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. Windows Fix Wizard 지식베이스 활용도 고도화 (`wizardKnowledgeService.ts`, `WizardSyncHistoryModal.tsx`, `FixCatalogPanel.tsx`)
+- **수집 이력 필터·내보내기·요약 복사**: `WizardSyncHistoryModal`에 상태(`성공`/`실패`)·출처(`앱 실행`/`자동 재시도`/`수동`)·키워드 검색 필터와 **CSV/JSON 다운로드**(CSV 수식 주입 방지 처리 포함) 및 요약 복사 기능을 추가했습니다.
+- **원클릭 복구 연동 필터 & 통계**: `getWizardKnowledgeStats`, `matchWizardIssuesForFixKey` 헬퍼를 추가하고 `FixCatalogPanel`에 **`원클릭 연동만 (N)`** 토글 버튼을 신설해 바로 실행 가능한 수집 가이드를 즉시 선별할 수 있도록 개선했습니다.
+
+### 2. 장기 복구(SFC · DISM · 마스터 복구) 중 절전 방지 & 완료 후 자동 재검사 연계 (`main.js`, `preload.js`, `systemApi.ts`, `useLongTaskRunner.ts`, `LongTaskProgressCard.tsx`, `ExtraTab.tsx`, `AutoDiagnosticsPanel.tsx`)
+- Electron `powerSaveBlocker`(`prevent-app-suspension`) IPC 및 브라우저 Screen Wake Lock 폴백을 연동해 장기 복구 실행 중 자동으로 절전 진입을 차단하고, 완료·중단·오류·앱 종료 시 즉시 해제합니다.
+- `LongTaskProgressCard`에 **`절전 방지 중`** 배지, **`복구 완료 후 자동 진단 재검사 자동 실행`** 설정(`localStorage` 영구 저장), 완료 후 **`지금 다시 검사`** 버튼을 추가해 `AutoDiagnosticsPanel`과 자동 연계되도록 구성했습니다.
+
+### 3. `windowsAutoScanner.ts` 대형 모듈 분할 (`windowsScannerUtils.ts`, `winpeOfflineScanner.ts`)
+- **8,785줄 → 6,093줄(-30.6%)**: 순수 CMD/진단 공용 헬퍼를 `windowsScannerUtils.ts`(92줄)로, WinPE 오프라인 스캔 루틴을 `winpeOfflineScanner.ts`(2,646줄)로 분리해 기존 공개 API와 정적 테스트 호환성을 100% 유지하면서 유지보수성을 높였습니다.
+
+### 4. 수리 전후 비교 요약 & 고객 안내 문구 개선 (`repairComparisonSummary.ts`, `DiagnosticResultsSummaryView.tsx`, `DeliveryReportTab.tsx`)
+- 진단 비교 결과에 맞춰 비전문가도 쉽게 이해할 수 있는 **고객 안내용 수리 전후 요약** 카드와 원클릭 **`고객 안내 문구 복사`** 버튼을 추가했습니다.
+- `DeliveryReportTab` 메모 영역에 **`추천 안내` 원클릭 상용구 프리셋 4종**(시스템 복구 완료, 재부팅 안내, 백업·관리 권장, 출고 안정화 완료)을 추가하고 회귀 테스트 `TS-84`를 구축했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.67.1 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.67.1 (Process Cleanup, Tauri Streaming Safety, Incremental Polling & Sync Log Hygiene)
+- **배포일**: 2026년 12월 31일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. Electron PowerShell 종료 정리 및 창 숨김 · 임시 파일 누수 방지 (`main.js`)
+- `activeSyncPsJobs` 추적 집합을 추가하고 `app.on('will-quit')`에서 실행 중인 장기·일반 PowerShell 프로세스 트리(`taskkill /T /F` 또는 `SIGTERM`)와 임시 `.ps1` 파일을 모두 정리하도록 보강했습니다.
+- `executePowerShell` 실행 시 `windowsHide: true`를 명시하고, 프로세스 생성 실패(`spawnErr`) 시 임시 파일을 즉시 삭제하도록 수정했습니다.
+
+### 2. Tauri 장기 작업 리스너 예외 방어 및 증분 로그 폴링 전환 (`systemApi.ts`, `longTaskProgressService.ts`)
+- `startLongPowerShell`의 Tauri 분기에서 `@tauri-apps/api/event` 동적 로드 및 `listen` 등록을 `try/catch`로 감싸 실패 시 `finishOnce`로 종료 이벤트를 전달함으로써 전역 작업 잠금(`activeTaskLock`)이 고착되는 문제를 예방했습니다.
+- `buildPollingRunnerPs`가 450ms마다 로그 전체를 재독해하던 방식을 `FileStream.Seek` 기반 증분 바이트 오프셋 읽기(`Read-IncrementalChunk`, UTF-16LE 짝수 바이트 정렬 포함)로 전환해 장기 복구 중 CPU·I/O 부하를 크게 줄였습니다.
+
+### 3. 지식베이스 수집 로그 중복·스팸 제거 및 기본 모드 이력 버튼 노출 (`App.tsx`, `FixCatalogPanel.tsx`)
+- 오프라인 시작 시 중복 로그 기록을 제거하고, 자동 재시도(`deferred`) 실패 로그가 반복 누적되지 않도록 억제(`startup`/`manual` 실패 및 복구 성공만 로그 기록)했습니다.
+- `FixCatalogPanel`의 동기화 버튼 호출에 `'manual'` 출처를 명시하고, 전문가 모드 여부와 무관하게 `표시 중 N개` 옆에서 **수집 이력** 버튼을 바로 열 수 있도록 이동했으며, 회귀 테스트 `TS-83`을 추가했습니다.
+
+---
+
+# 🛠 AhBi_BaroFix v0.67.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.67.0 (Extended Repair Timeouts, Wizard Sync History & Deterministic Batch Ordering)
+- **배포일**: 2026년 12월 31일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 장기 복구(SFC · DISM · 마스터 복구) 타임아웃 상한 연장 (`systemApi.ts`)
+- **계층형 타임아웃 상향**: `LONG_RUNNING_PS_TIMEOUT_MS`(`sfc`/`chkdsk`/`wim`)를 **2시간(120분)**, `DISM_PS_TIMEOUT_MS`(`dism`/`scrub_cache`)를 **3시간(180분)**, `MASTER_REPAIR_PS_TIMEOUT_MS`(`masterRepair`)를 **4시간(240분)**으로 연장하고, 시간 단위 라벨 포맷(`formatTimeoutLabel`)을 개선했습니다.
+
+### 2. Windows Fix Wizard 수집·동기화 이력 영구 기록 및 조회 모달 신설 (`wizardKnowledgeService.ts`, `useKnowledgeStore.ts`, `App.tsx`, `WizardSyncHistoryModal.tsx`)
+- 매 앱 실행(`startup`), 자동 재시도(`deferred`), 수동 동기화(`manual`) 결과를 성공/실패 여부·미러 출처·총 건수·신규/갱신 건수·원본 갱신 시각과 함께 `localStorage`(`ahbi_barofix_wizard_sync_history_v1`, 최대 50건) 및 앱 시스템 로그(`addLog`)에 모두 기록합니다.
+- 원클릭 해결 카탈로그 화면(`FixCatalogPanel`)에 **수집 이력** 버튼 및 조회 모달(`WizardSyncHistoryModal`)을 추가해 이력 열람·즉시 재동기화·이력 비우기를 지원합니다.
+
+### 3. 자동 진단 일괄 복구 순서 고정 및 핵심 대형 파일 모듈 분할 (`batchRemediationOrder.ts`, `systemApiMockHelpers.ts`, `scanHistoryStorage.ts`)
+- 일괄 복구 실행 순서를 **일반(비재부팅) → 재부팅 필요 일반 → 잠금 해제 사전 작업(`deletePendingXml`/`resetSecPol`/`disableVbs`) → `DISM` → `SFC` → `masterRepair`** 순으로 고정하고, 각 단계 내부는 심각도(`심각` → `주의` → `참고`) 순으로 정렬해 잠금 해제 체크포인트 시 일반 재부팅 복구가 뒤로 밀리던 문제를 해결했습니다.
+- `systemApi.ts`·`windowsAutoScanner.ts`·`AutoDiagnosticsPanel.tsx`의 독립 책임을 `systemApiMockHelpers.ts`, `scanHistoryStorage.ts`, `batchRemediationOrder.ts`로 분리하고 회귀 테스트 `TS-82`를 추가했습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.66.1 (PATCH) 노트 (Patch Notes)
 
 ## 📅 패치 개요

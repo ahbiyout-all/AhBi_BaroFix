@@ -8,6 +8,7 @@ import path from 'node:path';
 
 import { escapePsString, getPowerShellCommandForAction } from '@/services/powerShellCommands';
 import {
+  analyzeLongTaskFailure,
   appendLiveLogLines,
   buildStreamingDismScript,
   buildStreamingMasterRepairScript,
@@ -63,28 +64,42 @@ import {
   HISTORICAL_FILE_LOG_ISSUE_IDS,
   REMEDIATION_BASELINE_RESET_EVENT,
   STATE_CACHE_TARGETS,
+  appendTriedFixKeyToRecurrence,
+  applyPostRebootAuditToBaseline,
   buildIssueEvidenceFingerprint,
   buildStateCacheKey,
   buildVerificationAudit,
+  clearAllPostRebootRecurrencesFromBaseline,
   clearRemediationBaseline,
   computeStableStateHash,
   emitRemediationBaselineReset,
+  evaluatePostRebootEscalation,
+  filterAutoSelectableIssuesAfterReboot,
+  listPostRebootRecurrences,
+  partitionBatchIssuesForLoopGuard,
   getEffectiveDomainEventCutoff,
   getRemediationBaselineSummary,
   hydrateRemediationBaselineFromDisk,
   isHistoricalFileLogIssueId,
+  pickNextUntriedAlternativeFixKey,
   readRemediationBaseline,
   reconcileDomainResultWithBaselineCache,
   recordFixAppliedBaseline,
   recordFixAppliedBaselineAndPersist,
   recordIssueStateAfterFixAndPersist,
   recordPostRebootBaselineCutoff,
-  recordPostRebootBaselineCutoffAndPersist
+  recordPostRebootBaselineCutoffAndPersist,
+  removePostRebootRecurrenceFromBaseline
 } from '@/services/remediationBaselineService';
 import {
   ALL_SCAN_DOMAIN_IDS,
+  DOMAIN_SCAN_TIMEOUT_MS,
+  applyCrossDomainFalsePositiveGuards,
   buildDetailedErrorSummaryText,
   buildFullScanReport,
+  computeScanWorkerConcurrency,
+  createDomainTimeoutResult,
+  deduplicateScanIssues,
   estimateHeavyCheckTimeImpact,
   estimateScanDurationRange,
   formatDiagnosticReportCsv,
@@ -94,11 +109,20 @@ import {
   BSOD_STOP_CODE_CATALOG,
   PREVIEW_PROBE_SPECS,
   normalizeScanDomainList,
+  orderScanDomainsForThroughput,
   runWindowsAutoScan,
   summarizeProbeFailures,
   type FullScanReport,
   type ScanIssue
 } from '@/services/windowsAutoScanner';
+import {
+  CATALOG_SAFETY_PRESETS,
+  filterAndRankCatalogEntries,
+  getCatalogPresetCounts,
+  getRecommendedCatalogFixes,
+  matchesCatalogSafetyPreset,
+  scoreCatalogEntryMatch
+} from '@/services/fixCatalogIntelligence';
 import {
   EXTENDED_LOG_PREVIEW_SPECS,
   EXTENDED_LOG_PROBES,
@@ -163,7 +187,40 @@ import {
   doesFixRequireReboot
 } from '@/services/rebootResumeService';
 import { HELP_DATA } from '@/constants/helpData';
-import { APPX_REPAIR_PS_TIMEOUT_MS, getPowerShellTimeoutMs } from '@/services/systemApi';
+import {
+  APPX_REPAIR_PS_TIMEOUT_MS,
+  LONG_RUNNING_PS_TIMEOUT_MS,
+  DISM_PS_TIMEOUT_MS,
+  MASTER_REPAIR_PS_TIMEOUT_MS,
+  getPowerShellTimeoutMs
+} from '@/services/systemApi';
+import {
+  orderBatchIssuesForRemediation,
+  shouldCheckpointBeforeServicing
+} from '@/services/batchRemediationOrder';
+import {
+  WIZARD_SYNC_HISTORY_STORAGE_KEY,
+  WIZARD_SYNC_HISTORY_LIMIT,
+  BUILTIN_WIZARD_SEED_ISSUES,
+  loadWizardSyncHistory,
+  appendWizardSyncHistory,
+  clearWizardSyncHistory,
+  filterWizardSyncHistory,
+  exportWizardSyncHistoryCsv,
+  exportWizardSyncHistoryJson,
+  getWizardKnowledgeStats,
+  matchWizardIssuesForFixKey
+} from '@/services/wizardKnowledgeService';
+import {
+  buildCustomerRepairSummary,
+  buildPostRebootRecurrenceReportText,
+  BUILTIN_CUSTOMER_REMARK_PRESETS
+} from '@/services/repairComparisonSummary';
+import {
+  AUTO_RESCAN_AFTER_LONG_TASK_KEY,
+  loadAutoRescanPreference,
+  saveAutoRescanPreference
+} from '@/services/longTaskProgressService';
 import { useAppStore } from '@/store/useAppStore';
 import { useModalStore } from '@/store/useModalStore';
 import { safeStorage } from '@/utils/safeStorage';
@@ -229,6 +286,7 @@ import {
 } from '@/services/reportBundleService';
 import {
   HIVE_AUDIT_SCHEMA,
+  buildOfflineHiveRepairSpec,
   clearHiveAuditHistory,
   computeHiveAuditDiff,
   deleteHiveAuditHistoryEntry,
@@ -1737,7 +1795,7 @@ describe('TS-14: WinPE EFI/BCD Bootloader Rebuild, Third-Party Driver Removal & 
     assert.ok(auditPs.includes('Remove-PartitionAccessPath'));
 
     const rebuildPs = buildEfiBcdRebuildScript('D:', 'ALL');
-    assert.ok(rebuildPs.includes('bcdedit.exe /export'));
+    assert.ok(rebuildPs.includes('bcdedit.exe /store "$existingBcd" /export'));
     assert.ok(rebuildPs.includes('bcdboot.exe'));
     assert.ok(rebuildPs.includes('bootsect.exe /nt60'));
     assert.ok(rebuildPs.includes('finally {'));
@@ -3839,8 +3897,13 @@ describe('TS-34: PC shop delivery inspection tab & printable customer handover c
       path.join(ROOT_DIR, 'src', 'tabs', 'ExtraTab.tsx'),
       'utf8'
     );
-    assert.ok(extraCode.includes("id: 'delivery'"));
-    assert.ok(extraCode.includes('출고 검수서'));
+    const tabsBarCode = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'extra', 'ExtraFeatureTabsBar.tsx'),
+      'utf8'
+    );
+    assert.ok(extraCode.includes('ExtraFeatureTabsBar'));
+    assert.ok(tabsBarCode.includes("id: 'delivery'"));
+    assert.ok(tabsBarCode.includes('출고 검수서'));
     assert.ok(extraCode.includes('<DeliveryReportTab'));
     assert.ok(extraCode.includes('onReportChange={setLatestScanReport}'));
   });
@@ -7168,8 +7231,8 @@ describe('TS-60: v0.48.0 Extended Windows Log & Artifact Diagnostics (18 New Dee
 
   it('TS-60-3: supports WinPE CMD fallback for file-based logs and keeps AutoDiagnosticsPanel under 3250 lines', () => {
     const srtParts = buildExtendedLogOfflineCmdParts('integrity_disk', 'D:');
-    assert.ok(srtParts.some((p) => p.includes('SrtTrail.txt') && p.includes('Error code = 0x0')));
-    assert.ok(srtParts.some((p) => p.includes('dism.log') && p.includes('HRESULT=0x0')));
+    assert.ok(srtParts.some((p) => p.includes('SrtTrail.txt') && p.includes('Error.code.=.0x00*\\>')));
+    assert.ok(srtParts.some((p) => p.includes('dism.log') && p.includes('HRESULT=0x00*\\>')));
 
     const ntbtParts = buildExtendedLogOfflineCmdParts('bsod_driver', 'D:');
     assert.ok(ntbtParts.some((p) => p.includes('type "D:\\Windows\\ntbtlog.txt"')));
@@ -9137,11 +9200,11 @@ describe('TS-76: v0.63.1 SFC & DISM timeout, Sysnative, UTF-16LE decoding, and s
     assert.ok(scrubCmd && scrubCmd.includes('Sysnative\\dism.exe') && scrubCmd.includes('Start-Process'));
   });
 
-  it('TS-76-2: wires tiered 30m/60m/90m timeouts, actionName propagation, Sysnative PowerShell, closed stdin, and UTF-16LE decoding across runtimes', () => {
+  it('TS-76-2: wires tiered 2h/3h/4h timeouts, actionName propagation, Sysnative PowerShell, closed stdin, and UTF-16LE decoding across runtimes', () => {
     const sysApiSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'systemApi.ts'), 'utf8');
-    assert.ok(sysApiSrc.includes('export const LONG_RUNNING_PS_TIMEOUT_MS = 1_800_000;'));
-    assert.ok(sysApiSrc.includes('export const DISM_PS_TIMEOUT_MS = 3_600_000;'));
-    assert.ok(sysApiSrc.includes('export const MASTER_REPAIR_PS_TIMEOUT_MS = 5_400_000;'));
+    assert.ok(sysApiSrc.includes('export const LONG_RUNNING_PS_TIMEOUT_MS = 7_200_000;'));
+    assert.ok(sysApiSrc.includes('export const DISM_PS_TIMEOUT_MS = 10_800_000;'));
+    assert.ok(sysApiSrc.includes('export const MASTER_REPAIR_PS_TIMEOUT_MS = 14_400_000;'));
     assert.ok(sysApiSrc.includes('formatTimeoutLabel(timeoutMs)'));
     assert.ok(sysApiSrc.includes('sfc(?:\\.exe)?|dism(?:\\.exe)?|chkdsk'));
     assert.ok(sysApiSrc.includes('getPowerShellTimeoutMs(script, actionName)'));
@@ -9662,6 +9725,1860 @@ describe('TS-81: v0.66.1 Full One-Click Fix Catalog (182 items) Audit Fixes', ()
         assert.ok(OFFLINE_SUPPORTED_FIX_KEYS.has(key), `HELP_DATA.${key}.winpeReady=true must exist in OFFLINE_SUPPORTED_FIX_KEYS`);
       }
     }
+  });
+});
+
+describe('TS-82: v0.67.0 Extended Repair Timeouts, Wizard Sync History, Batch Ordering & Modularization', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+    clearWizardSyncHistory();
+  });
+
+  it('TS-82-1: extends SFC/DISM/Master Repair timeouts to 2h/3h/4h and keeps Appx at 10m', () => {
+    assert.equal(LONG_RUNNING_PS_TIMEOUT_MS, 7_200_000);
+    assert.equal(DISM_PS_TIMEOUT_MS, 10_800_000);
+    assert.equal(MASTER_REPAIR_PS_TIMEOUT_MS, 14_400_000);
+    assert.equal(APPX_REPAIR_PS_TIMEOUT_MS, 600_000);
+
+    assert.equal(getPowerShellTimeoutMs('sfc /scannow', 'sfc'), 7_200_000);
+    assert.equal(getPowerShellTimeoutMs('dism /Online /Cleanup-Image /RestoreHealth', 'dism'), 10_800_000);
+    assert.equal(getPowerShellTimeoutMs(FIX_COMMAND_CATALOG.masterRepair.cmd, 'master-repair'), 14_400_000);
+  });
+
+  it('TS-82-2: persists Windows Fix Wizard sync history across launches and wires App log + modal UI', () => {
+    for (let i = 0; i < WIZARD_SYNC_HISTORY_LIMIT + 5; i++) {
+      appendWizardSyncHistory({
+        id: `entry-${i}`,
+        syncedAt: new Date(1_700_000_000_000 + i * 1000).toISOString(),
+        origin: i % 3 === 0 ? 'startup' : i % 3 === 1 ? 'manual' : 'deferred',
+        status: i === 2 ? 'error' : 'success',
+        mirrorUsed: i === 2 ? null : i % 2 === 0 ? 'primary' : 'pages_mirror',
+        totalIssues: 217,
+        addedCount: i % 4,
+        updatedCount: 1,
+        errorMessage: i === 2 ? 'OFFLINE' : undefined
+      });
+    }
+
+    const loaded = loadWizardSyncHistory();
+    assert.equal(loaded.length, WIZARD_SYNC_HISTORY_LIMIT);
+    assert.equal(loaded[0].id, `entry-${WIZARD_SYNC_HISTORY_LIMIT + 4}`);
+    assert.ok(safeStorage.getItem(WIZARD_SYNC_HISTORY_STORAGE_KEY));
+
+    clearWizardSyncHistory();
+    assert.equal(loadWizardSyncHistory().length, 0);
+
+    const storeSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'store', 'useKnowledgeStore.ts'), 'utf8');
+    assert.ok(storeSrc.includes('syncKnowledge(true, \'startup\')'));
+    assert.ok(storeSrc.includes('appendWizardSyncHistory('));
+    assert.ok(storeSrc.includes('clearSyncHistory'));
+
+    const appSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'App.tsx'), 'utf8');
+    assert.ok(appSrc.includes('state.lastSyncAttemptId'));
+    assert.ok(appSrc.includes('[지식베이스·'));
+
+    const panelSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'extra', 'FixCatalogPanel.tsx'), 'utf8');
+    assert.ok(panelSrc.includes('WizardSyncHistoryModal'));
+    assert.ok(panelSrc.includes('wizard-sync-history-btn'));
+
+    const modalSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'extra', 'WizardSyncHistoryModal.tsx'), 'utf8');
+    assert.ok(modalSrc.includes('WIZARD_SYNC_HISTORY_STORAGE_KEY'));
+    assert.equal(modalSrc.includes('window.alert'), false);
+    assert.equal(modalSrc.includes('window.confirm'), false);
+    assert.equal(modalSrc.includes('dangerouslySetInnerHTML'), false);
+  });
+
+  it('TS-82-3: orders batch fixes regular -> reboot -> lock-clear -> DISM -> SFC -> masterRepair and keeps extracted modules intact', () => {
+    const ordered = orderBatchIssuesForRemediation([
+      { id: 'master', recommendedFixKey: 'masterRepair', severity: 'critical' },
+      { id: 'sfc', recommendedFixKey: 'sfc', severity: 'critical' },
+      { id: 'lock', recommendedFixKey: 'deletePendingXml', severity: 'warning' },
+      { id: 'reb_warn', recommendedFixKey: 'resetNetwork', needsReboot: true, severity: 'warning' },
+      { id: 'reb_crit', recommendedFixKey: 'fixDefender', needsReboot: true, severity: 'critical' },
+      { id: 'dism', recommendedFixKey: 'dism', severity: 'warning' },
+      { id: 'norm_info', recommendedFixKey: 'flushDNS', severity: 'info' },
+      { id: 'norm_crit', recommendedFixKey: 'clearWUCache', severity: 'critical' }
+    ]);
+
+    assert.deepEqual(
+      ordered.map((x) => x.id),
+      ['norm_crit', 'norm_info', 'reb_crit', 'reb_warn', 'lock', 'dism', 'sfc', 'master']
+    );
+
+    assert.equal(shouldCheckpointBeforeServicing('deletePendingXml', [{ id: 'd', recommendedFixKey: 'dism' }]), true);
+    assert.equal(shouldCheckpointBeforeServicing('deletePendingXml', [{ id: 'f', recommendedFixKey: 'flushDNS' }]), false);
+    assert.equal(shouldCheckpointBeforeServicing('resetNetwork', [{ id: 'd', recommendedFixKey: 'dism' }]), false);
+
+    assert.ok(fs.existsSync(path.join(ROOT_DIR, 'src', 'services', 'systemApiMockHelpers.ts')));
+    assert.ok(fs.existsSync(path.join(ROOT_DIR, 'src', 'services', 'scanHistoryStorage.ts')));
+    assert.ok(fs.existsSync(path.join(ROOT_DIR, 'src', 'services', 'batchRemediationOrder.ts')));
+
+    const diagSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'), 'utf8');
+    assert.ok(diagSrc.includes('orderBatchIssuesForRemediation(issuesToApply)'));
+    assert.ok(diagSrc.includes('shouldCheckpointBeforeServicing(issue.recommendedFixKey, remainingTail)'));
+    assert.ok(diagSrc.split(/\r?\n/).length < 3250);
+  });
+});
+
+describe('TS-83: v0.67.1 audit fixes (process cleanup, Tauri safety, incremental polling, sync log hygiene)', () => {
+  it('TS-83-1: tracks sync PowerShell jobs, kills active jobs on will-quit, hides window, and cleans tmpFile on spawn error', () => {
+    const mainSrc = fs.readFileSync(path.join(ROOT_DIR, 'main.js'), 'utf8');
+    assert.ok(mainSrc.includes('const activeSyncPsJobs = new Set();'));
+    assert.ok(mainSrc.includes("app.on('will-quit', () => {"));
+    assert.ok(mainSrc.includes("execFileSync('taskkill', ['/PID', String(pid), '/T', '/F']"));
+    assert.ok(mainSrc.includes('for (const job of activeSyncPsJobs.values())'));
+    assert.ok(mainSrc.includes('activeSyncPsJobs.clear();'));
+    assert.ok(mainSrc.includes('activeSyncPsJobs.add(syncJob);'));
+    assert.ok(mainSrc.includes('activeSyncPsJobs.delete(syncJob);'));
+    assert.ok(mainSrc.includes('windowsHide: true'));
+    assert.ok(mainSrc.includes('} catch (spawnErr) {'));
+    assert.ok(mainSrc.includes('fs.unlinkSync(tmpFile)'));
+  });
+
+  it('TS-83-2: guards Tauri streaming listener setup and uses incremental byte-offset polling in longTaskProgressService', () => {
+    const sysApiSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'systemApi.ts'), 'utf8');
+    const fnIdx = sysApiSrc.indexOf('startLongPowerShell: async (');
+    assert.ok(fnIdx > -1);
+    const tauriBlockIdx = sysApiSrc.indexOf('if (isTauri()) {', fnIdx);
+    assert.ok(tauriBlockIdx > -1);
+    const tauriSlice = sysApiSrc.slice(tauriBlockIdx, tauriBlockIdx + 1400);
+    assert.ok(tauriSlice.includes("await import('@tauri-apps/api/event')"));
+    assert.ok(tauriSlice.includes("await listen<any>('long-ps-event'"));
+    assert.ok(tauriSlice.includes('finishOnce({'));
+    assert.ok(tauriSlice.includes("return { cancel: async () => {} };"));
+
+    const pollSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'longTaskProgressService.ts'), 'utf8');
+    assert.ok(pollSrc.includes('function Read-IncrementalChunk($filePath, [ref]$offsetRef, [ref]$utf16Ref)'));
+    assert.ok(pollSrc.includes('$fs.Seek($offsetRef.Value, [System.IO.SeekOrigin]::Begin)'));
+    assert.ok(pollSrc.includes('BytePos = 0L'));
+    assert.ok(pollSrc.includes('IsUtf16 = $null'));
+  });
+
+  it('TS-83-3: deduplicates offline startup logs, suppresses deferred error spam, tags manual syncs, and exposes inline history button', () => {
+    const appSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'App.tsx'), 'utf8');
+    assert.ok(appSrc.includes("latestEntry?.status === 'error' && latestEntry.origin !== 'deferred'"));
+    assert.ok(appSrc.includes('!state.lastSyncAttemptId &&'));
+
+    const panelSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'extra', 'FixCatalogPanel.tsx'), 'utf8');
+    assert.equal(panelSrc.includes('onSyncKnowledge(true)'), false);
+    assert.ok(panelSrc.includes("onClick={() => onSyncKnowledge(true, 'manual')}"));
+    const expertCloseIdx = panelSrc.indexOf('</>', panelSrc.indexOf('{isExpertMode && (', 10000));
+    const inlineBtnIdx = panelSrc.indexOf('data-testid="wizard-sync-history-inline-btn"');
+    assert.ok(expertCloseIdx > -1 && inlineBtnIdx > expertCloseIdx);
+  });
+});
+
+describe('TS-84: v0.68.0 Wizard KB upgrades, sleep guard + auto-rescan, scanner split, and customer repair summary', () => {
+  it('TS-84-1: filters/exports sync history safely, computes KB stats, and matches guides by fixKey', () => {
+    const sampleHistory = [
+      {
+        id: 'h1',
+        syncedAt: '2026-12-31T01:00:00.000Z',
+        origin: 'startup' as const,
+        status: 'success' as const,
+        mirrorUsed: 'primary' as const,
+        totalIssues: 40,
+        addedCount: 2,
+        updatedCount: 1
+      },
+      {
+        id: 'h2',
+        syncedAt: '2026-12-31T02:00:00.000Z',
+        origin: 'manual' as const,
+        status: 'error' as const,
+        mirrorUsed: null,
+        totalIssues: 40,
+        addedCount: 0,
+        updatedCount: 0,
+        errorMessage: '=FORMULA_TEST'
+      }
+    ];
+
+    assert.equal(filterWizardSyncHistory(sampleHistory, { status: 'error' }).length, 1);
+    assert.equal(filterWizardSyncHistory(sampleHistory, { origin: 'startup' }).length, 1);
+    assert.equal(filterWizardSyncHistory(sampleHistory, { query: 'formula' }).length, 1);
+
+    const json = exportWizardSyncHistoryJson(sampleHistory);
+    assert.ok(json.includes('"totalCount": 2'));
+    assert.ok(json.includes(WIZARD_SYNC_HISTORY_STORAGE_KEY));
+
+    const csv = exportWizardSyncHistoryCsv(sampleHistory);
+    assert.ok(csv.includes('"\'=FORMULA_TEST"'));
+
+    const stats = getWizardKnowledgeStats(BUILTIN_WIZARD_SEED_ISSUES);
+    assert.equal(stats.totalIssues, BUILTIN_WIZARD_SEED_ISSUES.length);
+    assert.ok(stats.linkedToFixCount > 0);
+
+    const linkedMatches = matchWizardIssuesForFixKey(BUILTIN_WIZARD_SEED_ISSUES, 'sfc', 5);
+    assert.ok(Array.isArray(linkedMatches));
+
+    const modalSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'extra', 'WizardSyncHistoryModal.tsx'), 'utf8');
+    assert.ok(modalSrc.includes('wizard-history-export-csv-btn'));
+    assert.ok(modalSrc.includes('wizard-history-export-json-btn'));
+    assert.ok(modalSrc.includes('wizard-history-search-input'));
+
+    const panelSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'extra', 'FixCatalogPanel.tsx'), 'utf8');
+    assert.ok(panelSrc.includes('wizard-only-linked-btn'));
+  });
+
+  it('TS-84-2: wires powerSaveBlocker across main/preload/systemApi/hook and persists auto-rescan preference', () => {
+    saveAutoRescanPreference(true);
+    assert.equal(loadAutoRescanPreference(), true);
+    assert.ok(safeStorage.getItem(AUTO_RESCAN_AFTER_LONG_TASK_KEY) === '1');
+    saveAutoRescanPreference(false);
+    assert.equal(loadAutoRescanPreference(), false);
+
+    const mainSrc = fs.readFileSync(path.join(ROOT_DIR, 'main.js'), 'utf8');
+    assert.ok(mainSrc.includes('powerSaveBlocker'));
+    assert.ok(mainSrc.includes("ipcMain.handle('set-power-save-blocker'"));
+    assert.ok(mainSrc.includes("powerSaveBlocker.start('prevent-app-suspension')"));
+    assert.ok(mainSrc.includes('powerSaveBlocker.stop(activePowerSaveBlockerId)'));
+
+    const preloadSrc = fs.readFileSync(path.join(ROOT_DIR, 'preload.js'), 'utf8');
+    assert.ok(preloadSrc.includes("setPowerSaveBlocker: (enabled, reason) => ipcRenderer.invoke('set-power-save-blocker'"));
+
+    const sysApiSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'systemApi.ts'), 'utf8');
+    assert.ok(sysApiSrc.includes('setPowerSaveBlocker: async'));
+    assert.ok(sysApiSrc.includes('wakeLock'));
+
+    const hookSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'hooks', 'useLongTaskRunner.ts'), 'utf8');
+    assert.ok(hookSrc.includes('systemApi.setPowerSaveBlocker(true, fixKey)'));
+    assert.ok(hookSrc.includes('systemApi.setPowerSaveBlocker(false)'));
+    assert.ok(hookSrc.includes('lastCompletedRescanToken'));
+
+    const cardSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'extra', 'LongTaskProgressCard.tsx'), 'utf8');
+    assert.ok(cardSrc.includes('long-task-sleep-guard-badge'));
+    assert.ok(cardSrc.includes('long-task-auto-rescan-toggle'));
+    assert.ok(cardSrc.includes('long-task-rescan-btn'));
+  });
+
+  it('TS-84-3: splits windowsAutoScanner.ts into windowsScannerUtils.ts and winpeOfflineScanner.ts cleanly', () => {
+    const scannerPath = path.join(ROOT_DIR, 'src', 'services', 'windowsAutoScanner.ts');
+    const utilsPath = path.join(ROOT_DIR, 'src', 'services', 'windowsScannerUtils.ts');
+    const winpePath = path.join(ROOT_DIR, 'src', 'services', 'winpeOfflineScanner.ts');
+
+    assert.ok(fs.existsSync(utilsPath));
+    assert.ok(fs.existsSync(winpePath));
+    const scannerLines = fs.readFileSync(scannerPath, 'utf8').split(/\r?\n/).length;
+    assert.ok(scannerLines < 6500, `Expected windowsAutoScanner.ts < 6500 lines, got ${scannerLines}`);
+    const scannerSrc = fs.readFileSync(scannerPath, 'utf8');
+    assert.ok(scannerSrc.includes("from './windowsScannerUtils'"));
+    assert.ok(scannerSrc.includes("from './winpeOfflineScanner'"));
+  });
+
+  it('TS-84-4: generates customer-friendly before/after repair summary and handover remark presets', () => {
+    const summary = buildCustomerRepairSummary(
+      {
+        id: 'after',
+        timestamp: '2026-12-31T10:00:00.000Z',
+        depth: 'quick',
+        selectedDomains: ['integrity_disk'],
+        overallHealthScore: 94,
+        totalChecks: 10,
+        healthyCount: 10,
+        domains: [],
+        issues: [],
+        durationMs: 1000
+      } as any,
+      {
+        baselineId: 'before',
+        baselineTimestamp: '2026-12-31T09:00:00.000Z',
+        baselineScore: 68,
+        scoreDelta: 26,
+        issueDelta: -2,
+        hasDetailedBaseline: true,
+        resolvedIssues: [
+          {
+            id: 'i1',
+            domain: 'integrity_disk',
+            severity: 'critical',
+            titleKo: '시스템 파일 손상',
+            titleEn: 'Corrupted system files',
+            recommendedFixKey: 'sfc'
+          }
+        ],
+        newIssueIds: [],
+        recurringIssueIds: []
+      },
+      true
+    );
+
+    assert.ok(summary.headline.includes('26점 개선'));
+    assert.ok(summary.scoreLine.includes('68점 → 94점'));
+    assert.ok(summary.plainText.includes('고객 안내'));
+    assert.ok(BUILTIN_CUSTOMER_REMARK_PRESETS.length >= 4);
+
+    const viewSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticResultsSummaryView.tsx'), 'utf8');
+    assert.ok(viewSrc.includes('customer-repair-summary-card'));
+    assert.ok(viewSrc.includes('copy-customer-repair-summary-btn'));
+
+    const deliverySrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'tabs', 'DeliveryReportTab.tsx'), 'utf8');
+    assert.ok(deliverySrc.includes('delivery-customer-remark-presets'));
+  });
+});
+
+describe('TS-85: v0.68.1 audit fixes (sleep-guard race, Tauri native blocker, filtered copy counts, remainingCountOverride, safeStorage, linked count parity)', () => {
+  it('TS-85-1: guards sleep blocker against stale enable races and adds native Windows SetThreadExecutionState command in Tauri', () => {
+    const sysApiSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'systemApi.ts'), 'utf8');
+    assert.ok(sysApiSrc.includes('__ahbiPowerSaveSeq'));
+    assert.ok(sysApiSrc.includes("invoke<boolean>('set_power_save_blocker', { enabled })"));
+    assert.ok(sysApiSrc.includes('await sentinel?.release?.();'));
+
+    const hookSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'hooks', 'useLongTaskRunner.ts'), 'utf8');
+    assert.ok(hookSrc.includes('} else if (active) {'));
+
+    const tauriSrc = fs.readFileSync(path.join(ROOT_DIR, 'src-tauri', 'src', 'lib.rs'), 'utf8');
+    assert.ok(tauriSrc.includes('fn set_power_save_blocker(enabled: bool) -> bool'));
+    assert.ok(tauriSrc.includes('SetThreadExecutionState'));
+    assert.ok(tauriSrc.includes('tauri::RunEvent::Exit'));
+  });
+
+  it('TS-85-2: computes filtered copy counts, handles clipboard fallback/error feedback, cleans up timer, and uses safeStorage', () => {
+    const modalSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'extra', 'WizardSyncHistoryModal.tsx'), 'utf8');
+    assert.ok(modalSrc.includes('const filteredSuccessCount = filteredHistory.filter'));
+    assert.ok(modalSrc.includes('const filteredErrorCount = filteredHistory.length - filteredSuccessCount'));
+    assert.ok(modalSrc.includes('copyTimerRef'));
+    assert.ok(modalSrc.includes('복사 실패'));
+    assert.ok(modalSrc.includes("execCommand('copy')"));
+
+    const pollSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'longTaskProgressService.ts'), 'utf8');
+    assert.ok(pollSrc.includes("import { safeStorage } from '@/utils/safeStorage';"));
+    assert.equal(pollSrc.includes('localStorage.getItem'), false);
+    assert.equal(pollSrc.includes('localStorage.setItem'), false);
+  });
+
+  it('TS-85-3: respects remainingCountOverride, aligns linked guide count with catalog, and wires matchWizardIssuesForFixKey into UI', () => {
+    const summary = buildCustomerRepairSummary(
+      {
+        id: 'after-ignored',
+        timestamp: '2026-12-31T10:00:00.000Z',
+        depth: 'quick',
+        selectedDomains: ['integrity_disk'],
+        overallHealthScore: 98,
+        totalChecks: 10,
+        healthyCount: 10,
+        domains: [],
+        issues: [{ id: 'ignored-1', domain: 'integrity_disk', severity: 'info', titleKo: '무시', titleEn: 'Ignored', recommendedFixKey: 'flushDNS' }],
+        durationMs: 500
+      } as any,
+      {
+        baselineId: 'before',
+        baselineTimestamp: '2026-12-31T09:00:00.000Z',
+        baselineScore: 80,
+        scoreDelta: 18,
+        issueDelta: -1,
+        hasDetailedBaseline: true,
+        resolvedIssues: [],
+        newIssueIds: [],
+        recurringIssueIds: []
+      },
+      true,
+      { remainingCountOverride: 0 }
+    );
+    assert.equal(summary.remainingCount, 0);
+    assert.ok(summary.scoreLine.includes('남은 항목 0건'));
+
+    const viewSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticResultsSummaryView.tsx'), 'utf8');
+    assert.ok(viewSrc.includes('remainingCountOverride: displayedIssueCount'));
+    assert.ok(viewSrc.includes('복사 실패'));
+
+    const panelSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'extra', 'FixCatalogPanel.tsx'), 'utf8');
+    assert.ok(panelSrc.includes('linkedVisibleEntries.length'));
+    assert.ok(panelSrc.includes('matchWizardIssuesForFixKey(wizardIssues, fixKey, 2)'));
+    assert.ok(panelSrc.includes('catalog-matched-kb-guides'));
+  });
+});
+
+describe('TS-86: v0.68.2 audit fixes (Tauri exit taskkill, afterprint iframe teardown, DeliveryReportTab reuse, preview print notice, modal/filter resets)', () => {
+  it('TS-86-1: terminates active long-running PowerShell PIDs on Tauri exit before releasing power-save blocker', () => {
+    const libRs = fs.readFileSync(path.join(ROOT_DIR, 'src-tauri', 'src', 'lib.rs'), 'utf8');
+    const exitIdx = libRs.indexOf('tauri::RunEvent::Exit');
+    assert.ok(exitIdx > 0, 'Expected RunEvent::Exit handler');
+    const exitBlock = libRs.slice(exitIdx, exitIdx + 600);
+    assert.ok(exitBlock.includes('active_long_ps_pids()'));
+    assert.ok(exitBlock.includes('map.drain()'));
+    assert.ok(exitBlock.includes('taskkill'));
+    assert.ok(exitBlock.includes('CREATE_NO_WINDOW'));
+    assert.ok(exitBlock.includes('set_power_save_blocker(false)'));
+    assert.ok(exitBlock.indexOf('taskkill') < exitBlock.indexOf('set_power_save_blocker(false)'));
+  });
+
+  it('TS-86-2: cleans up hidden print iframe on afterprint with fallback timer, reuses helper in DeliveryReportTab, and reports preview print errors', () => {
+    const printSvc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'printTemplateService.ts'), 'utf8');
+    assert.ok(printSvc.includes("win.addEventListener('afterprint', removeIframe, { once: true })"));
+    assert.ok(printSvc.includes('scheduleFallbackCleanup(60000)'));
+    assert.equal(printSvc.includes('}, 1500);'), false);
+
+    const deliverySrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'tabs', 'DeliveryReportTab.tsx'), 'utf8');
+    const certFnIdx = deliverySrc.indexOf('const handlePrintCertificate = () => {');
+    assert.ok(certFnIdx > 0);
+    const certFnBody = deliverySrc.slice(certFnIdx, certFnIdx + 700);
+    assert.ok(certFnBody.includes('printHtmlViaHiddenIframe(html)'));
+    assert.equal(certFnBody.includes('iframe.remove(), 1200'), false);
+
+    const inboxSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'tabs', 'ServerInboxTab.tsx'), 'utf8');
+    assert.ok(inboxSrc.includes('const started = printHtmlViaHiddenIframe(previewDoc.html);'));
+    assert.ok(inboxSrc.includes('인쇄 창을 열지 못했습니다.'));
+  });
+
+  it('TS-86-3: resets WizardSyncHistoryModal copy state on close and resets showAllWizardResults on filter change', () => {
+    const modalSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'extra', 'WizardSyncHistoryModal.tsx'), 'utf8');
+    assert.ok(modalSrc.includes('if (!isOpen) {'));
+    assert.ok(modalSrc.includes("setCopyState('idle');"));
+
+    const panelSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'extra', 'FixCatalogPanel.tsx'), 'utf8');
+    assert.ok(panelSrc.includes('onResetShowAllWizardResults?: () => void;'));
+    assert.ok(panelSrc.includes('prevFilterResetKeyRef.current !== filterResetKey'));
+    assert.ok(panelSrc.includes('onlyLinkedFixes'));
+
+    const extraSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'tabs', 'ExtraTab.tsx'), 'utf8');
+    assert.ok(extraSrc.includes('onResetShowAllWizardResults={() => setShowAllWizardResults(false)}'));
+  });
+});
+
+describe('TS-87: v0.69.0 post-reboot recurring issue handling (disable stale reboot cache, recurrence tracking, loop prevention, untried alternatives)', () => {
+  it('TS-87-1: does NOT mask reboot-required issues via reboot_pending_cached after reboot completed or recurrence recorded', () => {
+    const capturedAt = '2026-12-31T10:00:00.000Z';
+    const resumedAt = '2026-12-31T10:05:00.000Z';
+    const nowMs = Date.parse('2026-12-31T10:10:00.000Z');
+    const rebootRegIssue = {
+      id: 'perf_fast_startup_conflict',
+      domain: 'perf_power' as const,
+      severity: 'warning' as const,
+      titleKo: '빠른 시작 충돌',
+      titleEn: 'Fast startup conflict',
+      evidenceKo: 'HiberbootEnabled=1',
+      evidenceEn: 'HiberbootEnabled=1',
+      recommendedFixKey: 'disableFastStartup',
+      needsReboot: true
+    };
+    const cacheKey = buildStateCacheKey('perf_fast_startup_conflict', 'C');
+    const fp = buildIssueEvidenceFingerprint(rebootRegIssue, 'C');
+    const baseState = {
+      version: 1 as const,
+      lastRebootResumedAt: resumedAt,
+      domainCutoffs: {},
+      fixCutoffs: {},
+      recentFixes: [],
+      issueStateCache: {
+        [cacheKey]: {
+          issueId: 'perf_fast_startup_conflict',
+          fixKey: 'disableFastStartup',
+          domain: 'perf_power' as const,
+          targetKind: 'registry' as const,
+          evidenceFingerprint: fp,
+          capturedAt,
+          targetDrive: 'C',
+          artifacts: [
+            {
+              kind: 'registry' as const,
+              target: 'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power|HiberbootEnabled',
+              exists: true,
+              valueHash: 'hiber001'
+            }
+          ],
+          ttlHours: 24,
+          needsReboot: true
+        }
+      },
+      postRebootRecurrences: {}
+    };
+    const result = reconcileDomainResultWithBaselineCache(
+      {
+        domain: 'perf_power' as const,
+        totalChecks: 1,
+        healthyCount: 0,
+        healthPercent: 50,
+        checks: [
+          {
+            id: 'chk_fast_startup',
+            labelKo: '빠른 시작',
+            labelEn: 'Fast startup',
+            measuredKo: '활성',
+            measuredEn: 'Enabled',
+            status: 'warning' as const
+          }
+        ],
+        issues: [rebootRegIssue]
+      },
+      {
+        baselineState: baseState,
+        targetDrive: 'C',
+        nowMs,
+        liveArtifactsByIssue: {
+          perf_fast_startup_conflict: [
+            {
+              kind: 'registry',
+              target: 'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power|HiberbootEnabled',
+              exists: true,
+              valueHash: 'hiber001'
+            }
+          ]
+        }
+      }
+    );
+    assert.equal(result.issues.length, 1);
+    assert.equal(result.baselineReconciledCount || 0, 0);
+  });
+
+  it('TS-87-2: enriches post-reboot audit with recurrenceCount/triedFixKeys, invalidates cache, clears on resolve, and picks untried alternatives', () => {
+    const targets = [
+      {
+        id: 'int_sfc_corrupt',
+        domain: 'integrity_disk' as const,
+        titleKo: '시스템 파일 손상',
+        titleEn: 'Corrupt system files',
+        recommendedFixKey: 'sfc',
+        needsReboot: true
+      }
+    ];
+    const verifiedReport = {
+      issues: [
+        {
+          id: 'int_sfc_corrupt',
+          domain: 'integrity_disk' as const,
+          titleKo: '시스템 파일 손상',
+          titleEn: 'Corrupt system files',
+          recommendedFixKey: 'sfc'
+        }
+      ],
+      domainSummaries: [
+        {
+          domain: 'integrity_disk' as const,
+          historicalExcludedCount: 0,
+          checks: []
+        }
+      ]
+    };
+    const audits1 = buildVerificationAudit(targets, [{ fixKey: 'sfc', succeeded: true, needsReboot: true }], verifiedReport, {
+      isPostReboot: true
+    });
+    assert.equal(audits1[0].outcome, 'still_detected');
+    assert.equal(audits1[0].persistedAfterReboot, true);
+    assert.equal(audits1[0].recurrenceCount, 1);
+    assert.deepEqual(audits1[0].triedFixKeys, ['sfc']);
+    assert.ok(audits1[0].detailKo.includes('1회차'));
+
+    const cacheKey = buildStateCacheKey('int_sfc_corrupt', 'C');
+    const updated1 = applyPostRebootAuditToBaseline(
+      {
+        version: 1,
+        domainCutoffs: {},
+        fixCutoffs: {},
+        recentFixes: [],
+        issueStateCache: {
+          [cacheKey]: {
+            issueId: 'int_sfc_corrupt',
+            fixKey: 'sfc',
+            domain: 'integrity_disk',
+            targetKind: 'filesystem',
+            evidenceFingerprint: 'fp1',
+            capturedAt: '2026-12-31T10:00:00.000Z',
+            targetDrive: 'C'
+          }
+        },
+        postRebootRecurrences: {}
+      },
+      audits1,
+      'C',
+      '2026-12-31T10:05:00.000Z'
+    );
+    assert.equal(updated1.issueStateCache?.[cacheKey], undefined);
+    assert.equal(updated1.postRebootRecurrences?.['int_sfc_corrupt']?.count, 1);
+
+    const audits2 = buildVerificationAudit(
+      [{ ...targets[0], recommendedFixKey: 'dism' }],
+      [{ fixKey: 'dism', succeeded: true, needsReboot: true }],
+      verifiedReport,
+      { isPostReboot: true, baselineState: updated1 }
+    );
+    assert.equal(audits2[0].recurrenceCount, 2);
+    assert.deepEqual(audits2[0].triedFixKeys, ['sfc', 'dism']);
+
+    const nextAlt = pickNextUntriedAlternativeFixKey('sfc', ['sfc', 'dism', 'deletePendingXml'], audits2[0].triedFixKeys);
+    assert.equal(nextAlt, 'deletePendingXml');
+
+    const cleared = applyPostRebootAuditToBaseline(
+      updated1,
+      [{ ...audits1[0], outcome: 'resolved' }],
+      'C',
+      '2026-12-31T10:15:00.000Z'
+    );
+    assert.equal(cleared.postRebootRecurrences?.['int_sfc_corrupt'], undefined);
+  });
+
+  it('TS-87-3: excludes post-reboot recurring issues from auto-selection and wires onApplyAlternative + recurrence UI cleanly', () => {
+    const selected = filterAutoSelectableIssuesAfterReboot(
+      [
+        { id: 'int_sfc_corrupt', domain: 'integrity_disk', recommendedFixKey: 'sfc', safeToBatch: true },
+        { id: 'net_dns_stale', domain: 'network_dns', recommendedFixKey: 'flushDNS', safeToBatch: true },
+        { id: 'int_sfc_dup', domain: 'integrity_disk', recommendedFixKey: 'sfc', safeToBatch: true }
+      ],
+      [
+        { id: 'int_sfc_corrupt', domain: 'integrity_disk', fixKey: 'sfc', outcome: 'still_detected' }
+      ]
+    );
+    assert.deepEqual(selected, ['net_dns_stale']);
+
+    const diagSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'), 'utf8');
+    const diagLines = diagSrc.split(/\r?\n/).length;
+    assert.ok(diagLines < 3150, `Expected AutoDiagnosticsPanel.tsx < 3150 lines, got ${diagLines}`);
+    assert.ok(diagSrc.includes('filterAutoSelectableIssuesAfterReboot(afterActiveIssues, itemAudits)'));
+    assert.ok(diagSrc.includes('recordPostRebootAuditResultAndPersist(itemAudits, effectiveDrive)'));
+    assert.ok(diagSrc.includes('resolvedPreviewKeysRef.current.delete(a.fixKey)'));
+    assert.ok(diagSrc.includes('onApplyAlternative={(altFixKey) =>'));
+
+    const summarySrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticVerificationSummary.tsx'), 'utf8');
+    assert.ok(summarySrc.includes('verify-post-reboot-recurrence-note'));
+    assert.ok(summarySrc.includes('verify-item-post-reboot-recurrence-badge'));
+    assert.ok(summarySrc.includes('pickNextUntriedAlternativeFixKey'));
+    assert.ok(summarySrc.includes('verify-item-alternatives-exhausted'));
+  });
+});
+
+describe('TS-88: v0.70.0 post-reboot infinite loop guard & automatic switch to advanced diagnostic analysis mode', () => {
+  it('TS-88-1: evaluatePostRebootEscalation triggers expert/deep/details/abnormal-only and BSOD lookup for recurring bsod_driver faults', () => {
+    const cleanPlan = evaluatePostRebootEscalation([]);
+    assert.equal(cleanPlan.shouldEscalateToAdvanced, false);
+    assert.equal(cleanPlan.shouldBlockAutoRebootLoop, false);
+
+    const plan = evaluatePostRebootEscalation([
+      {
+        id: 'bsod_ntoskrnl_crash',
+        fixKey: 'sfc',
+        titleKo: '커널 BSOD 크래시',
+        titleEn: 'Kernel BSOD crash',
+        domain: 'bsod_driver',
+        outcome: 'still_detected',
+        historicalExcludedCount: 0,
+        persistedAfterReboot: true,
+        recurrenceCount: 2,
+        detailKo: '재발',
+        detailEn: 'Recurred'
+      }
+    ]);
+    assert.equal(plan.shouldEscalateToAdvanced, true);
+    assert.equal(plan.shouldBlockAutoRebootLoop, true);
+    assert.equal(plan.recommendedUiMode, 'expert');
+    assert.equal(plan.recommendedScanDepth, 'deep');
+    assert.equal(plan.recommendedViewTab, 'details');
+    assert.equal(plan.auditAbnormalOnly, true);
+    assert.equal(plan.openBsodLookup, true);
+    assert.equal(plan.maxRecurrenceCount, 2);
+    assert.deepEqual(plan.expandDomains, ['bsod_driver']);
+    assert.deepEqual(plan.recurringIssueIds, ['bsod_ntoskrnl_crash']);
+  });
+
+  it('TS-88-2: partitionBatchIssuesForLoopGuard blocks repeated tried fixKeys while allowing untried alternatives', () => {
+    const baseline = {
+      version: 1 as const,
+      domainCutoffs: {},
+      fixCutoffs: {},
+      recentFixes: [],
+      postRebootRecurrences: {
+        int_sfc_corrupt: {
+          issueId: 'int_sfc_corrupt',
+          fixKey: 'sfc',
+          domain: 'integrity_disk' as const,
+          count: 1,
+          firstOccurredAt: '2026-12-31T10:00:00.000Z',
+          lastOccurredAt: '2026-12-31T10:05:00.000Z',
+          triedFixKeys: ['sfc']
+        }
+      }
+    };
+    const { runnableIssues, blockedLoopIssues } = partitionBatchIssuesForLoopGuard(
+      [
+        { id: 'int_sfc_corrupt', domain: 'integrity_disk', recommendedFixKey: 'sfc' },
+        { id: 'int_sfc_dup', domain: 'integrity_disk', recommendedFixKey: 'sfc' },
+        { id: 'int_sfc_corrupt', domain: 'integrity_disk', recommendedFixKey: 'dism' },
+        { id: 'net_dns_stale', domain: 'network_dns', recommendedFixKey: 'flushDNS' }
+      ],
+      baseline
+    );
+    assert.equal(blockedLoopIssues.length, 2);
+    assert.deepEqual(
+      runnableIssues.map((i) => i.recommendedFixKey),
+      ['dism', 'flushDNS']
+    );
+  });
+
+  it('TS-88-3: wires loop guard into fresh scans & batch execution, escalates UI to advanced mode, and keeps AutoDiagnosticsPanel < 3150 lines', () => {
+    const diagSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'), 'utf8');
+    const diagLines = diagSrc.split(/\r?\n/).length;
+    assert.ok(diagLines < 3150, `Expected AutoDiagnosticsPanel.tsx < 3150 lines, got ${diagLines}`);
+    assert.ok(diagSrc.includes('partitionBatchIssuesForLoopGuard(activeIssues, readRemediationBaseline())'));
+    assert.ok(diagSrc.includes('partitionBatchIssuesForLoopGuard(issuesToApply, readRemediationBaseline())'));
+    assert.ok(diagSrc.includes('evaluatePostRebootEscalation(itemAudits, updatedBaseline)'));
+    assert.ok(diagSrc.includes("setUiMode('expert'); setScanDepth('deep'); setResultsViewTab('details'); setAuditAbnormalOnly(true);"));
+    assert.ok(diagSrc.includes('escalatedToAdvanced: escalation.shouldEscalateToAdvanced'));
+    assert.ok(diagSrc.includes('onOpenAdvancedAnalysis={'));
+
+    const summarySrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticVerificationSummary.tsx'), 'utf8');
+    assert.ok(summarySrc.includes('verify-advanced-mode-badge'));
+    assert.ok(summarySrc.includes('verify-open-advanced-btn'));
+  });
+});
+
+describe('TS-89: v0.71.0 post-reboot recurrence unlock controls, customer/engineer report builders & ExtraTab/AutoDiagnosticsPanel modularization', () => {
+  it('TS-89-1: lists recurrences newest-first and unlocks individual or all recurrence entries with cache cleanup', () => {
+    const state = {
+      version: 1 as const,
+      domainCutoffs: {},
+      fixCutoffs: {},
+      recentFixes: [],
+      issueStateCache: {
+        'int_sfc_corrupt::C': {
+          issueId: 'int_sfc_corrupt',
+          fixKey: 'sfc',
+          domain: 'integrity_disk' as const,
+          targetKind: 'filesystem' as const,
+          evidenceFingerprint: 'fp1',
+          capturedAt: '2026-12-31T08:00:00.000Z'
+        },
+        'net_dns_stale::C': {
+          issueId: 'net_dns_stale',
+          fixKey: 'flushDNS',
+          domain: 'network_dns' as const,
+          targetKind: 'service' as const,
+          evidenceFingerprint: 'fp2',
+          capturedAt: '2026-12-31T08:00:00.000Z'
+        }
+      },
+      postRebootRecurrences: {
+        int_sfc_corrupt: {
+          issueId: 'int_sfc_corrupt',
+          fixKey: 'sfc',
+          domain: 'integrity_disk' as const,
+          titleKo: '시스템 파일 손상',
+          titleEn: 'System file corruption',
+          count: 1,
+          firstOccurredAt: '2026-12-31T09:00:00.000Z',
+          lastOccurredAt: '2026-12-31T09:10:00.000Z',
+          triedFixKeys: ['sfc']
+        },
+        net_dns_stale: {
+          issueId: 'net_dns_stale',
+          fixKey: 'flushDNS',
+          domain: 'network_dns' as const,
+          titleKo: 'DNS 캐시 오류',
+          titleEn: 'DNS cache error',
+          count: 2,
+          firstOccurredAt: '2026-12-31T08:30:00.000Z',
+          lastOccurredAt: '2026-12-31T10:15:00.000Z',
+          triedFixKeys: ['flushDNS', 'resetNetwork']
+        }
+      }
+    };
+
+    const ordered = listPostRebootRecurrences(state);
+    assert.deepEqual(
+      ordered.map((e) => e.issueId),
+      ['net_dns_stale', 'int_sfc_corrupt']
+    );
+
+    // Individual unlock clears only net_dns_stale and its cache entry
+    const afterSingleUnlock = removePostRebootRecurrenceFromBaseline(state, 'net_dns_stale');
+    assert.equal(afterSingleUnlock.postRebootRecurrences?.net_dns_stale, undefined);
+    assert.ok(afterSingleUnlock.postRebootRecurrences?.int_sfc_corrupt);
+    assert.equal(afterSingleUnlock.issueStateCache?.['net_dns_stale::C'], undefined);
+    assert.ok(afterSingleUnlock.issueStateCache?.['int_sfc_corrupt::C']);
+
+    // Unlocked issue can be executed again in batch partition, while remaining locked item stays blocked
+    const guardCheck = partitionBatchIssuesForLoopGuard(
+      [
+        { id: 'net_dns_stale', domain: 'network_dns', recommendedFixKey: 'flushDNS' },
+        { id: 'int_sfc_corrupt', domain: 'integrity_disk', recommendedFixKey: 'sfc' }
+      ],
+      afterSingleUnlock
+    );
+    assert.deepEqual(
+      guardCheck.runnableIssues.map((i) => i.id),
+      ['net_dns_stale']
+    );
+    assert.deepEqual(
+      guardCheck.blockedLoopIssues.map((i) => i.id),
+      ['int_sfc_corrupt']
+    );
+
+    // Bulk unlock clears all entries and matching cache keys
+    const afterAllUnlock = clearAllPostRebootRecurrencesFromBaseline(state);
+    assert.deepEqual(afterAllUnlock.postRebootRecurrences, {});
+    assert.deepEqual(afterAllUnlock.issueStateCache, {});
+  });
+
+  it('TS-89-2: buildPostRebootRecurrenceReportText generates customer guidance and engineer technical reports', () => {
+    const emptyCustomer = buildPostRebootRecurrenceReportText({
+      mode: 'customer',
+      isKo: true,
+      recurrences: []
+    });
+    assert.ok(emptyCustomer.includes('차단된 항목이 없습니다'));
+
+    const recurrences = [
+      {
+        issueId: 'int_sfc_corrupt',
+        fixKey: 'sfc',
+        domain: 'integrity_disk' as const,
+        titleKo: 'Windows 시스템 파일 손상',
+        titleEn: 'Windows system file corruption',
+        count: 2,
+        firstOccurredAt: '2026-12-31T09:00:00.000Z',
+        lastOccurredAt: '2026-12-31T10:00:00.000Z',
+        triedFixKeys: ['sfc']
+      }
+    ];
+
+    const customerKo = buildPostRebootRecurrenceReportText({
+      mode: 'customer',
+      isKo: true,
+      recurrences,
+      osSummary: 'Windows 11 Pro · Build 26100',
+      targetDrive: 'C',
+      generatedAt: '2026-12-31 19:00'
+    });
+    assert.ok(customerKo.includes('고객용 요약'));
+    assert.ok(customerKo.includes('Windows 시스템 파일 손상'));
+    assert.ok(customerKo.includes('재부팅 후 2회 재감지'));
+    assert.ok(customerKo.includes('시도한 복구 조치'));
+    assert.ok(customerKo.includes('권장 안내'));
+
+    const engineerEn = buildPostRebootRecurrenceReportText({
+      mode: 'engineer',
+      isKo: false,
+      recurrences,
+      audits: [
+        {
+          id: 'int_sfc_corrupt',
+          fixKey: 'sfc',
+          titleKo: 'Windows 시스템 파일 손상',
+          titleEn: 'Windows system file corruption',
+          domain: 'integrity_disk',
+          outcome: 'still_detected',
+          detailKo: '손상 잔존',
+          detailEn: 'Corruption persisted after reboot',
+          persistedAfterReboot: true,
+          recurrenceCount: 2,
+          triedFixKeys: ['sfc']
+        }
+      ],
+      targetDrive: 'C',
+      generatedAt: '2026-12-31 19:00'
+    });
+    assert.ok(engineerEn.includes('Engineer'));
+    assert.ok(engineerEn.includes('issueId=int_sfc_corrupt'));
+    assert.ok(engineerEn.includes('[sfc]'));
+    assert.ok(engineerEn.includes('Corruption persisted after reboot'));
+  });
+
+  it('TS-89-3: shrinks ExtraTab & AutoDiagnosticsPanel via clean module extraction and wires PostRebootRecurrencePanel + copy/unlock controls', () => {
+    const extraSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'tabs', 'ExtraTab.tsx'), 'utf8');
+    const extraLines = extraSrc.split(/\r?\n/).length;
+    assert.ok(extraLines < 900, `Expected ExtraTab.tsx < 900 lines after extraction, got ${extraLines}`);
+    assert.ok(extraSrc.includes('ExtraFeatureTabsBar'));
+    assert.ok(extraSrc.includes('PostRebootResumeBanner'));
+
+    const diagSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'), 'utf8');
+    const diagLines = diagSrc.split(/\r?\n/).length;
+    assert.ok(diagLines < 2950, `Expected AutoDiagnosticsPanel.tsx < 2950 lines after extraction, got ${diagLines}`);
+    assert.ok(diagSrc.includes('useOfflineHiveOperations'));
+    assert.ok(diagSrc.includes('useDiagnosticReportActions'));
+    assert.ok(diagSrc.includes('PostRebootRecurrencePanel'));
+    assert.ok(diagSrc.includes('onUnlockRecurrence={'));
+
+    const panelSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'PostRebootRecurrencePanel.tsx'), 'utf8');
+    assert.ok(panelSrc.includes('post-reboot-recurrence-panel'));
+    assert.ok(panelSrc.includes('recurrence-unlock-btn-'));
+    assert.ok(panelSrc.includes('recurrence-unlock-all-btn'));
+    assert.ok(panelSrc.includes('recurrence-copy-customer-btn'));
+    assert.ok(panelSrc.includes('recurrence-copy-engineer-btn'));
+    assert.ok(panelSrc.includes("execCommand('copy')"));
+    assert.ok(!/window\.(confirm|alert|open)/.test(panelSrc));
+    assert.ok(!panelSrc.includes('border-l-4'));
+
+    const summarySrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticVerificationSummary.tsx'), 'utf8');
+    assert.ok(summarySrc.includes('verify-copy-customer-btn'));
+    assert.ok(summarySrc.includes('verify-copy-engineer-btn'));
+    assert.ok(summarySrc.includes('verify-item-unlock-btn-'));
+
+    const reportHookSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'hooks', 'useDiagnosticReportActions.ts'), 'utf8');
+    assert.ok(reportHookSrc.includes('printHtmlViaHiddenIframe'));
+  });
+});
+
+describe('TS-90: v0.71.1 patch fixes for hive drive feedback reset, live unlock transition, and alternative fix tracking', () => {
+  it('TS-90-1: appendTriedFixKeyToRecurrence records alternative fixKeys idempotently and advances next untried suggestion', () => {
+    const initial = {
+      version: 1 as const,
+      lastRemediationAt: '2026-12-31T09:00:00.000Z',
+      domainCutoffs: {},
+      fixCutoffs: {},
+      recentFixes: [],
+      postRebootRecurrences: {
+        int_sfc_corrupt: {
+          issueId: 'int_sfc_corrupt',
+          fixKey: 'sfc',
+          domain: 'integrity_disk' as const,
+          titleKo: 'Windows 시스템 파일 손상',
+          titleEn: 'Windows system file corruption',
+          count: 2,
+          firstOccurredAt: '2026-12-31T09:00:00.000Z',
+          lastOccurredAt: '2026-12-31T10:00:00.000Z',
+          triedFixKeys: ['sfc']
+        }
+      }
+    };
+
+    // Unknown issueId or duplicate fixKey returns identical reference
+    assert.equal(appendTriedFixKeyToRecurrence(initial, 'nonexistent', 'dism'), initial);
+    assert.equal(appendTriedFixKeyToRecurrence(initial, 'int_sfc_corrupt', 'sfc'), initial);
+
+    // Appending dism preserves metadata and unlocks next alternative
+    const afterDism = appendTriedFixKeyToRecurrence(initial, 'int_sfc_corrupt', 'dism');
+    assert.notEqual(afterDism, initial);
+    assert.equal(afterDism.postRebootRecurrences?.int_sfc_corrupt?.count, 2);
+    assert.deepEqual(afterDism.postRebootRecurrences?.int_sfc_corrupt?.triedFixKeys, ['sfc', 'dism']);
+    assert.equal(
+      pickNextUntriedAlternativeFixKey(
+        'dism',
+        ['sfc', 'dism', 'deletePendingXml'],
+        afterDism.postRebootRecurrences?.int_sfc_corrupt?.triedFixKeys
+      ),
+      'deletePendingXml'
+    );
+
+    const afterAll = appendTriedFixKeyToRecurrence(afterDism, 'int_sfc_corrupt', 'deletePendingXml');
+    assert.equal(
+      pickNextUntriedAlternativeFixKey(
+        'dism',
+        ['sfc', 'dism', 'deletePendingXml'],
+        afterAll.postRebootRecurrences?.int_sfc_corrupt?.triedFixKeys
+      ),
+      null
+    );
+  });
+
+  it('TS-90-2: wires clearHiveBackupFeedback on drive change, live unlock badge transition, and alternative execution with issueId preservation', () => {
+    const hiveHookSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'hooks', 'useOfflineHiveOperations.ts'), 'utf8');
+    assert.ok(hiveHookSrc.includes('clearHiveBackupFeedback'));
+
+    const diagSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'), 'utf8');
+    const diagLines = diagSrc.split(/\r?\n/).length;
+    assert.ok(diagLines < 2950, `Expected AutoDiagnosticsPanel.tsx < 2950 lines, got ${diagLines}`);
+    assert.ok(diagSrc.includes('clearHiveBackupFeedback();'));
+    assert.ok(diagSrc.includes('handleApplyAlternativeForRecurrence'));
+    assert.ok(diagSrc.includes('recordAlternativeAttemptOnRecurrenceAndPersist(issueId, altFixKey)'));
+    assert.ok(diagSrc.includes('onApplyAlternativeForAudit={(altFixKey, issueId) =>'));
+    assert.ok(diagSrc.includes('beforeIssues: [beforeItem]'));
+
+    const panelSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'PostRebootRecurrencePanel.tsx'), 'utf8');
+    assert.ok(panelSrc.includes('onApplyAlternative(altStep.fixKey, entry.issueId)'));
+
+    const summarySrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticVerificationSummary.tsx'), 'utf8');
+    assert.ok(summarySrc.includes('verify-item-unlocked-badge-'));
+    assert.ok(summarySrc.includes('isStillLockedInBaseline'));
+    assert.ok(summarySrc.includes('liveTriedKeys'));
+    assert.ok(summarySrc.includes('onApplyAlternativeForAudit'));
+  });
+});
+
+describe('TS-91: v0.72.0 scan speed/accuracy, fix catalog intelligence, and long-task/offline error guidance', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+  });
+
+  it('TS-91-1: orders heavy domains first, computes worker concurrency, bounds domain timeouts, deduplicates issues, and guards uncorroborated false positives', () => {
+    const ordered = orderScanDomainsForThroughput([
+      'peripherals_audio',
+      'network_dns',
+      'integrity_disk',
+      'bsod_driver'
+    ]);
+    assert.deepEqual(ordered, ['integrity_disk', 'bsod_driver', 'network_dns', 'peripherals_audio']);
+
+    assert.equal(computeScanWorkerConcurrency(true, 8, false), 3);
+    assert.equal(computeScanWorkerConcurrency(true, 8, true), 2);
+    assert.equal(computeScanWorkerConcurrency(false, 8, false), 4);
+    assert.equal(computeScanWorkerConcurrency(true, 1, false), 1);
+
+    assert.equal(DOMAIN_SCAN_TIMEOUT_MS.quick, 45_000);
+    assert.equal(DOMAIN_SCAN_TIMEOUT_MS.deep, 120_000);
+
+    const netTimeout = createDomainTimeoutResult('network_dns', 45_000);
+    assert.equal(netTimeout.issues[0]?.id, 'domain_timeout_network_dns');
+    assert.equal(netTimeout.issues[0]?.recommendedFixKey, 'flushDNS');
+    assert.equal(netTimeout.checks[0]?.id, 'chk_domain_timeout_network_dns');
+
+    const baseIssue: ScanIssue = {
+      id: 'svc_wu_stopped',
+      domain: 'update_store',
+      severity: 'warning',
+      titleKo: 'Windows Update 중단',
+      titleEn: 'Windows Update stopped',
+      evidenceKo: 'wuauserv stopped',
+      evidenceEn: 'wuauserv stopped',
+      impactKo: '업데이트 불가',
+      impactEn: 'Cannot update',
+      recommendedFixKey: 'fixWindowsUpdate',
+      needsReboot: false,
+      safeToBatch: true
+    };
+    const deduped = deduplicateScanIssues([
+      baseIssue,
+      { ...baseIssue, severity: 'critical' },
+      { ...baseIssue, id: 'net_dns_fail', domain: 'network_dns', severity: 'info' }
+    ]);
+    assert.equal(deduped.length, 2);
+    assert.equal(deduped[0]?.id, 'svc_wu_stopped');
+    assert.equal(deduped[0]?.severity, 'critical');
+
+    const spaciousTelemetry = {
+      osCaption: 'Windows 11 Pro',
+      osBuild: '22631',
+      uptimeHours: 3,
+      ramTotalGb: 16,
+      ramUsedPercent: 45,
+      cFreeGb: 140,
+      cTotalGb: 500,
+      cFreePercent: 28,
+      thirdPartyAvNames: ['AhnLab V3 Lite']
+    };
+    const noisyIssues: ScanIssue[] = [
+      { ...baseIssue, id: 'drv_ntbtlog_not_loaded', domain: 'bsod_driver', severity: 'warning' },
+      { ...baseIssue, id: 'net_netsetup_log_errors', domain: 'network_dns', severity: 'warning' },
+      { ...baseIssue, id: 'sec_defender_stale', domain: 'security_shell', severity: 'warning', evidenceEn: 'Signature age 14d' },
+      { ...baseIssue, id: 'perf_dx_bloat', domain: 'perf_power', severity: 'info' }
+    ];
+
+    // Preview mode must stay unmodified
+    const previewRes = applyCrossDomainFalsePositiveGuards(noisyIssues, spaciousTelemetry, { isLive: false });
+    assert.equal(previewRes.issues.length, 4);
+    assert.equal(previewRes.suppressedNotes.length, 0);
+
+    // Live mode suppresses uncorroborated noise with corroboration_guard notes
+    const liveRes = applyCrossDomainFalsePositiveGuards(noisyIssues, spaciousTelemetry, { isLive: true });
+    assert.equal(liveRes.issues.length, 0);
+    assert.equal(liveRes.suppressedNotes.length, 4);
+    assert.ok(liveRes.suppressedNotes.every((n) => n.category === 'corroboration_guard'));
+
+    // Corroborated fault or RealTime=false preserves real issues
+    const corroboratedRes = applyCrossDomainFalsePositiveGuards(
+      [
+        { ...baseIssue, id: 'drv_ntbtlog_not_loaded', domain: 'bsod_driver', severity: 'warning' },
+        { ...baseIssue, id: 'bsod_code_0x00000116', domain: 'bsod_driver', severity: 'critical' },
+        { ...baseIssue, id: 'sec_defender_stale', domain: 'security_shell', severity: 'warning', evidenceEn: 'RealTime=false' }
+      ],
+      spaciousTelemetry,
+      { isLive: true }
+    );
+    assert.deepEqual(
+      corroboratedRes.issues.map((i) => i.id),
+      ['drv_ntbtlog_not_loaded', 'bsod_code_0x00000116', 'sec_defender_stale']
+    );
+
+    // Extended critical issue protections keep HOME_OFFICE_EXCLUSION_CATALOG untouched at 50 entries
+    assert.equal(HOME_OFFICE_EXCLUSION_CATALOG.length, 50);
+    for (const criticalId of [
+      'bsod_whea_hw',
+      'drv_codeintegrity_blocks',
+      'int_efi_low_space',
+      'int_winre_disabled',
+      'sec_smb1_enabled',
+      'sec_taskmgr_locked',
+      'sec_driver_testsig'
+    ]) {
+      assert.equal(isProtectedCriticalIssueId(criticalId), true, `Expected ${criticalId} to stay protected`);
+    }
+  });
+
+  it('TS-91-2: ranks multi-token catalog queries, enforces safety presets, recommends contextual fixes, and wires FixCatalogPanel/ExtraTab', () => {
+    assert.equal(CATALOG_SAFETY_PRESETS.length, 5);
+    const allEntries = Object.entries(HELP_DATA);
+    const counts = getCatalogPresetCounts(allEntries);
+    assert.equal(counts.all, allEntries.length);
+    assert.ok(counts.safe_low > 0 && counts.safe_low < counts.all);
+    assert.ok(counts.non_reboot > 0 && counts.non_reboot <= counts.all);
+    assert.ok(counts.offline_winpe >= 27);
+    assert.ok(counts.safemode > 0);
+
+    assert.equal(matchesCatalogSafetyPreset('flushDNS', HELP_DATA.flushDNS, 'non_reboot'), true);
+    assert.equal(matchesCatalogSafetyPreset('dism', HELP_DATA.dism, 'offline_winpe'), true);
+
+    assert.ok(
+      scoreCatalogEntryMatch('flushDNS', HELP_DATA.flushDNS, 'flushDNS') >
+        scoreCatalogEntryMatch('flushDNS', HELP_DATA.flushDNS, 'dns')
+    );
+
+    const dnsRanked = filterAndRankCatalogEntries(allEntries, {
+      query: 'dns flush',
+      selectedCategory: 'ALL',
+      preset: 'safe_low'
+    });
+    assert.ok(dnsRanked.length >= 1);
+    assert.equal(dnsRanked[0]?.[0], 'flushDNS');
+
+    const wuSynonym = filterAndRankCatalogEntries(allEntries, {
+      query: '0x80070002',
+      selectedCategory: 'ALL',
+      preset: 'all'
+    });
+    assert.ok(wuSynonym.some(([k]) => k === 'fixWindowsUpdate' || k === 'updateReset'));
+
+    assert.deepEqual(
+      filterAndRankCatalogEntries(allEntries, {
+        query: 'nonexistent_xyz_token_999',
+        selectedCategory: 'ALL',
+        preset: 'all'
+      }),
+      []
+    );
+
+    // Offline WinPE recommendations must only contain offline-supported tools
+    const offlineRecs = getRecommendedCatalogFixes({
+      currentHelpData: HELP_DATA,
+      isOfflineTarget: true,
+      isWinPE: true,
+      maxItems: 4
+    });
+    assert.ok(offlineRecs.length >= 3);
+    assert.ok(offlineRecs.every((r) => r.offlineSupported));
+    assert.ok(offlineRecs.some((r) => r.fixKey === 'dism'));
+
+    // Scan issue recommendation prioritizes detected fixes
+    const mockReport = {
+      id: 'rep-rec-1',
+      timestamp: '2026-12-31T10:00:00.000Z',
+      scanDepth: 'quick' as const,
+      isLiveRuntime: false,
+      selectedDomains: ['network_dns' as const],
+      telemetry: {
+        osCaption: 'Windows 11',
+        osBuild: '22631',
+        uptimeHours: 1,
+        ramTotalGb: 16,
+        ramUsedPercent: 40,
+        cFreeGb: 100,
+        cTotalGb: 256,
+        cFreePercent: 39
+      },
+      overallHealthScore: 80,
+      totalChecks: 5,
+      totalHealthy: 4,
+      issues: [
+        {
+          id: 'net_dns_fail',
+          domain: 'network_dns' as const,
+          severity: 'critical' as const,
+          titleKo: 'DNS 응답 실패',
+          titleEn: 'DNS resolution failed',
+          evidenceKo: 'fail',
+          evidenceEn: 'fail',
+          impactKo: '인터넷 지연',
+          impactEn: 'Internet stall',
+          recommendedFixKey: 'flushDNS',
+          needsReboot: false,
+          safeToBatch: true
+        }
+      ],
+      bsodEvents: [],
+      diagnosticEvents: [],
+      rootCauseClusters: [],
+      domainSummaries: [],
+      durationMs: 100
+    };
+    const scanRecs = getRecommendedCatalogFixes({
+      currentHelpData: HELP_DATA,
+      latestScanReport: mockReport,
+      isOfflineTarget: false,
+      maxItems: 4
+    });
+    assert.equal(scanRecs[0]?.fixKey, 'flushDNS');
+    assert.equal(scanRecs[0]?.source, 'scan');
+
+    const failedAltRecs = getRecommendedCatalogFixes({
+      currentHelpData: HELP_DATA,
+      failedFixKeys: ['dism'],
+      isOfflineTarget: true,
+      maxItems: 4
+    });
+    assert.equal(failedAltRecs[0]?.source, 'failed_alt');
+    assert.ok(failedAltRecs[0]?.offlineSupported);
+
+    const catalogPanelSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'extra', 'FixCatalogPanel.tsx'), 'utf8');
+    assert.ok(catalogPanelSrc.includes('data-testid="catalog-safe-preset-bar"'));
+    assert.ok(catalogPanelSrc.includes('catalog-preset-${preset.id}'));
+    assert.ok(catalogPanelSrc.includes('data-testid="catalog-recommended-strip"'));
+    assert.ok(catalogPanelSrc.includes('catalog-rec-card-${rec.fixKey}'));
+
+    const extraTabSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'tabs', 'ExtraTab.tsx'), 'utf8');
+    const extraTabLines = extraTabSrc.split(/\r?\n/).length;
+    assert.ok(extraTabLines < 900, `Expected ExtraTab.tsx < 900 lines, got ${extraTabLines}`);
+    assert.ok(extraTabSrc.includes('filterAndRankCatalogEntries'));
+    assert.ok(extraTabSrc.includes('getCatalogPresetCounts'));
+  });
+
+  it('TS-91-3: classifies long-task/offline failures safely without recommending online-only fixes offline and wires UI recovery controls', () => {
+    const cancelled = analyzeLongTaskFailure({
+      fixKey: 'dism',
+      phase: 'cancelled',
+      isOfflineTarget: true,
+      targetDrive: 'D:'
+    });
+    assert.equal(cancelled.category, 'cancelled_midway');
+    assert.equal(cancelled.retryRecommended, true);
+    assert.equal(cancelled.cbsLogPathHint, 'D:\\Windows\\Logs\\CBS\\CBS.log');
+
+    // Offline 0x800f081f must NOT recommend online-only clearWUDataStore
+    const offlineMissingSrc = analyzeLongTaskFailure({
+      fixKey: 'dism',
+      phase: 'error',
+      errorMessage: 'Error: 0x800f081f The source files could not be found.',
+      isOfflineTarget: true,
+      targetDrive: 'D'
+    });
+    assert.equal(offlineMissingSrc.category, 'offline_source_missing');
+    assert.notEqual(offlineMissingSrc.suggestedFixKey, 'clearWUDataStore');
+    assert.equal(offlineMissingSrc.suggestedFixKey, 'sfc');
+
+    // Online 0x800f081f recommends clearWUDataStore
+    const onlineMissingSrc = analyzeLongTaskFailure({
+      fixKey: 'dism',
+      phase: 'error',
+      errorMessage: 'Error: 0x800f081f',
+      isOfflineTarget: false
+    });
+    assert.equal(onlineMissingSrc.category, 'offline_source_missing');
+    assert.equal(onlineMissingSrc.suggestedFixKey, 'clearWUDataStore');
+
+    const targetMissing = analyzeLongTaskFailure({
+      fixKey: 'sfc',
+      phase: 'error',
+      errorMessage: 'Offline Windows folder not found on E:.',
+      isOfflineTarget: true,
+      targetDrive: 'e:'
+    });
+    assert.equal(targetMissing.category, 'offline_target_missing');
+    assert.ok(targetMissing.headlineEn.includes('E:'));
+
+    const sfcNeedsDism = analyzeLongTaskFailure({
+      fixKey: 'sfc',
+      phase: 'error',
+      logs: ['Windows Resource Protection found corrupt files but was unable to fix some of them.'],
+      exitCode: 1
+    });
+    assert.equal(sfcNeedsDism.category, 'sfc_unrepaired_run_dism');
+    assert.equal(sfcNeedsDism.suggestedFixKey, 'dism');
+
+    const pendingLock = analyzeLongTaskFailure({
+      fixKey: 'dism',
+      phase: 'error',
+      errorMessage: 'Error 0x800f0922 pending.xml active'
+    });
+    assert.equal(pendingLock.category, 'pending_reboot_lock');
+    assert.equal(pendingLock.suggestedFixKey, 'deletePendingXml');
+
+    const timedOut = analyzeLongTaskFailure({
+      fixKey: 'masterRepair',
+      phase: 'error',
+      elapsedMs: 14_400_000,
+      timeoutMs: 14_400_000
+    });
+    assert.equal(timedOut.category, 'timeout');
+
+    // diagnoseFixFailure recommends only offline-supported alternatives in offline mode
+    const diagOffline = diagnoseFixFailure({
+      fixKey: 'updateReset',
+      outcome: 'failed',
+      error: 'Offline target unsupported',
+      isOfflineTarget: true,
+      targetDrive: 'D'
+    });
+    assert.equal(diagOffline.verdict, 'environment_blocked');
+    assert.equal(diagOffline.alternativeRecommended, true);
+    assert.ok(diagOffline.recommendedNextFixKey);
+    assert.equal(isFixSupportedOffline(diagOffline.recommendedNextFixKey!), true);
+
+    const cardSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'extra', 'LongTaskProgressCard.tsx'), 'utf8');
+    assert.ok(cardSrc.includes('data-testid="long-task-silence-badge"'));
+    assert.ok(cardSrc.includes('data-testid="long-task-recovery-guide"'));
+    assert.ok(cardSrc.includes('data-testid="long-task-suggested-fix-btn"'));
+    assert.ok(cardSrc.includes('data-testid="long-task-retry-btn"'));
+    assert.ok(cardSrc.includes('data-testid="long-task-copy-log-btn"'));
+
+    const runnerSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'hooks', 'useLongTaskRunner.ts'), 'utf8');
+    assert.ok(runnerSrc.includes('lastOutputAt'));
+    assert.ok(runnerSrc.includes('isOfflineTarget'));
+  });
+});
+
+describe('TS-92: v0.72.1 audit bug fixes (domainSummaries FP sync, post-timeout catch, catalog & long-task UI guards)', () => {
+  beforeEach(() => {
+    resetTestEnvironment();
+  });
+
+  it('TS-92-1: syncs suppressed false positives back into domainSummaries checks/issues/healthPercent and overallHealthScore', () => {
+    const telemetry = {
+      osCaption: 'Windows 11 Pro',
+      osBuild: '22631',
+      uptimeHours: 4,
+      ramTotalGb: 16,
+      ramUsedPercent: 40,
+      cFreeGb: 120,
+      cTotalGb: 500,
+      cFreePercent: 24
+    };
+    const domainSummary = {
+      domain: 'bsod_driver' as const,
+      totalChecks: 2,
+      healthyCount: 1,
+      healthPercent: 88,
+      checks: [
+        {
+          id: 'chk_kernel_dumps',
+          labelKo: '커널 덤프',
+          labelEn: 'Kernel dumps',
+          measuredKo: '정상',
+          measuredEn: 'OK',
+          status: 'passed' as const
+        },
+        {
+          id: 'chk_ntbtlog_boot_drivers',
+          labelKo: 'ntbtlog.txt',
+          labelEn: 'ntbtlog.txt',
+          measuredKo: '미로드 1건',
+          measuredEn: '1 unloaded',
+          status: 'warning' as const
+        }
+      ],
+      issues: [
+        {
+          id: 'drv_ntbtlog_not_loaded',
+          domain: 'bsod_driver' as const,
+          severity: 'warning' as const,
+          titleKo: 'ntbtlog 미로드',
+          titleEn: 'ntbtlog unloaded',
+          evidenceKo: 'BOOTLOG_NOT_LOADED',
+          evidenceEn: 'BOOTLOG_NOT_LOADED',
+          impactKo: '없음',
+          impactEn: 'None',
+          recommendedFixKey: 'sfc',
+          needsReboot: true,
+          safeToBatch: false
+        }
+      ],
+      durationMs: 120
+    };
+
+    const report = buildFullScanReport(
+      ['bsod_driver'],
+      [domainSummary],
+      telemetry,
+      'deep',
+      true,
+      120
+    );
+
+    assert.equal(report.issues.length, 0);
+    assert.equal(report.domainSummaries[0]?.issues.length, 0);
+    assert.equal(report.domainSummaries[0]?.healthyCount, 2);
+    assert.equal(report.domainSummaries[0]?.healthPercent, 100);
+    assert.equal(report.overallHealthScore, 100);
+    assert.equal(
+      report.domainSummaries[0]?.checks.find((c) => c.id === 'chk_ntbtlog_boot_drivers')?.status,
+      'passed'
+    );
+  });
+
+  it('TS-92-2: wires timeout promise safety catch, synced rescan issue selection, memoized catalog counts, and busy/empty UI guards', () => {
+    const scannerSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'windowsAutoScanner.ts'), 'utf8');
+    assert.ok(scannerSrc.includes('void scanPromise.catch(() => undefined);'));
+
+    const diagSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'), 'utf8');
+    assert.ok(diagSrc.includes('syncedUpdatedDom.issues'));
+
+    const extraSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'tabs', 'ExtraTab.tsx'), 'utf8');
+    const extraLines = extraSrc.split(/\r?\n/).length;
+    assert.ok(extraLines < 900, `Expected ExtraTab.tsx < 900 lines, got ${extraLines}`);
+    assert.ok(extraSrc.includes('isBusy={Boolean(isExecuting || activeActionKey)}'));
+
+    const catalogSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'extra', 'FixCatalogPanel.tsx'), 'utf8');
+    assert.ok(catalogSrc.includes("fixStatusMap[rec.fixKey]?.status === 'success'"));
+    assert.ok(catalogSrc.includes('searchQuery.trim()'));
+
+    const cardSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'extra', 'LongTaskProgressCard.tsx'), 'utf8');
+    assert.ok(cardSrc.includes('disabled={isBusy}'));
+  });
+});
+
+describe('TS-93: v0.72.2 runtime audit fixes (external popup isolation, targetDrive ETA, executionEngine hydration, clipboard fallback, CMD findstr boundaries)', () => {
+  it('TS-93-1: restricts Electron setWindowOpenHandler preload injection to local app windows and delegates external URLs', () => {
+    const mainSrc = fs.readFileSync(path.join(ROOT_DIR, 'main.js'), 'utf8');
+    assert.ok(mainSrc.includes('win.webContents.setWindowOpenHandler'));
+    assert.ok(mainSrc.includes('if (isLocalFile || isLocalDevServer)'));
+    assert.ok(mainSrc.includes("parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:' || parsedUrl.protocol === 'mailto:'"));
+    assert.ok(mainSrc.includes('shell.openExternal(parsedUrl.toString())'));
+    assert.ok(mainSrc.includes("return { action: 'deny' };"));
+  });
+
+  it('TS-93-2: passes targetDrive to getRuntimeScanContext, hydrates executionEngine, forwards recurringCount, and uses shared clipboard fallback', () => {
+    const scopeSrc = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticScopeConfigSection.tsx'),
+      'utf8'
+    );
+    assert.ok(scopeSrc.includes('const targetDrive = useAppStore((state) => state.targetDrive);'));
+    assert.ok(scopeSrc.includes('getRuntimeScanContext(targetDrive)'));
+
+    const storeSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'store', 'useAppStore.ts'), 'utf8');
+    assert.ok(storeSrc.includes('const getInitialExecutionEngine'));
+    assert.ok(storeSrc.includes("safeStorage.getItem('ahbiyout_execution_engine')"));
+    assert.ok(storeSrc.includes('executionEngine: getInitialExecutionEngine(),'));
+
+    const diagSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'AutoDiagnosticsPanel.tsx'), 'utf8');
+    const diagLines = diagSrc.split(/\r?\n/).length;
+    assert.ok(diagLines < 2950, `Expected AutoDiagnosticsPanel.tsx < 2950 lines, got ${diagLines}`);
+    assert.ok(diagSrc.includes('recurringCount={recurrenceEntries.length}'));
+
+    const summarySrc = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticResultsSummaryView.tsx'),
+      'utf8'
+    );
+    assert.ok(summarySrc.includes('copyTextWithFallback'));
+    assert.ok(summarySrc.includes('recurringCount'));
+
+    for (const rel of [
+      'src/components/diagnostics/FixFailureDiagnosisCard.tsx',
+      'src/components/AccessibleStatusBanner.tsx',
+      'src/components/modals/shell/WizardGuideModal.tsx',
+      'src/tabs/DeliveryReportTab.tsx',
+      'src/tabs/ServerInboxTab.tsx'
+    ]) {
+      const content = fs.readFileSync(path.join(ROOT_DIR, rel), 'utf8');
+      assert.ok(content.includes('copyTextWithFallback'), `Expected ${rel} to use copyTextWithFallback`);
+    }
+
+    const netParts = buildExtendedLogOfflineCmdParts('network_dns', 'D:');
+    assert.ok(netParts.some((p) => p.includes('status:.0x00*\\> successfully')));
+    const srtParts = buildExtendedLogOfflineCmdParts('integrity_disk', 'D:');
+    assert.ok(srtParts.some((p) => p.includes('Error.code.=.0x00*\\>')));
+    assert.ok(srtParts.some((p) => p.includes('HRESULT=0x00*\\>')));
+  });
+});
+
+describe('TS-94: v0.72.3 deep audit fixes (Win10 caption detection, PowerShell param & WinPE SAM unlock, live Defender policy, service name guard, dynamic bootDrive)', () => {
+  it('TS-94-1: removes displayVersion 21H/22H Windows 11 rewrite in systemBootstrapper and uses build-number detection only', () => {
+    const bootSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'systemBootstrapper.ts'), 'utf8');
+    assert.ok(!bootSrc.includes("data.displayVersion?.includes('21H')"));
+    assert.ok(!bootSrc.includes("data.displayVersion?.includes('22H')"));
+    assert.ok(bootSrc.includes('$curBuildNum -ge 22000'));
+  });
+
+  it('TS-94-2: fixes PowerShell Set-ItemProperty -Type, parenthesized ([int]$unix), and real WinPE offline SAM RID unlock', () => {
+    const psSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'powerShellCommands.ts'), 'utf8');
+    assert.ok(!/Set-ItemProperty[^\n]*-PropertyType/i.test(psSrc));
+    assert.ok(psSrc.includes('-Value ([int]$unix) -Type DWord'));
+
+    const unlockScript = getPowerShellCommandForAction('accounts-offline-modify', {
+      samPath: 'D:\\Windows\\System32\\config\\SAM',
+      username: 'Administrator',
+      action: 'unlock'
+    });
+    assert.ok(unlockScript);
+    assert.ok(!unlockScript.includes(".('(default)')"));
+    assert.ok(!unlockScript.includes('$val.Type'));
+    assert.ok(unlockScript.includes('reg.exe query'));
+    assert.ok(unlockScript.includes('[gc]::Collect();'));
+    assert.ok(unlockScript.includes('$LASTEXITCODE -eq 0'));
+    assert.ok(unlockScript.includes('throw "Failed to apply account action'));
+
+    const enableSrScript = getPowerShellCommandForAction('repair-enable-system-restore');
+    assert.ok(enableSrScript && enableSrScript.includes('-Type DWord'));
+    assert.ok(enableSrScript && !enableSrScript.includes('-PropertyType'));
+  });
+
+  it('TS-94-3: clears DisableRealtimeMonitoring policy in live fixDefender, tightens sanitizeServiceName, and uses store bootDrive for restore protection', () => {
+    const liveDefSpec = buildOfflineHiveRepairSpec('fixDefender', 'C:', false);
+    assert.ok(liveDefSpec.cmd.includes('DisableAntiSpyware'));
+    assert.ok(liveDefSpec.cmd.includes('Real-Time Protection'));
+    assert.ok(liveDefSpec.cmd.includes('DisableRealtimeMonitoring'));
+
+    assert.equal(sanitizeServiceName('wuauserv'), 'wuauserv');
+    assert.equal(sanitizeServiceName('My.Svc_1-2'), 'My.Svc_1-2');
+    assert.equal(sanitizeServiceName('-ErrorAction'), null);
+    assert.equal(sanitizeServiceName('.hidden'), null);
+
+    const hookSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'hooks', 'useSystem.ts'), 'utf8');
+    assert.ok(hookSrc.includes('useAppStore.getState().bootDrive'));
+    assert.ok(hookSrc.includes('resetAndEnableProtection(bootDriveRoot)'));
+    assert.ok(!hookSrc.includes("resetAndEnableProtection('C:\\\\')"));
+  });
+});
+
+describe('TS-95: v0.72.4 locale & runtime audit fixes (Korean bcdedit/netsh/cmdkey parsing, Invoke-CimMethod workgroup, FirewallAPI resource IDs, BIOS bcdboot /s, Footer timer cleanup)', () => {
+  it('TS-95-1: parses Korean & English bcdedit flags in WinPE boot audit and scanners, targets BIOS bcdboot with /s drive, and backs up BCD under Backups\\Boot', () => {
+    const auditPs = buildEfiBcdAuditScript('D:');
+    assert.ok(auditPs.includes('(?:identifier|식별자)\\s+'));
+    assert.ok(auditPs.includes('recoveryenabled\\s+(?:No|아니요)'));
+    assert.ok(auditPs.includes('testsigning\\s+(?:Yes|예)'));
+
+    const rebuildBiosPs = buildEfiBcdRebuildScript('D:', 'BIOS');
+    assert.ok(rebuildBiosPs.includes('bcdboot.exe "$winPath" /s "$($drv):" /f $mode'));
+    assert.ok(rebuildBiosPs.includes('Backups\\\\Boot') || rebuildBiosPs.includes('Backups\\Boot'));
+
+    const autoScanSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'windowsAutoScanner.ts'), 'utf8');
+    assert.ok(autoScanSrc.includes('testsigning\\\\s+(?:Yes|예)'));
+    assert.ok(autoScanSrc.includes('nointegritychecks\\\\s+(?:Yes|예)'));
+    assert.ok(autoScanSrc.includes('recoveryenabled\\\\s+(?:No|아니요)'));
+
+    const offlineScanSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'winpeOfflineScanner.ts'), 'utf8');
+    assert.ok(offlineScanSrc.includes('/testsigning\\s+(?:Yes|예)/i'));
+    assert.ok(offlineScanSrc.includes('/nointegritychecks\\s+(?:Yes|예)/i'));
+    assert.ok(offlineScanSrc.includes('/recoveryenabled\\s+(?:No|아니요)/i'));
+    assert.ok(offlineScanSrc.includes('recoveryenabled\\\\s+(?:No|아니요)'));
+  });
+
+  it('TS-95-2: fixes Korean-locale Wi-Fi/cmdkey/firewall commands, CIM JoinDomainOrWorkgroup invocation, DWORD typing, and Footer countdown cleanup', () => {
+    const wifiScript = getPowerShellCommandForAction('repair-check-wifi');
+    assert.ok(wifiScript && wifiScript.includes('All User Profile|모든 사용자 프로필'));
+
+    const wgScript = getPowerShellCommandForAction('sharing-change-workgroup', { safeName: 'WORKGROUP' });
+    assert.ok(wgScript && wgScript.includes('Invoke-CimMethod'));
+    assert.ok(wgScript && wgScript.includes('-MethodName JoinDomainOrWorkgroup'));
+    assert.ok(wgScript && !wgScript.includes(').JoinDomainOrWorkgroup('));
+
+    const idleScript = getPowerShellCommandForAction('sharing-idle-timeout-fix');
+    assert.ok(idleScript && idleScript.includes('-Value ([int]-1) -Type DWord -Force'));
+
+    const authFixScript = getPowerShellCommandForAction('sharing-auth-deep-fix');
+    assert.ok(authFixScript && authFixScript.includes('(?:Target|대상):'));
+
+    const hostStep0 = getPowerShellCommandForAction('sharing-wizard-step', { mode: 'host', stepIndex: 0 });
+    const deepStep2 = getPowerShellCommandForAction('sharing-wizard-step', { mode: 'deep_repair', stepIndex: 2 });
+    const hardenStep3 = getPowerShellCommandForAction('sharing-wizard-step', { mode: 'hardening', stepIndex: 3 });
+    const stopHostStep1 = getPowerShellCommandForAction('sharing-wizard-step', { mode: 'stop_host', stepIndex: 1 });
+    const restoreClientStep3 = getPowerShellCommandForAction('sharing-wizard-step', { mode: 'restore_client', stepIndex: 3 });
+    assert.ok(hostStep0 && hostStep0.includes('@FirewallAPI.dll,-28502'));
+    assert.ok(deepStep2 && deepStep2.includes('(?:Target|대상):'));
+    assert.ok(hardenStep3 && hardenStep3.includes('@FirewallAPI.dll,-28502'));
+    assert.ok(stopHostStep1 && stopHostStep1.includes('@FirewallAPI.dll,-28502'));
+    assert.ok(restoreClientStep3 && restoreClientStep3.includes('@FirewallAPI.dll,-32752'));
+
+    const footerSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'Footer.tsx'), 'utf8');
+    assert.ok(footerSrc.includes('countdownTimerRef'));
+    assert.ok(footerSrc.includes('clearInterval(countdownTimerRef.current)'));
+  });
+});
+
+describe('TS-96: v0.72.5 powercfg GUIDs, StartupApproved path, SAM GC unload, AC index parsing, battery diagnostic & update pause key fixes', () => {
+  it('TS-96-1: removes all invalid/hallucinated powercfg GUIDs and aliases across powerShellCommands, fixCommandCatalog, windowsAutoScanner, and main.js', () => {
+    const invalidGuids = [
+      '2a737441-1930-4402-8d77-b2bea1222653',
+      '48e6b7a6-50f5-4782-a5d4-53bb8f07e226',
+      '501a4d13-42af-4429-9fd1-a8218c268e20',
+      '94acb274-0d22-4730-b4a8-47e9e3949029',
+      '48951235-aec4-463d-a412-f1784f354c57',
+      'ee3b2fe0-9e8c-45ae-996a-4648b71d8033',
+      'SLEEPIDLE'
+    ];
+    const files = [
+      path.join(ROOT_DIR, 'src', 'services', 'powerShellCommands.ts'),
+      path.join(ROOT_DIR, 'src', 'services', 'fixCommandCatalog.ts'),
+      path.join(ROOT_DIR, 'src', 'services', 'windowsAutoScanner.ts'),
+      path.join(ROOT_DIR, 'main.js')
+    ];
+    for (const file of files) {
+      const content = fs.readFileSync(file, 'utf8');
+      for (const bad of invalidGuids) {
+        assert.ok(!content.includes(bad), `Unexpected invalid powercfg token ${bad} in ${path.basename(file)}`);
+      }
+    }
+
+    const sleepFix = getPowerShellCommandForAction('fix-sleep-wake-bug') || '';
+    assert.ok(sleepFix.includes('2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4760-a579-a420f5b70477'));
+    assert.ok(sleepFix.includes('501a4d13-42af-4448-9c0e-43459f3f08b9 ee12f906-d277-404b-b6da-e5fa1a576df5'));
+    assert.ok(sleepFix.includes('238c9fa8-0aad-41ed-83f4-97be242c8f20 94ac6d29-73ce-41a6-809f-6363ba21b47e'));
+
+    const mainSrc = fs.readFileSync(path.join(ROOT_DIR, 'main.js'), 'utf8');
+    assert.ok(mainSrc.includes('2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4760-a579-a420f5b70477'));
+    assert.ok(mainSrc.includes('238c9fa8-0aad-41ed-83f4-97be242c8f20 29f6c1db-86da-48c5-9fdb-f2b67b1f44da'));
+    assert.ok(mainSrc.includes('(?:Current AC Power Setting Index|현재 AC 전원 설정 인덱스):'));
+
+    const scannerSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'windowsAutoScanner.ts'), 'utf8');
+    assert.ok(scannerSrc.includes('(?m)(?:Current AC Power Setting Index|현재 AC 전원 설정 인덱스):'));
+  });
+
+  it('TS-96-2: fixes StartupApproved path & Run32 mapping, offline SAM GC unload, AhBiYoutDailyShutdown name, real battery diagnostics, and PauseFeature/QualityUpdatesEndTime keys', () => {
+    const startupList = getPowerShellCommandForAction('get-startup-apps') || '';
+    assert.ok(startupList.includes('CurrentVersion\\Explorer\\StartupApproved\\Run32'));
+    assert.ok(startupList.includes('CurrentVersion\\Explorer\\StartupApproved\\Run'));
+
+    const startupDel = getPowerShellCommandForAction('startup-control', {
+      action: 'delete',
+      name: 'TestApp',
+      location: 'HKLM Run (32-bit)',
+      path: 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run'
+    }) || '';
+    assert.ok(startupDel.includes('CurrentVersion\\Explorer\\StartupApproved\\Run32'));
+    assert.ok(startupDel.includes('CurrentVersion\\Explorer\\StartupApproved\\Run'));
+
+    const samRepair = getPowerShellCommandForAction('accounts-offline-repair', { samPath: 'D:\\Windows\\System32\\config\\SAM' }) || '';
+    const gcIdx = samRepair.indexOf('[gc]::Collect()');
+    const unloadIdx = samRepair.lastIndexOf('reg.exe unload');
+    assert.ok(gcIdx > -1 && unloadIdx > gcIdx);
+
+    const powerSettings = getPowerShellCommandForAction('get-power-settings') || '';
+    assert.ok(powerSettings.includes('AhBiYoutDailyShutdown'));
+    assert.ok(!powerSettings.includes('AhBiYoutShutdownTimer'));
+    assert.ok(powerSettings.includes('(?:Current AC Power Setting Index|현재 AC 전원 설정 인덱스):'));
+
+    const batteryDiag = getPowerShellCommandForAction('get-battery-diagnostic') || '';
+    assert.ok(batteryDiag.includes('Win32_Battery'));
+    assert.ok(!batteryDiag.includes('"CycleCount": 150'));
+
+    const mainSrc = fs.readFileSync(path.join(ROOT_DIR, 'main.js'), 'utf8');
+    assert.ok(mainSrc.includes('Set-ItemProperty -Path $regPath -Name "PauseFeatureUpdatesEndTime"'));
+    assert.ok(mainSrc.includes('Set-ItemProperty -Path $regPath -Name "PauseQualityUpdatesEndTime"'));
+    assert.ok(!mainSrc.includes('Set-ItemProperty -Path $regPath -Name "PauseFeatureUpdatesExpiryTime"'));
+    assert.ok(!mainSrc.includes('Set-ItemProperty -Path $regPath -Name "PauseQualityUpdatesExpiryTime"'));
+  });
+});
+
+describe('TS-97: v0.72.6 offline SAM RID regex fix and main.js accounts/sharing/power/install-date parity fixes', () => {
+  it('TS-97-1: double-escapes whitespace and CRLF in accounts-offline-modify reg query RID regex', () => {
+    const script = getPowerShellCommandForAction('accounts-offline-modify', {
+      username: 'TestUser',
+      action: 'unlock',
+      samPath: 'D:\\Windows\\System32\\config\\SAM'
+    }) || '';
+    const match = script.match(/if \(\$regOut -match '([^']+)'\)/);
+    assert.ok(match, 'Expected $regOut regex check in accounts-offline-modify');
+    const psRegex = new RegExp(match[1].replace('(?m)', ''), 'm');
+    const sampleOut = 'HKEY_LOCAL_MACHINE\\OFFLINE_SAM\\SAM\\Domains\\Account\\Users\\Names\\TestUser\r\n    (Default)    REG_NONE    0x3ea\r\n';
+    const hit = sampleOut.match(psRegex);
+    assert.ok(hit && hit[1] === '3ea', `Expected RID 3ea match, got: ${hit}`);
+  });
+
+  it('TS-97-2: fixes main.js gaming restore setactive, offline LimitBlankPasswordUse /v flag, SAM GC unload, Korean cmdkey & FirewallAPI IDs, Invoke-CimMethod workgroup, physical adapter priority, passwordSharing polarity, and ([int]$unix)', () => {
+    const mainSrc = fs.readFileSync(path.join(ROOT_DIR, 'main.js'), 'utf8');
+    assert.ok(mainSrc.includes('PROCTHROTTLEMAX 100; powercfg /setactive SCHEME_CURRENT'));
+    assert.ok(mainSrc.includes('reg.exe delete "HKLM\\\\OFFLINE_SYSTEM\\\\ControlSet001\\\\Control\\\\Lsa" /v LimitBlankPasswordUse /f'));
+    assert.ok(!mainSrc.includes('Control\\\\Lsa\\\\LimitBlankPasswordUse" /f'));
+    assert.ok(mainSrc.includes('[gc]::Collect()\n          [gc]::WaitForPendingFinalizers()\n          & reg.exe unload HKLM\\\\OFFLINE_SAM'));
+    assert.ok(!mainSrc.includes('Select-String "Target: "'));
+    assert.ok(!mainSrc.includes('group="File and Printer Sharing"'));
+    assert.ok(!mainSrc.includes('Rename-Computer -Workgroup'));
+    assert.ok(mainSrc.includes('Invoke-CimMethod -InputObject (Get-CimInstance Win32_ComputerSystem) -MethodName JoinDomainOrWorkgroup'));
+    assert.ok(mainSrc.includes('($_.PhysicalMediaType -eq "Native 802.11" -or $_.PhysicalMediaType -eq "802.3") -and -not $_.Virtual -and $_.Status -eq "Up"'));
+    assert.ok(mainSrc.includes("case 'passwordSharing':\n          command = `reg add \"HKLM\\\\SYSTEM\\\\CurrentControlSet\\\\Control\\\\Lsa\" /v everyoneincludesanonymous /t REG_DWORD /d ${safePayload.newState ? 0 : 1} /f`;"));
+    assert.ok(mainSrc.includes('-Value ([int]$unix) -Type DWord'));
+    assert.ok(!mainSrc.includes('-Value [int]$unix -Type DWord'));
+  });
+});
+
+describe('TS-98: v0.72.7 Win11 24H2 disk info CIM fallback, Korean diskpart parsing & Korean BitLocker detection', () => {
+  it('TS-98-1: adds PowerShell CIM disk fallback, writable temp path, and Korean/English diskpart parsing in main.js', () => {
+    const mainSrc = fs.readFileSync(path.join(ROOT_DIR, 'main.js'), 'utf8');
+    assert.ok(mainSrc.includes('Get-CimInstance Win32_DiskDrive'));
+    assert.ok(mainSrc.includes('Get-CimInstance Win32_LogicalDiskToPartition'));
+    assert.ok(mainSrc.includes("const tempPath = path.join(tempDir, `dp_tmp_${Date.now()}.txt`)"));
+    assert.ok(mainSrc.includes("line.includes('Disk ###') || line.includes('디스크 ###')"));
+    assert.ok(mainSrc.includes("line.includes('Volume ###') || line.includes('볼륨 ###')"));
+    assert.ok(mainSrc.includes('(?:Disk|디스크)\\s+(\\d+)'));
+    assert.ok(mainSrc.includes('(?:Volume|볼륨)\\s+(\\d+)'));
+  });
+
+  it('TS-98-2: parses both English and Korean manage-bde BitLocker status outputs in live and offline scanners', () => {
+    const autoSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'windowsAutoScanner.ts'), 'utf8');
+    assert.ok(autoSrc.includes('(?:Conversion Status|변환 상태):'));
+    assert.ok(autoSrc.includes('(?:Protection Status|보호 상태):'));
+    assert.ok(autoSrc.includes('Fully Decrypted|완전히?'));
+
+    const offlineSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'winpeOfflineScanner.ts'), 'utf8');
+    assert.ok(offlineSrc.includes('/(?:Lock Status|잠금 상태):\\s*(?:Locked|잠김)/i'));
+    assert.ok(offlineSrc.includes('(?:Lock Status|잠금 상태):\\\\s*(?:Locked|잠김)'));
+    assert.ok(offlineSrc.includes('(?:Protection Status|보호 상태):'));
+    assert.ok(offlineSrc.includes('Fully Decrypted|완전히?'));
+  });
+});
+
+describe('TS-99: v0.72.8 Tauri cancel race, saveFile mapping, HKCR/HKU PSDrive fixes & Korean CLI parsing', () => {
+  it('TS-99-1: fixes Tauri early-cancel race, saveFile output->path mapping, and null parentPid guard in update handoff', () => {
+    const libRs = fs.readFileSync(path.join(ROOT_DIR, 'src-tauri', 'src', 'lib.rs'), 'utf8');
+    assert.ok(libRs.includes('let cancelled_early = cancelled_long_ps_jobs()'));
+    assert.ok(libRs.includes('if cancelled_early {'));
+
+    const apiSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'systemApi.ts'), 'utf8');
+    assert.ok(apiSrc.includes('path: result.path ?? result.output'));
+    assert.ok(apiSrc.includes('if ($null -ne $rawParentPid) { $parentPid = [int]$rawParentPid }'));
+  });
+
+  it('TS-99-2: replaces unmounted HKCR:/HKU: PSDrives, adds GC before offline hive unload, and fixes Korean netsh/arp/w32tm/winmgmt/reagentc parsing', () => {
+    const catalogSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'fixCommandCatalog.ts'), 'utf8');
+    assert.ok(!catalogSrc.includes('HKCR:\\\\'));
+    assert.ok(catalogSrc.includes('HKLM:\\\\SOFTWARE\\\\Classes\\\\*\\\\shell\\\\runas'));
+    assert.ok(catalogSrc.includes('HKLM:\\\\SOFTWARE\\\\Classes\\\\Directory\\\\shell\\\\runas'));
+    assert.ok(catalogSrc.includes('$ipResetOut -match "Resetting|재설정"'));
+    assert.ok(catalogSrc.includes('(dynamic|static|동적|정적)'));
+    assert.ok(catalogSrc.includes('PauseFeatureUpdatesEndTime'));
+    assert.ok(catalogSrc.includes('PauseQualityUpdatesEndTime'));
+    assert.ok(catalogSrc.includes('Failed to set recoveryenabled=Yes in offline BCD store'));
+
+    const mainSrc = fs.readFileSync(path.join(ROOT_DIR, 'main.js'), 'utf8');
+    assert.ok(!mainSrc.includes('HKU:\\\\.DEFAULT'));
+    assert.ok(mainSrc.includes('Registry::HKEY_USERS\\\\.DEFAULT\\\\Software\\\\Microsoft\\\\IdentityCRL'));
+    assert.ok(mainSrc.includes('[gc]::Collect()\n            [gc]::WaitForPendingFinalizers()\n            if ($swLoaded) { & reg.exe unload HKLM\\\\OFFLINE_SOFTWARE'));
+    assert.ok(mainSrc.includes('[gc]::Collect()\n            [gc]::WaitForPendingFinalizers()\n            & reg.exe unload HKLM\\\\OFFLINE_SOFTWARE'));
+
+    const autoSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'windowsAutoScanner.ts'), 'utf8');
+    assert.ok(autoSrc.includes('(?:Source|원본):\\\\s*(.+)'));
+    assert.ok(autoSrc.includes('Local CMOS Clock|Free-running|로컬 CMOS 시계|자유 실행'));
+    assert.ok(autoSrc.includes('(?:Phase Offset|단계 오프셋|위상 오프셋):'));
+    assert.ok(autoSrc.includes('Direct access|직접 액세스|프록시 서버 없음'));
+    assert.ok(autoSrc.includes('inconsistent|일치하지|일관되지'));
+    assert.ok(autoSrc.includes('Disabled|사용 안 함|비활성'));
+  });
+});
+
+describe('TS-100: v0.72.9 MDM enrollment detection, unloadVerified reporting, WinPE CMD DISM exit code, bcdedit/GPT guard & Tauri disk query', () => {
+  it('TS-100-1: fixes offlineHiveDiagnostics MDM Enrollments registry lookup and serializes unloadVerified after finally unload', () => {
+    const hiveSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'offlineHiveDiagnostics.ts'), 'utf8');
+    assert.ok(!hiveSrc.includes('Get-RegValueSafe $ek.PSPath'));
+    assert.ok(!hiveSrc.includes('$enrPath = "$swSubRoot\\\\Microsoft\\\\Enrollments"'));
+    assert.ok(hiveSrc.includes('OpenSubKey("$swSubRoot\\\\Microsoft\\\\Enrollments", $false)'));
+    assert.ok(hiveSrc.includes('$enrRoot.GetSubKeyNames()'));
+    assert.ok(hiveSrc.includes('$reportObj = @{'));
+    const finallyIdx = hiveSrc.indexOf('} finally {', hiveSrc.indexOf('$reportObj = @{'));
+    const convertIdx = hiveSrc.indexOf('$reportObj | ConvertTo-Json -Depth 4 -Compress');
+    assert.ok(finallyIdx > -1 && convertIdx > finallyIdx, 'Expected ConvertTo-Json after finally hive unload block');
+  });
+
+  it('TS-100-2: fixes WinPE CMD DISM CheckHealth parse-time %ERRORLEVEL% bug, bcdedit /store /export order & GPT bootsect guard, and Tauri getNativeDiskInfo', () => {
+    const offlineSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'winpeOfflineScanner.ts'), 'utf8');
+    assert.ok(!offlineSrc.includes('echo DISM_EXIT=%ERRORLEVEL%'));
+    assert.ok(offlineSrc.includes('&& echo DISM_EXIT=0 || echo DISM_EXIT=FAIL'));
+    assert.ok(offlineSrc.includes('/DISM_EXIT=FAIL\\b/i'));
+
+    const bootSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'winpeBootRecoveryService.ts'), 'utf8');
+    assert.ok(!bootSrc.includes('bcdedit.exe /export "$backupPath" /store "$existingBcd"'));
+    assert.ok(bootSrc.includes('bcdedit.exe /store "$existingBcd" /export "$backupPath"'));
+    assert.ok(bootSrc.includes('if ($LASTEXITCODE -eq 0 -and (Test-Path $backupPath))'));
+    assert.ok(bootSrc.includes('($mode -eq "ALL" -and $targetDiskStyle -ne "GPT")'));
+
+    const apiSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'systemApi.ts'), 'utf8');
+    const diskFnStart = apiSrc.indexOf('getNativeDiskInfo: async');
+    const diskFnSlice = apiSrc.slice(diskFnStart, diskFnStart + 1800);
+    assert.ok(diskFnSlice.includes('if (isTauri()) {'), 'Expected isTauri() real disk query before mock fallback');
+    assert.ok(diskFnSlice.includes('Get-CimInstance Win32_DiskDrive'));
+  });
+});
+
+describe('TS-101: v0.72.10 useSystem PowerShell quoting, NIC power OFF toggle, cmdkey prefix stripping & sharing-fix-ntfs array support', () => {
+  it('TS-101-1: useSystem wraps escapePsString variables in PowerShell double quotes instead of single quotes', () => {
+    const hookSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'hooks', 'useSystem.ts'), 'utf8');
+    assert.ok(hookSrc.includes('$path = "${logPath}"'));
+    assert.ok(hookSrc.includes('$filePath = Join-Path $path "${safeFilename}"'));
+    assert.ok(hookSrc.includes('$filePath = Join-Path "${logPath}" "${safeFilename}"'));
+    assert.ok(hookSrc.includes('$backupRoot = "${safeBackupDir}"'));
+    assert.ok(hookSrc.includes('$configRoot = "${configPath}"'));
+    assert.ok(!hookSrc.includes("'${logPath}'"));
+    assert.ok(!hookSrc.includes("'${safeFilename}'"));
+    assert.ok(!hookSrc.includes("'${safeBackupDir}'"));
+    assert.ok(!hookSrc.includes("'${configPath}'"));
+  });
+
+  it('TS-101-2: main.js set-nic-power-optimize enables adapter power management on OFF and powerShellCommands sharing-fix-ntfs accepts path arrays', () => {
+    const mainSrc = fs.readFileSync(path.join(ROOT_DIR, 'main.js'), 'utf8');
+    const nicBlockStart = mainSrc.indexOf("case 'set-nic-power-optimize':");
+    const nicBlock = mainSrc.slice(nicBlockStart, nicBlockStart + 650);
+    assert.ok(nicBlock.includes('Disable-NetAdapterPowerManagement'));
+    assert.ok(nicBlock.includes('Enable-NetAdapterPowerManagement'));
+
+    const ntfsArrCmd = getPowerShellCommandForAction('sharing-fix-ntfs', {
+      safePaths: ['D:\\ShareOne', 'E:\\ShareTwo'],
+      mode: 'WRITE'
+    }) || '';
+    assert.ok(ntfsArrCmd.includes('icacls "D:\\ShareOne" /grant "*S-1-1-0:(M)"'));
+    assert.ok(ntfsArrCmd.includes('icacls "E:\\ShareTwo" /grant "Guest:(M)"'));
+    const ntfsEmptyCmd = getPowerShellCommandForAction('sharing-fix-ntfs', { safePaths: [] }) || '';
+    assert.ok(ntfsEmptyCmd.includes('No target paths'));
+  });
+
+  it('TS-101-3: cmdkey /list target extraction strips Domain/LegacyGeneric:target= prefixes in both powerShellCommands and main.js', () => {
+    const authFix = getPowerShellCommandForAction('sharing-auth-deep-fix') || '';
+    const deepStep2 = getPowerShellCommandForAction('sharing-wizard-step', { mode: 'deep_repair', stepIndex: 2 }) || '';
+    assert.ok(authFix.includes('(?:Target|대상):'));
+    assert.ok(authFix.includes('target=(.+)$'));
+    assert.ok(deepStep2.includes('target=(.+)$'));
+
+    const mainSrc = fs.readFileSync(path.join(ROOT_DIR, 'main.js'), 'utf8');
+    const authMatches = mainSrc.match(/target=\(\.\+\)\$/g) || [];
+    assert.ok(authMatches.length >= 2, 'Expected both main.js cmdkey loops to strip :target= wrapper');
+
+    const outerRe = /(?:Target|대상):\s*(.+)$/i;
+    const innerRe = /^(?:[^\s:]+:)?target=(.+)$/i;
+    const samples = [
+      { line: '    Target: LegacyGeneric:target=TERMSRV/192.168.1.10', expected: 'TERMSRV/192.168.1.10' },
+      { line: '    대상: Domain:target=192.168.1.50', expected: '192.168.1.50' },
+      { line: '    Target: WindowsLive:target=virtualapp/didlogical', expected: 'virtualapp/didlogical' },
+      { line: '    Target: 10.0.0.5', expected: '10.0.0.5' }
+    ];
+    for (const s of samples) {
+      const m1 = s.line.match(outerRe);
+      assert.ok(m1);
+      let extracted = m1[1].trim();
+      const m2 = extracted.match(innerRe);
+      if (m2) extracted = m2[1].trim();
+      assert.equal(extracted, s.expected);
+    }
+  });
+});
+
+describe('TS-102: v0.72.11 Tauri/Electron reboot 1190 parity, restore point error & PS fallback, SAM GC unload, and Storage CIM fallbacks', () => {
+  it('TS-102-1: aligns Tauri system-reboot 3s default & 1190 abort/reschedule and emits ::ERROR:: on restore point failure', () => {
+    const defaultReboot = getPowerShellCommandForAction('system-reboot') || '';
+    assert.ok(defaultReboot.includes('shutdown.exe /r /t 3 /f'));
+    assert.ok(defaultReboot.includes('if ($sdCode -eq 1190)'));
+    assert.ok(defaultReboot.includes('shutdown.exe /a'));
+
+    const delayedReboot = getPowerShellCommandForAction('system-reboot', { delaySec: 12 }) || '';
+    assert.ok(delayedReboot.includes('shutdown.exe /r /t 12 /f'));
+
+    const rpScript = getPowerShellCommandForAction('repair-create-custom-restore-point', {
+      description: 'TestSnapshot'
+    }) || '';
+    assert.ok(rpScript.includes('Write-Output ("::ERROR::" + $rpError)'));
+  });
+
+  it('TS-102-2: falls back to repair-reset-system-restore in useSystem, parses JSON output errors, and defers mock restore point cache until Electron success', () => {
+    const hookSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'hooks', 'useSystem.ts'), 'utf8');
+    assert.ok(hookSrc.includes('const resetRes = await systemApi.nativeSysRestore.resetAndEnableProtection(bootDriveRoot);'));
+    assert.ok(hookSrc.includes("await systemApi.executeSystemAction('repair-reset-system-restore', { drive: bootDriveRoot });"));
+    assert.ok(hookSrc.includes('parsedRetryErr || retryRes?.error || nativeRes?.error'));
+
+    const apiSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'systemApi.ts'), 'utf8');
+    const electronBlockStart = apiSrc.indexOf('if (!isTauri() && window.electron && window.electron.executeSystemAction)');
+    const electronBlock = apiSrc.slice(electronBlockStart, electronBlockStart + 900);
+    const execIdx = electronBlock.indexOf('await window.electron.executeSystemAction');
+    const mockAddIdx = electronBlock.indexOf('mockDataStore.addRestorePoint');
+    assert.ok(execIdx > -1 && mockAddIdx > execIdx, 'Expected mockDataStore.addRestorePoint only after Electron executeSystemAction');
+    assert.ok(electronBlock.includes('result && result.success &&'));
+  });
+
+  it('TS-102-3: runs GC before unloading OFFLINE_SAM in accounts-toggle-offline and adds CIM fallbacks for Storage cmdlets', () => {
+    const mainSrc = fs.readFileSync(path.join(ROOT_DIR, 'main.js'), 'utf8');
+    const toggleStart = mainSrc.indexOf("case 'accounts-toggle-offline':");
+    const toggleEnd = mainSrc.indexOf("case 'accounts-toggle':", toggleStart);
+    const toggleSlice = mainSrc.slice(toggleStart, toggleEnd);
+    const gcIdx = toggleSlice.indexOf('[gc]::Collect()');
+    const unloadIdx = toggleSlice.lastIndexOf('reg.exe unload HKLM\\\\OFFLINE_SAM');
+    assert.ok(gcIdx > -1 && unloadIdx > gcIdx);
+
+    const catSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'fixCommandCatalog.ts'), 'utf8');
+    assert.ok(catSrc.includes('Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3"'));
+    assert.ok(catSrc.includes('Get-CimInstance Win32_DiskDrive -ErrorAction Stop'));
+    assert.ok(catSrc.includes('Get-CimInstance Win32_DiskPartition -ErrorAction Stop'));
+
+    const offlineSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'winpeOfflineScanner.ts'), 'utf8');
+    assert.ok(offlineSrc.includes('Get-CimInstance Win32_DiskDrive -ErrorAction SilentlyContinue'));
   });
 });
 

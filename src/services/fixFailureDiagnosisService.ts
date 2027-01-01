@@ -1078,12 +1078,17 @@ export const diagnoseFixFailure = (input: FixFailureDiagnosisInput): FixFailureD
   }
 
   if (input.isAdmin === false || (input.isOfflineTarget && !isFixSupportedOffline(input.fixKey))) {
+    const effectiveAlts =
+      input.isOfflineTarget
+        ? alternatives.filter((a) => isFixSupportedOffline(a.fixKey))
+        : alternatives;
+    const driveLabel = input.targetDrive ? `${input.targetDrive}: ` : '';
     return {
       fixKey: input.fixKey,
       verdict: 'environment_blocked',
       confidence: 'medium',
       commandFaultLikelihood: 'low',
-      alternativeRecommended: false,
+      alternativeRecommended: input.isOfflineTarget ? effectiveAlts.length > 0 : false,
       matchedCode: extractedCode,
       rawEvidenceSnippet,
       headlineKo: '실행 환경 제약(비관리자 권한 또는 오프라인 대상)으로 차단됨',
@@ -1091,23 +1096,27 @@ export const diagnoseFixFailure = (input: FixFailureDiagnosisInput): FixFailureD
       reasonKo:
         input.isAdmin === false
           ? '관리자 권한이 없는 상태에서 시스템 변경 명령을 호출했습니다.'
-          : '현재 오프라인/WinPE 대상에서는 지원되지 않는 실시간 OS 전용 명령입니다.',
+          : `${driveLabel}오프라인/WinPE 대상에서는 지원되지 않는 실시간 OS 전용 명령입니다.`,
       reasonEn:
         input.isAdmin === false
           ? 'A system-modifying command ran without Administrator privileges.'
-          : 'This fix requires a booted Windows OS and cannot modify an offline target.',
+          : `This fix requires a booted Windows OS and cannot modify offline target ${driveLabel || 'volume'}.`,
       evidencePointsKo,
       evidencePointsEn,
       nextActionKo:
         input.isAdmin === false
           ? '앱을 관리자 권한으로 재실행한 뒤 동일 명령을 다시 적용하세요.'
+          : effectiveAlts.length > 0
+          ? '대상 Windows로 부팅하거나 아래 WinPE 오프라인 호환 대안 복구를 실행하세요.'
           : '대상 Windows로 부팅한 뒤 다시 실행하거나 오프라인 지원 복구 도구를 선택하세요.',
       nextActionEn:
         input.isAdmin === false
           ? 'Restart the app as Administrator and retry this fix.'
+          : effectiveAlts.length > 0
+          ? 'Boot into the target Windows OS or run an offline-supported alternative below.'
           : 'Boot into the target Windows installation or pick an offline-supported fix.',
-      alternativeFixKeys: alternatives,
-      recommendedNextFixKey: null,
+      alternativeFixKeys: effectiveAlts,
+      recommendedNextFixKey: input.isOfflineTarget ? effectiveAlts[0]?.fixKey || null : null,
       elevationRecommended: input.isAdmin === false,
       attemptCount
     };

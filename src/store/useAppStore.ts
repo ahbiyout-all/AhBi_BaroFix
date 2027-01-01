@@ -181,6 +181,11 @@ const getInitialUiMode = (): UiMode => {
   return saved === 'expert' ? 'expert' : 'simple';
 };
 
+const getInitialExecutionEngine = (): 'cpp' | 'powershell' => {
+  const saved = safeStorage.getItem('ahbiyout_execution_engine');
+  return saved === 'powershell' ? 'powershell' : 'cpp';
+};
+
 const getInitialTheme = (): ThemeId => {
   const saved = safeStorage.getItem('ahbiyout_theme');
   const validThemes: ThemeId[] = [
@@ -299,7 +304,7 @@ export const useAppStore = create<AppState>((set) => ({
   setEnvFilter: (filterOrFn) => set((state) => ({
     envFilter: typeof filterOrFn === 'function' ? filterOrFn(state.envFilter) : { ...state.envFilter, ...filterOrFn }
   })),
-  executionEngine: 'cpp',
+  executionEngine: getInitialExecutionEngine(),
   setExecutionEngine: (executionEngine) => {
     safeStorage.setItem('ahbiyout_execution_engine', executionEngine);
     set({ executionEngine });

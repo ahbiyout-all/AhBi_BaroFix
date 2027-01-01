@@ -67,6 +67,7 @@ export interface RebootResumeSession {
   completedAt?: string;
   resumedAppliedCount?: number;
   resumedFailedCount?: number;
+  rebootCycleCount?: number;
 }
 
 /**
@@ -227,6 +228,7 @@ export const createRebootResumeSession = (params: {
   shouldVerifyRescan?: boolean;
   autoLaunchEnabled?: boolean;
   autoRebootDelaySec?: number;
+  rebootCycleCount?: number;
 }): RebootResumeSession => ({
   sessionId: `reboot_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
   createdAt: new Date().toISOString(),
@@ -247,6 +249,7 @@ export const createRebootResumeSession = (params: {
   shouldVerifyRescan: Boolean(params.shouldVerifyRescan),
   autoLaunchEnabled: params.autoLaunchEnabled ?? true,
   autoRebootDelaySec: params.autoRebootDelaySec ?? 15,
+  rebootCycleCount: Math.max(1, Math.floor(params.rebootCycleCount ?? 1)),
   status: 'pending_reboot'
 });
 
@@ -301,7 +304,11 @@ export const normalizeRebootResumeSession = (
     resumedAt: raw?.resumedAt,
     completedAt: raw?.completedAt,
     resumedAppliedCount: raw?.resumedAppliedCount,
-    resumedFailedCount: raw?.resumedFailedCount
+    resumedFailedCount: raw?.resumedFailedCount,
+    rebootCycleCount:
+      Number.isFinite(Number(raw?.rebootCycleCount)) && Number(raw?.rebootCycleCount) >= 1
+        ? Math.floor(Number(raw?.rebootCycleCount))
+        : 1
   };
 };
 

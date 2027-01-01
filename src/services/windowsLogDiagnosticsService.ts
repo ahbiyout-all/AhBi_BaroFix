@@ -2127,9 +2127,9 @@ export const buildExtendedLogOfflineCmdParts = (domain: ScanDomainId, safeDrive:
   if (domain === 'integrity_disk') {
     return [
       `echo ==EXT_SRTTRAIL==`,
-      `if exist "${drv}\\Windows\\System32\\LogFiles\\Srt\\SrtTrail.txt" (type "${drv}\\Windows\\System32\\LogFiles\\Srt\\SrtTrail.txt" 2>nul | findstr /i /c:"Root cause found" /c:"Error code =" 2>nul | findstr /v /i /c:"Error code = 0x0" 2>nul | find /c /v "") else (echo 0)`,
+      `if exist "${drv}\\Windows\\System32\\LogFiles\\Srt\\SrtTrail.txt" (type "${drv}\\Windows\\System32\\LogFiles\\Srt\\SrtTrail.txt" 2>nul | findstr /i /c:"Root cause found" /c:"Error code =" 2>nul | findstr /v /i /r "Error.code.=.0x00*\\>" 2>nul | find /c /v "") else (echo 0)`,
       `echo ==EXT_DISMLOG==`,
-      `if exist "${drv}\\Windows\\Logs\\DISM\\dism.log" (findstr /i /c:", Error " /c:"0x800" "${drv}\\Windows\\Logs\\DISM\\dism.log" 2>nul | findstr /v /i /c:"HRESULT=0x0" 2>nul | find /c /v "") else (echo 0)`
+      `if exist "${drv}\\Windows\\Logs\\DISM\\dism.log" (findstr /i /c:", Error " /c:"0x800" "${drv}\\Windows\\Logs\\DISM\\dism.log" 2>nul | findstr /v /i /r "HRESULT=0x00*\\>" 2>nul | find /c /v "") else (echo 0)`
     ];
   }
   if (domain === 'bsod_driver') {
@@ -2141,7 +2141,7 @@ export const buildExtendedLogOfflineCmdParts = (domain: ScanDomainId, safeDrive:
   if (domain === 'network_dns') {
     return [
       `echo ==EXT_NETSETUP==`,
-      `if exist "${drv}\\Windows\\debug\\NetSetup.LOG" (findstr /i /c:"failed" /c:"error" "${drv}\\Windows\\debug\\NetSetup.LOG" 2>nul | findstr /v /i /c:"status: 0x0" /c:"successfully" 2>nul | find /c /v "") else (echo 0)`
+      `if exist "${drv}\\Windows\\debug\\NetSetup.LOG" (findstr /i /c:"failed" /c:"error" "${drv}\\Windows\\debug\\NetSetup.LOG" 2>nul | findstr /v /i /r "status:.0x00*\\> successfully" 2>nul | find /c /v "") else (echo 0)`
     ];
   }
   if (domain === 'update_store') {

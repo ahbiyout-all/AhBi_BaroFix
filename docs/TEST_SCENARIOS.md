@@ -461,3 +461,100 @@
 - **TS-81-2 (역전·스텁 13종 기능 복원)**: `fastStartup`, `pathProtection`, `advancedSharing`, `driverUpdate`, `tcpPing`, `accountPreset`, `logonFix`, `energyRec`, `smartAppControl`, `pingIpScan`, `winPurify`, `uwpPurge`, `appRepair`의 실제 동작 명령 일치 여부를 검증한다.
 - **TS-81-3 (`Sysnative`·서비스/레지스트리 실패 전파·타임아웃·WinPE 배지 정합성)**: `lodctr`/`vssadmin`/`reagentc`/`winmgmt`/`msiexec`의 `Sysnative\` 탐색, 서비스/레지스트리 키 보장·오류 전파, `reRegisterApps`/`appRepair` 10분 타임아웃 및 `HELP_DATA.winpeReady`와 `OFFLINE_SUPPORTED_FIX_KEYS` 일치를 검증한다.
 
+### TS-82. `v0.67.0` 장기 복구 타임아웃 연장·지식베이스 수집 이력·일괄 복구 순서 고정 및 모듈 분할
+- **TS-82-1 (SFC 2시간 / DISM 3시간 / 마스터 복구 4시간 타임아웃)**: `LONG_RUNNING_PS_TIMEOUT_MS`, `DISM_PS_TIMEOUT_MS`, `MASTER_REPAIR_PS_TIMEOUT_MS` 상향 및 `getPowerShellTimeoutMs` 라우팅을 검증한다(`APPX_REPAIR_PS_TIMEOUT_MS` 10분 유지).
+- **TS-82-2 (Windows Fix Wizard 매 실행 수집 이력 저장 및 UI 조회 모달)**: `loadWizardSyncHistory`/`appendWizardSyncHistory`/`clearWizardSyncHistory`(50건 상한), `useKnowledgeStore`의 강제 실행·실패/성공 이력 적재, `App.tsx`의 전 출처(`[지식베이스·...]`) 로깅, `FixCatalogPanel` 및 `WizardSyncHistoryModal` 연동을 검증한다.
+- **TS-82-3 (일괄 복구 순서 고정 및 핵심 모듈 분할)**: `orderBatchIssuesForRemediation`이 일반 → 재부팅 일반 → 잠금 해제 → `DISM` → `SFC` → `masterRepair` 순(동일 티어 내 심각도 우선)으로 정렬하는지, `shouldCheckpointBeforeServicing` 동작 및 `systemApiMockHelpers.ts`·`scanHistoryStorage.ts`·`batchRemediationOrder.ts` 분리를 검증한다.
+
+### TS-83. `v0.67.1` 기능 점검 결함 수정 (프로세스 정리, Tauri 안전성, 증분 폴링, 수집 로그 정합성)
+- **TS-83-1 (Electron PowerShell 프로세스·임시 파일 정리)**: `main.js`의 `activeSyncPsJobs` 추적, `will-quit` 시 `taskkill /T /F` 정리, `windowsHide: true`, `spawnErr` 임시 파일 삭제를 검증한다.
+- **TS-83-2 (Tauri 리스너 예외 방어 및 증분 바이트 폴링)**: `systemApi.ts`의 Tauri `listen` `try/catch` 및 `finishOnce` 호출, `longTaskProgressService.ts`의 `Read-IncrementalChunk`·`$fs.Seek`·`BytePos`/`IsUtf16` 오프셋 관리를 검증한다.
+- **TS-83-3 (지식베이스 로그 중복/스팸 억제 및 기본 모드 이력 버튼)**: `App.tsx`의 `deferred` 오류 로그 억제와 초기 오프라인 중복 로그 차단, `FixCatalogPanel.tsx`의 `'manual'` 출처 전달 및 전문가 모드 외부 `wizard-sync-history-inline-btn` 배치를 검증한다.
+
+### TS-84. `v0.68.0` 지식베이스 활용도 고도화 · 장기 작업 절전 방지/자동 재검사 · 스캐너 분할 · 고객 안내 요약
+- **TS-84-1 (수집 이력 필터·CSV/JSON 내보내기·연동 통계)**: `filterWizardSyncHistory`, `exportWizardSyncHistoryCsv`(수식 주입 방어 포함), `exportWizardSyncHistoryJson`, `getWizardKnowledgeStats`, `matchWizardIssuesForFixKey`와 `WizardSyncHistoryModal`/`FixCatalogPanel` UI 연동을 검증한다.
+- **TS-84-2 (장기 복구 절전 방지 및 완료 후 자동 재검사)**: `powerSaveBlocker` IPC·`preload.js`·`systemApi.setPowerSaveBlocker`·`useLongTaskRunner` 해제 보장 및 `AUTO_RESCAN_AFTER_LONG_TASK_KEY` 영속화, `LongTaskProgressCard` 배지·토글·재검사 버튼을 검증한다.
+- **TS-84-3 (`windowsAutoScanner.ts` 모듈 분할)**: `windowsScannerUtils.ts` 및 `winpeOfflineScanner.ts` 분리 존재와 `windowsAutoScanner.ts < 6500`줄 유지 및 재연결 임포트를 검증한다.
+- **TS-84-4 (수리 전후 고객 안내 요약 및 추천 프리셋)**: `buildCustomerRepairSummary`의 점수 변화·안내 문구 생성과 `DiagnosticResultsSummaryView` 복사 버튼, `DeliveryReportTab` 프리셋 4종 연동을 검증한다.
+
+### TS-85. `v0.68.1` 기능 점검 결함 수정 (절전 방지 레이스·Tauri 네이티브 지원·필터 복사 정합성·남은 항목 정확도·연동 카운트 일치)
+- **TS-85-1 (절전 방지 순차 가드 및 Tauri 네이티브 명령)**: `systemApi.setPowerSaveBlocker`의 `__ahbiPowerSaveSeq` 가드, `useLongTaskRunner`의 지연 활성화 즉시 해제, `src-tauri/src/lib.rs`의 `SetThreadExecutionState` 명령 및 `RunEvent::Exit` 정리를 검증한다.
+- **TS-85-2 (필터 복사 건수·폴백·타이머 정리 및 `safeStorage` 통일)**: `WizardSyncHistoryModal`의 `filteredSuccessCount`/`filteredErrorCount`·`copyTimerRef`·`복사 실패` 표시·폴백과 `longTaskProgressService`의 `safeStorage` 전환을 검증한다.
+- **TS-85-3 (`remainingCountOverride`·연동 개수 일치·검색 연관 가이드 연결)**: `buildCustomerRepairSummary`의 무시/제외 항목 미포함 처리, `FixCatalogPanel`의 `linkedVisibleEntries.length` 및 `matchWizardIssuesForFixKey` UI 연결을 검증한다.
+
+### TS-86. `v0.68.2` 기능 점검 결함 수정 (Tauri 종료 정리·인쇄 Iframe 안전 정리·수신함 피드백·모달/필터 초기화)
+- **TS-86-1 (Tauri 종료 시 장기 PowerShell 프로세스 정리)**: `src-tauri/src/lib.rs`의 `tauri::RunEvent::Exit`에서 `active_long_ps_pids()`를 비우고 `taskkill /PID ... /T /F`(`CREATE_NO_WINDOW`) 후 `set_power_save_blocker(false)`를 호출하는지 검증한다.
+- **TS-86-2 (인쇄 Iframe `afterprint` 정리·중복 제거·오류 안내)**: `printHtmlViaHiddenIframe`의 `afterprint`(`once: true`) 및 60초 안전 타임아웃, `DeliveryReportTab.handlePrintCertificate` 공용 함수 재사용, `ServerInboxTab` 미리보기 모달의 인쇄 성공/실패 안내를 검증한다.
+- **TS-86-3 (모달 복사 상태 및 펼치기 필터 초기화)**: `WizardSyncHistoryModal`이 닫힐 때 `copyState`·타이머를 초기화하고, `FixCatalogPanel`/`ExtraTab`이 필터 조건 변경 시 `showAllWizardResults`를 자동 초기화하는지 검증한다.
+
+### TS-87. `v0.69.0` 자동 수리·재부팅 후 동일 오류 재발 처리 고도화 (캐시 오진 차단·재발 횟수 영속화·루프 방지·미시도 대안 에스컬레이션)
+- **TS-87-1 (재부팅 완료 후 `reboot_pending_cached` 숨김 차단)**: `lastRebootResumedAt > capturedAt`이거나 `postRebootRecurrences`에 등록된 항목은 재부팅 후 동일 오류 재검출 시 기준선 캐시로 숨기지 않는지 검증한다.
+- **TS-87-2 (재발 횟수·시도 명령 영속화 및 해소 시 자동 정리)**: `buildVerificationAudit`의 `persistedAfterReboot`/`recurrenceCount`/`triedFixKeys`, `applyPostRebootAuditToBaseline`의 스테일 캐시 무효화·누적·해소 정리, `pickNextUntriedAlternativeFixKey`의 미시도 대안 선택을 검증한다.
+- **TS-87-3 (무한 재부팅 루프 방지 및 대안 실행 버튼 연동)**: `filterAutoSelectableIssuesAfterReboot`가 재발 항목(동일 ID 또는 domain+fixKey)을 자동 일괄 선택에서 제외하는지, `AutoDiagnosticsPanel.tsx < 3150`줄 유지·`onApplyAlternative` 연결·`DiagnosticVerificationSummary` 재발 배지 및 대안 소진 안내를 검증한다.
+
+### TS-88. `v0.70.0` 재부팅 후 동일 오류 재검출 시 무한 루프 차단 및 고급 진단 분석 모드 자동 전환
+- **TS-88-1 (`evaluatePostRebootEscalation` 고급 분석 전환 계획)**: 재발 항목 감지 시 전문가 모드(`expert`)·정밀 스캔(`deep`)·상세 근거 탭(`details`)·이상 항목 필터·BSOD 분석기(`bsod_driver` 재발 시) 전환 플래그를 검증한다.
+- **TS-88-2 (`partitionBatchIssuesForLoopGuard` 반복 복구 차단)**: 이전 재부팅에서 실패한 동일 `recommendedFixKey`만 차단하고 미시도 대안(`dism` 등)과 무관한 신규 항목(`flushDNS`)은 통과시키는지 검증한다.
+- **TS-88-3 (신규 스캔·일괄 실행 가드 및 UI 연동)**: `AutoDiagnosticsPanel.tsx < 3150`줄 유지, `handleStartScan`·`executeBatchAndVerify` 양쪽 루프 가드, `DiagnosticVerificationSummary`의 고급 진단 분석 모드 배지·바로가기 버튼을 검증한다.
+
+### TS-89. `v0.71.0` 재부팅 루프 차단 해제 UI·누적 이력 패널·고객/엔지니어 재발 리포트 복사 및 핵심 UI 모듈 분할
+- **TS-89-1 (`listPostRebootRecurrences`·개별/전체 차단 해제)**: 누적 재발 목록의 최신순 정렬, `removePostRebootRecurrenceFromBaseline`의 대상 `issueId` 및 스테일 `issueStateCache` 정밀 삭제와 루프 가드 재허용, `clearAllPostRebootRecurrencesFromBaseline` 일괄 해제를 검증한다.
+- **TS-89-2 (`buildPostRebootRecurrenceReportText` 고객용·엔지니어용 요약 생성)**: 고객용(쉬운 원인 요약·시도한 복구 조치·재부팅 주의 안내) 및 엔지니어용(`issueId`·도메인·타임스탬프·시도 `fixKey` 목록·진단 판정·미시도 대안 `fixKey`·상세 근거) 텍스트 생성을 검증한다.
+- **TS-89-3 (`ExtraTab.tsx`·`AutoDiagnosticsPanel.tsx` 분할 및 UI 연동)**: `ExtraTab.tsx < 900`줄(`ExtraFeatureTabsBar`·`PostRebootResumeBanner` 추출) 및 `AutoDiagnosticsPanel.tsx < 2950`줄(`useOfflineHiveOperations`·`useDiagnosticReportActions`·`PostRebootRecurrencePanel` 추출), 개별/전체 차단 해제 버튼 및 고객·엔지니어 요약 복사 버튼 연동을 검증한다.
+
+### TS-90. `v0.71.1` 기능 점검 결함 수정 (하이브 드라이브 피드백 초기화·차단 해제 배지 전환·대안 복구 이력 추적)
+- **TS-90-1 (`appendTriedFixKeyToRecurrence` 순수 헬퍼 검증)**: 기존 재발 항목의 `triedFixKeys`에 신규 대안 `fixKey`를 중복 없이 누적하고 재발 횟수/시각을 보존하며, `pickNextUntriedAlternativeFixKey`가 다음 미시도 대안 또는 전체 소진(`null`)으로 진행되는지 검증한다.
+- **TS-90-2 (드라이브 변경 시 피드백 초기화·해제 배지 전환·`issueId` 보존 연동)**: `OfflineHiveAuditDrawer.onSelectDrive`의 `clearHiveBackupFeedback()` 호출, `DiagnosticVerificationSummary`의 `isStillLockedInBaseline`·`verify-item-unlocked-badge-*`·`liveTriedKeys` 병합, `AutoDiagnosticsPanel.handleApplyAlternativeForRecurrence`의 시도 이력 영속화 및 재부팅 세션 `beforeIssues` `issueId` 보존을 검증한다.
+
+### TS-91. `v0.72.0` 자동 스캔 속도·정확도 향상, 원클릭 카탈로그 검색·추천·안전 프리셋 및 장기/오프라인 예외 복구 안내
+- **TS-91-1 (도메인 LPT 병렬 스케줄링·타임아웃 가드·교차 오탐 억제·핵심 오류 보호)**: `orderScanDomainsForThroughput` 무거운 도메인 선행 배치, `computeScanWorkerConcurrency`(온라인 3 / 오프라인 WinPE 2 / 프리뷰 4), `DOMAIN_SCAN_TIMEOUT_MS`(`45s`/`120s`) 및 `createDomainTimeoutResult`, `deduplicateScanIssues` 최고 심각도 보존, `applyCrossDomainFalsePositiveGuards` Live 교차 검증 억제(`corroboration_guard` 및 근거 동반 시 유지), `isProtectedCriticalIssueId` 확장 보호(카탈로그 50종 불변)를 검증한다.
+- **TS-91-2 (카탈로그 다중 토큰 검색·안전 프리셋·상황별 추천)**: `CATALOG_SAFETY_PRESETS`(5종)·`matchesCatalogSafetyPreset`·`getCatalogPresetCounts`, `scoreCatalogEntryMatch`/`filterAndRankCatalogEntries` 다중 토큰 AND·한/영 동의어 부스팅, `getRecommendedCatalogFixes` 오프라인 필터링·최근 스캔·실패 대안 우선 추천 및 `FixCatalogPanel`/`ExtraTab`(`< 900`줄) 연동을 검증한다.
+- **TS-91-3 (장기 작업 무응답 감지·오프라인 안전 예외 복구 가이드)**: `analyzeLongTaskFailure` 8개 실패 분류(`offline_target_missing`, `offline_source_missing` 오프라인 전용 대안 필터, `sfc_unrepaired_run_dism`, `pending_reboot_lock`, `timeout`, `cancelled_midway`), `diagnoseFixFailure` 오프라인 호환 `recommendedNextFixKey`, `LongTaskProgressCard`/`useLongTaskRunner` UI 연동을 검증한다.
+
+### TS-92. `v0.72.1` 기능 점검 결함 수정 (오탐 억제 후 영역 점수 동기화·타임아웃 예외 가드·UI/메모이제이션 보강)
+- **TS-92-1 (`buildFullScanReport` `domainSummaries`·점수 동기화)**: 교차 검증 오탐 필터로 제외된 이슈(`drv_ntbtlog_not_loaded`, `net_netsetup_log_errors`, `sec_defender_stale`, `perf_dx_bloat`, `perf_prefetch_bloat`)가 `domainSummaries`의 `issues`/`checks`/`healthyCount`/`healthPercent`와 `overallHealthScore`까지 일관되게 정정되는지 검증한다.
+- **TS-92-2 (타임아웃 Promise 가드·재스캔 선택 정합성·카탈로그/장기카드 UI 보강)**: `runWindowsAutoScan` 타임아웃 후 `scanPromise.catch` 방어, `handleRescanSingleDomain` 동기화 이슈 기준 선택, `ExtraTab` `isBusy` 전달 및 `allHelpEntries` 메모이제이션, `FixCatalogPanel` 추천 완료 배지·빈 검색어 메시지, `LongTaskProgressCard` 중복 실행 방지 `disabled`를 검증한다.
+
+### TS-93. `v0.72.2` 전체 기능 점검 결함 수정 (외부 팝업 권한 차단·멀티부팅 ETA·클립보드 폴백·CMD 로그 정규식 보강)
+- **TS-93-1 (Electron 외부 팝업 `preload.js` 상속 차단)**: `main.js` `setWindowOpenHandler`가 로컬 앱(`file:` 및 개발 모드 `localhost`/`127.0.0.1`) 창에만 `preload.js`를 허용하고, 외부 `http:`/`https:`/`mailto:` URL은 `shell.openExternal`로 위임하며 `{ action: 'deny' }`를 반환하는지 검증한다.
+- **TS-93-2 (`targetDrive` 컨텍스트·`executionEngine` 복원·재발 건수 연동·공용 클립보드 폴백·CMD `findstr` 경계 보강)**: `DiagnosticScopeConfigSection`의 `getRuntimeScanContext(targetDrive)` 전달, `useAppStore`의 `ahbiyout_execution_engine` 초기 복원, `AutoDiagnosticsPanel`(`< 2950`줄) → `DiagnosticResultsSummaryView` `recurringCount` 전달, `copyTextWithFallback` 공통 적용, WinPE CMD `findstr`의 0x0 경계 정규식(`0x00*\>`) 수정을 검증한다.
+
+### TS-94. `v0.72.3` 심층 기능 점검 결함 수정 (Win10 오판 수정·PowerShell 문법/WinPE SAM 해제·실시간 Defender 정책·서비스 검증·bootDrive 동적 연동)
+- **TS-94-1 (`systemBootstrapper` Win10 오판 제거)**: `displayVersion`(`21H`/`22H`) 기반의 Windows 10 → 11 강제 치환을 제거하고 빌드 번호(`>= 22000`) 기반 판별만 유지하는지 검증한다.
+- **TS-94-2 (`powerShellCommands` 문법 및 WinPE 오프라인 SAM 잠금 해제 수정)**: `Set-ItemProperty -PropertyType` 오기(`-Type DWord`로 수정), `update-os-install-date`의 `-Value ([int]$unix)` 괄호 보정, `accounts-offline-modify`의 성공 여부 실측(`$LASTEXITCODE`) 및 `reg.exe query` 기반 RID 파싱·GC 언로드를 검증한다.
+- **TS-94-3 (실시간 Defender 정책 제거·서비스명 검증 강화·`bootDrive` 연동)**: `fixDefender` 실시간 모드의 `DisableRealtimeMonitoring` 정책 삭제, `sanitizeServiceName`의 선행 `-`/`.` 차단, `useSystem.createRestorePoint`의 `bootDrive` 동적 전달을 검증한다.
+
+### TS-95. `v0.72.4` 한국어 Windows 호환성 및 런타임 점검 결함 수정 (`bcdedit`/`netsh`/`cmdkey`, CIM 작업 그룹, 방화벽 리소스 ID, BIOS `bcdboot`, 타이머 정리)
+- **TS-95-1 (한글·영문 `bcdedit` 파싱·BIOS `bcdboot /s` 대상 지정·BCD 백업 경로 정리)**: `winpeBootRecoveryService`의 `identifier|식별자`·`No|아니요`·`Yes|예` 정규식, `buildEfiBcdRebuildScript` BIOS/MBR 분기의 `/s "$($drv):"` 지정 및 `Backups\Boot` 기본 백업 경로, `windowsAutoScanner`·`winpeOfflineScanner`의 한글 `bcdedit` 플래그 감지를 검증한다.
+- **TS-95-2 (공유·네트워크·Wi-Fi PowerShell 명령 보정 및 `Footer` 타이머 정리)**: `repair-check-wifi` 한글 프로필 매칭(`모든 사용자 프로필`), `sharing-change-workgroup`의 `Invoke-CimMethod` 교체, `autodisconnect` `([int]-1) -Type DWord`, `cmdkey` 한글/영문(`Target|대상`) 파싱, `netsh advfirewall` 로캘 독립 `@FirewallAPI.dll` 리소스 ID(`-28502`, `-32752`), `Footer` 카운트다운 인터벌 언마운트 해제를 검증한다.
+
+### TS-96. `v0.72.5` 전원 GUID·시작 프로그램 경로·배터리 진단·업데이트 일시중지 키 점검 결함 수정
+- **TS-96-1 (잘못된 `powercfg` GUID·별칭 제거 및 AC 현재 설정 줄 매칭 보강)**: `powerShellCommands`, `fixCommandCatalog`, `windowsAutoScanner`, `main.js`에서 오기재된 USB·PCIe·하이브리드 절전 GUID와 `SLEEPIDLE` 별칭을 공식 GUID로 교체하고, `powercfg /q` 조회가 `Current AC Power Setting Index` / `현재 AC 전원 설정 인덱스` 줄만 정확히 매칭하는지 검증한다.
+- **TS-96-2 (`StartupApproved` 경로·오프라인 SAM GC 언로드·예약 작업명·실측 배터리 진단·업데이트 종료 키 보정)**: `get-startup-apps`/`startup-control`의 `CurrentVersion\Explorer\StartupApproved\Run(32)` 경로 유지, `accounts-offline-repair`의 `[gc]::Collect()` 선행 언로드, `AhBiYoutDailyShutdown` 이름 통일, `Win32_Battery` 실측 조회, `main.js` `PauseFeatureUpdatesEndTime`/`PauseQualityUpdatesEndTime` 교체를 검증한다.
+
+### TS-97. `v0.72.6` 오프라인 SAM RID 정규식 및 `main.js` 공유·계정·전원·설치일 핸들러 점검 결함 수정
+- **TS-97-1 (`accounts-offline-modify` RID 정규식 이스케이프 보정)**: JS 템플릿 문자열 내 단일 역슬래시로 깨졌던 `^\s+\S.*?\s+0x([0-9a-fA-F]+)\s*$` 정규식을 이중 이스케이프 + `\r?$`로 수정하고 실제 `reg.exe query` 출력 샘플(`0x3ea`)이 매칭되는지 검증한다.
+- **TS-97-2 (`main.js` 중복 핸들러 정합성 및 논리 오류 수정)**: `gaming-mode-restore-power`의 `powercfg /setactive SCHEME_CURRENT` 추가, `accounts-msa-clean` `/v LimitBlankPasswordUse`, `accounts-offline-repair` GC 선행 언로드, 한국어 `cmdkey`·`@FirewallAPI.dll,-28502`, `Invoke-CimMethod` 작업 그룹 변경, `sharing-virtual-adapter-fix` 물리 어댑터 우선순위 조건 반전 수정, `passwordSharing` 레지스트리 극성(`newState ? 0 : 1`) 통일, `update-os-install-date` `([int]$unix)` 보정을 검증한다.
+
+### TS-98. `v0.72.7` Win11 24H2 디스크 조회 CIM 폴백·한글 `diskpart`·한글 BitLocker 감지 수정
+- **TS-98-1 (`main.js` `get-native-disk-info` 보강)**: `wmic` 제거 환경(Windows 11 24H2+)을 위한 `Get-CimInstance` 폴백, 쓰기 가능한 `getTempPath()` 기반 임시 스크립트 경로, 한글·영문 `diskpart`(`디스크 ###`·`볼륨 ###`·`파티션`·`이동식`) 파싱을 검증한다.
+- **TS-98-2 (한글·영문 `manage-bde` BitLocker 상태 파싱)**: `windowsAutoScanner` 및 `winpeOfflineScanner`가 영문과 한글(`잠금 상태: 잠김`, `변환 상태`, `보호 상태: 보호 켜짐`, `완전히 암호 해독됨`) 출력을 모두 정확히 인식하는지 검증한다.
+
+### TS-99. `v0.72.8` Tauri 취소 경합·파일 저장 경로 매핑·`HKCR:`/`HKU:` 제거·한국어 CLI 파싱 수정
+- **TS-99-1 (Tauri 백엔드 및 업데이트 핸드오프 안정화)**: `run_long_ps_start` 직후 PID 등록 전에 취소된 작업을 즉시 종료(`cancelled_early`)하고, `systemApi.saveFile`이 Tauri `output`을 `path`로 매핑하며, `downloadAndInstallUpdate`가 `$rawParentPid` null 시 `0`으로 방어하는지 검증한다.
+- **TS-99-2 (기본 미마운트 드라이브 제거·오프라인 언로드·한글 CLI 파싱)**: `takeOwnership`/`removeTakeOwnership`의 `HKLM:\SOFTWARE\Classes\...` 교체, `main.js` `accounts-msa-clean`의 `Registry::HKEY_USERS\...` 교체 및 `accounts-msa-clean`/`accounts-fix-logon` 언로드 전 GC 수행, `resetNetwork`·`pingIpScan`·`w32tm`·`netsh winhttp`·`winmgmt`·`reagentc` 한글 출력 매칭, `pauseUpdate` 종료 시각 키 추가, 오프라인 `fixWinRE` 실패 보고 보강을 검증한다.
+
+### TS-100. `v0.72.9` MDM 등록 감지·하이브 언로드 검증·WinPE CMD DISM 종료 코드·BCD 백업/GPT 가드·Tauri 디스크 조회 수정
+- **TS-100-1 (`offlineHiveDiagnostics` MDM 감지 및 `unloadVerified` 직렬화 시점 수정)**: `HKLM:\` 누락·`PSPath` 전달 오류로 동작하지 않던 `Enrollments` 조회를 `.NET RegistryKey.OpenSubKey` 순회로 복구하고, `$reportObj` JSON 직렬화를 `finally` 언로드 검증 이후로 이동해 언로드 실패가 정확히 반환되는지 검증한다.
+- **TS-100-2 (WinPE CMD `DISM_EXIT` 지연 확장 버그·`bcdedit` 인자 순서·GPT `bootsect` 보호·Tauri `getNativeDiskInfo`)**: 괄호 블록 내 `%ERRORLEVEL%` 대신 `&& echo DISM_EXIT=0 || echo DISM_EXIT=FAIL` 사용, `bcdedit /store ... /export ...` 정규 순서 및 백업 실존 검증, GPT 디스크 `ALL` 모드 `bootsect /mbr` 생략, Tauri `getNativeDiskInfo()`의 실측 PowerShell/CIM 디스크 조회를 검증한다.
+
+### TS-101. `v0.72.10` PowerShell 따옴표 이스케이프·NIC 전원 복원 토글·`cmdkey` 대상 파싱·NTFS 공유 배열 처리 수정
+- **TS-101-1 (`useSystem` 로그·오프라인 레지스트리 백업 PowerShell 따옴표 수정)**: `escapePsString()` 이스케이프 결과를 작은따옴표 `'...'` 대신 큰따옴표 `"..."`로 감싸 `$`·`` ` ``·`"`·`'` 문자가 포함된 사용자 경로에서도 구문 오류나 리터럴 백틱 오동작 없이 처리되는지 검증한다.
+- **TS-101-2 (`main.js` `set-nic-power-optimize` OFF 복원 및 `powerShellCommands` `sharing-fix-ntfs` 배열 지원)**: `isOn === false`일 때 `Enable-NetAdapterPowerManagement`로 복원되도록 분기하고, `sharing-fix-ntfs`가 문자열 배열 `safePaths`와 `WRITE`/`READ` 권한 모드를 정상 처리하는지 검증한다.
+- **TS-101-3 (`cmdkey /list` 자격 증명 대상 접두사 제거)**: 영어(`Target: LegacyGeneric:target=...`)와 한국어(`대상: Domain:target=...`) 출력에서 `<유형>:target=` 접두사를 제거해 `cmdkey /delete`에 순수 대상 이름만 전달하는지 검증한다.
+
+### TS-102. `v0.72.11` Tauri/Electron 재부팅 1190 패리티·복원 지점 폴백/오류 전파·오프라인 SAM GC 언로드·Storage CIM 폴백 수정
+- **TS-102-1 (`powerShellCommands` `system-reboot` `1190` 패리티 및 복원 지점 `::ERROR::` 전파)**: Tauri `system-reboot`이 기본 3초 지연과 종료 코드 `1190` 시 `shutdown.exe /a` 재예약을 수행하고, `repair-create-custom-restore-point` 실패 시 `::ERROR::` 태그를 함께 출력하는지 검증한다.
+- **TS-102-2 (`useSystem` 복원 지점 PowerShell 리셋 폴백 및 `systemApi` 성공 후 캐시 적재)**: `nativeSysRestore.resetAndEnableProtection` 실패 시 `repair-reset-system-restore` 폴백 호출, JSON 오류 파싱, 그리고 Electron 라이브 모드에서 `executeSystemAction` 성공 확인 후에만 `mockDataStore.addRestorePoint`를 기록하는지 검증한다.
+- **TS-102-3 (`accounts-toggle-offline` GC 언로드 및 Storage `Get-CimInstance` 폴백)**: `main.js` `accounts-toggle-offline`이 `reg.exe unload` 전 `[gc]::Collect()`/`WaitForPendingFinalizers()`를 수행하며, `captureWim`/`applyWim`/`formatPartition` 및 `winpeOfflineScanner` SMART 검사가 `Win32_*` CIM 폴백을 갖추는지 검증한다.
+

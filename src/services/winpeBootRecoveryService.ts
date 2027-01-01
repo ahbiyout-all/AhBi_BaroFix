@@ -513,9 +513,9 @@ try {
 
   if ($bcdPresent -and $bcdPath) {
     $bcdOut = (& bcdedit.exe /store "$bcdPath" /enum ALL 2>&1) -join "\`n"
-    $bootEntries = ([regex]::Matches($bcdOut, '(?im)^identifier\\s+')).Count
-    if ($bcdOut -match '(?im)recoveryenabled\\s+No') { $recoveryEnabled = $false }
-    if ($bcdOut -match '(?im)testsigning\\s+Yes') { $testSigning = $true }
+    $bootEntries = ([regex]::Matches($bcdOut, '(?im)^(?:identifier|식별자)\\s+')).Count
+    if ($bcdOut -match '(?im)recoveryenabled\\s+(?:No|아니요)') { $recoveryEnabled = $false }
+    if ($bcdOut -match '(?im)testsigning\\s+(?:Yes|예)') { $testSigning = $true }
   }
 } finally {
   if ($tempMountedPath -and $espPartObj) {
@@ -547,7 +547,7 @@ export const buildEfiBcdRebuildScript = (
   const drv = sanitizeDriveLetter(targetDrive);
   const mode = sanitizeBootFirmwareMode(firmwareMode);
   const cleanBackupDir = escapePsString(
-    String(backupDir || PathManager.getConfig().logs || 'C:\\AhBiYout_Helper\\Backups\\Boot').replace(/[<>|"?*\r\n]/g, '')
+    String(backupDir || `${PathManager.getConfig().backups}\\Boot` || 'C:\\AhBiYout_Helper\\Backups\\Boot').replace(/[<>|"?*\r\n]/g, '')
   );
 
   return `
@@ -596,6 +596,14 @@ try {
     }
   }
 
+  $targetDiskStyle = ""
+  if ($targetPartObj) {
+    try {
+      $td = Get-Disk -Number $targetPartObj.DiskNumber -ErrorAction SilentlyContinue
+      if ($td -and $td.PartitionStyle) { $targetDiskStyle = [string]$td.PartitionStyle }
+    } catch {}
+  }
+
   $existingBcd = if ($espLetter -and (Test-Path "$($espLetter):\\EFI\\Microsoft\\Boot\\BCD")) {
     "$($espLetter):\\EFI\\Microsoft\\Boot\\BCD"
   } elseif (Test-Path "$($drv):\\Boot\\BCD") {
@@ -605,8 +613,13 @@ try {
   }
   if ($existingBcd) {
     $backupPath = Join-Path $bakRoot "BCD_Backup_$stamp.bak"
-    & bcdedit.exe /export "$backupPath" /store "$existingBcd" 2>&1 | Out-Null
-    $logs += "BCD backed up to $backupPath"
+    & bcdedit.exe /store "$existingBcd" /export "$backupPath" 2>&1 | Out-Null
+    if ($LASTEXITCODE -eq 0 -and (Test-Path $backupPath)) {
+      $logs += "BCD backed up to $backupPath"
+    } else {
+      $logs += "BCD backup failed (exit=$LASTEXITCODE)"
+      $backupPath = ""
+    }
   }
 
   $bcdExit = 1
@@ -626,16 +639,18 @@ try {
       & bcdedit.exe /store "$($espLetter):\\EFI\\Microsoft\\Boot\\BCD" /set "{default}" recoveryenabled Yes 2>&1 | Out-Null
     }
   } else {
-    $bcdOut = (& bcdboot.exe "$winPath" /f $mode 2>&1) -join " "
+    $bcdOut = (& bcdboot.exe "$winPath" /s "$($drv):" /f $mode 2>&1) -join " "
     $bcdExit = $LASTEXITCODE
     $logs += "bcdboot($mode): $bcdOut (exit=$bcdExit)"
   }
 
   $bsExit = 0
-  if ($mode -eq "BIOS" -or $mode -eq "ALL") {
+  if ($mode -eq "BIOS" -or ($mode -eq "ALL" -and $targetDiskStyle -ne "GPT")) {
     $bsOut = (& bootsect.exe /nt60 "$($drv):" /mbr 2>&1) -join " "
     $bsExit = $LASTEXITCODE
     $logs += "bootsect: $bsOut (exit=$bsExit)"
+  } elseif ($mode -eq "ALL" -and $targetDiskStyle -eq "GPT") {
+    $logs += "bootsect skipped (GPT disk)"
   }
 
   $ok = if ($mode -eq "BIOS") { ($bcdExit -eq 0 -and $bsExit -eq 0) } else { ($bcdExit -eq 0) }
@@ -888,7 +903,7 @@ export const rebuildEfiAndBcd = async (
   const drv = sanitizeDriveLetter(targetDrive);
   const mode = sanitizeBootFirmwareMode(firmwareMode);
   if (!isLiveWindowsRuntime()) {
-    const simulatedBackup = `${PathManager.getConfig().logs}\\BCD_Backup_preview.bak`;
+    const simulatedBackup = `${PathManager.getConfig().backups}\\Boot\\BCD_Backup_preview.bak`;
     return {
       success: true,
       firmwareMode: mode,

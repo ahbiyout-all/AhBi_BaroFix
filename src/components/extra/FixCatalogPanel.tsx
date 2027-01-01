@@ -1,10 +1,21 @@
 import React from 'react';
-import { Columns2, Columns3, RefreshCw, BookOpen, Play } from 'lucide-react';
+import { Columns2, Columns3, RefreshCw, BookOpen, Play, History, ShieldCheck, Sparkles } from 'lucide-react';
 import { SYSTEM_ICONS } from '@/constants';
 import ActionCard from '@/components/ActionCard';
 import { FIX_COMMAND_CATALOG } from '@/services/fixCommandCatalog';
-import type { WizardIssueRecord } from '@/services/wizardKnowledgeService';
+import {
+  CATALOG_SAFETY_PRESETS,
+  getRecommendedCatalogFixes,
+  type CatalogSafetyPresetId
+} from '@/services/fixCatalogIntelligence';
+import type { FullScanReport } from '@/services/windowsAutoScanner';
+import {
+  matchWizardIssuesForFixKey,
+  type WizardIssueRecord,
+  type WizardSyncHistoryEntry
+} from '@/services/wizardKnowledgeService';
 import type { FixExecutionStatus } from '@/types';
+import { WizardSyncHistoryModal } from './WizardSyncHistoryModal';
 
 export type CatalogSourceFilter = 'all' | 'builtin' | 'wizard';
 
@@ -153,6 +164,7 @@ interface FixCatalogPanelProps {
   totalVisibleCatalogCount: number;
   showAllWizardResults: boolean;
   onToggleShowAllWizardResults: () => void;
+  onResetShowAllWizardResults?: () => void;
   knowledgeStatus: string;
   knowledgeSourceMode: string;
   knowledgeLastSyncedAt: string | null;
@@ -160,6 +172,8 @@ interface FixCatalogPanelProps {
   deferredReason: string | null;
   nextRetryAt: string | null;
   lastSyncDelta: { added: number; mirrorUsed?: string } | null;
+  syncHistory?: WizardSyncHistoryEntry[];
+  onClearSyncHistory?: () => void;
   onSyncKnowledge: (force: boolean, reason?: 'manual') => void;
   favoriteFixIds: string[];
   onToggleFavorite: (key: string) => void;
@@ -167,6 +181,12 @@ interface FixCatalogPanelProps {
   onExecuteFix: (key: string) => Promise<boolean>;
   onShowHelp?: (key: string, overrideTitle?: string, overrideDesc?: string) => void;
   onOpenWizardGuide: (issue: WizardIssueRecord) => void;
+  safetyPreset?: CatalogSafetyPresetId;
+  onSelectSafetyPreset?: (preset: CatalogSafetyPresetId) => void;
+  presetCounts?: Record<CatalogSafetyPresetId, number>;
+  latestScanReport?: FullScanReport | null;
+  isOfflineTarget?: boolean;
+  isWinPE?: boolean;
 }
 
 export const FixCatalogPanel: React.FC<FixCatalogPanelProps> = ({
@@ -200,6 +220,7 @@ export const FixCatalogPanel: React.FC<FixCatalogPanelProps> = ({
   totalVisibleCatalogCount,
   showAllWizardResults,
   onToggleShowAllWizardResults,
+  onResetShowAllWizardResults,
   knowledgeStatus,
   knowledgeSourceMode,
   knowledgeLastSyncedAt,
@@ -207,14 +228,76 @@ export const FixCatalogPanel: React.FC<FixCatalogPanelProps> = ({
   deferredReason,
   nextRetryAt,
   lastSyncDelta,
+  syncHistory = [],
+  onClearSyncHistory,
   onSyncKnowledge,
   favoriteFixIds,
   onToggleFavorite,
   fixStatusMap,
   onExecuteFix,
   onShowHelp,
-  onOpenWizardGuide
+  onOpenWizardGuide,
+  safetyPreset = 'all',
+  onSelectSafetyPreset,
+  presetCounts,
+  latestScanReport = null,
+  isOfflineTarget = false,
+  isWinPE = false
 }) => {
+  const [isSyncHistoryOpen, setIsSyncHistoryOpen] = React.useState(false);
+  const [onlyLinkedFixes, setOnlyLinkedFixes] = React.useState(false);
+  const filterResetKey = `${onlyLinkedFixes}|${safetyPreset}|${searchQuery}|${selectedCategory}|${catalogSourceFilter}|${wizardCategoryFilter}`;
+  const failedSessionFixKeys = React.useMemo(
+    () =>
+      Object.entries(fixStatusMap)
+        .filter(([, st]) => st?.status === 'error')
+        .map(([k]) => k),
+    [fixStatusMap]
+  );
+  const recommendedFixes = React.useMemo(
+    () =>
+      getRecommendedCatalogFixes({
+        currentHelpData,
+        latestScanReport,
+        isOfflineTarget,
+        isWinPE,
+        failedFixKeys: failedSessionFixKeys,
+        maxItems: 4
+      }),
+    [currentHelpData, latestScanReport, isOfflineTarget, isWinPE, failedSessionFixKeys]
+  );
+  const prevFilterResetKeyRef = React.useRef(filterResetKey);
+  React.useEffect(() => {
+    if (prevFilterResetKeyRef.current !== filterResetKey) {
+      prevFilterResetKeyRef.current = filterResetKey;
+      if (showAllWizardResults) {
+        onResetShowAllWizardResults?.();
+      }
+    }
+  }, [filterResetKey, showAllWizardResults, onResetShowAllWizardResults]);
+  const linkedVisibleEntries = React.useMemo(
+    () =>
+      visibleWizardEntries.filter((guide) =>
+        guide.mappedFixKeys.some((k) => Boolean(FIX_COMMAND_CATALOG[k]))
+      ),
+    [visibleWizardEntries]
+  );
+  const effectiveWizardEntries = onlyLinkedFixes ? linkedVisibleEntries : visibleWizardEntries;
+  const matchedGuidesForSearch = React.useMemo(() => {
+    if (!searchQuery.trim() || filteredEntries.length === 0) return [];
+    const seen = new Set<string>();
+    const hits: WizardIssueRecord[] = [];
+    for (const [fixKey] of filteredEntries.slice(0, 8)) {
+      for (const guide of matchWizardIssuesForFixKey(wizardIssues, fixKey, 2)) {
+        if (!seen.has(guide.id)) {
+          seen.add(guide.id);
+          hits.push(guide);
+        }
+        if (hits.length >= 4) return hits;
+      }
+    }
+    return hits;
+  }, [searchQuery, filteredEntries, wizardIssues]);
   const categoryStyleMap: Record<string, { indicator: string; text: string }> = {
     REPAIR: { indicator: 'bg-emerald-500', text: isLight ? 'text-emerald-700' : 'text-emerald-400' },
     NETWORK: { indicator: 'bg-blue-500', text: isLight ? 'text-blue-700' : 'text-blue-400' },
@@ -381,7 +464,7 @@ export const FixCatalogPanel: React.FC<FixCatalogPanelProps> = ({
               <button
                 type="button"
                 disabled={knowledgeStatus === 'syncing'}
-                onClick={() => onSyncKnowledge(true)}
+                onClick={() => onSyncKnowledge(true, 'manual')}
                 className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl border text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer disabled:opacity-50 ${
                   isLight
                     ? 'bg-slate-50 border-slate-300 hover:bg-slate-100 text-slate-800'
@@ -571,12 +654,173 @@ export const FixCatalogPanel: React.FC<FixCatalogPanelProps> = ({
                 <span aria-hidden="true">·</span>
               </>
             )}
+            <button
+              type="button"
+              onClick={() => setIsSyncHistoryOpen(true)}
+              data-testid="wizard-sync-history-inline-btn"
+              className={`inline-flex items-center gap-1 underline decoration-dotted underline-offset-2 cursor-pointer transition-colors ${
+                isLight ? 'hover:text-emerald-700' : 'hover:text-emerald-300'
+              }`}
+            >
+              <History className="w-3 h-3" />
+              <span>{lang === 'KO' ? `수집 이력 ${syncHistory.length}건` : `Sync log ${syncHistory.length}`}</span>
+            </button>
+            <span aria-hidden="true">·</span>
             <span>
               {lang === 'KO' ? `표시 중 ${totalVisibleCatalogCount}개` : `Showing ${totalVisibleCatalogCount}`}
             </span>
           </div>
         </div>
+
+        {onSelectSafetyPreset && catalogSourceFilter !== 'wizard' && (
+          <div
+            data-testid="catalog-safe-preset-bar"
+            role="group"
+            aria-label={lang === 'KO' ? '안전 · 실행 환경 프리셋' : 'Safety & environment presets'}
+            className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-black/10 dark:border-white/10"
+          >
+            <span className={`inline-flex items-center gap-1 text-[11px] font-bold mr-1 ${isLight ? 'text-slate-600' : 'text-slate-300'}`}>
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
+              <span>{lang === 'KO' ? '안전 프리셋:' : 'Safe Presets:'}</span>
+            </span>
+            {CATALOG_SAFETY_PRESETS.map((preset) => {
+              const active = safetyPreset === preset.id;
+              const cnt = presetCounts ? presetCounts[preset.id] : undefined;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  data-testid={`catalog-preset-${preset.id}`}
+                  aria-pressed={active}
+                  title={lang === 'KO' ? preset.descKo : preset.descEn}
+                  onClick={() => onSelectSafetyPreset(preset.id)}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 min-h-[32px] rounded-lg text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                    active
+                      ? 'bg-emerald-600 text-white'
+                      : isLight
+                      ? 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      : 'bg-white/5 text-slate-300 hover:bg-white/10'
+                  }`}
+                >
+                  <span>{lang === 'KO' ? preset.labelKo : preset.labelEn}</span>
+                  {cnt !== undefined && (
+                    <span className="text-[10px] opacity-80 font-mono tabular-nums">{cnt}</span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
+
+      {catalogSourceFilter !== 'wizard' && recommendedFixes.length > 0 && (
+        <section
+          data-testid="catalog-recommended-strip"
+          aria-label={lang === 'KO' ? '상황별 맞춤 추천 원클릭 복구' : 'Recommended One-Click Fixes'}
+          className={`rounded-2xl border p-4 space-y-3 ${
+            isLight
+              ? 'bg-indigo-50/60 border-indigo-200 text-slate-900'
+              : 'bg-indigo-950/25 border-indigo-500/30 text-slate-100'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-indigo-500 shrink-0" />
+              <h3 className="text-xs sm:text-sm font-bold">
+                {isOfflineTarget || isWinPE
+                  ? lang === 'KO'
+                    ? 'WinPE · 오프라인 환경 맞춤 추천 복구'
+                    : 'Recommended Fixes for Offline / WinPE'
+                  : latestScanReport && latestScanReport.issues.length > 0
+                  ? lang === 'KO'
+                    ? '최근 자동 진단 기반 우선 추천 복구'
+                    : 'Priority Fixes Based on Latest Scan'
+                  : lang === 'KO'
+                  ? '안전 우선 기본 추천 복구'
+                  : 'Safe Recommended Starter Toolkit'}
+              </h3>
+            </div>
+            <span className={`text-[11px] font-mono tabular-nums ${isLight ? 'text-indigo-700' : 'text-indigo-300'}`}>
+              {lang === 'KO' ? `추천 ${recommendedFixes.length}건` : `${recommendedFixes.length} picks`}
+            </span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-2.5">
+            {recommendedFixes.map((rec) => {
+              const runningThis = activeActionKey === rec.fixKey;
+              const succeededThis = fixStatusMap[rec.fixKey]?.status === 'success';
+              return (
+                <div
+                  key={rec.fixKey}
+                  data-testid={`catalog-rec-card-${rec.fixKey}`}
+                  className={`p-3 rounded-xl border flex flex-col justify-between gap-2 ${
+                    isLight ? 'bg-white border-indigo-200/80' : 'bg-slate-950/60 border-white/10'
+                  }`}
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-xs font-bold truncate">{rec.title}</span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold shrink-0 ${
+                          rec.requiresReboot
+                            ? isLight
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-amber-500/20 text-amber-200'
+                            : isLight
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-emerald-500/20 text-emerald-200'
+                        }`}
+                      >
+                        {rec.requiresReboot
+                          ? lang === 'KO'
+                            ? '재부팅'
+                            : 'Reboot'
+                          : lang === 'KO'
+                          ? '즉시'
+                          : 'Instant'}
+                      </span>
+                    </div>
+                    <p className={`text-[11px] leading-snug line-clamp-2 ${isLight ? 'text-slate-600' : 'text-slate-300'}`}>
+                      {lang === 'KO' ? rec.reasonKo : rec.reasonEn}
+                    </p>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <span className="text-[10px] font-mono opacity-75">
+                      {rec.offlineSupported ? 'WinPE · ' : ''}
+                      {rec.riskLevel}
+                      {succeededThis ? (lang === 'KO' ? ' · 완료됨' : ' · Done') : ''}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isExecuting || Boolean(activeActionKey)}
+                      onClick={() => void onExecuteFix(rec.fixKey)}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 min-h-[30px] rounded-lg disabled:opacity-50 text-white text-[11px] font-bold cursor-pointer transition-colors ${
+                        succeededThis
+                          ? 'bg-emerald-600 hover:bg-emerald-500'
+                          : 'bg-indigo-600 hover:bg-indigo-500'
+                      }`}
+                    >
+                      <Play className="w-3 h-3" />
+                      <span>
+                        {runningThis
+                          ? lang === 'KO'
+                            ? '실행 중...'
+                            : 'Running...'
+                          : succeededThis
+                          ? lang === 'KO'
+                            ? '다시 실행'
+                            : 'Run Again'
+                          : lang === 'KO'
+                          ? '바로 실행'
+                          : 'Run'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Collected Windows Fix Wizard Knowledge Base Section */}
       {catalogSourceFilter !== 'builtin' && (visibleWizardEntries.length > 0 || catalogSourceFilter === 'wizard') && (
@@ -646,10 +890,45 @@ export const FixCatalogPanel: React.FC<FixCatalogPanelProps> = ({
                 </span>
               </button>
 
+              <button
+                type="button"
+                aria-pressed={onlyLinkedFixes}
+                data-testid="wizard-only-linked-btn"
+                onClick={() => setOnlyLinkedFixes((prev) => !prev)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                  onlyLinkedFixes
+                    ? 'bg-emerald-600 border-emerald-500 text-white'
+                    : isLight
+                    ? 'bg-slate-50 border-slate-300 text-slate-800 hover:bg-slate-100'
+                    : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
+                }`}
+              >
+                <Play className="w-3 h-3" />
+                <span>
+                  {lang === 'KO'
+                    ? `원클릭 연동만 (${linkedVisibleEntries.length})`
+                    : `Linked Only (${linkedVisibleEntries.length})`}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsSyncHistoryOpen(true)}
+                data-testid="wizard-sync-history-btn"
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                  isLight
+                    ? 'bg-slate-50 border-slate-300 text-slate-800 hover:bg-slate-100'
+                    : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
+                }`}
+              >
+                <History className="w-3.5 h-3.5" />
+                <span>{lang === 'KO' ? `수집 이력 (${syncHistory.length})` : `Sync Log (${syncHistory.length})`}</span>
+              </button>
+
               {catalogSourceFilter === 'all' &&
                 !searchQuery.trim() &&
                 selectedCategory === 'ALL' &&
-                visibleWizardEntries.length > 6 && (
+                effectiveWizardEntries.length > 6 && (
                   <button
                     type="button"
                     onClick={() => onSelectSourceFilter('wizard')}
@@ -660,14 +939,14 @@ export const FixCatalogPanel: React.FC<FixCatalogPanelProps> = ({
                     }`}
                   >
                     {lang === 'KO'
-                      ? `수집 가이드 ${visibleWizardEntries.length}건 전체 보기`
-                      : `Browse All ${visibleWizardEntries.length} Guides`}
+                      ? `수집 가이드 ${effectiveWizardEntries.length}건 전체 보기`
+                      : `Browse All ${effectiveWizardEntries.length} Guides`}
                   </button>
                 )}
             </div>
           </div>
 
-          {visibleWizardEntries.length === 0 ? (
+          {effectiveWizardEntries.length === 0 ? (
             <div
               className={`p-8 text-center rounded-xl border space-y-3 ${
                 isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/40 border-white/10'
@@ -684,6 +963,7 @@ export const FixCatalogPanel: React.FC<FixCatalogPanelProps> = ({
                   onSearchQueryChange('');
                   onSelectWizardCategoryFilter('ALL');
                   onSelectCategory('ALL');
+                  setOnlyLinkedFixes(false);
                 }}
                 className="px-4 py-2 min-h-[38px] bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold cursor-pointer"
               >
@@ -698,10 +978,10 @@ export const FixCatalogPanel: React.FC<FixCatalogPanelProps> = ({
                 } gap-3.5`}
               >
                 {(catalogSourceFilter === 'all' && !searchQuery.trim() && selectedCategory === 'ALL'
-                  ? visibleWizardEntries.slice(0, 6)
+                  ? effectiveWizardEntries.slice(0, 6)
                   : showAllWizardResults
-                  ? visibleWizardEntries
-                  : visibleWizardEntries.slice(0, 24)
+                  ? effectiveWizardEntries
+                  : effectiveWizardEntries.slice(0, 24)
                 ).map((guide) => {
                   const primaryFixKey = guide.mappedFixKeys.find((k) => Boolean(FIX_COMMAND_CATALOG[k]));
                   const primaryFixItem = primaryFixKey ? currentHelpData[primaryFixKey] : null;
@@ -796,7 +1076,7 @@ export const FixCatalogPanel: React.FC<FixCatalogPanelProps> = ({
                 })}
               </div>
 
-              {visibleWizardEntries.length > 24 &&
+              {effectiveWizardEntries.length > 24 &&
                 (catalogSourceFilter === 'wizard' || searchQuery.trim() || selectedCategory !== 'ALL') && (
                   <div className="flex justify-center pt-1">
                     <button
@@ -813,8 +1093,8 @@ export const FixCatalogPanel: React.FC<FixCatalogPanelProps> = ({
                           ? '처음 24건만 보기'
                           : 'Show First 24'
                         : lang === 'KO'
-                        ? `나머지 ${visibleWizardEntries.length - 24}건 모두 펼치기`
-                        : `Show All ${visibleWizardEntries.length} Guides`}
+                        ? `나머지 ${effectiveWizardEntries.length - 24}건 모두 펼치기`
+                        : `Show All ${effectiveWizardEntries.length} Guides`}
                     </button>
                   </div>
                 )}
@@ -853,6 +1133,36 @@ export const FixCatalogPanel: React.FC<FixCatalogPanelProps> = ({
             </div>
           </div>
 
+          {matchedGuidesForSearch.length > 0 && (
+            <div
+              data-testid="catalog-matched-kb-guides"
+              className={`rounded-xl border p-3 flex flex-wrap items-center gap-2 text-xs ${
+                isLight
+                  ? 'bg-indigo-50/60 border-indigo-200 text-indigo-950'
+                  : 'bg-indigo-950/25 border-indigo-500/30 text-indigo-100'
+              }`}
+            >
+              <span className="inline-flex items-center gap-1 font-bold shrink-0">
+                <BookOpen className="w-3.5 h-3.5" />
+                {lang === 'KO' ? '연관 지식베이스 가이드:' : 'Related KB Guides:'}
+              </span>
+              {matchedGuidesForSearch.map((g) => (
+                <button
+                  key={g.id}
+                  type="button"
+                  onClick={() => onOpenWizardGuide(g)}
+                  className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${
+                    isLight
+                      ? 'bg-white border-indigo-200 text-indigo-800 hover:bg-indigo-100'
+                      : 'bg-white/5 border-indigo-400/30 text-indigo-200 hover:bg-indigo-500/20'
+                  }`}
+                >
+                  {lang === 'KO' ? g.title : g.titleEn}
+                </button>
+              ))}
+            </div>
+          )}
+
           {filteredEntries.length === 0 ? (
             <div
               className={`p-10 text-center rounded-2xl border space-y-3 ${
@@ -861,9 +1171,13 @@ export const FixCatalogPanel: React.FC<FixCatalogPanelProps> = ({
             >
               <SYSTEM_ICONS.Search className="w-9 h-9 text-slate-400 mx-auto" />
               <p className={`text-sm font-semibold ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
-                {lang === 'KO'
-                  ? `"${searchQuery}"에 일치하는 내장 원클릭 도구가 없습니다.`
-                  : `No built-in tools found matching "${searchQuery}".`}
+                {searchQuery.trim()
+                  ? lang === 'KO'
+                    ? `"${searchQuery}"에 일치하는 내장 원클릭 도구가 없습니다.`
+                    : `No built-in tools found matching "${searchQuery}".`
+                  : lang === 'KO'
+                  ? '선택한 카테고리 및 안전 프리셋 조건에 일치하는 내장 원클릭 도구가 없습니다.'
+                  : 'No built-in tools match the selected category and safety preset.'}
               </p>
               <button
                 type="button"
@@ -871,6 +1185,7 @@ export const FixCatalogPanel: React.FC<FixCatalogPanelProps> = ({
                   onSearchQueryChange('');
                   onSelectCategory('ALL');
                   onSelectWizardCategoryFilter('ALL');
+                  onSelectSafetyPreset?.('all');
                 }}
                 className="px-4 py-2 min-h-[40px] bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold transition-colors cursor-pointer"
               >
@@ -933,6 +1248,17 @@ export const FixCatalogPanel: React.FC<FixCatalogPanelProps> = ({
           )}
         </section>
       )}
+
+      <WizardSyncHistoryModal
+        isOpen={isSyncHistoryOpen}
+        onClose={() => setIsSyncHistoryOpen(false)}
+        lang={lang}
+        isLight={isLight}
+        history={syncHistory}
+        isSyncing={knowledgeStatus === 'syncing'}
+        onSyncNow={() => onSyncKnowledge(true, 'manual')}
+        onClearHistory={() => onClearSyncHistory?.()}
+      />
     </div>
   );
 };

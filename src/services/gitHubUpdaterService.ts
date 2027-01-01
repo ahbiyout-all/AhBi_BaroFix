@@ -65,7 +65,7 @@ export const GITHUB_REPO_CONFIG = {
 };
 
 // Current App Version (Matches package.json / SSoT)
-export const CURRENT_APP_VERSION = '0.66.1';
+export const CURRENT_APP_VERSION = '0.72.11';
 
 const TRUSTED_RELEASE_HOSTS = new Set([
   'github.com',

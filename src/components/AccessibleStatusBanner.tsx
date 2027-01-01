@@ -11,6 +11,7 @@ import {
 import { systemApi } from '@/services/systemApi';
 import { getRuntimeScanContext } from '@/services/windowsAutoScanner';
 import { RecoveryGuidanceAlertPanel } from '@/components/diagnostics/RecoveryGuidanceAlertPanel';
+import { copyTextWithFallback } from '@/utils/clipboard';
 import {
   CheckCircle2,
   AlertTriangle,
@@ -211,12 +212,9 @@ export const AccessibleStatusBanner: React.FC = () => {
   };
 
   const handleCopyCommand = async (cmd: string) => {
-    try {
-      if (!navigator?.clipboard?.writeText) {
-        throw new Error('Clipboard API unavailable');
-      }
-      await navigator.clipboard.writeText(cmd);
-      if (!mountedRef.current) return;
+    const ok = await copyTextWithFallback(cmd);
+    if (!mountedRef.current) return;
+    if (ok) {
       setCopyError(null);
       setCopiedCmd(cmd);
       if (copyTimerRef.current !== null) {
@@ -227,8 +225,7 @@ export const AccessibleStatusBanner: React.FC = () => {
           setCopiedCmd(null);
         }
       }, 2200);
-    } catch {
-      if (!mountedRef.current) return;
+    } else {
       setCopiedCmd(null);
       setCopyError(
         isKo

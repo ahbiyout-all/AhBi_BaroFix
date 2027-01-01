@@ -22,6 +22,7 @@ import {
   ScanIssue
 } from '@/services/windowsAutoScanner';
 import { buildDetailedErrorSummaryText } from '@/services/diagnosticReportFormatter';
+import { buildCustomerRepairSummary } from '@/services/repairComparisonSummary';
 import { ScanComparisonDiff } from '@/services/scanIntelligence';
 import {
   HOME_OFFICE_EXCLUSION_CATALOG,
@@ -36,6 +37,7 @@ import {
 } from '@/services/homeOfficeExclusionService';
 import { HomeOfficeExclusionDrawer } from '@/components/diagnostics/HomeOfficeExclusionDrawer';
 import { FalsePositiveExceptionManagerModal } from '@/components/diagnostics/FalsePositiveExceptionManagerModal';
+import { copyTextWithFallback } from '@/utils/clipboard';
 
 interface FixHelpItem {
   title: string;
@@ -68,6 +70,7 @@ interface DiagnosticResultsSummaryViewProps {
   showResolvedDiff: boolean;
   reportProbeSummary: ProbeSummaryInfo | null;
   rollbackCount: number;
+  recurringCount?: number;
   onSelectBaseline: (baselineId: string) => void;
   onToggleResolvedDiff: () => void;
   onApplyAndVerify: (issuesToApply: ScanIssue[]) => Promise<void>;
@@ -94,6 +97,7 @@ export const DiagnosticResultsSummaryView: React.FC<DiagnosticResultsSummaryView
   showResolvedDiff,
   reportProbeSummary,
   rollbackCount,
+  recurringCount = 0,
   onSelectBaseline,
   onToggleResolvedDiff,
   onApplyAndVerify,
@@ -108,8 +112,10 @@ export const DiagnosticResultsSummaryView: React.FC<DiagnosticResultsSummaryView
   const [showExclusionDrawer, setShowExclusionDrawer] = React.useState(false);
   const [showExceptionManager, setShowExceptionManager] = React.useState(false);
   const [copyErrorReportState, setCopyErrorReportState] = React.useState<'idle' | 'copied' | 'error'>('idle');
+  const [copyCustomerSummaryState, setCopyCustomerSummaryState] = React.useState<'idle' | 'copied' | 'error'>('idle');
   const mountedRef = React.useRef(true);
   const copyTimerRef = React.useRef<number | null>(null);
+  const customerCopyTimerRef = React.useRef<number | null>(null);
 
   React.useEffect(() => {
     mountedRef.current = true;
@@ -118,6 +124,10 @@ export const DiagnosticResultsSummaryView: React.FC<DiagnosticResultsSummaryView
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
         copyTimerRef.current = null;
+      }
+      if (customerCopyTimerRef.current !== null) {
+        window.clearTimeout(customerCopyTimerRef.current);
+        customerCopyTimerRef.current = null;
       }
     };
   }, []);
@@ -174,16 +184,9 @@ export const DiagnosticResultsSummaryView: React.FC<DiagnosticResultsSummaryView
       window.clearTimeout(copyTimerRef.current);
       copyTimerRef.current = null;
     }
-    try {
-      if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
-        throw new Error('Clipboard API unavailable');
-      }
-      const text = buildDetailedErrorSummaryText(report, activeReportIssues, isKo);
-      await navigator.clipboard.writeText(text);
-      if (mountedRef.current) setCopyErrorReportState('copied');
-    } catch {
-      if (mountedRef.current) setCopyErrorReportState('error');
-    }
+    const text = buildDetailedErrorSummaryText(report, activeReportIssues, isKo);
+    const ok = await copyTextWithFallback(text);
+    if (mountedRef.current) setCopyErrorReportState(ok ? 'copied' : 'error');
     copyTimerRef.current = window.setTimeout(() => {
       if (mountedRef.current) setCopyErrorReportState('idle');
       copyTimerRef.current = null;
@@ -878,6 +881,75 @@ export const DiagnosticResultsSummaryView: React.FC<DiagnosticResultsSummaryView
               ))}
             </div>
           )}
+
+          {(() => {
+            const customerSummary = buildCustomerRepairSummary(report, activeComparisonDiff, isKo, {
+              remainingCountOverride: displayedIssueCount,
+              recurringCount
+            });
+            const handleCopyCustomerSummary = async () => {
+              const ok = await copyTextWithFallback(customerSummary.plainText);
+              if (!mountedRef.current) return;
+              setCopyCustomerSummaryState(ok ? 'copied' : 'error');
+              if (customerCopyTimerRef.current !== null) window.clearTimeout(customerCopyTimerRef.current);
+              customerCopyTimerRef.current = window.setTimeout(() => {
+                if (mountedRef.current) setCopyCustomerSummaryState('idle');
+              }, 1800);
+            };
+            return (
+              <div
+                data-testid="customer-repair-summary-card"
+                className={`mt-2 pt-2.5 border-t flex flex-wrap items-start justify-between gap-2 text-xs ${
+                  isLight ? 'border-slate-200 text-slate-700' : 'border-white/10 text-slate-200'
+                }`}
+              >
+                <div className="space-y-0.5 min-w-0 flex-1">
+                  <div className="font-bold">
+                    {isKo ? '고객 안내용 수리 전후 요약' : 'Customer Repair Summary'}
+                    <span className={`ml-2 font-normal ${mutedText}`}>{customerSummary.headline}</span>
+                  </div>
+                  <div className={`font-mono text-[11px] tabular-nums ${mutedText}`}>
+                    {customerSummary.scoreLine}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid="copy-customer-repair-summary-btn"
+                  onClick={handleCopyCustomerSummary}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer shrink-0 transition-colors ${
+                    copyCustomerSummaryState === 'copied'
+                      ? 'bg-emerald-600 border-emerald-500 text-white'
+                      : copyCustomerSummaryState === 'error'
+                      ? 'bg-rose-600 border-rose-500 text-white'
+                      : isLight
+                      ? 'bg-white border-slate-300 text-slate-800 hover:bg-slate-100'
+                      : 'bg-white/5 border-white/15 text-slate-100 hover:bg-white/10'
+                  }`}
+                >
+                  {copyCustomerSummaryState === 'copied' ? (
+                    <Check className="w-3.5 h-3.5" />
+                  ) : copyCustomerSummaryState === 'error' ? (
+                    <AlertTriangle className="w-3.5 h-3.5" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {isKo
+                      ? copyCustomerSummaryState === 'copied'
+                        ? '복사 완료'
+                        : copyCustomerSummaryState === 'error'
+                        ? '복사 실패'
+                        : '고객 안내 문구 복사'
+                      : copyCustomerSummaryState === 'copied'
+                      ? 'Copied'
+                      : copyCustomerSummaryState === 'error'
+                      ? 'Copy Failed'
+                      : 'Copy Customer Summary'}
+                  </span>
+                </button>
+              </div>
+            );
+          })()}
         </div>
       )}
 

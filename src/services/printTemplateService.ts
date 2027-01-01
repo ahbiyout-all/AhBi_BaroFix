@@ -1096,21 +1096,42 @@ export const printHtmlViaHiddenIframe = (html: string): boolean => {
     iframe.style.height = '0';
     iframe.style.border = '0';
     iframe.srcdoc = html;
-    const cleanup = () => {
-      window.setTimeout(() => {
-        try {
-          iframe.remove();
-        } catch {
-          // ignore
-        }
-      }, 1500);
+    let removed = false;
+    let fallbackTimer: number | null = null;
+    const removeIframe = () => {
+      if (removed) return;
+      removed = true;
+      if (fallbackTimer !== null) {
+        window.clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
+      try {
+        iframe.remove();
+      } catch {
+        // ignore
+      }
+    };
+    const scheduleFallbackCleanup = (delayMs: number) => {
+      if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
+      fallbackTimer = window.setTimeout(removeIframe, delayMs);
     };
     iframe.onload = () => {
+      const win = iframe.contentWindow;
+      if (!win) {
+        removeIframe();
+        return;
+      }
       try {
-        iframe.contentWindow?.focus();
-        iframe.contentWindow?.print();
-      } finally {
-        cleanup();
+        win.addEventListener('afterprint', removeIframe, { once: true });
+      } catch {
+        // ignore if event listener unavailable
+      }
+      scheduleFallbackCleanup(60000);
+      try {
+        win.focus();
+        win.print();
+      } catch {
+        removeIframe();
       }
     };
     document.body.appendChild(iframe);

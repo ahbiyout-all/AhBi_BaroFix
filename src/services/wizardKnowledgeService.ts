@@ -99,8 +99,23 @@ export interface KnowledgeCachePayload {
   issues: WizardIssueRecord[];
 }
 
-const WIZARD_KB_STORAGE_KEY = 'ahbi_barofix_wizard_kb_v1';
+export const WIZARD_KB_STORAGE_KEY = 'ahbi_barofix_wizard_kb_v1';
+export const WIZARD_SYNC_HISTORY_STORAGE_KEY = 'ahbi_barofix_wizard_sync_history_v1';
+export const WIZARD_SYNC_HISTORY_LIMIT = 50;
 const SYNC_TTL_MS = 30 * 60 * 1000; // 30 minutes
+
+export interface WizardSyncHistoryEntry {
+  id: string;
+  syncedAt: string;
+  origin: 'startup' | 'deferred' | 'manual';
+  status: 'success' | 'error';
+  mirrorUsed: WizardMirrorOrigin | null;
+  totalIssues: number;
+  addedCount: number;
+  updatedCount: number;
+  feedCollectedAt?: string;
+  errorMessage?: string;
+}
 
 const BUILTIN_CATEGORY_TO_WIZARD: Record<string, string[]> = {
   UPDATES: ['업데이트'],
@@ -698,6 +713,51 @@ export const isKnowledgeCacheFresh = (lastSyncedAt: string | null): boolean => {
   return Date.now() - ts < SYNC_TTL_MS;
 };
 
+export const loadWizardSyncHistory = (): WizardSyncHistoryEntry[] => {
+  try {
+    const raw = safeStorage.getItem(WIZARD_SYNC_HISTORY_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is WizardSyncHistoryEntry => {
+        if (!item || typeof item !== 'object') return false;
+        return typeof item.id === 'string' && typeof item.syncedAt === 'string' && (item.status === 'success' || item.status === 'error');
+      })
+      .slice(0, WIZARD_SYNC_HISTORY_LIMIT);
+  } catch {
+    return [];
+  }
+};
+
+export const appendWizardSyncHistory = (
+  entry: Omit<WizardSyncHistoryEntry, 'id'> & { id?: string }
+): WizardSyncHistoryEntry[] => {
+  const fullEntry: WizardSyncHistoryEntry = {
+    ...entry,
+    id: entry.id || `wsync-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  };
+  const next = [fullEntry, ...loadWizardSyncHistory().filter((item) => item.id !== fullEntry.id)].slice(
+    0,
+    WIZARD_SYNC_HISTORY_LIMIT
+  );
+  try {
+    safeStorage.setItem(WIZARD_SYNC_HISTORY_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota overflow silently
+  }
+  return next;
+};
+
+export const clearWizardSyncHistory = (): WizardSyncHistoryEntry[] => {
+  try {
+    safeStorage.removeItem(WIZARD_SYNC_HISTORY_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors silently
+  }
+  return [];
+};
+
 const fetchJsonWithTimeout = async <T>(url: string, timeoutMs = 8000): Promise<T> => {
   if (!isBrowserOnline()) {
     throw new WizardSyncError('Browser is offline', 'OFFLINE');
@@ -1008,6 +1068,144 @@ export const matchWizardIssuesForDiagnosticEvent = (
 
   return scored
     .filter((entry) => entry.score >= 38)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit)
+    .map((entry) => entry.issue);
+};
+
+export interface WizardSyncHistoryFilter {
+  status?: 'all' | 'success' | 'error';
+  origin?: 'all' | WizardSyncHistoryEntry['origin'];
+  query?: string;
+}
+
+export const filterWizardSyncHistory = (
+  history: WizardSyncHistoryEntry[],
+  filter: WizardSyncHistoryFilter = {}
+): WizardSyncHistoryEntry[] => {
+  const status = filter.status ?? 'all';
+  const origin = filter.origin ?? 'all';
+  const q = (filter.query ?? '').trim().toLowerCase();
+
+  return history.filter((entry) => {
+    if (status !== 'all' && entry.status !== status) return false;
+    if (origin !== 'all' && entry.origin !== origin) return false;
+    if (!q) return true;
+    const blob = [
+      entry.id,
+      entry.syncedAt,
+      entry.origin,
+      entry.status,
+      entry.mirrorUsed ?? '',
+      entry.feedCollectedAt ?? '',
+      entry.errorMessage ?? '',
+      String(entry.totalIssues)
+    ]
+      .join(' ')
+      .toLowerCase();
+    return blob.includes(q);
+  });
+};
+
+const escapeCsvField = (value: unknown): string => {
+  const str = String(value ?? '');
+  const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+  return `"${safe.replace(/"/g, '""')}"`;
+};
+
+export const exportWizardSyncHistoryJson = (history: WizardSyncHistoryEntry[]): string =>
+  JSON.stringify(
+    {
+      exportedAt: new Date().toISOString(),
+      storageKey: WIZARD_SYNC_HISTORY_STORAGE_KEY,
+      totalCount: history.length,
+      entries: history
+    },
+    null,
+    2
+  );
+
+export const exportWizardSyncHistoryCsv = (history: WizardSyncHistoryEntry[]): string => {
+  const header = [
+    'id',
+    'syncedAt',
+    'origin',
+    'status',
+    'mirrorUsed',
+    'totalIssues',
+    'addedCount',
+    'updatedCount',
+    'feedCollectedAt',
+    'errorMessage'
+  ];
+  const rows = history.map((entry) =>
+    [
+      entry.id,
+      entry.syncedAt,
+      entry.origin,
+      entry.status,
+      entry.mirrorUsed ?? '',
+      entry.totalIssues,
+      entry.addedCount,
+      entry.updatedCount,
+      entry.feedCollectedAt ?? '',
+      entry.errorMessage ?? ''
+    ]
+      .map(escapeCsvField)
+      .join(',')
+  );
+  return `\uFEFF${header.join(',')}\n${rows.join('\n')}`;
+};
+
+export interface WizardKnowledgeStats {
+  totalIssues: number;
+  linkedToFixCount: number;
+  withScriptCount: number;
+  latestCount: number;
+  categoryCount: number;
+}
+
+export const getWizardKnowledgeStats = (issues: WizardIssueRecord[]): WizardKnowledgeStats => {
+  const categories = new Set<string>();
+  let linkedToFixCount = 0;
+  let withScriptCount = 0;
+  let latestCount = 0;
+
+  for (const issue of issues) {
+    if (issue.category) categories.add(issue.category);
+    if (issue.mappedFixKeys.length > 0) linkedToFixCount += 1;
+    if (issue.script && issue.script.trim().length > 0) withScriptCount += 1;
+    if (issue.isLatest) latestCount += 1;
+  }
+
+  return {
+    totalIssues: issues.length,
+    linkedToFixCount,
+    withScriptCount,
+    latestCount,
+    categoryCount: categories.size
+  };
+};
+
+export const matchWizardIssuesForFixKey = (
+  issues: WizardIssueRecord[],
+  fixKey: string,
+  limit = 4
+): WizardIssueRecord[] => {
+  const key = fixKey.trim();
+  if (!key || issues.length === 0) return [];
+  const lowerKey = key.toLowerCase();
+
+  return issues
+    .map((issue) => {
+      let score = 0;
+      if (issue.mappedFixKeys.includes(key)) score += 100;
+      else if (issue.mappedFixKeys.some((k) => k.toLowerCase() === lowerKey)) score += 90;
+      if (issue.isLatest) score += 2;
+      if (issue.script) score += 1;
+      return { issue, score };
+    })
+    .filter((entry) => entry.score >= 90)
     .sort((a, b) => b.score - a.score)
     .slice(0, limit)
     .map((entry) => entry.issue);

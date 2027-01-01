@@ -285,7 +285,7 @@ Remove-Item -Path "$env:WINDIR\\Prefetch\\*" -Recurse -Force -ErrorAction Silent
     cmd: `netsh winsock reset
 if ($LASTEXITCODE -ne 0) { throw "netsh winsock reset failed (exit $LASTEXITCODE)" }
 $ipResetOut = (netsh int ip reset 2>&1 | Out-String)
-if ($LASTEXITCODE -ne 0 -and -not ($ipResetOut -match "Resetting")) {
+if ($LASTEXITCODE -ne 0 -and -not ($ipResetOut -match "Resetting|재설정")) {
   throw "netsh int ip reset failed (exit $LASTEXITCODE): $ipResetOut"
 }
 Write-Output "TCP/IP and Winsock catalog reset completed (reboot recommended)."`,
@@ -1273,18 +1273,18 @@ if ($LASTEXITCODE -ne 0) { throw "powercfg -duplicatescheme failed (exit $LASTEX
   },
   disableUsbSelectiveSuspend: {
     actionId: 'disable-usb-selective-suspend',
-    cmd: `powercfg /setacvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bea1222653 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0
+    cmd: `powercfg /setacvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4760-a579-a420f5b70477 0
 if ($LASTEXITCODE -ne 0) { throw "powercfg AC USB selective suspend failed (exit $LASTEXITCODE)" }
-powercfg /setdcvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bea1222653 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0
+powercfg /setdcvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4760-a579-a420f5b70477 0
 powercfg /setactive SCHEME_CURRENT`,
     loadingKo: 'USB 선택적 절전 모드 끄는 중...',
     loadingEn: 'Disabling USB Selective Suspend...'
   },
   disablePcieLspm: {
     actionId: 'disable-pcie-lspm',
-    cmd: `powercfg /setacvalueindex SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 0
+    cmd: `powercfg /setacvalueindex SCHEME_CURRENT 501a4d13-42af-4448-9c0e-43459f3f08b9 ee12f906-d277-404b-b6da-e5fa1a576df5 0
 if ($LASTEXITCODE -ne 0) { throw "powercfg AC PCIe LSPM failed (exit $LASTEXITCODE)" }
-powercfg /setdcvalueindex SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 0
+powercfg /setdcvalueindex SCHEME_CURRENT 501a4d13-42af-4448-9c0e-43459f3f08b9 ee12f906-d277-404b-b6da-e5fa1a576df5 0
 powercfg /setactive SCHEME_CURRENT`,
     loadingKo: 'PCIe 링크 상태 전원 관리 끄는 중...',
     loadingEn: 'Disabling PCIe Link State Power Management...'
@@ -1451,7 +1451,7 @@ Set-Service -Name dmwappushservice -StartupType Disabled -ErrorAction SilentlyCo
   },
   takeOwnership: {
     actionId: 'take-ownership',
-    cmd: `$path = "HKCR:\\*\\shell\\runas"
+    cmd: `$path = "HKLM:\\SOFTWARE\\Classes\\*\\shell\\runas"
 New-Item -Path $path -Force | Out-Null
 Set-ItemProperty -Path $path -Name "(default)" -Value "Take Ownership"
 Set-ItemProperty -Path $path -Name "NoWorkingDirectory" -Value ""
@@ -1461,7 +1461,7 @@ New-Item -Path $cmdPath -Force | Out-Null
 Set-ItemProperty -Path $cmdPath -Name "(default)" -Value 'cmd.exe /c takeown /f "%1" && icacls "%1" /grant "*S-1-5-32-544:F" /c /l & pause'
 Set-ItemProperty -Path "$path" -Name "IsolatedCommand" -Value 'cmd.exe /c takeown /f "%1" && icacls "%1" /grant "*S-1-5-32-544:F" /c /l & pause'
 
-$pathDir = "HKCR:\\Directory\\shell\\runas"
+$pathDir = "HKLM:\\SOFTWARE\\Classes\\Directory\\shell\\runas"
 New-Item -Path $pathDir -Force | Out-Null
 Set-ItemProperty -Path $pathDir -Name "(default)" -Value "Take Ownership"
 Set-ItemProperty -Path $pathDir -Name "NoWorkingDirectory" -Value ""
@@ -1475,8 +1475,8 @@ Set-ItemProperty -Path "$pathDir" -Name "IsolatedCommand" -Value 'cmd.exe /c tak
   },
   removeTakeOwnership: {
     actionId: 'remove-take-ownership',
-    cmd: `Remove-Item -Path "HKCR:\\*\\shell\\runas" -Recurse -Force -ErrorAction SilentlyContinue
-Remove-Item -Path "HKCR:\\Directory\\shell\\runas" -Recurse -Force -ErrorAction SilentlyContinue`,
+    cmd: `Remove-Item -Path "HKLM:\\SOFTWARE\\Classes\\*\\shell\\runas" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -Path "HKLM:\\SOFTWARE\\Classes\\Directory\\shell\\runas" -Recurse -Force -ErrorAction SilentlyContinue`,
     loadingKo: '소유권 가져오기 메뉴 제거 중...',
     loadingEn: 'Removing Take Ownership Menu...'
   },
@@ -1546,6 +1546,8 @@ if (!(Test-Path "HKLM:\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings")) {
 Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings" -Name "PauseFeatureUpdatesStartTime" -Value $currentDate -Force -ErrorAction Stop
 Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings" -Name "PauseQualityUpdatesStartTime" -Value $currentDate -Force -ErrorAction Stop
 Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings" -Name "PauseUpdatesExpiryTime" -Value $targetDate -Force -ErrorAction Stop
+Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings" -Name "PauseFeatureUpdatesEndTime" -Value $targetDate -Force -ErrorAction Stop
+Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings" -Name "PauseQualityUpdatesEndTime" -Value $targetDate -Force -ErrorAction Stop
 Write-Output "Windows Update paused for 35 days until $targetDate"`,
     loadingKo: '업데이트 35일간 일시 중지 설정 중...',
     loadingEn: 'Pausing Windows Updates for 35 Days...'
@@ -2062,7 +2064,7 @@ foreach ($n in @(Get-NetNeighbor -AddressFamily IPv4 -ErrorAction SilentlyContin
   if (-not $targets.Contains($n.IPAddress)) { $targets.Add($n.IPAddress) }
 }
 if ($targets.Count -eq 0) {
-  arp -a | ForEach-Object { if ($_ -match '(\\d+\\.\\d+\\.\\d+\\.\\d+)\\s+([0-9a-f-]+)\\s+(dynamic|static)') { if (-not $targets.Contains($matches[1]) -and $matches[1] -notmatch '^(224\\.|239\\.|255\\.)') { $targets.Add($matches[1]) } } }
+  arp -a | ForEach-Object { if ($_ -match '(\\d+\\.\\d+\\.\\d+\\.\\d+)\\s+([0-9a-f-]+)\\s+(dynamic|static|동적|정적)') { if (-not $targets.Contains($matches[1]) -and $matches[1] -notmatch '^(224\\.|239\\.|255\\.)') { $targets.Add($matches[1]) } } }
 }
 $probeList = @($targets | Select-Object -First 12)
 if ($probeList.Count -eq 0) { throw "No active IPv4 LAN hosts detected." }
@@ -2094,7 +2096,12 @@ foreach ($ip in $probeList) {
   },
   captureWim: {
     actionId: 'capture-wim',
-    cmd: `$vols = @(Get-Volume -ErrorAction Stop | Where-Object { $_.DriveLetter })
+    cmd: `$vols = @(Get-Volume -ErrorAction SilentlyContinue | Where-Object { $_.DriveLetter })
+if ($vols.Count -eq 0) {
+  $vols = @(Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" -ErrorAction Stop | ForEach-Object {
+    [PSCustomObject]@{ DriveLetter = ($_.DeviceID -replace ':',''); FileSystemLabel = $_.VolumeName; FileSystem = $_.FileSystem; SizeRemaining = $_.FreeSpace; Size = $_.Size }
+  })
+}
 if ($vols.Count -eq 0) { throw "No mounted volume drive letters detected." }
 $vols | Select-Object DriveLetter, FileSystemLabel, FileSystem, @{N='FreeGB';E={[math]::Round($_.SizeRemaining/1GB,2)}}, @{N='TotalGB';E={[math]::Round($_.Size/1GB,2)}} | Format-Table -AutoSize | Out-String | Write-Output
 Write-Output "[Disk Tab Ready] Select source drive and destination .wim path safely inside the Disk & WIM Tab before running DISM /Capture-Image."`,
@@ -2103,7 +2110,12 @@ Write-Output "[Disk Tab Ready] Select source drive and destination .wim path saf
   },
   applyWim: {
     actionId: 'apply-wim',
-    cmd: `$disks = @(Get-Disk -ErrorAction Stop)
+    cmd: `$disks = @(Get-Disk -ErrorAction SilentlyContinue)
+if ($disks.Count -eq 0) {
+  $disks = @(Get-CimInstance Win32_DiskDrive -ErrorAction Stop | ForEach-Object {
+    [PSCustomObject]@{ Number = $_.Index; FriendlyName = $_.Model; OperationalStatus = $_.Status; PartitionStyle = 'Unknown'; Size = $_.Size }
+  })
+}
 if ($disks.Count -eq 0) { throw "No physical disks detected." }
 $disks | Select-Object Number, FriendlyName, OperationalStatus, PartitionStyle, @{N='SizeGB';E={[math]::Round($_.Size/1GB,2)}} | Format-Table -AutoSize | Out-String | Write-Output
 Write-Output "[Disk Tab Ready] Choose target drive and WIM index carefully inside the Disk & WIM Tab before running DISM /Apply-Image."`,
@@ -2112,7 +2124,12 @@ Write-Output "[Disk Tab Ready] Choose target drive and WIM index carefully insid
   },
   formatPartition: {
     actionId: 'format-partition',
-    cmd: `$parts = @(Get-Partition -ErrorAction Stop)
+    cmd: `$parts = @(Get-Partition -ErrorAction SilentlyContinue)
+if ($parts.Count -eq 0) {
+  $parts = @(Get-CimInstance Win32_DiskPartition -ErrorAction Stop | ForEach-Object {
+    [PSCustomObject]@{ DiskNumber = $_.DiskIndex; PartitionNumber = $_.Index; DriveLetter = $null; Type = $_.Type; Size = $_.Size }
+  })
+}
 if ($parts.Count -eq 0) { throw "No disk partitions detected." }
 $parts | Select-Object DiskNumber, PartitionNumber, DriveLetter, Type, @{N='SizeGB';E={[math]::Round($_.Size/1GB,2)}} | Format-Table -AutoSize | Out-String | Write-Output
 Write-Output "[Disk Tab Ready] Confirm exact target partition inside the Disk & WIM Tab before destructive Quick Format."`,
@@ -2220,10 +2237,10 @@ Write-Output "Windows Search Indexer (WSearch) stopped and disabled."`,
   fixSleepWakeBug: {
     actionId: 'fix-sleep-wake-bug',
     cmd: `powercfg /h off
-powercfg /setacvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bea1222653 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0
-powercfg /setdcvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bea1222653 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0
-powercfg /setacvalueindex SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 0
-powercfg /setdcvalueindex SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 0
+powercfg /setacvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4760-a579-a420f5b70477 0
+powercfg /setdcvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4760-a579-a420f5b70477 0
+powercfg /setacvalueindex SCHEME_CURRENT 501a4d13-42af-4448-9c0e-43459f3f08b9 ee12f906-d277-404b-b6da-e5fa1a576df5 0
+powercfg /setdcvalueindex SCHEME_CURRENT 501a4d13-42af-4448-9c0e-43459f3f08b9 ee12f906-d277-404b-b6da-e5fa1a576df5 0
 ${buildEnsureRegKeySetDwordPs([
       {
         path: 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers',
@@ -2437,7 +2454,7 @@ export const getContextualFixCommandSpec = (
       );
       break;
     case 'fixWinRE':
-      offlineCmd = `$ErrorActionPreference = "SilentlyContinue"\n$bcdPath = "${drv}\\Boot\\BCD"\nif (-not (Test-Path $bcdPath)) {\n  $espVol = Get-CimInstance Win32_Volume -ErrorAction SilentlyContinue | Where-Object { $_.SystemVolume -eq $true -and $_.FileSystem -eq "FAT32" } | Select-Object -First 1\n  if ($espVol -and $espVol.DeviceID) {\n    $cand = "$($espVol.DeviceID.TrimEnd('\\\\'))\\EFI\\Microsoft\\Boot\\BCD"\n    if ([System.IO.File]::Exists($cand)) { $bcdPath = $cand }\n  }\n}\nif ([System.IO.File]::Exists($bcdPath) -or (Test-Path $bcdPath)) {\n  & bcdedit.exe /store "$bcdPath" /set "{default}" recoveryenabled Yes 2>&1 | Out-Null\n  if ($LASTEXITCODE -ne 0) { & bcdedit.exe /store "$bcdPath" /set "{bootmgr}" displaybootmenu No 2>&1 | Out-Null }\n  Write-Output "Offline BCD recoveryenabled=Yes applied ($bcdPath)."\n} else {\n  Write-Output "Offline BCD store not found on ${drv} (checked Boot\\BCD and EFI ESP)."\n}`;
+      offlineCmd = `$ErrorActionPreference = "SilentlyContinue"\n$bcdPath = "${drv}\\Boot\\BCD"\nif (-not (Test-Path $bcdPath)) {\n  $espVol = Get-CimInstance Win32_Volume -ErrorAction SilentlyContinue | Where-Object { $_.SystemVolume -eq $true -and $_.FileSystem -eq "FAT32" } | Select-Object -First 1\n  if ($espVol -and $espVol.DeviceID) {\n    $cand = "$($espVol.DeviceID.TrimEnd('\\\\'))\\EFI\\Microsoft\\Boot\\BCD"\n    if ([System.IO.File]::Exists($cand)) { $bcdPath = $cand }\n  }\n}\nif ([System.IO.File]::Exists($bcdPath) -or (Test-Path $bcdPath)) {\n  $reSetOk = $false\n  & bcdedit.exe /store "$bcdPath" /set "{default}" recoveryenabled Yes 2>&1 | Out-Null\n  if ($LASTEXITCODE -eq 0) {\n    $reSetOk = $true\n  } else {\n    & bcdedit.exe /store "$bcdPath" /set "{current}" recoveryenabled Yes 2>&1 | Out-Null\n    if ($LASTEXITCODE -eq 0) { $reSetOk = $true }\n  }\n  if ($reSetOk) {\n    Write-Output "Offline BCD recoveryenabled=Yes applied ($bcdPath)."\n  } else {\n    throw "Failed to set recoveryenabled=Yes in offline BCD store ($bcdPath)."\n  }\n} else {\n  Write-Output "Offline BCD store not found on ${drv} (checked Boot\\BCD and EFI ESP)."\n}`;
       break;
     case 'fixPnP':
       offlineCmd = `${wrapOfflineHiveMountCommand(
