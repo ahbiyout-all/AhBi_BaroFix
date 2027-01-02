@@ -558,3 +558,9 @@
 - **TS-102-2 (`useSystem` 복원 지점 PowerShell 리셋 폴백 및 `systemApi` 성공 후 캐시 적재)**: `nativeSysRestore.resetAndEnableProtection` 실패 시 `repair-reset-system-restore` 폴백 호출, JSON 오류 파싱, 그리고 Electron 라이브 모드에서 `executeSystemAction` 성공 확인 후에만 `mockDataStore.addRestorePoint`를 기록하는지 검증한다.
 - **TS-102-3 (`accounts-toggle-offline` GC 언로드 및 Storage `Get-CimInstance` 폴백)**: `main.js` `accounts-toggle-offline`이 `reg.exe unload` 전 `[gc]::Collect()`/`WaitForPendingFinalizers()`를 수행하며, `captureWim`/`applyWim`/`formatPartition` 및 `winpeOfflineScanner` SMART 검사가 `Win32_*` CIM 폴백을 갖추는지 검증한다.
 
+### TS-103. `v0.72.12` 네이티브 사이드카 실패 정직성·UTF-16LE 스트리밍·오류 우선순위·IPC 패리티·PID 검증·`Reset-AppxPackage`/SAM 보강
+- **TS-103-1 (Tauri/Electron 사이드카 허위 성공 제거, UTF-16LE 전환 및 선행 취소 응답)**: `ahbiyout_core.exe` 부재 시 양쪽 모두 `success: false`를 반환하고, 첫 청크 이후 `0x00` 등장 시 UTF-16LE로 전환하며, `run_long_ps_cancel`의 선행 취소 큐잉 시 `success: true`를 반환하는지 검증한다.
+- **TS-103-2 (정상 종료 시 `error` 해제 및 `::ERROR::` 우선 반환)**: Tauri `run_powershell`/`run_long_ps_start`와 Electron `run-long-ps-start`/`executePowerShell`이 성공 시 오류 필드를 비우고 실패 시 `::ERROR::`를 `stderr`보다 우선 노출하는지 검증한다.
+- **TS-103-3 (`systemApi` 패리티·PID 검증·`Reset-AppxPackage` 가드·오프라인 `SAM` `reg.exe add`)**: `runNativeCpp` `processedPayload` 전달, Tauri 다이얼로그 `title`/`defaultPath`, Electron `runCmd` `normalizedCmd`, `killProcess` 양의 정수 PID 검증, `Get-Command Reset-AppxPackage` 가드, `accounts-offline-repair` `reg.exe add /t REG_BINARY` 및 `$LASTEXITCODE` 검사를 검증한다.
+
+

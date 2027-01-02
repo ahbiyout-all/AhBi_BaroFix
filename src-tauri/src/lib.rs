@@ -98,14 +98,14 @@ async fn run_powershell(script: String) -> CommandResult {
             };
             let failed_process = !output.status.success();
             let succeeded = !has_error_marker && !failed_process;
-            let error_msg = if !clean_stderr.is_empty() {
-                Some(clean_stderr)
+            let error_msg = if succeeded {
+                None
             } else if !marker_line.is_empty() {
                 Some(marker_line)
-            } else if !succeeded {
-                Some(format!("Process exited with code {}", output.status.code().unwrap_or(-1)))
+            } else if !clean_stderr.is_empty() {
+                Some(clean_stderr)
             } else {
-                None
+                Some(format!("Process exited with code {}", output.status.code().unwrap_or(-1)))
             };
 
             CommandResult {
@@ -246,19 +246,14 @@ async fn run_cpp_sidecar(action: String, payload_json: String) -> CommandResult 
                 error: if stderr.is_empty() { None } else { Some(stderr) },
             }
         }
-        None => {
-            // Simulated sidecar logic for pure sandbox/offline mockup execution
-            let process_id = std::process::id();
-            let simulated_output = format!(
-                "[C++ Native Bridge] Running action '{}' via Sidecar. Dispatch Latency: 0.85ms | Process Block: 0x{:X} | Status: Success",
-                action, process_id
-            );
-            CommandResult {
-                success: true,
-                output: Some(simulated_output),
-                error: None,
-            }
-        }
+        None => CommandResult {
+            success: false,
+            output: None,
+            error: Some(format!(
+                "C++ Sidecar binary (ahbiyout_core.exe) is missing or failed to start. Action '{}' will failover to fallback engine.",
+                action
+            )),
+        },
     }
 }
 
@@ -811,8 +806,8 @@ async fn run_long_ps_start(
                     Ok(0) => break,
                     Ok(n) => {
                         let chunk = &buf[..n];
-                        if utf16_mode.is_none() {
-                            utf16_mode = Some(chunk.contains(&0));
+                        if utf16_mode != Some(true) && chunk.contains(&0) {
+                            utf16_mode = Some(true);
                         }
                         pending.extend_from_slice(chunk);
                         if utf16_mode == Some(true) {
@@ -907,17 +902,22 @@ async fn run_long_ps_start(
         let succeeded = !was_cancelled && !has_error_marker && exit_code == 0;
         let error_msg = if was_cancelled {
             Some("Cancelled by user".into())
-        } else if !stderr_all.trim().is_empty() {
-            Some(stderr_all.trim().to_string())
+        } else if succeeded {
+            None
         } else if has_error_marker {
             stdout_all
                 .lines()
                 .find(|l| l.contains("::ERROR::"))
                 .map(|l| l.split("::ERROR::").nth(1).unwrap_or("").trim().to_string())
-        } else if !succeeded {
-            Some(format!("Process exited with code {}", exit_code))
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    let s = stderr_all.trim();
+                    if s.is_empty() { None } else { Some(s.to_string()) }
+                })
+        } else if !stderr_all.trim().is_empty() {
+            Some(stderr_all.trim().to_string())
         } else {
-            None
+            Some(format!("Process exited with code {}", exit_code))
         };
 
         let _ = app.emit("long-ps-event", LongPsEventPayload {
@@ -958,9 +958,9 @@ async fn run_long_ps_cancel(job_id: String) -> CommandResult {
         }
     } else {
         CommandResult {
-            success: false,
-            output: None,
-            error: Some("No active job".into()),
+            success: true,
+            output: Some("Cancellation queued".into()),
+            error: None,
         }
     }
 }

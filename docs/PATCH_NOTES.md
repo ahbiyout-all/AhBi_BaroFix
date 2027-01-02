@@ -1,3 +1,22 @@
+# 🛠 AhBi_BaroFix v0.72.12 (PATCH) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.72.12 (Native Sidecar Error Honesty, UTF-16LE Streaming, PowerShell Error Priority, Dialog/PID Parity & Offline SAM Reg Add)
+- **배포일**: 2027년 1월 2일
+- **구분**: 패치(PATCH)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 네이티브 사이드카 허위 성공 제거, UTF-16LE 스트리밍 및 오류 우선순위 교정 (`lib.rs`, `main.js`)
+- `ahbiyout_core.exe`가 없을 때 Tauri(`run_cpp_sidecar`)와 Electron(`run-cpp-sidecar`)이 모의 `success: true`를 반환하던 문제를 `success: false`와 명확한 폴백 안내 오류로 수정했습니다.
+- 장기 실행 스트리밍 디코더(`stream_child_pipe`, `createStreamDecoder`)가 첫 청크만으로 UTF-16LE 모드를 `false`로 영구 고정해 한글 선두 UTF-16LE 출력이 깨지던 결함을 수정하고, Tauri `run_long_ps_cancel`의 PID 등록 전 선행 취소 시에도 `success: true`("Cancellation queued")를 반환하도록 정렬했습니다.
+- Tauri·Electron의 동기/장기 PowerShell 실행기(`run_powershell`, `run_long_ps_start`, `executePowerShell`)에서 정상 종료(`succeeded`) 시 불필요한 `error` 필드를 비우고, 실패 시 노이즈 `stderr`보다 구조화된 `::ERROR::` 메시지를 우선 반환하도록 개선했습니다.
+
+### 2. Tauri/Electron IPC 패리티, PID 입력 검증, `Reset-AppxPackage` 가드 및 오프라인 `SAM` 쓰기 보강 (`systemApi.ts`, `powerShellCommands.ts`, `main.js`)
+- `systemApi.runNativeCpp` Electron 분기에서도 Tauri와 동일하게 `cmd` 객체가 평탄화된 `processedPayload`를 전달하고, Tauri 파일 대화상자(`showOpenDialog`/`showSaveDialog`)의 `title`·`defaultPath` 누락과 Electron `runCmd` 다중 행 정규화(`normalizedCmd`) 누락을 복구했습니다.
+- `systemApi.killProcess`에 양의 정수 PID 검증을 추가하고, 구형 Windows 10/LTSC 환경에서 `CommandNotFoundException`을 유발하던 `clean-app-repair-step`(`wsreset`, `core_apps`)의 `Reset-AppxPackage` 호출을 `Get-Command` 가드로 감쌌으며, `accounts-offline-repair`를 `reg.exe add ... /t REG_BINARY` 및 `$LASTEXITCODE` 검증으로 통일하고 회귀 테스트 `TS-103`을 추가했습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.72.11 (PATCH) 노트 (Patch Notes)
 
 ## 📅 패치 개요

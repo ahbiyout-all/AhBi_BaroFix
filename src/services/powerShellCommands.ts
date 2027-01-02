@@ -420,11 +420,11 @@ export const getPowerShellCommandForAction = (action: string, payload?: any): st
         case 'kill_proc':
           return 'taskkill /f /im MicrosoftEdge.exe /t 2>$null; taskkill /f /im WinStore.App.exe /t 2>$null; taskkill /f /im ApplicationFrameHost.exe /t 2>$null';
         case 'wsreset':
-          return 'Get-AppxPackage -AllUsers *WindowsStore* -ErrorAction SilentlyContinue | Reset-AppxPackage -ErrorAction SilentlyContinue; Start-Process wsreset.exe -NoNewWindow -ErrorAction SilentlyContinue';
+          return 'if (Get-Command Reset-AppxPackage -ErrorAction SilentlyContinue) { Get-AppxPackage -AllUsers *WindowsStore* -ErrorAction SilentlyContinue | Reset-AppxPackage -ErrorAction SilentlyContinue }; Start-Process wsreset.exe -NoNewWindow -ErrorAction SilentlyContinue';
         case 'take_ownership':
           return '$repoPath = "$env:ProgramData\\Microsoft\\Windows\\AppRepository"; if (Test-Path $repoPath) { takeown /f $repoPath /d y 2>$null | Out-Null; icacls $repoPath /grant "*S-1-5-32-544:F" 2>$null | Out-Null }; Set-Service -Name AppXSvc -StartupType Manual -ErrorAction SilentlyContinue; Restart-Service -Name AppXSvc -Force -ErrorAction SilentlyContinue';
         case 'core_apps':
-          return 'Get-AppxPackage -AllUsers *windowscalculator* -ErrorAction SilentlyContinue | Reset-AppxPackage -ErrorAction SilentlyContinue; Get-AppxPackage -AllUsers *windowsphotos* -ErrorAction SilentlyContinue | Reset-AppxPackage -ErrorAction SilentlyContinue; Get-AppxPackage -AllUsers *SnippingTool* -ErrorAction SilentlyContinue | Reset-AppxPackage -ErrorAction SilentlyContinue; Get-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match "calculator|photos|screenclip|sketch" -and $_.InstallLocation -and (Test-Path "$($_.InstallLocation)\\AppXManifest.xml") } | ForEach-Object { Add-AppxPackage -DisableDevelopmentMode -Register "$($_.InstallLocation)\\AppXManifest.xml" -ErrorAction SilentlyContinue }';
+          return 'if (Get-Command Reset-AppxPackage -ErrorAction SilentlyContinue) { Get-AppxPackage -AllUsers *windowscalculator* -ErrorAction SilentlyContinue | Reset-AppxPackage -ErrorAction SilentlyContinue; Get-AppxPackage -AllUsers *windowsphotos* -ErrorAction SilentlyContinue | Reset-AppxPackage -ErrorAction SilentlyContinue; Get-AppxPackage -AllUsers *SnippingTool* -ErrorAction SilentlyContinue | Reset-AppxPackage -ErrorAction SilentlyContinue }; Get-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match "calculator|photos|screenclip|sketch" -and $_.InstallLocation -and (Test-Path "$($_.InstallLocation)\\AppXManifest.xml") } | ForEach-Object { Add-AppxPackage -DisableDevelopmentMode -Register "$($_.InstallLocation)\\AppXManifest.xml" -ErrorAction SilentlyContinue }';
         case 'license_sync':
           return 'Set-Service -Name ClipSVC -StartupType Manual -ErrorAction SilentlyContinue; Stop-Service -Name ClipSVC -Force -ErrorAction SilentlyContinue; $clipSvcPath = "$env:ALLUSERSPROFILE\\Microsoft\\Windows\\ClipSVC"; if (Test-Path $clipSvcPath) { Get-ChildItem -Path $clipSvcPath -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue }; Start-Service -Name ClipSVC -ErrorAction SilentlyContinue; Get-AppxPackage -AllUsers *WindowsStore* -ErrorAction SilentlyContinue | Where-Object { $_.InstallLocation -and (Test-Path "$($_.InstallLocation)\\AppXManifest.xml") } | ForEach-Object { Add-AppxPackage -DisableDevelopmentMode -Register "$($_.InstallLocation)\\AppXManifest.xml" -ForceApplicationShutdown -ErrorAction SilentlyContinue }';
         case 'reregister':
@@ -909,13 +909,17 @@ try {
             throw "Failed to load offline SAM hive: $($loadRes -join ' ')"
           }
           try {
-            $adminPath = "HKLM:\\OFFLINE_SAM\\SAM\\Domains\\Account\\Users\\000001F4"
-            if (Test-Path $adminPath) {
-              $f = Get-ItemProperty -Path $adminPath -Name "F" -ErrorAction SilentlyContinue
-              if ($f -and $f.F -and $f.F.Length -gt 0x38) {
-                $f.F[0x38] = $f.F[0x38] -band 0xFE
-                Set-ItemProperty -Path $adminPath -Name "F" -Value $f.F -ErrorAction SilentlyContinue
+            $val = (reg query "HKLM\\OFFLINE_SAM\\SAM\\Domains\\Account\\Users\\000001F4" /v F 2>$null | Select-String "F\\s+REG_BINARY\\s+([0-9A-Fa-f]+)" | ForEach-Object { $_.Matches[0].Groups[1].Value } | Select-Object -First 1);
+            if ($val -and $val.Length -ge 114) {
+              $bytes = for ($i = 0; $i -lt $val.Length; $i += 2) { [System.Convert]::ToByte($val.Substring($i, 2), 16) };
+              if ($bytes.Length -gt 0x38) {
+                $bytes[0x38] = $bytes[0x38] -band 0xFE;
+                $newVal = ($bytes | ForEach-Object { $_.ToString("X2") }) -join "";
+                $addOut = & reg.exe add "HKLM\\OFFLINE_SAM\\SAM\\Domains\\Account\\Users\\000001F4" /v F /t REG_BINARY /d $newVal /f 2>&1;
+                if ($LASTEXITCODE -ne 0) { throw "Failed to update offline Administrator flag: $($addOut -join ' ')" }
               }
+            } else {
+              throw "Offline Administrator F binary value not found or invalid."
             }
             Write-Output "Loaded SAM hive successfully from $samPath";
           } finally {

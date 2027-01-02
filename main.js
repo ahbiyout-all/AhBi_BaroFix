@@ -1061,8 +1061,8 @@ ${command}
     return {
       write(buf) {
         if (!buf || !buf.length) return '';
-        if (utf16Mode === null) {
-          utf16Mode = buf.includes(0x00);
+        if (utf16Mode !== true && buf.includes(0x00)) {
+          utf16Mode = true;
         }
         if (utf16Mode) {
           const combined = oddByte ? Buffer.concat([oddByte, buf]) : buf;
@@ -1127,7 +1127,9 @@ ${command}
     const succeeded = !wasCancelled && !hasErrorMarker && !failedProcess;
     const errorMsg = wasCancelled
       ? 'Cancelled by user'
-      : cleanStderr || markerLine || (!succeeded ? `Process exited with code ${code ?? -1}` : '');
+      : succeeded
+        ? ''
+        : markerLine || cleanStderr || `Process exited with code ${code ?? -1}`;
     cleanup();
     sendEvent({
       type: 'done',
@@ -1186,13 +1188,10 @@ ipcMain.handle('run-cpp-sidecar', async (event, { action, payload }) => {
     }
 
     if (!binaryPath) {
-      // Return a simulated high-performance C++ execution when running on non-windows platform / dev sandbox
-      const pid = process.pid;
-      const tid = process.threadId || 0;
       resolve({
-        success: true,
-        output: `[C++ Native Bridge (Electron)] Action '${action}' executed successfully.\\nIPC Delay: 0.12ms | Native Dispatch: 0.28ms | Thread Lock ID: 0x${tid.toString(16).toUpperCase()} | Status: Success`,
-        error: ""
+        success: false,
+        output: "",
+        error: `C++ Sidecar binary (ahbiyout_core.exe) is missing. Action '${action}' will failover to fallback engine.`
       });
       return;
     }
@@ -1836,14 +1835,18 @@ ipcMain.handle('execute-system-action', async (event, { action, payload }) => {
         $loadOut = & reg.exe load HKLM\\OFFLINE_SAM "$samPath" 2>&1
         if ($LASTEXITCODE -ne 0) { throw "Failed to load offline SAM hive: $($loadOut -join ' ')" }
         try {
-          $adminPath = "HKLM:\\OFFLINE_SAM\\SAM\\Domains\\Account\\Users\\000001F4"
-          if (Test-Path $adminPath) {
-              $f = Get-ItemProperty -Path $adminPath -Name "F" -ErrorAction SilentlyContinue
-              if ($f -and $f.F -and $f.F.Length -gt 0x38) {
-                  $f.F[0x38] = $f.F[0x38] -band 0xFE
-                  Set-ItemProperty -Path $adminPath -Name "F" -Value $f.F
-                  Write-Output "Administrator account enabled."
-              }
+          $val = (reg query "HKLM\\OFFLINE_SAM\\SAM\\Domains\\Account\\Users\\000001F4" /v F 2>$null | Select-String "F\\s+REG_BINARY\\s+([0-9A-Fa-f]+)" | ForEach-Object { $_.Matches[0].Groups[1].Value } | Select-Object -First 1);
+          if ($val -and $val.Length -ge 114) {
+            $bytes = for ($i = 0; $i -lt $val.Length; $i += 2) { [System.Convert]::ToByte($val.Substring($i, 2), 16) };
+            if ($bytes.Length -gt 0x38) {
+              $bytes[0x38] = $bytes[0x38] -band 0xFE;
+              $newVal = ($bytes | ForEach-Object { $_.ToString("X2") }) -join "";
+              $addOut = & reg.exe add "HKLM\\OFFLINE_SAM\\SAM\\Domains\\Account\\Users\\000001F4" /v F /t REG_BINARY /d $newVal /f 2>&1;
+              if ($LASTEXITCODE -ne 0) { throw "Failed to update offline Administrator flag: $($addOut -join ' ')" }
+              Write-Output "Administrator account enabled."
+            }
+          } else {
+            throw "Offline Administrator F binary value not found or invalid."
           }
           Write-Output "Account repair completed."
         } finally {
@@ -3550,10 +3553,9 @@ ${command}
         : '';
       const failedProcess = code !== 0;
       const succeeded = !hasErrorMarker && !failedProcess;
-      const errorMsg =
-        cleanStderr ||
-        markerLine ||
-        (!succeeded ? `Process exited with code ${code ?? -1}` : '');
+      const errorMsg = succeeded
+        ? ''
+        : markerLine || cleanStderr || `Process exited with code ${code ?? -1}`;
       resolve({ 
         success: succeeded, 
         output: stdout.trim(), 

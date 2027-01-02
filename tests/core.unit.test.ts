@@ -11582,4 +11582,61 @@ describe('TS-102: v0.72.11 Tauri/Electron reboot 1190 parity, restore point erro
   });
 });
 
+describe('TS-103: v0.72.12 Tauri/Electron sidecar failure honesty, UTF-16LE streaming, error priority, early cancel, dialog/PID parity, and Reset-AppxPackage/SAM fixes', () => {
+  it('TS-103-1: returns success: false when ahbiyout_core.exe is missing and avoids locking UTF-16LE off on chunk 1 in both Tauri and Electron', () => {
+    const libSrc = fs.readFileSync(path.join(ROOT_DIR, 'src-tauri', 'src', 'lib.rs'), 'utf8');
+    assert.ok(!libSrc.includes('Dispatch Latency: 0.85ms'));
+    assert.ok(libSrc.includes('C++ Sidecar binary (ahbiyout_core.exe) is missing or failed to start.'));
+    assert.ok(libSrc.includes('if utf16_mode != Some(true) && chunk.contains(&0)'));
+    assert.ok(libSrc.includes('Some("Cancellation queued".into())'));
+
+    const mainSrc = fs.readFileSync(path.join(ROOT_DIR, 'main.js'), 'utf8');
+    assert.ok(!mainSrc.includes('IPC Delay: 0.12ms'));
+    assert.ok(mainSrc.includes('C++ Sidecar binary (ahbiyout_core.exe) is missing.'));
+    assert.ok(mainSrc.includes('if (utf16Mode !== true && buf.includes(0x00))'));
+  });
+
+  it('TS-103-2: clears error when succeeded and prioritizes ::ERROR:: marker over noisy stderr in Tauri and Electron PowerShell runners', () => {
+    const libSrc = fs.readFileSync(path.join(ROOT_DIR, 'src-tauri', 'src', 'lib.rs'), 'utf8');
+    const runPsStart = libSrc.indexOf('async fn run_powershell(');
+    const runPsEnd = libSrc.indexOf('async fn run_cmd(', runPsStart);
+    const runPsSlice = libSrc.slice(runPsStart, runPsEnd);
+    assert.ok(runPsSlice.includes('if succeeded {\n                None\n            } else if !marker_line.is_empty()'));
+
+    const longStart = libSrc.indexOf('async fn run_long_ps_start(');
+    const longEnd = libSrc.indexOf('async fn run_long_ps_cancel(', longStart);
+    const longSlice = libSrc.slice(longStart, longEnd);
+    assert.ok(longSlice.includes('else if succeeded {\n            None\n        } else if has_error_marker'));
+
+    const mainSrc = fs.readFileSync(path.join(ROOT_DIR, 'main.js'), 'utf8');
+    assert.ok(mainSrc.includes("succeeded\n        ? ''\n        : markerLine || cleanStderr"));
+  });
+
+  it('TS-103-3: aligns systemApi sidecar payload, Tauri dialog options, Electron multiline runCmd, killProcess PID validation, Reset-AppxPackage guard, and SAM reg.exe add', () => {
+    const apiSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'services', 'systemApi.ts'), 'utf8');
+    assert.ok(apiSrc.includes('window.electron.runCppSidecar(action, processedPayload)'));
+    assert.ok(apiSrc.includes('title: options?.title,\n          defaultPath: options?.defaultPath,\n          directory:'));
+    assert.ok(apiSrc.includes('title: options?.title,\n          defaultPath: options?.defaultPath,\n          filters:'));
+    assert.ok(apiSrc.includes('return await window.electron.runCmd(normalizedCmd);'));
+    assert.ok(apiSrc.includes('if (!Number.isInteger(numericPid) || numericPid <= 0)'));
+
+    const wsresetCmd = getPowerShellCommandForAction('clean-app-repair-step', { stepId: 'wsreset' }) || '';
+    const coreAppsCmd = getPowerShellCommandForAction('clean-app-repair-step', { stepId: 'core_apps' }) || '';
+    assert.ok(wsresetCmd.includes('Get-Command Reset-AppxPackage -ErrorAction SilentlyContinue'));
+    assert.ok(coreAppsCmd.includes('Get-Command Reset-AppxPackage -ErrorAction SilentlyContinue'));
+
+    const offlineRepair = getPowerShellCommandForAction('accounts-offline-repair', { samPath: 'D:\\Windows\\System32\\config\\SAM' }) || '';
+    assert.ok(offlineRepair.includes('reg.exe add "HKLM\\OFFLINE_SAM\\SAM\\Domains\\Account\\Users\\000001F4" /v F /t REG_BINARY /d $newVal /f'));
+    assert.ok(offlineRepair.includes('if ($LASTEXITCODE -ne 0)'));
+
+    const mainSrc = fs.readFileSync(path.join(ROOT_DIR, 'main.js'), 'utf8');
+    const repairStart = mainSrc.indexOf("case 'accounts-offline-repair':");
+    const repairEnd = mainSrc.indexOf("case 'sharing-switch-private':", repairStart);
+    const repairSlice = mainSrc.slice(repairStart, repairEnd);
+    assert.ok(repairSlice.includes('reg.exe add "HKLM\\\\OFFLINE_SAM\\\\SAM\\\\Domains\\\\Account\\\\Users\\\\000001F4" /v F /t REG_BINARY /d $newVal /f'));
+    assert.ok(repairSlice.includes('if ($LASTEXITCODE -ne 0)'));
+  });
+});
+
+
 

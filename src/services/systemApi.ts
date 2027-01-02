@@ -1176,7 +1176,7 @@ export const systemApi = {
       }
     } else if (window.electron && window.electron.runCppSidecar) {
       try {
-        const result = await window.electron.runCppSidecar(action, payload);
+        const result = await window.electron.runCppSidecar(action, processedPayload);
         const duration = Date.now() - startTime;
         const processed = parseSidecarOutput(result);
         if (processed.success) {
@@ -2102,6 +2102,8 @@ export const systemApi = {
       try {
         const { open } = await import('@tauri-apps/plugin-dialog');
         const selected = await open({
+          title: options?.title,
+          defaultPath: options?.defaultPath,
           directory: options.properties?.includes('openDirectory'),
           multiple: options.properties?.includes('multiSelections'),
           filters: options.filters?.map((f: any) => ({ name: f.name, extensions: f.extensions }))
@@ -2223,7 +2225,7 @@ if ($volumes.Count -eq 0) {
       }
     }
     if (window.electron && window.electron.runCmd) {
-      return await window.electron.runCmd(cmd);
+      return await window.electron.runCmd(normalizedCmd);
     }
     // Web Fallback Mock
     const lower = cmd.toLowerCase();
@@ -2241,6 +2243,8 @@ if ($volumes.Count -eq 0) {
       try {
         const { save } = await import('@tauri-apps/plugin-dialog');
         const filePath = await save({
+          title: options?.title,
+          defaultPath: options?.defaultPath,
           filters: options.filters?.map((f: any) => ({ name: f.name, extensions: f.extensions }))
         });
         if (filePath === null) {
@@ -2610,8 +2614,12 @@ if ($volumes.Count -eq 0) {
   },
 
   killProcess: async (pid: number | string): Promise<{ success: boolean; output?: string; error?: string }> => {
-    const script = `Stop-Process -Id ${pid} -Force -ErrorAction Stop; Write-Output "SUCCESS: Terminated PID ${pid}"`;
-    return await systemApi.runPowerShell(script, `Terminate Process (PID: ${pid})`);
+    const numericPid = Number(pid);
+    if (!Number.isInteger(numericPid) || numericPid <= 0) {
+      return { success: false, error: `Invalid PID: ${String(pid)}` };
+    }
+    const script = `Stop-Process -Id ${numericPid} -Force -ErrorAction Stop; Write-Output "SUCCESS: Terminated PID ${numericPid}"`;
+    return await systemApi.runPowerShell(script, `Terminate Process (PID: ${numericPid})`);
   },
 
   // =========================================================
