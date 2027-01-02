@@ -563,4 +563,7 @@
 - **TS-103-2 (정상 종료 시 `error` 해제 및 `::ERROR::` 우선 반환)**: Tauri `run_powershell`/`run_long_ps_start`와 Electron `run-long-ps-start`/`executePowerShell`이 성공 시 오류 필드를 비우고 실패 시 `::ERROR::`를 `stderr`보다 우선 노출하는지 검증한다.
 - **TS-103-3 (`systemApi` 패리티·PID 검증·`Reset-AppxPackage` 가드·오프라인 `SAM` `reg.exe add`)**: `runNativeCpp` `processedPayload` 전달, Tauri 다이얼로그 `title`/`defaultPath`, Electron `runCmd` `normalizedCmd`, `killProcess` 양의 정수 PID 검증, `Get-Command Reset-AppxPackage` 가드, `accounts-offline-repair` `reg.exe add /t REG_BINARY` 및 `$LASTEXITCODE` 검사를 검증한다.
 
-
+### TS-104. `v0.73.0` 오탐지 제외 예외 목록 관리 — 발견된 오류 원클릭 수동등록
+- **TS-104-1 (도메인별 기본 카테고리 추론)**: `inferExclusionCategoryFromDomain`이 `bsod_driver`/`update_store` → `dev_diag`, `perf_power` → `perf_tuning`, `integrity_disk`/`apps_runtime` → `cache_cleanup`, 그 외 → `optional_service`로 매핑하는지 검증한다.
+- **TS-104-2 (단건/일괄 원클릭 수동등록 및 보호 가드)**: `registerDetectedIssueAsManualException`이 정책 잠금·`critical`·보호 대상 치명적 ID를 차단하고, 비활성 기본 규칙(별칭 `sim_temp_bloat` → `perf_temp_bloat` 포함)을 `enabled_builtin`으로 활성화하며, 신규 수동 오류 등록 및 중복 ID 차단을 수행하고 `registerDetectedIssuesBatch`가 `addedCount`/`enabledBuiltinCount`/`skippedCount`를 정확히 집계하는지 검증한다.
+- **TS-104-3 (모달·감사 화면 원클릭 등록 UI 배선)**: `FalsePositiveExceptionManagerModal`(`getScanHistory` 폴백, `fp-manager-quick-register-panel`, `fp-manager-quick-register-all-btn`, `fp-manager-candidate-quickadd-`) 및 `DiagnosticIssuesAuditView`(`ShieldPlus`, `audit-fp-register-`, `audit-fp-quick-notice`, `registerDetectedIssueAsManualException`) 배선을 검증한다.

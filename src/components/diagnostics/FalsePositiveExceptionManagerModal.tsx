@@ -12,7 +12,12 @@ import {
   Trash2,
   X
 } from 'lucide-react';
-import { SCAN_DOMAINS_META, type ScanDomainId, type ScanIssue } from '@/services/windowsAutoScanner';
+import {
+  SCAN_DOMAINS_META,
+  getScanHistory,
+  type ScanDomainId,
+  type ScanIssue
+} from '@/services/windowsAutoScanner';
 import {
   HOME_OFFICE_CATEGORY_META,
   HOME_OFFICE_EXCLUSION_CATALOG,
@@ -20,13 +25,17 @@ import {
   HomeOfficeExclusionPrefs,
   HomeOfficeExclusionScope,
   MAX_CUSTOM_EXCLUSION_ENTRIES,
+  type DetectableExceptionIssue,
   addCustomExclusionEntry,
   clearAutoRegisteredExceptions,
   clearCustomExclusionEntries,
   evaluateHomeOfficeIssueExclusion,
   getEffectiveHomeOfficeExcludedIds,
   getHomeOfficeExclusionDisplayMeta,
+  inferExclusionCategoryFromDomain,
   isProtectedCriticalIssueId,
+  registerDetectedIssueAsManualException,
+  registerDetectedIssuesBatch,
   removeAutoRegisteredException,
   removeCustomExclusionEntry,
   toggleHomeOfficeRule
@@ -81,6 +90,7 @@ export const FalsePositiveExceptionManagerModal: React.FC<FalsePositiveException
   const [search, setSearch] = useState('');
   const [confirmClear, setConfirmClear] = useState<'manual' | 'auto' | null>(null);
   const [showGuardDetails, setShowGuardDetails] = useState(false);
+  const [showQuickRegisterList, setShowQuickRegisterList] = useState(true);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
 
@@ -98,6 +108,7 @@ export const FalsePositiveExceptionManagerModal: React.FC<FalsePositiveException
     setActiveTab(initialTab);
     setConfirmClear(null);
     setShowGuardDetails(false);
+    setShowQuickRegisterList(true);
     setFormError(null);
     setNotice(null);
   }, [isOpen, initialTab]);
@@ -257,24 +268,66 @@ export const FalsePositiveExceptionManagerModal: React.FC<FalsePositiveException
     });
   }, [unifiedRows, sourceFilter, categoryFilter, search]);
 
-  const candidateIssues = useMemo(() => {
-    const catalogIds = new Set<string>();
+  const historyFallbackInfo = useMemo<{
+    issues: DetectableExceptionIssue[];
+    timestamp?: string;
+  }>(() => {
+    if (!isOpen || reportIssues.length > 0) return { issues: [] };
+    const latest = getScanHistory().find(
+      (entry) => Array.isArray(entry.issueSummaries) && entry.issueSummaries.length > 0
+    );
+    if (!latest?.issueSummaries) return { issues: [] };
+    return {
+      issues: latest.issueSummaries.map((s) => ({
+        id: s.id,
+        titleKo: s.titleKo,
+        titleEn: s.titleEn,
+        domain: s.domain,
+        severity: s.severity
+      })),
+      timestamp: latest.timestamp
+    };
+  }, [isOpen, reportIssues.length]);
+
+  const effectiveSourceIssues = useMemo<DetectableExceptionIssue[]>(
+    () => (reportIssues.length > 0 ? reportIssues : historyFallbackInfo.issues),
+    [reportIssues, historyFallbackInfo.issues]
+  );
+  const isCandidateFromHistory = reportIssues.length === 0 && historyFallbackInfo.issues.length > 0;
+
+  const catalogByAlias = useMemo(() => {
+    const map = new Map<string, string>();
     for (const entry of HOME_OFFICE_EXCLUSION_CATALOG) {
-      catalogIds.add(entry.id);
+      map.set(entry.id, entry.id);
       if (entry.aliases) {
-        for (const alias of entry.aliases) catalogIds.add(alias);
+        for (const alias of entry.aliases) map.set(alias, entry.id);
       }
     }
+    return map;
+  }, []);
+
+  const candidateIssues = useMemo(() => {
     const customIds = new Set(customEntries.map((c) => c.id.toLowerCase()));
-    return reportIssues.filter((issue) => {
-      if (issue.policyLocked) return false;
-      if (issue.severity === 'critical') return false;
-      if (isProtectedCriticalIssueId(issue.id)) return false;
-      if (catalogIds.has(issue.id)) return false;
-      if (customIds.has(issue.id.toLowerCase())) return false;
-      return true;
-    });
-  }, [reportIssues, customEntries]);
+    const seen = new Set<string>();
+    const list: Array<DetectableExceptionIssue & { isInactiveBuiltin: boolean }> = [];
+    for (const issue of effectiveSourceIssues) {
+      const id = (issue.id || '').trim();
+      if (!id || seen.has(id.toLowerCase())) continue;
+      seen.add(id.toLowerCase());
+      if (issue.policyLocked) continue;
+      if (issue.severity === 'critical') continue;
+      if (isProtectedCriticalIssueId(id)) continue;
+      if (customIds.has(id.toLowerCase())) continue;
+      const canonicalBuiltinId = catalogByAlias.get(id);
+      if (canonicalBuiltinId) {
+        if (activeExcludedIds.has(canonicalBuiltinId)) continue;
+        list.push({ ...issue, isInactiveBuiltin: true });
+      } else {
+        list.push({ ...issue, isInactiveBuiltin: false });
+      }
+    }
+    return list;
+  }, [effectiveSourceIssues, customEntries, catalogByAlias, activeExcludedIds]);
 
   const trimmedFormId = formId.trim();
   const liveIdWarning = useMemo(() => {
@@ -313,16 +366,74 @@ export const FalsePositiveExceptionManagerModal: React.FC<FalsePositiveException
     return isKo ? found.titleKo : found.titleEn;
   };
 
-  const handleSelectCandidate = (issue: ScanIssue) => {
+  const handleSelectCandidate = (issue: DetectableExceptionIssue) => {
     setFormId(issue.id);
-    setFormTitle(isKo ? issue.titleKo : issue.titleEn);
-    setFormDomain(issue.domain);
+    setFormTitle(isKo ? issue.titleKo : issue.titleEn || issue.titleKo);
+    setFormCategory(inferExclusionCategoryFromDomain(issue.domain));
+    setFormDomain(issue.domain || '');
     setFormReason(
-      isKo
-        ? `현재 환경에서 오탐지로 확인됨 (${issue.evidenceKo || ''})`.slice(0, 280)
-        : `Confirmed false positive (${issue.evidenceEn || ''})`.slice(0, 280)
+      issue.evidenceKo || issue.evidenceEn
+        ? isKo
+          ? `현재 환경에서 오탐지로 확인됨 (${issue.evidenceKo || ''})`.slice(0, 280)
+          : `Confirmed false positive (${issue.evidenceEn || issue.evidenceKo || ''})`.slice(0, 280)
+        : isKo
+        ? '발견된 오류에서 수동 확인 후 오탐지 예외로 등록'
+        : 'Confirmed false positive from detected error'
     );
     setFormError(null);
+    setActiveTab('add');
+  };
+
+  const handleOneClickRegister = (issue: DetectableExceptionIssue) => {
+    const res = registerDetectedIssueAsManualException(issue, { isKo });
+    const label = isKo ? issue.titleKo : issue.titleEn || issue.titleKo;
+    if (!res.ok) {
+      const errText =
+        res.errorCode === 'protected_critical'
+          ? isKo
+            ? `'${label}' 항목은 핵심 안전 오류라 예외 등록이 차단되었습니다.`
+            : `'${label}' is protected and cannot be excluded.`
+          : res.errorCode === 'limit_reached'
+          ? isKo
+            ? `사용자 예외 항목은 최대 ${MAX_CUSTOM_EXCLUSION_ENTRIES}개까지 등록할 수 있습니다.`
+            : `Up to ${MAX_CUSTOM_EXCLUSION_ENTRIES} manual exceptions are allowed.`
+          : isKo
+          ? `'${label}' 항목을 등록하지 못했습니다.`
+          : `Failed to register '${label}'.`;
+      flash(false, errText);
+      return;
+    }
+    flash(
+      true,
+      res.mode === 'enabled_builtin'
+        ? isKo
+          ? `'${label}' 기본 규칙을 제외 목록에 활성화했습니다.`
+          : `Enabled built-in exclusion rule for '${label}'.`
+        : isKo
+        ? `'${label}' 오류를 오탐지 예외 목록에 원클릭 등록했습니다.`
+        : `Registered '${label}' as a manual exception.`
+    );
+  };
+
+  const handleOneClickRegisterAll = () => {
+    if (candidateIssues.length === 0) return;
+    const summary = registerDetectedIssuesBatch(candidateIssues, { isKo });
+    const total = summary.addedCount + summary.enabledBuiltinCount;
+    if (total === 0) {
+      flash(
+        false,
+        isKo
+          ? '추가로 등록할 수 있는 오류 항목이 없습니다.'
+          : 'No eligible errors could be registered.'
+      );
+      return;
+    }
+    flash(
+      true,
+      isKo
+        ? `발견된 오류 ${total}건을 원클릭으로 예외 목록에 등록했습니다. (신규 ${summary.addedCount}건 · 기본 규칙 활성화 ${summary.enabledBuiltinCount}건)`
+        : `Registered ${total} error(s) (${summary.addedCount} manual, ${summary.enabledBuiltinCount} built-in enabled).`
+    );
   };
 
   const handleAddSubmit = (e: React.FormEvent) => {
@@ -759,6 +870,110 @@ export const FalsePositiveExceptionManagerModal: React.FC<FalsePositiveException
         {/* Body */}
         {activeTab === 'list' && (
           <>
+            {/* One-Click Registration Panel for Detected Errors */}
+            {candidateIssues.length > 0 && (
+              <div
+                data-testid="fp-manager-quick-register-panel"
+                className={`px-6 py-2.5 border-b ${
+                  isLight
+                    ? 'bg-teal-50/45 border-teal-200/75'
+                    : 'bg-teal-950/20 border-teal-500/25'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                      <span className="text-xs font-bold">
+                        {isKo ? '발견된 오류 원클릭 수동등록' : 'One-Click Register Detected Errors'}
+                      </span>
+                      <span className={`text-[11px] font-bold font-mono tabular-nums ${isLight ? 'text-teal-800' : 'text-teal-300'}`}>
+                        {isKo ? `${candidateIssues.length}건 가능` : `${candidateIssues.length} available`}
+                      </span>
+                      {isCandidateFromHistory && historyFallbackInfo.timestamp && (
+                        <span className={`text-[10.5px] font-mono tabular-nums ${mutedText}`}>
+                          {isKo ? `최근 스캔 기준 (${historyFallbackInfo.timestamp})` : `Latest scan (${historyFallbackInfo.timestamp})`}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {candidateIssues.length >= 2 && (
+                      <button
+                        type="button"
+                        data-testid="fp-manager-quick-register-all-btn"
+                        onClick={handleOneClickRegisterAll}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-bold whitespace-nowrap cursor-pointer transition-colors"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>{isKo ? `모두 등록 (${candidateIssues.length})` : `Register All (${candidateIssues.length})`}</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowQuickRegisterList((v) => !v)}
+                      className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
+                        isLight
+                          ? 'bg-white border-teal-200 text-teal-800 hover:bg-teal-50'
+                          : 'bg-white/5 border-teal-500/30 text-teal-200 hover:bg-teal-950/50'
+                      }`}
+                    >
+                      <span>{isKo ? (showQuickRegisterList ? '접기' : '펼치기') : showQuickRegisterList ? 'Hide' : 'Show'}</span>
+                      {showQuickRegisterList ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                </div>
+
+                {showQuickRegisterList && (
+                  <div className={`mt-2 pt-2 border-t space-y-1.5 max-h-36 overflow-y-auto ${isLight ? 'border-teal-200/70' : 'border-teal-500/20'}`}>
+                    {candidateIssues.slice(0, 20).map((issue) => (
+                      <div
+                        key={issue.id}
+                        data-testid={`fp-manager-quick-row-${issue.id}`}
+                        className="flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                      >
+                        <div className="min-w-0 flex-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                          <span className="font-semibold truncate">{isKo ? issue.titleKo : issue.titleEn || issue.titleKo}</span>
+                          <span className={`font-mono text-[10.5px] ${mutedText}`}>{issue.id}</span>
+                          {issue.isInactiveBuiltin && (
+                            <span className={`text-[10.5px] font-semibold ${isLight ? 'text-indigo-700' : 'text-indigo-300'}`}>
+                              {isKo ? '기본 규칙 비활성' : 'Inactive built-in'}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            data-testid={`fp-manager-quick-edit-${issue.id}`}
+                            onClick={() => handleSelectCandidate(issue)}
+                            className={`px-2 py-1 rounded-md border text-[10.5px] font-semibold whitespace-nowrap cursor-pointer ${
+                              isLight
+                                ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                                : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
+                            }`}
+                          >
+                            {isKo ? '편집 등록' : 'Edit'}
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`fp-manager-quick-add-${issue.id}`}
+                            onClick={() => handleOneClickRegister(issue)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-teal-600 hover:bg-teal-500 text-white text-[10.5px] font-bold whitespace-nowrap cursor-pointer transition-colors"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>
+                              {issue.isInactiveBuiltin
+                                ? isKo ? '규칙 활성화' : 'Enable'
+                                : isKo ? '원클릭 등록' : 'Quick Register'}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Filter & Search Toolbar */}
             <div className={`px-6 py-3 border-b flex flex-wrap items-center justify-between gap-3 ${hairline}`}>
               <div
@@ -1027,30 +1242,82 @@ export const FalsePositiveExceptionManagerModal: React.FC<FalsePositiveException
             className="flex-1 overflow-y-auto px-6 py-5 space-y-5"
           >
             {candidateIssues.length > 0 && (
-              <div className={`pb-4 border-b space-y-2 ${hairline}`}>
-                <div className="text-xs font-bold">
-                  {isKo ? '현재 진단 결과에서 빠르게 선택' : 'Quick-fill from Current Scan'}
-                </div>
-                <p className={`text-[11px] ${mutedText}`}>
-                  {isKo
-                    ? '심각(critical) 등급과 보안·디스크 핵심 항목은 안전을 위해 자동 제외되었습니다.'
-                    : 'Critical and core safety issues are excluded from quick-fill for protection.'}
-                </p>
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {candidateIssues.slice(0, 12).map((issue) => (
+              <div className={`pb-4 border-b space-y-2.5 ${hairline}`}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold">
+                      {isKo ? '발견된 오류 원클릭 수동등록' : 'One-Click Register from Detected Errors'}
+                    </div>
+                    <p className={`text-[11px] ${mutedText}`}>
+                      {isKo
+                        ? '심각(critical)·보안·디스크 핵심 오류 및 정책 잠금 항목은 안전을 위해 제외되었습니다.'
+                        : 'Critical, core safety, and policy-locked issues are excluded for protection.'}
+                      {isCandidateFromHistory && historyFallbackInfo.timestamp
+                        ? isKo
+                          ? ` · 최근 스캔 기준 (${historyFallbackInfo.timestamp})`
+                          : ` · From latest scan (${historyFallbackInfo.timestamp})`
+                        : ''}
+                    </p>
+                  </div>
+                  {candidateIssues.length >= 2 && (
                     <button
-                      key={issue.id}
                       type="button"
-                      data-testid={`fp-manager-candidate-${issue.id}`}
-                      onClick={() => handleSelectCandidate(issue)}
-                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer transition-colors ${
-                        isLight
-                          ? 'bg-slate-50 border-slate-300 text-slate-800 hover:bg-teal-50 hover:border-teal-400'
-                          : 'bg-white/5 border-white/15 text-slate-200 hover:bg-teal-950/40 hover:border-teal-500/40'
-                      }`}
+                      data-testid="fp-manager-addtab-register-all-btn"
+                      onClick={handleOneClickRegisterAll}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-bold whitespace-nowrap cursor-pointer"
                     >
-                      {isKo ? issue.titleKo : issue.titleEn}
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>{isKo ? `모두 등록 (${candidateIssues.length})` : `Register All (${candidateIssues.length})`}</span>
                     </button>
+                  )}
+                </div>
+                <div className={`divide-y rounded-xl border max-h-48 overflow-y-auto ${
+                  isLight ? 'border-slate-200 divide-slate-200 bg-slate-50/50' : 'border-white/10 divide-white/10 bg-slate-950/40'
+                }`}>
+                  {candidateIssues.slice(0, 20).map((issue) => (
+                    <div
+                      key={issue.id}
+                      data-testid={`fp-manager-candidate-${issue.id}`}
+                      className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                          <span className="font-semibold text-[11.5px]">{isKo ? issue.titleKo : issue.titleEn || issue.titleKo}</span>
+                          {issue.isInactiveBuiltin && (
+                            <span className={`text-[10.5px] font-semibold ${isLight ? 'text-indigo-700' : 'text-indigo-300'}`}>
+                              {isKo ? '기본 규칙 비활성' : 'Inactive built-in'}
+                            </span>
+                          )}
+                        </div>
+                        <span className={`block font-mono text-[10.5px] ${mutedText}`}>{issue.id}</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleSelectCandidate(issue)}
+                          className={`px-2.5 py-1 rounded-md border text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
+                            isLight
+                              ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                              : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
+                          }`}
+                        >
+                          {isKo ? '폼에 채우기' : 'Fill Form'}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`fp-manager-candidate-quickadd-${issue.id}`}
+                          onClick={() => handleOneClickRegister(issue)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-bold whitespace-nowrap cursor-pointer transition-colors"
+                        >
+                          <Plus className="w-3 h-3" />
+                          <span>
+                            {issue.isInactiveBuiltin
+                              ? isKo ? '규칙 활성화' : 'Enable'
+                              : isKo ? '원클릭 등록' : 'Quick Register'}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
                   ))}
                 </div>
               </div>

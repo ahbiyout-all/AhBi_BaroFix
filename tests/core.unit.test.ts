@@ -323,10 +323,13 @@ import {
   getEffectiveHomeOfficeExcludedIds,
   getHomeOfficeExclusionDisplayMeta,
   getHomeOfficeExclusionMeta,
+  inferExclusionCategoryFromDomain,
   isProtectedCriticalIssueId,
   loadHomeOfficeExclusionPrefs,
   mergeSyncedHomeOfficePayload,
   recordFilteredExclusionStats,
+  registerDetectedIssueAsManualException,
+  registerDetectedIssuesBatch,
   removeAutoRegisteredException,
   removeCustomExclusionEntry,
   resetHomeOfficeExclusionPrefs,
@@ -11638,5 +11641,156 @@ describe('TS-103: v0.72.12 Tauri/Electron sidecar failure honesty, UTF-16LE stre
   });
 });
 
+describe('TS-104: v0.73.0 one-click manual registration for detected false-positive errors', () => {
+  it('TS-104-1: infers exclusion category from diagnostic domain', () => {
+    assert.equal(inferExclusionCategoryFromDomain('bsod_driver'), 'dev_diag');
+    assert.equal(inferExclusionCategoryFromDomain('update_store'), 'dev_diag');
+    assert.equal(inferExclusionCategoryFromDomain('perf_power'), 'perf_tuning');
+    assert.equal(inferExclusionCategoryFromDomain('integrity_disk'), 'cache_cleanup');
+    assert.equal(inferExclusionCategoryFromDomain('apps_runtime'), 'cache_cleanup');
+    assert.equal(inferExclusionCategoryFromDomain('network_dns'), 'optional_service');
+    assert.equal(inferExclusionCategoryFromDomain(undefined), 'optional_service');
+  });
 
+  it('TS-104-2: registers custom errors, activates inactive built-in alias rules, and blocks protected/locked/duplicate items', () => {
+    const basePrefs = resetHomeOfficeExclusionPrefs();
+    try {
+      const offPrefs = setHomeOfficeProfile('off');
 
+      // Blocks policy-locked, critical severity, and protected critical IDs
+      assert.equal(
+        registerDetectedIssueAsManualException(
+          {
+            id: 'custom_locked_err',
+            titleKo: '정책 잠금 오류',
+            policyLocked: true
+          },
+          { isKo: true },
+          offPrefs
+        ).errorCode,
+        'policy_locked'
+      );
+      assert.equal(
+        registerDetectedIssueAsManualException(
+          {
+            id: 'custom_crit_err',
+            titleKo: '치명적 오류',
+            severity: 'critical'
+          },
+          { isKo: true },
+          offPrefs
+        ).errorCode,
+        'protected_critical'
+      );
+      assert.equal(
+        registerDetectedIssueAsManualException(
+          {
+            id: 'sec_defender_stopped',
+            titleKo: '디펜더 중지'
+          },
+          { isKo: true },
+          offPrefs
+        ).errorCode,
+        'protected_critical'
+      );
+
+      // Activates inactive built-in rule via alias when profile is off
+      const builtinRes = registerDetectedIssueAsManualException(
+        {
+          id: 'sim_temp_bloat',
+          titleKo: '임시 파일 누적',
+          domain: 'perf_power',
+          severity: 'warning'
+        },
+        { isKo: true },
+        offPrefs
+      );
+      assert.equal(builtinRes.ok, true);
+      assert.equal(builtinRes.mode, 'enabled_builtin');
+      assert.equal(builtinRes.entryId, 'perf_temp_bloat');
+      assert.equal(getEffectiveHomeOfficeExcludedIds(builtinRes.prefs).has('perf_temp_bloat'), true);
+      assert.equal(getEffectiveHomeOfficeExcludedIds(builtinRes.prefs).has('sim_temp_bloat'), true);
+
+      // Registers new custom error and rejects duplicates
+      const customRes = registerDetectedIssueAsManualException(
+        {
+          id: 'custom_erp_notice',
+          titleKo: '사내 ERP 점검 알림',
+          domain: 'network_dns',
+          evidenceKo: '포트 8443 대기',
+          severity: 'warning'
+        },
+        { isKo: true },
+        builtinRes.prefs
+      );
+      assert.equal(customRes.ok, true);
+      assert.equal(customRes.mode, 'added_manual');
+      assert.equal(customRes.entryId, 'custom_erp_notice');
+      assert.equal(customRes.entry?.category, 'optional_service');
+      assert.ok(customRes.entry?.reason.includes('포트 8443 대기'));
+      assert.equal(getEffectiveHomeOfficeExcludedIds(customRes.prefs).has('custom_erp_notice'), true);
+
+      const dupRes = registerDetectedIssueAsManualException(
+        {
+          id: 'custom_erp_notice',
+          titleKo: '사내 ERP 점검 알림 중복'
+        },
+        { isKo: true },
+        customRes.prefs
+      );
+      assert.equal(dupRes.ok, false);
+      assert.equal(dupRes.errorCode, 'duplicate_custom');
+
+      // Batch registration tallies added, enabled built-in, and skipped counts
+      resetHomeOfficeExclusionPrefs();
+      const batchOff = setHomeOfficeProfile('off');
+      const batchRes = registerDetectedIssuesBatch(
+        [
+          { id: 'sim_temp_bloat', titleKo: '임시 파일 누적', domain: 'perf_power', severity: 'warning' },
+          { id: 'custom_batch_a', titleKo: '배치 항목 A', domain: 'update_store', severity: 'info' },
+          { id: 'custom_batch_b', titleKo: '배치 항목 B', domain: 'apps_runtime', severity: 'warning' },
+          { id: 'custom_batch_a', titleKo: '배치 항목 A 중복', domain: 'update_store', severity: 'info' },
+          { id: 'bsod_code_0x0000007e', titleKo: 'BSOD', severity: 'critical' },
+          { id: 'custom_batch_locked', titleKo: '잠김', policyLocked: true }
+        ],
+        { isKo: true },
+        batchOff
+      );
+      assert.equal(batchRes.enabledBuiltinCount, 1);
+      assert.equal(batchRes.addedCount, 2);
+      assert.equal(batchRes.skippedCount, 3);
+      assert.equal(batchRes.prefs.customEntries.length, 2);
+    } finally {
+      saveHomeOfficeRestore(basePrefs);
+    }
+
+    function saveHomeOfficeRestore(orig: ReturnType<typeof loadHomeOfficeExclusionPrefs>) {
+      resetHomeOfficeExclusionPrefs();
+      if (orig.profile !== loadHomeOfficeExclusionPrefs().profile) {
+        setHomeOfficeProfile(orig.profile);
+      }
+    }
+  });
+
+  it('TS-104-3: wires one-click manual registration UI in FalsePositiveExceptionManagerModal and DiagnosticIssuesAuditView', () => {
+    const modalSrc = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'FalsePositiveExceptionManagerModal.tsx'),
+      'utf8'
+    );
+    assert.ok(modalSrc.includes('getScanHistory'));
+    assert.ok(modalSrc.includes('registerDetectedIssueAsManualException'));
+    assert.ok(modalSrc.includes('registerDetectedIssuesBatch'));
+    assert.ok(modalSrc.includes('fp-manager-quick-register-panel'));
+    assert.ok(modalSrc.includes('fp-manager-quick-register-all-btn'));
+    assert.ok(modalSrc.includes('fp-manager-candidate-quickadd-'));
+
+    const auditSrc = fs.readFileSync(
+      path.join(ROOT_DIR, 'src', 'components', 'diagnostics', 'DiagnosticIssuesAuditView.tsx'),
+      'utf8'
+    );
+    assert.ok(auditSrc.includes('ShieldPlus'));
+    assert.ok(auditSrc.includes('registerDetectedIssueAsManualException'));
+    assert.ok(auditSrc.includes('audit-fp-register-'));
+    assert.ok(auditSrc.includes('audit-fp-quick-notice'));
+  });
+});

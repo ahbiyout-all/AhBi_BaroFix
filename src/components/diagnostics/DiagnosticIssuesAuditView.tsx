@@ -18,6 +18,7 @@ import {
   RotateCcw,
   Search,
   ShieldCheck,
+  ShieldPlus,
   SlidersHorizontal,
   Terminal,
   Unlock,
@@ -54,7 +55,9 @@ import {
   evaluateHomeOfficeIssueExclusion,
   getEffectiveHomeOfficeExcludedIds,
   getHomeOfficeExclusionDisplayMeta,
+  isProtectedCriticalIssueId,
   loadHomeOfficeExclusionPrefs,
+  registerDetectedIssueAsManualException,
   subscribeHomeOfficeExclusionChange
 } from '@/services/homeOfficeExclusionService';
 import { HomeOfficeExclusionDrawer } from '@/components/diagnostics/HomeOfficeExclusionDrawer';
@@ -202,8 +205,40 @@ export const DiagnosticIssuesAuditView: React.FC<DiagnosticIssuesAuditViewProps>
   );
   const [homeOfficeFilter, setHomeOfficeFilter] = React.useState<'all' | 'actionable' | 'benign'>('all');
   const [showExclusionDrawer, setShowExclusionDrawer] = React.useState(false);
+  const [fpNotice, setFpNotice] = React.useState<string | null>(null);
+  const fpNoticeTimerRef = React.useRef<number | null>(null);
+
+  React.useEffect(() => {
+    return () => {
+      if (fpNoticeTimerRef.current !== null) {
+        window.clearTimeout(fpNoticeTimerRef.current);
+      }
+    };
+  }, []);
 
   React.useEffect(() => subscribeHomeOfficeExclusionChange(setHomeOfficePrefs), []);
+
+  const handleQuickRegisterException = (issue: ScanIssue) => {
+    const res = registerDetectedIssueAsManualException(issue, { isKo });
+    if (!res.ok) return;
+    const label = isKo ? issue.titleKo : issue.titleEn;
+    const msg =
+      res.mode === 'enabled_builtin'
+        ? isKo
+          ? `'${label}' 기본 오탐지 제외 규칙을 활성화했습니다.`
+          : `Enabled built-in exclusion rule for '${label}'.`
+        : isKo
+        ? `'${label}' 오류를 오탐지 예외 목록에 수동 등록했습니다.`
+        : `Registered '${label}' in false-positive exceptions.`;
+    setFpNotice(msg);
+    if (fpNoticeTimerRef.current !== null) {
+      window.clearTimeout(fpNoticeTimerRef.current);
+    }
+    fpNoticeTimerRef.current = window.setTimeout(() => {
+      setFpNotice((cur) => (cur === msg ? null : cur));
+      fpNoticeTimerRef.current = null;
+    }, 3200);
+  };
 
   const homeOfficeExcludedIds = React.useMemo(
     () => getEffectiveHomeOfficeExcludedIds(homeOfficePrefs),
@@ -890,6 +925,21 @@ export const DiagnosticIssuesAuditView: React.FC<DiagnosticIssuesAuditViewProps>
             </div>
           </div>
 
+          {fpNotice && (
+            <div
+              role="status"
+              data-testid="audit-fp-quick-notice"
+              className={`px-3 py-2 rounded-lg border text-xs font-medium flex items-center gap-2 ${
+                isLight
+                  ? 'bg-teal-50 border-teal-200 text-teal-800'
+                  : 'bg-teal-950/35 border-teal-500/35 text-teal-200'
+              }`}
+            >
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>{fpNotice}</span>
+            </div>
+          )}
+
           {/* Detected Issues List */}
           <div className="space-y-2.5">
             {displayIssues.length === 0 ? (
@@ -1296,6 +1346,31 @@ export const DiagnosticIssuesAuditView: React.FC<DiagnosticIssuesAuditViewProps>
                           {isIgnored ? <RotateCcw className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
                           <span>{isIgnored ? (isKo ? '복원' : 'Restore') : isKo ? '무시' : 'Ignore'}</span>
                         </button>
+
+                        {!isIgnored &&
+                          !issue.policyLocked &&
+                          issue.severity !== 'critical' &&
+                          !isProtectedCriticalIssueId(issue.id) &&
+                          !isBenignExcluded && (
+                            <button
+                              type="button"
+                              data-testid={`audit-fp-register-${issue.id}`}
+                              onClick={() => handleQuickRegisterException(issue)}
+                              title={
+                                isKo
+                                  ? '오탐지 제외 예외 목록에 원클릭 수동등록'
+                                  : 'One-click register in false-positive exceptions'
+                              }
+                              className={`inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[36px] rounded-lg border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                                isLight
+                                  ? 'bg-teal-50 border-teal-300 text-teal-800 hover:bg-teal-100'
+                                  : 'bg-teal-950/35 border-teal-500/35 text-teal-200 hover:bg-teal-900/50'
+                              }`}
+                            >
+                              <ShieldPlus className="w-3.5 h-3.5" />
+                              <span>{isKo ? '예외 등록' : 'Exclude'}</span>
+                            </button>
+                          )}
 
                         {onShowHelp && fixInfo && (
                           <button

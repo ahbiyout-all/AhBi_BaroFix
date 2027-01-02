@@ -1,3 +1,22 @@
+# 🛠 AhBi_BaroFix v0.73.0 (MINOR) 노트 (Patch Notes)
+
+## 📅 패치 개요
+- **버전**: v0.73.0 (One-Click Manual Registration for Detected False-Positive Errors)
+- **배포일**: 2027년 1월 2일
+- **구분**: 마이너(MINOR)
+
+## 🔍 핵심 변경 사항 (Key Changes)
+### 1. 발견된 오류 원클릭 수동 예외 등록·일괄 등록 서비스 추가 (`homeOfficeExclusionService.ts`)
+- 진단 도메인에서 기본 분류를 자동 추정하는 `inferExclusionCategoryFromDomain`, 비활성 기본 규칙(별칭 포함)을 즉시 활성화하는 `enableBuiltinExclusionRule`, 보호/잠금/치명적(`critical`) 항목을 안전하게 차단하면서 수동 등록 또는 기본 규칙 활성화를 수행하는 `registerDetectedIssueAsManualException`, 그리고 다건 일괄 처리용 `registerDetectedIssuesBatch`를 추가했습니다.
+- 저장 시 기존 `HOME_OFFICE_EXCLUSION_EVENT`가 발행되어 진단 목록·요약·예외 서랍·설정 모달이 즉시 동기화됩니다.
+
+### 2. 오탐지 제외 예외 관리 모달 & 진단 감사 목록 원클릭 등록 UI (`FalsePositiveExceptionManagerModal.tsx`, `DiagnosticIssuesAuditView.tsx`)
+- `FalsePositiveExceptionManagerModal`의 **`목록` 탭 상단**에 접기/펼치기가 가능한 **`발견된 오류 원클릭 수동등록`** 패널(`모두 등록`, 개별 `편집 등록`·`원클릭 등록`/`규칙 활성화`)을 추가하고, **`추가` 탭** 후보 목록도 동일한 원클릭/편집 등록 행으로 개편했습니다.
+- 설정 화면 등에서 실시간 진단 결과 없이 모달을 열어도 `getScanHistory()`의 최신 진단 기록(`issueSummaries`)을 자동 폴백으로 불러와 원클릭 수동 등록할 수 있도록 지원했습니다.
+- `DiagnosticIssuesAuditView`의 예외 등록 가능 오류 행 `무시` 버튼 옆에 **`예외 등록`** 버튼(`audit-fp-register-*`)과 인라인 상태 안내 배너(`audit-fp-quick-notice`)를 추가하고, 회귀 테스트 `TS-104`를 추가했습니다.
+
+---
+
 # 🛠 AhBi_BaroFix v0.72.12 (PATCH) 노트 (Patch Notes)
 
 ## 📅 패치 개요

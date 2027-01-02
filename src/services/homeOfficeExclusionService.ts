@@ -1933,6 +1933,184 @@ export const removeCustomExclusionEntry = (
   });
 };
 
+export interface DetectableExceptionIssue {
+  id: string;
+  titleKo: string;
+  titleEn?: string;
+  domain?: ScanDomainId;
+  evidenceKo?: string;
+  evidenceEn?: string;
+  severity?: 'critical' | 'warning' | 'info' | string;
+  policyLocked?: boolean;
+}
+
+export interface RegisterDetectedIssueResult {
+  ok: boolean;
+  mode?: 'added_manual' | 'enabled_builtin';
+  errorCode?:
+    | 'invalid_id'
+    | 'empty_title'
+    | 'protected_critical'
+    | 'policy_locked'
+    | 'duplicate_custom'
+    | 'limit_reached';
+  prefs: HomeOfficeExclusionPrefs;
+  entryId?: string;
+  entry?: HomeOfficeCustomExclusionEntry;
+}
+
+export const inferExclusionCategoryFromDomain = (
+  domain?: ScanDomainId
+): HomeOfficeExclusionCategory => {
+  switch (domain) {
+    case 'bsod_driver':
+    case 'update_store':
+      return 'dev_diag';
+    case 'perf_power':
+      return 'perf_tuning';
+    case 'integrity_disk':
+    case 'apps_runtime':
+      return 'cache_cleanup';
+    default:
+      return 'optional_service';
+  }
+};
+
+export const enableBuiltinExclusionRule = (
+  issueId: string,
+  prefsOverride?: HomeOfficeExclusionPrefs
+): { ok: boolean; prefs: HomeOfficeExclusionPrefs; entryId?: string } => {
+  const entry = ENTRY_BY_ID.get((issueId || '').trim());
+  const current = prefsOverride ?? loadHomeOfficeExclusionPrefs();
+  if (!entry) return { ok: false, prefs: current };
+
+  const baseEnabled = isEntryExcludedByProfile(entry, current.profile);
+  const enabledSet = new Set(current.enabledIds);
+  const disabledSet = new Set(current.disabledIds);
+  disabledSet.delete(entry.id);
+  if (!baseEnabled) {
+    enabledSet.add(entry.id);
+  }
+  const saved = saveHomeOfficeExclusionPrefs({
+    ...current,
+    enabledIds: Array.from(enabledSet),
+    disabledIds: Array.from(disabledSet)
+  });
+  return { ok: true, prefs: saved, entryId: entry.id };
+};
+
+export const registerDetectedIssueAsManualException = (
+  issue: DetectableExceptionIssue,
+  options?: {
+    isKo?: boolean;
+    scope?: HomeOfficeExclusionScope;
+    category?: HomeOfficeExclusionCategory;
+  },
+  prefsOverride?: HomeOfficeExclusionPrefs
+): RegisterDetectedIssueResult => {
+  const current = prefsOverride ?? loadHomeOfficeExclusionPrefs();
+  const id = (issue.id || '').trim();
+  if (!CUSTOM_ID_PATTERN.test(id)) {
+    return { ok: false, errorCode: 'invalid_id', prefs: current };
+  }
+  if (issue.policyLocked) {
+    return { ok: false, errorCode: 'policy_locked', prefs: current };
+  }
+  if (issue.severity === 'critical' || isProtectedCriticalIssueId(id)) {
+    return { ok: false, errorCode: 'protected_critical', prefs: current };
+  }
+
+  const builtin = ENTRY_BY_ID.get(id);
+  if (builtin) {
+    const enabled = enableBuiltinExclusionRule(builtin.id, current);
+    return {
+      ok: enabled.ok,
+      mode: 'enabled_builtin',
+      prefs: enabled.prefs,
+      entryId: builtin.id
+    };
+  }
+
+  const isKo = options?.isKo !== false;
+  const title = (isKo ? issue.titleKo || issue.titleEn || '' : issue.titleEn || issue.titleKo || '').trim();
+  if (!title) {
+    return { ok: false, errorCode: 'empty_title', prefs: current };
+  }
+
+  const evidence = (
+    isKo ? issue.evidenceKo || issue.evidenceEn || '' : issue.evidenceEn || issue.evidenceKo || ''
+  ).trim();
+  const reason = evidence
+    ? (isKo
+        ? `발견된 오류 원클릭 수동등록 (${evidence})`
+        : `One-click manual exclusion (${evidence})`
+      ).slice(0, 300)
+    : isKo
+    ? '발견된 오류에서 사용자가 원클릭으로 수동 등록한 예외 항목입니다.'
+    : 'Manually registered via one-click exclusion from detected errors.';
+
+  const res = addCustomExclusionEntry(
+    {
+      id,
+      title: title.slice(0, 120),
+      category: options?.category ?? inferExclusionCategoryFromDomain(issue.domain),
+      scope: options?.scope ?? 'both',
+      domain: issue.domain,
+      reason
+    },
+    current
+  );
+
+  if (!res.ok) {
+    return {
+      ok: false,
+      errorCode: res.errorCode === 'duplicate_builtin' ? 'invalid_id' : res.errorCode,
+      prefs: res.prefs
+    };
+  }
+
+  return {
+    ok: true,
+    mode: 'added_manual',
+    prefs: res.prefs,
+    entryId: res.entry?.id,
+    entry: res.entry
+  };
+};
+
+export const registerDetectedIssuesBatch = (
+  issues: DetectableExceptionIssue[],
+  options?: {
+    isKo?: boolean;
+    scope?: HomeOfficeExclusionScope;
+  },
+  prefsOverride?: HomeOfficeExclusionPrefs
+): {
+  addedCount: number;
+  enabledBuiltinCount: number;
+  skippedCount: number;
+  prefs: HomeOfficeExclusionPrefs;
+} => {
+  let workingPrefs = prefsOverride ?? loadHomeOfficeExclusionPrefs();
+  let addedCount = 0;
+  let enabledBuiltinCount = 0;
+  let skippedCount = 0;
+
+  for (const issue of issues) {
+    const res = registerDetectedIssueAsManualException(issue, options, workingPrefs);
+    workingPrefs = res.prefs;
+    if (res.ok) {
+      if (res.mode === 'enabled_builtin') enabledBuiltinCount++;
+      else addedCount++;
+    } else {
+      skippedCount++;
+    }
+  }
+
+  return { addedCount, enabledBuiltinCount, skippedCount, prefs: workingPrefs };
+};
+
+
 export const clearCustomExclusionEntries = (
   prefsOverride?: HomeOfficeExclusionPrefs
 ): HomeOfficeExclusionPrefs => {

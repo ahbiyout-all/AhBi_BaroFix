@@ -1,6 +1,6 @@
 # 📂 AhBi_BaroFix - 문서 인덱스 (Documentation Index)
-**문서 식별자**: `DOC-AHBI-INDEX-v0.72.12`  
-**기준 버전**: AhBi_BaroFix v0.72.12 (SemVer 2.0.0)  
+**문서 식별자**: `DOC-AHBI-INDEX-v0.73.0`  
+**기준 버전**: AhBi_BaroFix v0.73.0 (SemVer 2.0.0)  
 **최종 갱신일**: 2027년 1월 1일  
 **개발자 / 저작권**: AhBiYout (소속: [(주)청운정보시스템](https://www.cisnet.co.kr))  
 **공식 저장소**: [https://github.com/AhBiYout-all/AhBi_BaroFix](https://github.com/AhBiYout-all/AhBi_BaroFix)  
